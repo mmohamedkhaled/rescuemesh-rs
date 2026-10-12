@@ -1,0 +1,4 @@
+# Keep Unix line endings on every machine. The shell scripts run inside Linux (WSL), where a
+# Windows line ending breaks them, and the tools compare files byte for byte.
+* text=auto eol=lf
+*.pdf binary

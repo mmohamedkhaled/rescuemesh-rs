@@ -1,0 +1,38 @@
+# Build output
+target/
+
+# Node data directories (logs, snapshots, event logs) of local, emulated and self-check clusters
+data/
+data-*/
+
+# Experiment results: raw request logs and summaries. Numbers that matter go into docs/.
+results/
+
+# Logs, and files left by tools while they run
+*.log
+*.mutation-backup
+*.tmp
+*.rs.bk
+_restore_tmp.sh
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Assistant instructions and settings: for the team's own sessions, not for the repository
+CLAUDE.md
+.claude/
+
+# Not for a public repository: the course's project description (not ours to publish), and the
+# survey as submitted, whose cover page lists the team's student IDs. Keep both locally.
+RescueMesh_Term_Project_v2.pdf
+205_survey.pdf
