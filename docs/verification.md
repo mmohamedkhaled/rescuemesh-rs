@@ -1,0 +1,127 @@
+# What is verified, and how to check it again
+
+Written 2026-10-12, updated the same day after the third audit and the work on the survey's gaps (design log D47-D62). This is the map from each claim the system makes to the test or measurement
+that supports it, with the commands to repeat the check. Where a claim has no automated check, it
+says so.
+
+## 1. Commands
+
+```bash
+cargo test --release                 # 79 unit tests, 1 in rm-ctl, 7 in rm-load, 13 end-to-end (about 10 s)
+cargo test                           # the same in a debug build: overflow checks are on
+cargo fmt --check                    # style (rustfmt.toml)
+python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (29, several minutes)
+cargo build --release --examples     # the seven examples; run each with: cargo run --release --example NAME
+```
+
+On Linux (WSL), without disturbing an experiment that is running in `~/rm`:
+
+```bash
+wsl -d Ubuntu -- bash -lc 'bash /mnt/e/rescuemesh-rs/rescuemesh-rs/tools/selfcheck.sh'
+```
+
+`selfcheck.sh` copies the sources to `~/rm-test`, runs the release and debug tests, then does three
+short runs on a local cluster (plain, a silenced coordinator, periodic agreed faults) and
+recomputes their reported numbers from the raw data. Expected output ends like this:
+
+```
+OK  results/selfcheck/plain: 2000 requests  failed_any_time=0 (summary 0)  answered_after_window=0  unmet_plans=0/1896
+OK  results/selfcheck/fault: 2560 requests  failed_any_time=0 (summary 0)  answered_after_window=8  unmet_plans=0/2430
+2 runs checked, 0 with a number that disagrees; ...
+== periodic agreed faults, one 60 s run, checked against its raw data
+OK  results/selfcheck-exp/periodic/u16_r1: 19056 requests ...
+2 2 2 (fault_agreed events per node)
+```
+
+To check a whole campaign's numbers against its raw data:
+
+```bash
+python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, which is kept only in WSL
+```
+
+## 2. Claims and what supports them
+
+### Coordinator election and replication (Raft)
+
+| Claim | Check |
+|---|---|
+| One leader per term; replicas apply the same entries in the same order; they converge after faults stop | `raft::tests::safety_holds_under_loss_delay_and_churn` (15 seeds: loss, delay, reordering, silence, restarts, snapshots) |
+| No committed entry is lost when unsynced data is lost on restart | `safety_holds_with_slow_disks_and_power_loss`, `nothing_commits_until_a_majority_has_synced` |
+| A vote is never revealed before it is on disk | `a_vote_is_not_revealed_before_it_is_durable` |
+| A slow disk does not look like a dead peer | `nothing_commits_until_a_majority_has_synced` (asserts no election in 2,000 steps) |
+| Pre-vote stops a returning node from deposing the leader | `survives_silent_leader_and_catches_it_up`, `returning_node_disrupts_without_pre_vote`; measured: `prevote` experiment |
+| A minority cannot commit | `minority_cannot_commit` |
+| Term, vote and log survive a restart | `restart_keeps_term_vote_and_log`, `storage::tests::file_storage_survives_reopen` |
+| A torn write at the end of the log is discarded | `storage::tests::torn_tail_is_discarded` |
+| A damaged vote or snapshot file stops the node | `storage::tests::a_damaged_vote_or_snapshot_stops_the_node` |
+| A follower that lost acknowledged entries is repaired | `follower_that_lost_acknowledged_entries_is_repaired` |
+| A snapshot does not cost a follower entries it already holds and acknowledged | `a_snapshot_keeps_the_entries_a_follower_already_holds` |
+| An acknowledgement released by a log sync still waits for a term write in flight | `an_acknowledgement_waits_for_the_term_write_too` |
+| Catch-up is paced, not sent all at once | `catch_up_is_paced_by_acknowledgements` |
+| A peer waiting for a snapshot still hears its leader | `a_peer_waiting_for_a_snapshot_still_hears_its_leader` |
+| A node far behind is restored from a snapshot, on real files | `tests/cluster.rs::a_node_far_behind_is_restored_from_a_snapshot` |
+| The coordinator role can be handed over without a timeout, losing nothing; a transfer to an unreachable peer is given up | `leadership_is_handed_over_without_waiting_for_a_timeout` (10 seeds), `a_transfer_to_an_unreachable_peer_is_abandoned`, `tests/cluster.rs::the_coordinator_role_can_be_handed_over_under_load` |
+| Without a majority nothing commits and nothing is answered; service resumes when it is back | `minority_cannot_commit`, `tests/cluster.rs::without_a_majority_nothing_commits_and_service_resumes_afterwards` |
+| Reads are served only after leadership is confirmed | `read_index_needs_a_majority`, `a_retried_request_returns_the_stored_result` (status query) |
+
+### Replicated state and idempotency
+
+| Claim | Check |
+|---|---|
+| Replicas that apply the same log hold the same state, also from a snapshot plus the rest | `sm::tests::replicas_that_apply_the_same_log_hold_the_same_state` (20 seeds x 1,500 random commands) |
+| Applying any command twice changes nothing more | `sm::tests::applying_any_command_twice_changes_nothing_more` (20 seeds x 1,500) |
+| Each conditional command: assign, reassign, complete, expire, offer, eligibility, fault, config, gc | one test each in `sm::tests` |
+| Two plans that claim one resource: one is accepted, the other is a conflict | `conflicting_claims_on_one_resource` |
+| Unusable configuration never takes effect; huge client lifetimes do not overflow | `an_unusable_configuration_is_rejected`, `a_huge_lifetime_from_a_client_does_not_overflow`, `types::tests` |
+| Replicas agree at the end of every run | `consistent` and `consistent_nodes` columns; `rm-ctl check` |
+
+### Worker election and load balancing
+
+| Claim | Check |
+|---|---|
+| Cost is a weighted average; lowest bucket wins; nonce breaks ties; order of bids does not matter | `select::tests` (5 tests) |
+| Bad evidence is rejected by every replica | `validate_rejects_bad_evidence`, `assign_rejects_a_worker_that_is_not_the_winner` |
+| Evidence produced under another policy, configuration version or bucket width is rejected | `evidence_from_another_configuration_is_rejected`, `an_assignment_decided_under_another_policy_is_rejected` |
+| Bully and the ring behave as the survey describes: message counts, takeover by a returning leader, two leaders under a false suspicion, concurrent ring elections | `baseline::tests` (5 tests); `examples/election_baselines.rs` for the comparison with Raft |
+| Measurements are normalized; CPU load shows up; promised work counts as queued | `loadmon::tests` (4 tests; the CPU one spins a core on Linux and Windows) |
+| The policy avoids a slow peer | `load_aware_policy_avoids_a_slow_peer`; measured: `imbalance` experiment and the weights study |
+| Work is spread on a healthy cluster | `serves_requests_and_replicas_agree` (eight users who wait for each answer; a single burst may herd, D35); measured: `fairness` in `scale` |
+
+### Failure and recovery
+
+| Claim | Check |
+|---|---|
+| Service continues while the coordinator is silent; every request is answered once | `service_continues_while_the_coordinator_is_silent` |
+| Work of a silent worker is reassigned; exactly one completion is accepted | `work_of_a_silent_worker_is_reassigned_once`, `only_the_current_attempt_can_complete` |
+| Work that is overdue although its worker is alive moves to another peer, under a baseline policy and when it is the coordinator's own | `overdue_work_is_reassigned_under_a_baseline_policy`, `overdue_work_of_the_coordinator_itself_is_reassigned` |
+| Peers agree on a victim; one at a time; it is silent for the agreed time | `peers_agree_on_a_fault_victim`, `fault_injection_is_one_at_a_time` |
+| Periodic agreed faults do not interrupt service | `periodic_agreed_faults_do_not_interrupt_service`; measured: `periodic` experiment |
+| Keep-alive traffic goes first (bids and calls for bids are load); a catching-up node sheds only new work; snapshots are staggered | `node::tests` (3 tests) |
+| Timeouts do not depend on clocks agreeing | `util::tests::first_seen_...` for the mechanism; the effect only by measurement (skew study, `tools/skew.sh`). **No automated end-to-end test**: clocks cannot be skewed inside one process. |
+
+### Transport, client, tools
+
+| Claim | Check |
+|---|---|
+| Frames of any size round-trip; a frame that lies about its length is an error | `net::tests` (2 tests) |
+| Lost and duplicated peer messages cost time, not correctness: every request is answered and completed once | `tests/cluster.rs::lost_and_duplicated_peer_messages_are_survived` (10% each, on every node); the injection itself: `net::tests::injected_faults_follow_their_rates_and_stop_on_time` |
+| A cancelled or timed-out request leaves nothing behind; two callers of one request both wait | `client::tests` (3 tests) |
+| Planner: deterministic, nearest resource, no double assignment, unmet needs escalate, hazards cost more | `planner::tests` (7 tests) |
+| Statistics: percentiles, confidence interval (never too narrow beyond the t table), fairness index | `stats::tests` (4 tests) |
+| `rm-ctl config` changes only the settings it names; `rm-load` refuses to inject into a node that does not exist | `rm-ctl` test, `rm-load` test `a_node_to_inject_into_must_exist` |
+| The public interface is usable from outside the crate | the seven programs in `examples/` build and run (by hand; they assert nothing) |
+| CPU time and memory of a node are readable; the fault-relative measures are computed as defined | `loadmon::tests::process_totals_are_readable`; `rm-load` tests for the first reassigned completion and the queue spread |
+| The reported numbers match the raw data | `tools/verify_run.py` (all 460 runs of the first emulated campaign agreed); `rm-load` tests for the gap and fault-phase rules and the CSV columns |
+
+## 3. Not verified automatically
+
+- `rm-ctl` beyond its option handling (exercised by `demo.sh` and the scripts).
+- That a completion which is in the log twice starts only one new plan (D50): fixed by reading, no test.
+- The examples' output (they are run and read, not asserted).
+- The columns `coordinator_gap_ms`, `bid_age_ms`, `cpu_cores`, `rss_mb` and `queue_spread`: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.)
+- `tools/after_campaign.sh`, `tools/restart_campaign.sh`, and the `bucket`, `election`, `transfer`, `lossy`, `growth` and `coldstart` studies and their summaries (queued, not yet seen to finish; `tools/try_new.sh` and `tools/try_transfer.sh` ran small versions of four of them once).
+- `scripts/sim6.sh`, `scripts/experiments.sh`, `tools/*.sh` (they are run, not tested; `selfcheck.sh` runs one experiment end to end).
+- `scripts/plot.py` (figures are drawn from `aggregate.csv`; nobody has compared a figure with its numbers by hand since the last change).
+- Behaviour on real separate machines, with separate disks and memory.
+- Anything for Phase 2.
+- That a burst of simultaneous requests is spread: it is not guaranteed (D35), and the test no longer asserts it (D52).

@@ -1,0 +1,825 @@
+# RescueMesh design log
+
+A running record of design decisions: what was chosen, what else was considered, and why.
+Decisions that were later changed are kept, with the reason for the change. Add new entries at the
+bottom of the relevant section, with a date and your name.
+
+Numbers in sections 1-6 come from the first development laptop running all three peers and the
+load generator (8 cores, NVMe SSD). From section 7 on they come from the emulated six machines on
+the second machine (WSL2, 20 cores, another job using 6-8 of them). They explain a decision; the
+report must use the full campaign, and real machines where available.
+
+Entries are kept as written. Where a later entry closes something an earlier one left open, the
+earlier one says so in a line starting "Closed" or "Answered".
+
+| Sections | Entries | Topic |
+|---|---|---|
+| 1-5 | D1-D22 | The original design: architecture, both elections, state, transport |
+| 3 (added later) | D23-D26 | First audit: vote durability, lost entries, fault timing, frame size |
+| 7 | D27-D30 | Emulated machines: network emulation faults, encoding off the loop, priority |
+| 8 | D31-D36 | Rejoin fix (paced catch-up), promised work in bids, input checks |
+| 9 | D37-D41 | Audit of the measurement code and of the tests |
+| 10 | D42-D46 | Parameter studies, clock independence, client layout |
+| 11 | D47-D52 | Third audit: two Raft safety gaps, overdue work, tests, examples |
+| 12 | D53-D58 | Gaps against the survey: configuration check, leadership transfer, Bully and ring baselines, new measurements; a machine crash |
+| 13 | D59-D62 | The rest of the survey's plan: lossy links, CPU/memory/queue sampling, failover measure, cold starts; what was judged not worth doing |
+
+---
+
+## 1. Architecture
+
+### D1. Two elections, kept separate (2026-10-11)
+**Decision.** Electing the worker for a request (N1) and electing the coordinator (N2) are different
+mechanisms. The coordinator orders commands; it does not automatically do the work.
+**Alternatives.** (a) One Bully-style leader that also does all the work: no load balancing.
+(b) Elect a Raft leader per request: an election costs a timeout, far too slow per request.
+**Why.** This is the conclusion of the Phase 0 survey. N1 is frequent and must be cheap and
+load-aware; N2 is rare and must be safe under false suspicion.
+
+### D2. One event loop per node owns all protocol state (2026-10-11)
+**Decision.** A single async task handles every message and timer. Network I/O runs in separate
+tasks and plans are computed on a pool of OS threads; both talk to the loop over channels.
+**Alternatives.** Shared state behind locks with one task per connection.
+**Why.** Raft, bidding and the state machine interact on almost every message. With one owner
+there are no lock orderings to get wrong and every state transition is atomic with respect to the
+others. The cost is that the loop must never block (see D9).
+
+### D3. The Raft core does no I/O (2026-10-11)
+**Decision.** `Raft` is a plain state machine: input is ticks and messages, output is a list of
+messages to send and entries to apply. Storage is a trait.
+**Why.** It lets the whole protocol run under a simulated network with virtual time, where we can
+inject loss, delay, silence, restarts and power loss reproducibly from a seed. Those tests found
+problems that would have been very hard to reproduce on real machines.
+
+---
+
+## 2. Worker election (N1)
+
+### D4. Only the peer that believes it won proposes the assignment (2026-10-11)
+**Decision.** Peers exchange bids all-to-all (six sends). Each computes the winner locally. Only
+the local winner proposes `AssignIfUnassigned`, with the bid set attached.
+**Alternatives.** (a) Every peer proposes its view: three log entries per request, two wasted.
+(b) Only the coordinator collects bids and proposes: two fewer sends, but the coordinator becomes
+part of every election and the mechanism no longer matches "the peers elect".
+**Why.** One log entry per request in the normal case, and the outcome is still decided by the
+log: replicas re-validate the evidence, and if two peers disagree about the winner because they
+saw different bids, the first valid proposal to commit wins.
+**Limitation.** If no peer believes it won (different bid sets), nothing is proposed and the round
+is repeated after `assign-timeout` (250 ms). The `bid_retries` counter measures how often.
+
+### D5. Bucketed tie rule instead of a tolerance (2026-10-11)
+**Decision.** Winner = minimum of `(floor(cost / bucket), nonce, node id)`.
+**Why.** "Equal if within 0.05" is not transitive, so the result could depend on comparison order.
+Buckets give a total order. The random nonce spreads work among peers in the same bucket; without
+it the lowest ID would always win ties and the policy would degrade towards static.
+
+### D6. Costs are integers (2026-10-11)
+**Decision.** Costs are millionths in a `u32`; weights are per-mille.
+**Why.** The state machine re-computes the winner on every replica. Floating-point results can
+differ between machines or compiler settings; integers cannot.
+
+### D7. Baselines exchange no bids (2026-10-11)
+**Decision.** Static-ID and uniform-random policies compute the winner from replicated state
+(the eligible set and a hash of the request) with no messages.
+**Why.** That is their real advantage, and the comparison with metric bidding should charge the
+bid exchange to the policy that needs it. All three use the same agreement layer underneath.
+
+### D8. Cost weights and queue limit — changed (2026-10-11)
+**First version.** Weights queue/CPU/delay/service/I-O/reliability = 350/250/50/200/50/100,
+queue normalized against 64.
+**Problem measured.** With one peer made slow (60 ms extra per plan) the slow peer still received
+22% of the work and p95 latency was 306 ms. Two causes: a queue of 3 on a 2-thread peer is already
+bad, but 3/64 is almost zero; and a peer that is slow but idle has low CPU, which the CPU term rewards.
+**Change.** Weights 400/150/50/250/50/100, queue normalized against 16.
+**Result.** Slow peer's share 15%, throughput 193 → 270 req/s, p95 306 → 131 ms in the same test.
+**Still open.** These weights were tuned on one scenario. The report should vary them.
+**Answered (2026-10-12).** Six weight sets were compared (D42). Weighting service time most is
+clearly better with a slow peer and no worse otherwise. The default has not been changed yet.
+
+---
+
+## 3. Coordinator and replicated state (N2)
+
+### D9. Log writes moved to a writer thread — changed (2026-10-11)
+**First version.** The event loop appended to the log and called `fsync` itself before sending
+acknowledgements.
+**Problem measured.** With fsync taking 2–3 ms, a light-load request took about 40 ms, because
+every commit waited behind one or two blocking syncs on each peer. Worse, the event log showed
+loop iterations of 300–1700 ms in which the only work was a file write: the disk stalled, the loop
+sent no heartbeats, and the other peers started elections against a healthy coordinator.
+**Change.** A dedicated thread owns the log file. The loop queues appends and sync requests and
+continues. When a sync completes, the thread reports a ticket and Raft advances its durable index.
+An acknowledgement that claims an entry is stored is held inside the Raft core until that entry is
+durable, so nothing unsafe can be sent early. The coordinator also counts itself towards a majority
+only up to its durable index. Votes are still written synchronously (rare, and must not be forgotten).
+**Why this is safe.** The rule "never tell another peer an entry is stored before it is on disk" is
+unchanged; only the waiting moved off the loop. A simulated-disk test restarts nodes with loss of
+all unsynced entries and checks that no committed entry is ever lost. Removing the hold makes
+`nothing_commits_until_a_majority_has_synced` fail, so the tests do exercise it.
+**Follow-up bug (same day).** Holding acknowledgements also held heartbeat replies whenever a
+follower had entries waiting for the disk. During a slow sync (0.5–1.1 s observed) the coordinator
+heard from nobody, check-quorum made it step down, and an election storm followed. The slow-disk
+simulation reproduced it at step 301 (just past the election timeout).
+**Fix.** When the full acknowledgement must wait, the follower immediately sends one that claims
+only its durable prefix. Liveness and leadership confirmation continue; commitment still waits for
+the disk. A newer held acknowledgement replaces an older one to the same peer.
+**Second follow-up.** The JSON event log was written from the event loop, so logging a slow sync
+blocked on the same stalled disk. Event lines now go to a writer thread too. Rule adopted: the
+event loop performs no file I/O except writing a vote.
+**Remaining limitation (closed 2026-10-11, second session, see D23).** A vote was still written
+synchronously, so an election during a disk stall blocked the loop.
+
+### D23. The term and vote are written on the writer thread too (2026-10-11, second session)
+**Decision.** `save_meta` now goes through the same writer thread as the log (`WalOp::Meta`) and is
+reported with a ticket. While a term/vote write is in flight the Raft core holds back **every**
+outgoing message (`Raft::gate`) and releases them when the ticket is reported durable.
+**Why every message and not only vote replies.** A vote reply is the obvious case. But a candidate
+also votes for itself before sending `RequestVote`, a leader's `Append` reveals its term, and a
+follower that acknowledges a leader's entries has adopted that term. If any of these were visible
+and the write were then lost, a restarted node could vote again in the same term, and two leaders
+in one term become possible. Holding all messages is simple and costs one disk write only when the
+term or vote changes.
+**Rule now:** the event loop performs no file I/O at all.
+**Test.** `a_vote_is_not_revealed_before_it_is_durable` fails if `gate` is disabled. The earlier
+churn tests did not catch that mutation, which is why this one was added.
+
+### D24. A follower that lost acknowledged entries is repaired (2026-10-11, second session)
+**Problem.** Raising B11 (a test that hung when acknowledgement holding was removed) found the
+cause: the leader remembered that a follower had acknowledged entries up to `matched`; when the
+follower rejected a position below that, the leader clamped its retry to `matched + 1`, sent the
+same Append again, got the same rejection, and so on without delay. Each heartbeat started another
+such chain, so messages piled up. The same thing happens on real machines for B10 (OS crash with
+`--no-fsync`). It was a protocol-level loop, not a harness fault.
+**Change.** A rejection whose hint is below `matched` resets `matched` to 0 (the follower lost data),
+so the leader backs up to the hint and re-sends. Lowering `matched` can only delay commitment,
+never advance it, so it is safe. A stale, reordered rejection costs at most one extra resend.
+**Limit.** This restores liveness, not the safety Raft assumes: if a node loses entries it had
+acknowledged, a committed entry may now exist on fewer than a majority. Do not use `--no-fsync` where
+machines can lose power.
+**Test.** `follower_that_lost_acknowledged_entries_is_repaired`.
+
+### D25. Fault duration counts from when the victim applies the decision (2026-10-11, second session)
+**Problem.** The victim computed the end of its silence from the coordinator's timestamp. On
+separate machines whose clocks differ by seconds, the silence would be shortened, lengthened, or
+skipped entirely.
+**Change.** The victim silences itself for `duration_ms` starting when it applies the entry, but only
+if the entry is new (after startup) and the node is caught up (`ready`).
+**Remaining.** Other timestamps still come from the clock of the node that created the command:
+lease length, the 5 s work timeout, and garbage-collection horizons. They assume clocks agree to
+within a fraction of a second (NTP or chrony on the demo machines). Check with `chronyc tracking`
+or by comparing `date +%s%3N` across machines before measuring.
+**Closed (2026-10-12)** for the work timeout and lease expiry: D44. Retention and expiry times of
+a minute or more still compare clocks, which a skew of seconds does not disturb.
+
+### D26. Large frames are not trusted up front (2026-10-11, second session)
+`read_frame` allocated the announced length (up to 512 MiB) before reading it, so a stray
+connection could claim half a gigabyte. Frames above 1 MiB are now read incrementally and the
+buffer grows only as bytes arrive.
+
+### D10. Pre-vote and check-quorum on by default (2026-10-11)
+**Decision.** Both are implemented and switchable (`--no-pre-vote`, `--no-check-quorum`).
+**Why.** The project silences a node for up to 20 s and then brings it back. Without pre-vote the
+silent node times out repeatedly, raises its term each time, and deposes the working coordinator
+the moment it returns. The simulation test `returning_node_disrupts_without_pre_vote` shows this.
+The `prevote` experiment measures the difference on the real system.
+
+### D11. A returning node must prove it is caught up — bug fixed (2026-10-11)
+**Rule.** A node may bid only when (a) it has heard from the current coordinator since returning,
+(b) it has applied everything that coordinator had committed, and (c) `MarkEligible` has committed.
+**Bug.** The first version recorded the coordinator's commit index only when an AppendEntries passed
+the log-consistency check. The first message after a long silence fails that check, so the node
+compared against a stale value and declared itself caught up in 1 ms with 11,000 entries missing.
+**Fix.** Record the coordinator's commit index from every accepted message, before the consistency
+check. Found from the event log (`recovered` with `entries_replayed: 0`).
+
+### D12. Fault injection is a committed command (2026-10-11)
+**Decision.** The coordinator nominates a victim and a random duration up to 20 s; the choice takes
+effect when a majority commits `FaultInject`. The state machine rejects it unless all peers are
+healthy, so there is one injected failure at a time. The victim may be the coordinator itself.
+**Alternatives.** Each node decides locally with a timer: two nodes could go silent together and
+the cluster would lose its majority, which the project does not ask us to survive.
+**Note.** `FaultInject` does not mark the victim ineligible. The others must detect the silence
+themselves, so measured failover time includes real detection.
+
+### D13. Eligibility lives in replicated state (2026-10-11)
+**Decision.** `MarkIneligible` / `MarkEligible` are log commands. Bids from an ineligible peer are
+rejected by the state machine.
+**Why.** All replicas must agree on who may win, or they would validate the same assignment
+differently. A wrong suspicion costs one round trip: the peer sees it was marked and asks to return.
+
+### D14. Snapshots keep a tail of the log (2026-10-11)
+**Decision.** Snapshot every 20,000 entries; keep the last 2,000 entries behind it.
+**Why.** Without the tail, a follower that is a few entries behind at the moment of compaction
+would need a full snapshot transfer. A node that was silent for 20 s under load does need the snapshot.
+
+---
+
+## 4. Requests, resources and consistency
+
+### D15. One accepted completion, not one execution (2026-10-11)
+**Decision.** After a timeout a request is reassigned as attempt N+1. The old worker may still be
+computing. We do not try to stop it; its `CompleteIfCurrent(attempt N)` is rejected as stale.
+**Why.** A node cannot tell a slow peer from a dead one, so "exactly one execution" cannot be
+promised. Planning has no external side effect until its completion commits, so duplicate
+execution is harmless and only one result is ever visible. The cost is wasted CPU, counted in
+`stale_completions`.
+
+### D16. Plans are validated against resource versions (2026-10-11)
+**Decision.** A plan lists each resource with the version the planner saw. `CompleteIfCurrent`
+accepts the plan only if every version still matches and the resource is unleased; otherwise the
+result is `Conflict` and the worker plans again on fresh state (three times, then it commits a plan
+that claims nothing and escalates).
+**Alternatives.** Lock resources before planning: a lock held by a worker that then goes silent
+blocks everyone until it expires.
+**Why.** Optimistic validation never blocks, and a conflict is detected at one well-defined point.
+**Supporting measure.** A node hides resources named in its own submitted-but-uncommitted plans
+from its next snapshots, which removes conflicts between jobs on the same node.
+
+### D17. Synthetic resource mix follows demand — changed (2026-10-11)
+**First version.** Resources of the ten kinds were offered uniformly.
+**Problem measured.** Technicians are needed by four of seven incident categories. They ran out,
+every plan fought over the few released each second, and 18–25% of completions were conflicts.
+**Change.** The generator offers kinds in proportion to demand. Conflicts fell to about 1%.
+**Note.** Scarcity is a legitimate experiment (it is the "conflicting claim" scenario), but it
+should be chosen deliberately, not be an accident of the workload.
+
+### D18. Time in the state machine comes from commands (2026-10-11)
+**Decision.** Lease expiry and garbage collection use the timestamp carried by the command, never
+a replica's own clock. A local timer only proposes `ExpireLeases(resource, version)`.
+**Why.** Replicas apply the same command at different real times; a local clock would make them
+diverge. The version condition makes a late or repeated expiry harmless.
+
+### D19. Request records are kept for 60 s (2026-10-11)
+**Decision.** A completed request and its plan stay in replicated state for `retain_ms`; a retry
+inside that window returns the stored plan. `Gc` removes older records.
+**Limitation.** A retry that arrives later than the horizon would be treated as new. The client's
+total deadline (60 s) is set equal to the horizon for that reason.
+
+---
+
+## 5. Transport and client
+
+### D20. Peer links drop instead of queueing (2026-10-11)
+**Decision.** If a peer is unreachable or its queue is full, messages to it are discarded.
+**Why.** Every protocol above the transport already retries on its own timer. A backlog delivered
+after a reconnect would be stale Raft messages and bids for rounds that have ended.
+
+### D21. Clients multicast and take the first reply (2026-10-11)
+**Decision.** Requests go to all peers; any peer with the waiting connection replies when the
+completion commits; duplicates are counted and dropped.
+**Alternatives.** Send to one peer and redirect: the client would need to know the coordinator,
+which breaks transparency, and a failed peer costs a client timeout.
+**Cost.** Up to three replies per request. Measured as `duplicate_replies`.
+
+### D22. Simulated failure is a "silent" switch in the transport (2026-10-11)
+**Decision.** A silent node drops all peer and client traffic in both directions but keeps running.
+**Why.** This is the failure the project describes ("ignore communication"). It is harder than a
+crash in one respect: the node keeps its timers and may still believe it is the coordinator. The
+control channel (`status`, `silence`) stays reachable so the demo can show the node's state.
+
+---
+
+## 6. Open questions for the team
+
+*Status on 2026-10-12: the first question is answered by measurement (metric bidding was faster
+than random at every load on the emulated machines, 640 vs 474 req/s at 16 users and 819 vs 591 at
+64; see `known-issues.md`). The second is answered in D43: both values are kept. The third and
+fourth are still open.*
+
+- Is the bid exchange worth its cost on a healthy, uniform cluster? On one machine, random selection
+  had higher throughput than metric bidding when all peers were equally fast, and metric bidding won
+  clearly when one peer was slow. The survey predicted exactly this trade-off (Table 14). The six-machine
+  runs must settle it.
+- Bid window (20 ms) and suspicion timeout (400 ms) are guesses. Both trade latency during a failure
+  against false suspicions.
+- Should the coordinator bid with a penalty, since it also carries the ordering work?
+- Planner effort 300 gives roughly 5–20 ms per plan on the laptop. Choose a value on the demo machines
+  that makes peers CPU-bound at the intended load.
+
+---
+
+## 7. Found on the emulated six machines (2026-10-12)
+
+The cluster was run as three cloud machines and a client machine in network namespaces
+(`scripts/sim6.sh`), each with its own address and CPU cores. Failure-and-rejoin under 32 users
+exposed problems that the single-process runs never showed. Symptom: when a silenced node returned,
+a healthy follower lost contact with the coordinator for seconds, started pre-vote elections
+repeatedly, and the coordinator marked it ineligible; throughput collapsed for 3-15 s.
+
+### D27. Part of it was the emulation (2026-10-12)
+`tc netem` drops packets beyond a 1000-packet queue (a 2 MB catch-up burst exceeds it) and reorders
+packets whenever it adds jitter (TCP then retransmits and stalls for 200 ms or more, close to the
+election timeout). Both were fixed in `sim6.sh`: queue limit 100000 and a constant delay. TCP
+retransmissions fell from about 300 to about 20 per node. Lesson: check `nstat` before blaming the protocol.
+
+### D28. Serialization moved off the event loop (2026-10-12)
+`PeerNet::send` serialized every message on the loop. A catch-up Append of 512 entries is about
+2 MB, so a node helping a peer catch up spent milliseconds per batch encoding. Messages are now
+queued as values and encoded by the link's own task.
+
+### D29. Keep-alive traffic has priority over load (2026-10-12)
+The loop was the throughput ceiling (one core per node, 100-150 microseconds per event). When load
+plus catch-up exceeded it, the queue grew and heartbeat acknowledgements waited behind client
+requests, so healthy peers looked dead. Events are now split: Raft messages, pings, disk reports,
+admin and planner hand-offs go first; client requests, bids, forwarded commands and finished plans
+wait in a second queue and get at most 10 ms per iteration. Under overload the clients see higher
+latency, but the cluster stays up. A `backlog` event records when more than 2,000 events wait.
+Dropped or delayed low-priority events are covered by the existing retries.
+
+### D30. Before and after
+Repeating "32 users, silence the coordinator for 2-20 s" on one long-lived cluster until a node was
+still not ready 3 s after the run: first version, between 2 and 12 runs; after D28 and D29, 34 runs.
+It still happens occasionally: a returning node can need 10-15 s to catch up at 32 users because it
+also receives the full client load while behind. The foreign CPU load on the test host (load average
+10-13 on 20 cores) is part of that; repeat on dedicated machines.
+**Closed (2026-10-12)** by D31-D34. The cause was the coordinator sending the whole backlog at once,
+not the client load alone.
+
+---
+
+## 8. Second audit and the rejoin fix (2026-10-12)
+
+### D31. Catch-up is paced by acknowledgements (2026-10-12)
+**Problem.** The real cause of the rejoin disturbance (D30). `replicate` runs after every batch of
+events and sent the next 512 entries to any peer that was behind, without waiting for an answer. A
+peer 20,000 entries behind was sent all of them (about 80 MB) within milliseconds: the coordinator
+copied them on its loop, the link filled, and the peer was buried. Worse, each rejected batch made
+the coordinator back up and resend, and each resend started its own stream of acknowledgements and
+further sends.
+**Change.** Each peer has a window: entries are sent only up to two batches beyond what the peer is
+believed to hold (`Progress::acked`, a pacing guess; `matched` is still what commitment counts). A
+heartbeat into a full window carries no entries; if earlier batches were lost the peer rejects it
+and the coordinator backs up once. A second rejection with the same position within two heartbeat
+periods is ignored. While a snapshot is on its way the peer still gets empty heartbeats (before, it
+heard nothing for up to 2 s and started elections).
+**Why an index window, not a count of unanswered messages.** A follower answers one Append twice
+when its disk is slower than the network (an immediate liveness reply, then the durable one, D9), so
+counting answers doubles the window on every round. That version was tried and measured: 85
+batches in flight instead of 2.
+**Test.** `catch_up_is_paced_by_acknowledgements` (541 batches in flight without the window, at most 6 with it).
+
+### D32. A node that is catching up drops client requests and bids (2026-10-12)
+It cannot take work, and the other two peers hold the same multicast request. Queueing them only
+delayed its own recovery (7,000 events were waiting in one observed case). Status queries and
+everything Raft needs are still handled. The count is in the `recovered` event (`shed`).
+
+### D33. Snapshots are staggered (2026-10-12)
+All peers apply the same entries, so with one threshold they rewrote their logs at the same instant
+and every commit waited for all three. Node N now snapshots at `snapshot_every * (1 + (N-1)/10)`.
+
+### D34. Result of D31-D33 (2026-10-12)
+"64 users, silence the coordinator for 2-20 s", 40 consecutive runs on one long-lived emulated
+cluster: longest gap 178-335 ms, no run left a node unready. Before: mean 907 ms, worst 16,381 ms.
+
+### D35. A bid counts work the node has just won (2026-10-12)
+**Problem.** Found as a test that failed one run in four in debug builds: 120 requests submitted at
+once all went to one peer. Every bid of a burst is made before any assignment reaches a queue, so
+all of them see the same idle queues, and whichever peer is one cost bucket cheaper wins every one.
+**Change.** Rounds this node has decided in its own favour but whose assignment has not been
+applied yet are added to its queue length when it bids. Failure rate of that test: 1 in 37.
+**Limit.** Bids already sent are not corrected, so a burst that arrives within one bid exchange
+(about a millisecond) can still herd.
+
+### D36. Inputs that end up in the log are checked (2026-10-12)
+- `SetConfig` is validated by the node that receives it and again by the state machine. Before, a
+  bucket width or queue limit of 0 was accepted and no assignment could ever be valid again.
+- Timestamps derived from client-supplied lifetimes use saturating arithmetic. An overflow would
+  have wrapped in release builds and stopped every replica at the same log entry in debug builds.
+- A vote or snapshot file that exists but cannot be read stops the node. Before, it was treated
+  as "new node": a forgotten vote, or a log numbered from 1 behind a lost snapshot.
+- If the log writer thread fails, the process stops instead of running without a log.
+- `rm-ctl fault` asks a node that is not silent; the CPU-burn request is capped; a cancelled client
+  request no longer leaves an entry behind.
+
+### Not fixed, by decision
+- The control channel (`rm-ctl`) has no authentication. Anyone who can reach a node's port can
+  silence it or change the shared configuration. Acceptable on a lab network; say so in the report.
+- The "communication delay" term is peer-to-peer round-trip time, not reliability towards the
+  originating client, which the project text lists as one possible criterion.
+
+---
+
+## 9. Audit of the measurement code and of the tests (2026-10-12)
+
+### D37. The numbers are recomputed independently (2026-10-12)
+`tools/verify_run.py` recomputes completed requests, throughput, mean, p50, p95, p99, worker shares,
+failures and the longest gap from each run's raw `requests.csv`, in Python, without using
+`rm-load`. For all 460 runs of the first emulated campaign it agreed with `summary.json` on every
+value. It also showed that no request failed at any time and that 16 of 3,991,763 plans had unmet
+needs, so the workload was not starved of resources.
+
+### D38. Four things the summary could hide - fixed (2026-10-12)
+None of them changed a number in the campaign above (checked with D37), but each could have:
+- **Failures after the window.** A request fails only after its 60 s deadline, usually after the
+  measured window has closed, and such requests were not counted. `failed` now counts every
+  request that started in the window. New column `answered_late` counts requests answered only
+  after the window closed (normally about one per user; many means the run ended in a stall).
+- **An outage that lasts to the end of the run** was not part of the longest gap, and a run with
+  no completion at all after the fault reported a gap of 0. The gap now runs to the end of the window.
+- **Recovery time from an earlier run.** A node reports its latest recovery; if it had not finished
+  one in this run, the previous run's value was reported (seen as the same 4915 ms twice). New
+  column `recovered`; the recovery columns are 0 when it is 0.
+- **Consistency checked on two nodes.** A node still catching up was left out silently. All three
+  are now given five seconds, and `consistent_nodes` records how many were compared.
+Also new: `unmet_plans` per run, and a warning from `aggregate` when lines do not match the header.
+
+### D39. "Before / during / after the fault" is by overlap, not by start time - changed (2026-10-12)
+**Problem.** p99 "before the fault" was 280-390 ms in every failure run, against about 100 ms
+during and after. It looked like a start-up effect. It was not: the requests in flight when the
+node went silent started just before the fault, so they were counted as "before", although they
+are exactly the requests the fault delayed.
+**Change.** A request belongs to the fault if it was open at any moment of it. "Before" means
+answered before it began; "after" means started after it ended.
+**Consequence.** `p99_during_fault_ms` in results produced before this date is too low and
+"before" too high. The corrected values come from the campaign that follows.
+
+### D40. Tests added, and each is shown to fail without its fix (2026-10-12)
+`tools/mutation_check.py` removes each fix in turn and runs its test; all 14 are caught. New tests:
+keep-alive priority, what a catching-up node may drop, staggered snapshots, bids counting promised
+work, CPU measurement under real load on Linux and Windows, frames above 1 MiB and a frame that
+announces more than it sends, client clean-up on cancel and on deadline, heartbeats to a peer
+waiting for a snapshot, the longest-gap and fault-phase rules, one value per CSV column, a
+reproducible workload, the agreed fault lasting the agreed time, **periodic agreed faults under load**
+(the project's own failure model, end to end), and **restoring a node from a snapshot on real files**.
+Two property tests on the state machine, 20 seeds x 1,500 random commands each, valid and invalid:
+replicas that apply the same log (or a snapshot plus the rest of it) hold the same state, and
+applying any command twice changes nothing more.
+Totals: 61 unit tests, 4 in `rm-load`, 8 end to end.
+**Not covered by a test:** fault duration under clock skew (checked by hand, `tools/skew.sh`);
+`rm-ctl` itself; the emulation scripts; `plot.py`.
+
+### D41. Formatting and lints (2026-10-12)
+`rustfmt.toml` (`max_width = 180`, `use_small_heuristics = "Max"`) reproduces the style the code was
+written in; `cargo fmt --check` is clean. `cargo clippy --all-targets` reports 14 style suggestions
+and no correctness lint; they were left alone.
+
+---
+
+## 10. Parameter studies on the emulated machines (2026-10-12)
+
+`tools/study.sh`, 8 runs per setting, 16 users, means with 95% confidence intervals
+(`tools/study_summ.py`). 198 runs, all consistent, no failed request. The other job on the host
+was running throughout. These answer B5-B7 of `known-issues.md`.
+
+### D42. Cost weights: the service-time term matters most - default NOT changed yet (2026-10-12)
+One peer made 60 ms slower per plan (weights are queue, CPU, delay, service time, I/O, reliability):
+
+| Weights | Throughput (req/s) | p95 (ms) | Slow peer's share |
+|---|---|---|---|
+| default 400/150/50/250/50/100 | 461 +- 16 | 132 +- 2 | 6.2% |
+| queue only 1000/0/0/0/0/0 | 529 +- 9 | 115 +- 16 | 5.4% |
+| **service-heavy 250/100/50/500/50/50** | **580 +- 28** | **45 +- 4** | **3.0%** |
+| equal | 418 +- 12 | 234 +- 6 | 7.0% |
+| first version 350/250/50/200/50/100 | 434 +- 11 | 200 +- 5 | 6.8% |
+| no queue term 0/300/100/400/100/100 | 317 +- 10 | 291 +- 19 | 8.8% |
+
+On a healthy cluster the sets do not differ beyond noise (587-663 req/s, 3 runs each), except
+"no queue term" (514). So service-heavy is better where it matters and costs nothing elsewhere.
+**Not adopted as the default yet**, for two reasons: the team decides defaults, and this is one kind
+of imbalance (a peer that is slow per plan). A peer that is short of CPU, or one with a slow disk,
+has not been tried. The campaign runs the imbalance experiment with both sets at 30 runs
+(`results/study30`).
+
+### D43. Bid window, suspicion timeout, reliability term (2026-10-12)
+Scenario: a worker (not the coordinator) silent for 8 s.
+- **Bid window** 5 / 20 / 50 / 100 ms: p99 over the run 43 / 54 / 80 / 130 ms. The requests that
+  arrive between the start of the silence and its detection each wait one full window, and they are
+  just over 1% of the run. Mean latency and throughput do not change. No setting produced a missed
+  bid from a healthy peer on a 0.2 ms link. 20 ms is kept; on a network with larger delays the
+  window must stay well above the round-trip time, and 5 ms would be enough here.
+- **Suspicion timeout** 150 / 400 / 1000 / 2000 ms: no difference in throughput, mean or p99, and
+  exactly one suspicion per run in all 32 runs, so no false suspicion even at 150 ms at this load.
+  What the timeout changes is how long the few requests already assigned to the silent worker wait
+  before they are reassigned, which p99 does not show. 400 ms is kept. Untested: 64 users, where
+  the loop is busier and a short timeout is more likely to fire wrongly.
+- **Reliability term** (B7), weight 100 / 0 / 200: the returning node again completes a quarter of
+  the work 1.2 / 0.9 / 0.9 s after it returns. The "3-4 seconds" seen on the laptop is not there
+  any more. The term is kept; it is not worth a decision.
+
+### D44. Timeouts are measured on the deciding node's clock - changed (2026-10-12)
+**Measured.** With the cloud machines' clocks 6 s apart (`faketime`), a run had 862 reassignments
+instead of 3 and four times the conflicts. Replicas stayed consistent and no request failed, but
+almost every plan was computed twice. With 2 s apart there was no effect.
+**Cause.** The coordinator compared its own clock with the timestamp in the assignment, which the
+proposing peer had written from its clock. With a 5 s work timeout and clocks 6 s apart, every
+assignment from the "late" machine was overdue the moment it was made. Lease expiry had the same flaw.
+**Change.** Each node records when it first saw an open request at its current attempt and a
+leased resource at its current version, on its own monotonic clock (`util::FirstSeen`). The
+coordinator's decisions "this work has taken too long" and "this lease has run out" use that. The
+commands that carry out the decisions are unchanged and still conditional, so the state machine
+stays deterministic. A node that learns of an item late (snapshot, restart, new coordinator that
+was behind) counts from then, which can only delay a timeout.
+**Result.** 6 s apart: 4.2 reassignments per run and 228 conflicts, the same as with no skew
+(3.0 and 229).
+**Still clock-dependent:** how long completed requests are kept for duplicate detection (60 s),
+when an incident or an offer expires (their own lifetimes, minutes to an hour), and the planner's
+"age" term. A skew of seconds is small against all of them.
+
+### D45. One client machine or three makes no difference (2026-10-12)
+63 users from one emulated client machine with six cores: 1165 +- 38 req/s, p99 110 ms. The same
+users from three client machines with two cores each: 1148 +- 29 req/s, p99 112 ms. The load
+generator is not the bottleneck and the client layout does not change the result.
+
+### D46. An emulation bug that invalidated one study, found and fixed (2026-10-12)
+Under `faketime` the recorded process ID is the wrapper's, so `sim6.sh stop` left the nodes
+running; the next start failed with "Address already in use" and the following runs talked to
+leftover nodes. The first skew and clients studies were discarded and repeated. `stop` now also
+ends whatever is still running in the node's namespace.
+
+---
+
+## 11. Third audit: the whole implementation and its tests (2026-10-12)
+
+Every source file, test, script and document was read again. Each defect below was first shown
+by a test that failed, then fixed; `tools/mutation_check.py` removes each fix and confirms its test
+fails again (21 mutations, all caught). The full campaign (`results/sim-final`) was running on the
+code before these changes and was not disturbed; see D52 for what that means for its numbers.
+
+### D47. A snapshot does not replace entries the follower already holds (2026-10-12)
+**Problem.** A follower that received a snapshot cleared its whole log whenever the snapshot ended
+beyond its commit index, even when it already held the snapshot's last entry and more. Those later
+entries had been acknowledged, so the coordinator may have counted them towards a majority. The
+case arises when the coordinator wrongly believes a peer is far behind (a late rejection resets
+`matched`, D24) while the peer's commit index lags. The entries then exist durably on one node
+fewer than committed them; one more failure could lose a committed entry.
+**Change.** If the follower's log has the snapshot's last entry with the same term, it keeps its
+log, advances its commit index to that entry and applies from its own log. This is the rule in the
+Raft paper (InstallSnapshot, step 6), which the first version left out.
+**Alternatives.** Never reset `matched` (brings back the loop D24 removed).
+**Test.** `a_snapshot_keeps_the_entries_a_follower_already_holds`: before the fix the follower was
+left with 5 of its 10 entries, in memory and on disk.
+
+### D48. What a log sync releases also waits for a term write (2026-10-12)
+**Problem.** D23 holds every outgoing message while a term or vote write is in flight. One path
+escaped: when the disk reports a log sync that was queued *before* the term write, the
+acknowledgements it releases were sent at once. If a new coordinator re-sent entries the follower
+already had, that acknowledgement carried the new term before the term was on disk. A node that
+then lost power would restart in the old term and could accept entries from the old coordinator
+over ones it had acknowledged to the new one.
+**Change.** `on_synced` applies the same gate as every other entry point (one line).
+**Test.** `an_acknowledgement_waits_for_the_term_write_too`.
+
+### D49. Overdue work is offered to the others under every policy, whoever holds it (2026-10-12)
+**Problem.** When work stays assigned longer than `work_timeout_ms` (5 s) although its worker looks
+alive, the coordinator opens a new round. Only the coordinator knows about that round, and the
+other peers learn of a round only from a bid. So:
+- under the static and random baselines (no bids, D7) the work moved only if the coordinator
+  itself was the computed winner; otherwise nothing happened, however long the work stayed;
+- under metric bidding the same held when the coordinator could not bid, most importantly when
+  the overdue work was its own.
+
+Measured in a test: a request assigned to a peer made 4 s slow was answered after 4,007 ms by that
+peer in both cases, with a 300 ms work timeout.
+**Change.** (a) Baselines: the coordinator proposes `Reassign` naming the winner. Every replica
+checks the choice against replicated state as before, so no trust is added. (b) Metric: a new peer
+message `CallForBids(request, attempt, round)`, sent only by the coordinator for an overdue round
+in which it has no bid. Receivers join the round exactly as they would on a first bid.
+**Alternatives.** Commit a "work is overdue" command so that every replica opens the round (as
+`MarkIneligible` does): one more log entry and disk sync per overdue request, for something the
+bidding layer can say in one unreliable message that the round's own retry covers.
+**Not affected:** reassignment after a peer is suspected (every replica opens those rounds), which
+is the path the failure experiments exercise.
+**Tests.** `overdue_work_is_reassigned_under_a_baseline_policy` (answered by the replacement as
+attempt 2, inside 3 s), `overdue_work_of_the_coordinator_itself_is_reassigned`.
+
+### D50. One new plan per rejected completion (2026-10-12)
+**Problem.** A command that is retried (every 150 ms until its origin sees it applied) can be in
+the log twice. The state machine is safe against that, but the worker's reaction to `Conflict` was
+not: both copies made it plan the request again, so two plans ran for one request and the retry
+budget (3 conflicts, then escalate with nothing assigned) was used up twice as fast.
+**Change.** A job remembers the sequence number of the completion it submitted; only that copy's
+outcome starts a new plan.
+**No automated test.** It needs a duplicate in the log at a chosen moment, which the end-to-end
+tests cannot force. Checked by reading only; the conflict counters of a run are the place to look.
+
+### D51. Smaller defects fixed (2026-10-12)
+- **Client:** two tasks asking for the same request ID on one client displaced each other; the
+  first then polled a finished channel and its task panicked. Both now wait and both get the answer.
+- **Control channel durations** (`silence`, `slow`, fault period) use saturating arithmetic; a huge
+  value stopped a debug build and wrapped to "already over" in a release build. The per-plan delay
+  of `slow` is capped at 60 s, like the CPU load.
+- **Reads** waiting for a leadership check are dropped when the coordinator steps down (they were
+  kept, with their client connections, for the life of the process).
+- **`rm-load`** refuses a `--silence-node`, `--burn-node` or `--slow-node` that does not exist
+  (it used to stop mid-run, at the moment of the injection).
+- **Confidence intervals** for more than 31 runs used the t value of the *largest* sample size in
+  each range (up to 1% too narrow). They now use the smallest. No campaign so far has more than 30
+  runs per configuration, so no reported interval changes.
+
+### D52. The tests, the examples, and what the audit left alone (2026-10-12)
+**Tests changed.** `serves_requests_and_replicas_agree` asserted that a burst of 120 simultaneous
+requests is spread over two peers, which D35 says is not guaranteed; it failed 1 run in 8 here
+when all end-to-end tests ran together. The burst now checks only "each request completed once";
+spreading is checked with eight users who wait for each answer. Full end-to-end suite afterwards:
+0 failures in 40 release runs and 20 debug runs on Windows; one release and one debug run on Linux.
+**Tests added.** Seven for D47-D51, plus `rm-ctl`'s option handling (it had no test at all) and
+the t table. Totals: 68 unit, 1 in `rm-ctl`, 5 in `rm-load`, 10 end to end.
+**Examples added** (`examples/`, six programs; see the README). They double as a check that the
+public interface can be used from outside the crate.
+**The campaign in progress** runs the code before D47-D52. The changes touch rare paths (a stale
+snapshot, a term change during a slow sync, work overdue by 5 s, a duplicated conflict), not the
+request path, so its throughput and latency figures should stand; that is an expectation, not a
+measurement. `conflicts` and `unmet_plans` are the columns D50 could move.
+**Found and left alone, to state in the report:**
+- An assignment's evidence is checked for being correct, not for being of the kind the current
+  policy asks for. For a moment after `rm-ctl config --policy`, an assignment decided under the
+  old policy can still commit. Harmless between honest peers.
+- Peer messages carry the sender's ID unauthenticated, like the control channel.
+- A node that is replaying its log opens bid rounds for old `MarkIneligible` entries. They cannot
+  win and are dropped, but they inflate that node's `bid_retries` during recovery.
+- State snapshots and the state fingerprint in `status` are computed on the event loop
+  (`encode_ms` is in the `snapshot` event).
+- `cargo clippy --all-targets`: style suggestions only, as in D41.
+
+---
+
+## 12. Closing the gaps against the Phase 0 survey (2026-10-12, evening)
+
+The code was compared with the survey's proposal and evaluation plan (`docs/phase1-status.md`).
+The survey's algorithms were in use, but six things it wrote were not done or done differently
+without a recorded reason, and several planned measurements had never been run. This section
+closes what could be closed in code; `phase1-status.md`, section 3, lists what is still missing.
+
+### D53. An assignment must have been decided under the configuration in force (2026-10-12)
+**Problem.** The survey says the state machine checks the configuration version carried by an
+assignment. The version and the bucket width were carried but never compared, and the kind of
+evidence (bids, static, random) was not compared with the policy. An assignment decided just before
+`rm-ctl config --policy` could commit just after it.
+**Change.** `select::validate` receives the replicated configuration and refuses bids made under
+another configuration version or bucket width, and evidence of a kind the policy does not ask for.
+**Cost.** A decision in flight when any setting changes is refused and made again at the next
+round (250 ms). Configuration changes are rare and made between runs.
+**Alternatives.** Accept the previous version for a grace period: a second rule to reason about,
+for no measured need.
+**Tests.** `evidence_from_another_configuration_is_rejected`,
+`an_assignment_decided_under_another_policy_is_rejected`. The state-machine property tests now
+change policy inside their random command streams.
+
+### D54. Leadership transfer (2026-10-12)
+**Why.** The survey's plan: "Leadership transfer is tested separately from hard failure." There
+was no such operation, so every change of coordinator was a failure.
+**Decision.** The transfer from Ongaro's dissertation (section 3.10): the coordinator stops
+accepting commands, waits until the target holds its whole log, and sends `TimeoutNow`. The target
+starts an election at once, without a pre-vote, and marks its vote request so that voters do not
+refuse on the grounds that they still hear from a leader (the check-quorum rule, D10). If the
+target has not taken over after one election timeout, the coordinator carries on.
+`rm-ctl transfer --to N`; `rm-load --transfer-at S`.
+**Safety.** A transfer only causes an ordinary election one term later; every rule about votes and
+logs applies to it.
+**Found while measuring it.** A first run showed a gap of 167 ms without a completed request,
+although the new coordinator was known after about 20 ms: commands refused during the hand-over
+waited for their next retry (every 150 ms). A node now re-sends its waiting commands as soon as it
+learns of a new coordinator. This also helps after a failure.
+**First look** (local cluster in WSL on two cores, 8 users, 3 runs each, not a measurement):
+longest gap 27 / 41 / 33 ms for a transfer; 287 / 180 / 309 ms for a coordinator silenced for 3 s.
+No failed request, one election per run. The study on the emulated machines is queued (D57).
+**Tests.** `leadership_is_handed_over_without_waiting_for_a_timeout` (10 seeds: elected within 40
+simulated ms, one new term, one election, nothing lost),
+`a_transfer_to_an_unreachable_peer_is_abandoned`,
+`the_coordinator_role_can_be_handed_over_under_load` (three real nodes, 200 requests in flight).
+
+### D55. Coordinator replacement time and bid age are measured (2026-10-12)
+Two quantities from the survey's plan that nothing reported.
+- **`coordinator_gap_ms`** in `runs.csv`: the longest time a peer that stayed up was without a
+  coordinator during the run, on its own clock, from giving up on the old one to hearing from the
+  new one. It needs no agreement between clocks. It does not include the time to notice the
+  failure, which is the election timeout (the survey's "coordinator replacement time" from the
+  moment of the fault is this plus the detection time; the longest gap covers both).
+- **`bid_age_ms`**: mean time from making a winning bid to starting the work it won. The survey
+  warns that "bids can be stale by the time computation starts"; this is how stale.
+First values on the local cluster: coordinator gap 10-28 ms, bid age 16-18 ms at 8 users.
+
+### D56. Bully and Chang-Roberts as baselines, in simulation (2026-10-12)
+**Why.** The survey's plan: "Bully and compare-and-forward baselines are tested under their own
+assumptions." Only the static-ID ranking rule existed, which is Bully's rule on top of Raft, not Bully.
+**Decision.** `src/baseline.rs` implements classic Bully and the Chang-Roberts ring as pure state
+machines, with a simulated network (fixed delay, no loss, a failure detector that is right).
+`examples/election_baselines.rs` compares them with the Raft core on the same kind of network.
+**Not** connected to the cloud node: neither algorithm replicates anything, so running the real
+service on them would need a second replication protocol, which is the survey's own argument for Raft.
+**Result** (three peers, 2 ms per message, leader fails):
+
+| Algorithm, who notices | Messages | Time to agree |
+|---|---|---|
+| Bully, node 2 | 2 | 7 ms |
+| Bully, node 1 (worst case) | 5 | 9 ms |
+| Ring, node 2 | 4 | 8 ms |
+| Ring, node 1 (worst case) | 5 | 10 ms |
+| Raft with pre-vote, 20 seeds | 8.0 | 199 ms |
+
+The Bully counts are the ones worked out by hand in the survey (section 3.2). Bully and the ring
+are counted from the moment a node already knows the leader is dead; Raft's 199 ms is mostly its
+election timeout, which is its failure detector. So the textbook algorithms are cheaper per
+election, as the survey said. What they cost instead, shown by tests: a returning Bully leader takes
+the role back after one message delay without learning anything
+(`a_returning_bully_leader_takes_over_without_catching_up`), and a leader that is only slow gives
+two leaders at once (`a_slow_bully_leader_gives_two_leaders`). In the Raft runs the returning node
+never took the role back (20 of 20).
+**Alternatives.** Build Bully into the node as a second coordinator election: without a
+replicated log the comparison on the running system would be between a correct service and an
+incorrect one.
+
+### D57. Loss of majority on real nodes; three studies queued (2026-10-12)
+- `without_a_majority_nothing_commits_and_service_resumes_afterwards`: two of three nodes silent;
+  the remaining one steps down and its commit index does not move; a request sent meanwhile is
+  answered only after the others return, and completes once.
+- `tools/study.sh` has three new studies: `bucket` (width 0.01 / 0.05 / 0.2 / 1.0 of the cost
+  range, with a slow peer and on a healthy cluster), `election` (timeouts 50-100, 150-300,
+  500-1000 ms with the heartbeat at a third of the minimum, coordinator silent for 8 s) and
+  `transfer` (a planned change against a failure). `tools/after_campaign.sh` waits for the
+  campaign to end and then runs them into `results/study2`. **Not yet run**; the default election
+  timeout and bucket width stay unjustified until they are read.
+
+### D58. A machine crash, and what it cost (2026-10-12)
+At 19:32 the test machine stopped without a clean shutdown (Windows event 41; the cause is not
+known, and the machine was busy: the campaign, the other job, a test build in WSL and the mutation
+check on Windows). It came back at 19:54.
+- **`src/node.rs` was left as 68,233 zero bytes.** `tools/mutation_check.py` rewrites a source file
+  in place while it tests a mutation, and the crash hit in that window. The file was restored from
+  `~/rm-test`, which `tools/selfcheck.sh` had synced minutes earlier; every other file was compared
+  with that copy and was identical. Nothing was committed, so without that copy an afternoon of
+  work on the most central file would have been lost.
+- **Change.** The mutation script now saves the original next to the file (fsynced) before it
+  mutates, and puts a leftover backup back when it starts. **Commit the work**: that is the real fix.
+- **The campaign died** in `prevote`, after `imbalance`, `failure` and `periodic` had finished
+  (`results/sim-final`, all on the code before D47). It was started again at 20:08 on the current
+  code, from the beginning, into `results/sim-final2` (`tools/restart_campaign.sh`), so the report
+  can use one campaign on one version of the code. The old results are kept for comparison.
+- The other job on the machine was also stopped by the crash. It is the user's and was not touched.
+
+Totals after this section: 77 unit tests, 1 in `rm-ctl`, 5 in `rm-load`, 12 end to end; 27
+mutations, all caught; seven examples. End-to-end suite: 25 release runs in a row without a failure
+on Windows; release and debug once each on Linux.
+
+---
+
+## 13. The rest of the survey's plan: what was worth doing, and what was not (2026-10-12, night)
+
+Six items of the survey were still missing after section 12. Each was judged on whether the
+survey had actually promised it and whether doing it tells us something. Three were done
+(D59-D61), three were not (D62).
+
+### D59. Loss and duplication on the running system (2026-10-12)
+**Why.** The survey's plan lists "delay, loss, duplication and reordering" with "retries,
+stale-attempt rejection, duplicate-result handling". The Raft simulation injects all of them, but
+the running system had never seen a lost peer message: the links are TCP, so loss on the wire only
+shows up as delay (and `tc netem` loss produced stalls that looked like protocol faults, D27).
+**Decision.** Inject at the transport's send, where D20 already says a message may be dropped:
+`AdminReq::Chaos` makes a node drop a share of its outgoing peer messages and send another share
+twice, for a limited time. `rm-ctl chaos --drop PCT --dup PCT --ms D`; `rm-load --chaos-drop
+--chaos-dup` for a whole run; counters `chaos_dropped`, `chaos_duplicated` in `runs.csv`.
+**Not done:** reordering. A single TCP link does not reorder, and the simulation covers it.
+**Test.** `lost_and_duplicated_peer_messages_are_survived`: 10% dropped and 10% sent twice by
+every node, 200 requests from eight users; each is answered and completed exactly once and the
+replicas agree.
+**First look** (local cluster on two cores of a busy host, one run of 2,000 requests each; not a
+measurement): 0% / 5% / 10% gave 167 / 131 / 119 req/s and p99 115 / 234 / 354 ms, with no failed
+request, no election and no client retry. Loss costs latency (a lost bid waits for the bid window,
+a lost forward for its 150 ms retry) and nothing else. The study `lossy` (0, 1, 5, 10%, 8 runs) is queued.
+
+### D60. Each run records CPU and memory; a node can be sampled during a run (2026-10-12)
+**Why.** The project text asks for "CPU, memory, network, and queue behavior", and the survey's
+plan for "queue spread" and for "long runs and growing request count: retained log, bid and
+deduplication space; coordinator utilization". None of these was recorded.
+**Change.**
+- Every run now reports `cpu_cores` (CPU time used by the three nodes during the measured window,
+  from their own process counters) and `rss_mb` (largest resident memory of a node at the end;
+  read on Linux only).
+- `rm-load --sample-ms N` asks every node every N ms for its queue, cost, CPU time, memory, log
+  size, applied index and number of retained request records, and writes `nodes_timeline.csv`.
+  `queue_spread` in `runs.csv` is the mean difference between the longest and shortest queue.
+- The sampler uses a new request, `AdminReq::Sample`, which leaves out the state fingerprint: the
+  fingerprint encodes the whole state on the event loop, and asking for it every second would
+  disturb what is being measured. Sampling is off unless asked for, for the same reason.
+- The study `growth` is one 10-minute run at 32 users with a sample every second;
+  `tools/study_summ.py` prints log size, memory and retained records minute by minute. Queued.
+**First look** (same local cluster, 145 req/s): the three nodes together used 1.1 cores and 11-23 MB each.
+
+### D61. "First accepted completion of an affected request", and cold starts (2026-10-12)
+- The survey defines worker failover from the fault to a committed replacement, and asks for "the
+  first accepted completion of an affected request" separately. `first_reassigned_done_ms` in
+  `runs.csv` is the time from the start of the fault to the first answer for a request that was
+  open at that moment and was answered as a later attempt. It comes from the request log alone, so
+  `tools/verify_run.py` recomputes it. The commit time of the replacement assignment itself is
+  not recorded (it precedes this by one plan). First look: 447 ms for a silenced worker under the
+  static policy, which is the 400 ms suspicion timeout plus the reassignment and one plan.
+- The survey's "three simultaneous candidates: split votes, additional terms, time to establish a
+  coordinator" was covered only in simulation. The study `coldstart` starts all three peers at the
+  same moment 30 times and reads their event logs: time to a coordinator, its term, and how many
+  elections were started. Queued.
+
+### D62. Judged and not done (2026-10-12)
+- **Delay and reliability towards the originating client in the bid.** The survey's Equation (1)
+  says "communication delay" and "recent reliability" without saying to whom; the project text
+  lists reliability towards the client among criteria that "may" be used. So it was not promised.
+  It was also judged not worth its cost here: every client is on the same LAN as every peer, so
+  the term would be the same for all three; it would need a client-to-peer ping protocol and a
+  bid that differs per client; and the delay term carries 5% of the cost. If Phase 2 puts clients
+  behind unequal links, revisit.
+- **Bully and the ring inside the running cloud.** Neither replicates state (D56). The comparison
+  stays in simulation and the report must say so.
+- **A visible reconciliation state.** It belongs to client-side claims, which are Phase 2.
+
+Totals after this section: 79 unit tests, 1 in `rm-ctl`, 7 in `rm-load`, 13 end to end; 29
+mutations. End-to-end suite: 15 release runs in a row without a failure on Windows, debug once;
+the new measurements were run once on Linux (`tools/try_new.sh`).
