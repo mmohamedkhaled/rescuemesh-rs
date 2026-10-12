@@ -1,0 +1,354 @@
+//! Transport: length-prefixed frames over TCP between peers and from clients.
+//!
+//! Library-provided: TCP sockets and the async runtime (tokio), byte encoding
+//! (bincode). Everything above that (framing, reconnection, the "silent" switch,
+//! per-class message accounting) is ours.
+//!
+//! Peer links are deliberately lossy: if a peer is unreachable, queued messages
+//! are dropped rather than buffered. Raft and the bidding protocol both tolerate
+//! loss and retry on their own timers, and delivering a backlog of stale
+//! messages after a reconnect would only cause confusion.
+
+use std::collections::HashMap;
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufWriter};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+use crate::node::Event;
+use crate::raft::RaftMsg;
+use crate::types::{ClientMsg, Frame, NetCounters, NodeId, NodeReply, PeerMsg};
+
+/// Largest frame accepted; a snapshot is the only large message.
+pub const MAX_FRAME: usize = 512 << 20;
+/// Frames up to this size are read into a buffer allocated at once.
+const SMALL_FRAME: usize = 1 << 20;
+const PEER_QUEUE: usize = 8_192;
+const RECONNECT_MS: u64 = 100;
+
+pub type ReplyTx = mpsc::UnboundedSender<NodeReply>;
+
+pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Vec<u8>> {
+    let len = r.read_u32().await? as usize;
+    if len > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+    }
+    if len <= SMALL_FRAME {
+        let mut buf = vec![0u8; len];
+        r.read_exact(&mut buf).await?;
+        return Ok(buf);
+    }
+    // A large frame is trusted only as far as the bytes that actually arrive: allocating
+    // the announced length up front would let any stray connection claim half a gigabyte.
+    let mut buf = Vec::new();
+    let got = r.take(len as u64).read_to_end(&mut buf).await?;
+    if got != len {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(buf)
+}
+
+pub async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, bytes: &[u8]) -> io::Result<()> {
+    w.write_u32(bytes.len() as u32).await?;
+    w.write_all(bytes).await
+}
+
+pub fn encode(frame: &Frame) -> Vec<u8> {
+    bincode::serialize(frame).expect("frame serializes")
+}
+
+#[derive(Clone, Copy)]
+pub enum MsgClass {
+    Vote = 0,
+    Append = 1,
+    Snapshot = 2,
+    Bid = 3,
+    Forward = 4,
+    Ping = 5,
+    ClientIn = 6,
+    ClientOut = 7,
+}
+
+/// Counts of messages and bytes sent, by class. Election overhead is read from here.
+#[derive(Default)]
+pub struct NetStats {
+    counts: [AtomicU64; 8],
+    bytes: [AtomicU64; 8],
+}
+
+impl NetStats {
+    pub fn add(&self, class: MsgClass, bytes: usize) {
+        self.counts[class as usize].fetch_add(1, Ordering::Relaxed);
+        self.bytes[class as usize].fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+    fn get(&self, class: MsgClass) -> (u64, u64) {
+        (self.counts[class as usize].load(Ordering::Relaxed), self.bytes[class as usize].load(Ordering::Relaxed))
+    }
+    pub fn snapshot(&self) -> NetCounters {
+        NetCounters {
+            vote: self.get(MsgClass::Vote),
+            append: self.get(MsgClass::Append),
+            snapshot: self.get(MsgClass::Snapshot),
+            bid: self.get(MsgClass::Bid),
+            forward: self.get(MsgClass::Forward),
+            ping: self.get(MsgClass::Ping),
+            client_in: self.get(MsgClass::ClientIn),
+            client_out: self.get(MsgClass::ClientOut),
+        }
+    }
+}
+
+fn classify(msg: &PeerMsg) -> MsgClass {
+    match msg {
+        PeerMsg::Raft(m) => match m {
+            RaftMsg::PreVote { .. } | RaftMsg::PreVoteResp { .. } | RaftMsg::RequestVote { .. } | RaftMsg::RequestVoteResp { .. } | RaftMsg::TimeoutNow { .. } => MsgClass::Vote,
+            RaftMsg::Append { .. } | RaftMsg::AppendResp { .. } => MsgClass::Append,
+            RaftMsg::Snapshot { .. } | RaftMsg::SnapshotResp { .. } => MsgClass::Snapshot,
+        },
+        PeerMsg::Bid(_) | PeerMsg::CallForBids { .. } => MsgClass::Bid,
+        PeerMsg::Forward(_) => MsgClass::Forward,
+        PeerMsg::Ping { .. } | PeerMsg::Pong { .. } => MsgClass::Ping,
+    }
+}
+
+/// Deliberate message faults on the links to the other peers, switched on for a limited time
+/// through the control channel. This is how loss and duplication are tested on a running
+/// cluster: the links are TCP, so loss on the wire would only show up as delay.
+#[derive(Default)]
+pub struct Chaos {
+    drop_permille: AtomicU64,
+    dup_permille: AtomicU64,
+    until_ms: AtomicU64,
+    draws: AtomicU64,
+    pub dropped: AtomicU64,
+    pub duplicated: AtomicU64,
+}
+
+/// What to do with one outgoing message.
+#[derive(Debug, PartialEq, Eq)]
+enum Fate {
+    Send,
+    Drop,
+    SendTwice,
+}
+
+impl Chaos {
+    pub fn set(&self, drop_permille: u32, dup_permille: u32, until_ms: u64) {
+        self.drop_permille.store(drop_permille.min(1_000) as u64, Ordering::Relaxed);
+        self.dup_permille.store(dup_permille.min(1_000) as u64, Ordering::Relaxed);
+        self.until_ms.store(until_ms, Ordering::Relaxed);
+    }
+
+    fn fate(&self, now_ms: u64) -> Fate {
+        if now_ms >= self.until_ms.load(Ordering::Relaxed) {
+            return Fate::Send;
+        }
+        let n = self.draws.fetch_add(1, Ordering::Relaxed);
+        if crate::util::mix(n) % 1_000 < self.drop_permille.load(Ordering::Relaxed) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            Fate::Drop
+        } else if crate::util::mix(n ^ 0xD0B1E) % 1_000 < self.dup_permille.load(Ordering::Relaxed) {
+            self.duplicated.fetch_add(1, Ordering::Relaxed);
+            Fate::SendTwice
+        } else {
+            Fate::Send
+        }
+    }
+}
+
+/// Outgoing links to the other cloud peers.
+pub struct PeerNet {
+    links: HashMap<NodeId, mpsc::Sender<PeerMsg>>,
+    silent: Arc<AtomicBool>,
+    chaos: Arc<Chaos>,
+}
+
+impl PeerNet {
+    pub fn start(id: NodeId, peers: &[(NodeId, String)], silent: Arc<AtomicBool>, stats: Arc<NetStats>, chaos: Arc<Chaos>) -> (Self, Vec<tokio::task::JoinHandle<()>>) {
+        let mut links = HashMap::new();
+        let mut tasks = Vec::new();
+        for (peer, addr) in peers {
+            let (tx, rx) = mpsc::channel(PEER_QUEUE);
+            links.insert(*peer, tx);
+            tasks.push(tokio::spawn(peer_writer(id, addr.clone(), rx, stats.clone())));
+        }
+        (PeerNet { links, silent, chaos }, tasks)
+    }
+
+    /// Best-effort send. Dropped when this node is silent, the queue is full, or the link is down.
+    pub fn send(&self, to: NodeId, msg: PeerMsg) {
+        if self.silent.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(link) = self.links.get(&to) else { return };
+        match self.chaos.fate(crate::util::now_ms()) {
+            Fate::Drop => return,
+            Fate::SendTwice => {
+                let _ = link.try_send(msg.clone());
+            }
+            Fate::Send => {}
+        }
+        // Encoding happens on the link's own task: a large Append (a peer catching up) costs
+        // milliseconds to serialize, and the event loop must not spend them.
+        let _ = link.try_send(msg);
+    }
+}
+
+/// Serialize one message for the wire and count it.
+fn encode_peer(id: NodeId, msg: PeerMsg, stats: &NetStats) -> Vec<u8> {
+    let class = classify(&msg);
+    let bytes = encode(&Frame::Peer { from: id, msg });
+    stats.add(class, bytes.len() + 4);
+    bytes
+}
+
+async fn peer_writer(id: NodeId, addr: String, mut rx: mpsc::Receiver<PeerMsg>, stats: Arc<NetStats>) {
+    loop {
+        if let Ok(stream) = TcpStream::connect(&addr).await {
+            let _ = stream.set_nodelay(true);
+            let mut w = BufWriter::with_capacity(64 * 1024, stream);
+            'conn: loop {
+                let Some(first) = rx.recv().await else { return };
+                if write_frame(&mut w, &encode_peer(id, first, &stats)).await.is_err() {
+                    break;
+                }
+                // Coalesce whatever else is queued into one flush.
+                while let Ok(more) = rx.try_recv() {
+                    if write_frame(&mut w, &encode_peer(id, more, &stats)).await.is_err() {
+                        break 'conn;
+                    }
+                }
+                if w.flush().await.is_err() {
+                    break;
+                }
+            }
+        }
+        // Link is down: discard the backlog instead of delivering it late.
+        while rx.try_recv().is_ok() {}
+        if rx.is_closed() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(RECONNECT_MS)).await;
+    }
+}
+
+/// Accept connections from peers and clients and turn their frames into node events.
+pub async fn serve(listener: TcpListener, events: mpsc::UnboundedSender<Event>, silent: Arc<AtomicBool>, stats: Arc<NetStats>) {
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            continue;
+        };
+        let _ = stream.set_nodelay(true);
+        tokio::spawn(connection(stream, events.clone(), silent.clone(), stats.clone()));
+    }
+}
+
+async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, silent: Arc<AtomicBool>, stats: Arc<NetStats>) {
+    let (mut rd, wr) = stream.into_split();
+    // The reply path exists only for client connections; it is created on first use.
+    let mut reply: Option<ReplyTx> = None;
+    let mut wr = Some(wr);
+    loop {
+        let Ok(bytes) = read_frame(&mut rd).await else { break };
+        let Ok(frame) = bincode::deserialize::<Frame>(&bytes) else { break };
+        let ev = match frame {
+            Frame::Peer { from, msg } => {
+                // A silent node reads and discards: the sender sees no error, only no answer.
+                if silent.load(Ordering::Relaxed) {
+                    continue;
+                }
+                Event::Peer(from, msg)
+            }
+            Frame::Client(msg) => {
+                let tx = reply.get_or_insert_with(|| {
+                    let (tx, rx) = mpsc::unbounded_channel();
+                    tokio::spawn(reply_writer(wr.take().expect("writer unused"), rx));
+                    tx
+                });
+                match msg {
+                    // The control plane stays reachable so a silent node can still be observed.
+                    ClientMsg::Admin(req) => Event::Admin(req, tx.clone()),
+                    ClientMsg::Request { id, op } => {
+                        if silent.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        stats.add(MsgClass::ClientIn, bytes.len() + 4);
+                        Event::Client { id, op, reply: tx.clone() }
+                    }
+                }
+            }
+            Frame::Reply(_) => continue,
+        };
+        if events.send(ev).is_err() {
+            break;
+        }
+    }
+}
+
+async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>) {
+    let mut w = BufWriter::new(wr);
+    while let Some(first) = rx.recv().await {
+        if write_frame(&mut w, &encode(&Frame::Reply(first))).await.is_err() {
+            return;
+        }
+        while let Ok(more) = rx.try_recv() {
+            if write_frame(&mut w, &encode(&Frame::Reply(more))).await.is_err() {
+                return;
+            }
+        }
+        if w.flush().await.is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn injected_faults_follow_their_rates_and_stop_on_time() {
+        let chaos = Chaos::default();
+        assert!((0..1_000).all(|_| chaos.fate(5) == Fate::Send), "off unless switched on");
+        chaos.set(100, 200, 1_000);
+        let fates: Vec<Fate> = (0..20_000).map(|_| chaos.fate(999)).collect();
+        let (dropped, twice) = (fates.iter().filter(|f| **f == Fate::Drop).count(), fates.iter().filter(|f| **f == Fate::SendTwice).count());
+        // 10% dropped; of the remaining 90%, 20% sent twice.
+        assert!((1_800..2_200).contains(&dropped), "{dropped} of 20000 dropped");
+        assert!((3_300..3_900).contains(&twice), "{twice} of 20000 sent twice");
+        assert_eq!((chaos.dropped.load(Ordering::Relaxed), chaos.duplicated.load(Ordering::Relaxed)), (dropped as u64, twice as u64));
+        assert!((0..1_000).all(|_| chaos.fate(1_000) == Fate::Send), "over when its time is up");
+    }
+
+    #[tokio::test]
+    async fn frames_of_any_size_round_trip() {
+        for len in [0usize, 5, SMALL_FRAME, SMALL_FRAME + 1, 3 * SMALL_FRAME + 17] {
+            let payload: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            let mut wire = Vec::new();
+            write_frame(&mut wire, &payload).await.unwrap();
+            // Two frames back to back: reading one must not consume the next.
+            write_frame(&mut wire, b"next").await.unwrap();
+            let mut r = &wire[..];
+            assert_eq!(read_frame(&mut r).await.unwrap(), payload, "length {len}");
+            assert_eq!(read_frame(&mut r).await.unwrap(), b"next");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_that_announces_more_than_it_sends_is_an_error() {
+        // 400 MiB announced, ten bytes sent: the read must fail without trusting the length.
+        let mut wire = (400u32 << 20).to_be_bytes().to_vec();
+        wire.extend_from_slice(&[7u8; 10]);
+        let mut r = &wire[..];
+        assert!(read_frame(&mut r).await.is_err());
+        // And a length beyond the limit is refused outright.
+        let wire = u32::MAX.to_be_bytes().to_vec();
+        let mut r = &wire[..];
+        assert_eq!(read_frame(&mut r).await.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+}

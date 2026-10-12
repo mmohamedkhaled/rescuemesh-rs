@@ -1,0 +1,623 @@
+//! Shared data types: identifiers, the incident/resource model, replicated
+//! commands, and every message that crosses the network.
+
+use serde::{Deserialize, Serialize};
+
+use crate::raft::RaftMsg;
+
+pub type NodeId = u8;
+pub type Term = u64;
+pub type Index = u64;
+pub type ZoneId = u16;
+pub type ResourceId = u64;
+
+/// Identifies one client operation. It stays the same across client retries and
+/// coordinator changes, which is what makes retries idempotent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RequestId {
+    pub client: u64,
+    pub seq: u64,
+}
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:x}:{}", self.client, self.seq)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Incident and resource model
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Category {
+    BlockedRoad,
+    PowerOutage,
+    LabIncident,
+    Flooding,
+    NetworkOutage,
+    Medical,
+    Technical,
+}
+
+impl Category {
+    pub const ALL: [Category; 7] =
+        [Category::BlockedRoad, Category::PowerOutage, Category::LabIncident, Category::Flooding, Category::NetworkOutage, Category::Medical, Category::Technical];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ResourceKind {
+    Medic,
+    FirstAidKit,
+    Technician,
+    Electrician,
+    Generator,
+    Pump,
+    Vehicle,
+    NetworkKit,
+    HazmatKit,
+    Security,
+}
+
+impl ResourceKind {
+    pub const ALL: [ResourceKind; 10] = [
+        ResourceKind::Medic,
+        ResourceKind::FirstAidKit,
+        ResourceKind::Technician,
+        ResourceKind::Electrician,
+        ResourceKind::Generator,
+        ResourceKind::Pump,
+        ResourceKind::Vehicle,
+        ResourceKind::NetworkKit,
+        ResourceKind::HazmatKit,
+        ResourceKind::Security,
+    ];
+}
+
+/// What a client sends when reporting an incident.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncidentSpec {
+    pub reporter: u64,
+    pub category: Category,
+    pub zone: ZoneId,
+    /// 1 (minor) to 5 (critical).
+    pub severity: u8,
+    pub created_ms: u64,
+    pub ttl_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IncidentStatus {
+    /// Reported; a worker is computing the response plan.
+    Open,
+    /// A response plan has been committed.
+    Planned,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Incident {
+    /// The incident ID is the ID of the request that reported it.
+    pub id: RequestId,
+    pub spec: IncidentSpec,
+    pub status: IncidentStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceSpec {
+    pub owner: u64,
+    pub kind: ResourceKind,
+    pub quantity: u32,
+    pub zone: ZoneId,
+    pub ttl_ms: u64,
+}
+
+/// A time-limited reservation of a resource for one incident.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    pub request: RequestId,
+    pub expires_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resource {
+    pub id: ResourceId,
+    pub spec: ResourceSpec,
+    /// Incremented on every change; a plan is accepted only against the versions it read.
+    pub version: u64,
+    pub lease: Option<Lease>,
+    pub expires_ms: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Response plan
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    Dispatch,
+    SecureArea,
+    Treat,
+    Evacuate,
+    RestorePower,
+    PumpWater,
+    Contain,
+    RestoreNetwork,
+    ClearRoad,
+    Repair,
+    Escalate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanItem {
+    pub resource: ResourceId,
+    /// The resource version the planner read. Checked again when the plan is committed.
+    pub version: u64,
+    pub kind: ResourceKind,
+    pub zone: ZoneId,
+    /// Expected travel cost to the incident, averaged over the simulated scenarios.
+    pub eta: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Plan {
+    pub priority: u32,
+    /// Assigned resources, nearest first (this is the prioritized responder list).
+    pub items: Vec<PlanItem>,
+    /// Zones from the primary responder to the incident.
+    pub route: Vec<ZoneId>,
+    pub actions: Vec<Action>,
+    /// Required resource kinds that could not be assigned.
+    pub unmet: Vec<ResourceKind>,
+    /// Number of travel-time scenarios evaluated.
+    pub rounds: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Shared (replicated) configuration
+// ---------------------------------------------------------------------------
+
+/// How the worker for a request is ranked. The agreement layer is the same for all three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Policy {
+    /// Peers exchange measured costs and the lowest cost wins (our proposal).
+    Metric,
+    /// The highest-ID eligible peer wins (Bully-style baseline).
+    StaticId,
+    /// A peer chosen by a hash of the request (uniform-random baseline).
+    Random,
+}
+
+impl std::str::FromStr for Policy {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "metric" | "bid" | "bids" => Ok(Policy::Metric),
+            "static" | "staticid" | "static-id" | "id" => Ok(Policy::StaticId),
+            "random" | "uniform" => Ok(Policy::Random),
+            _ => Err(format!("unknown policy {s}")),
+        }
+    }
+}
+
+/// Index of each term in the cost function (survey Equation 1).
+pub const W_QUEUE: usize = 0;
+pub const W_CPU: usize = 1;
+pub const W_DELAY: usize = 2;
+pub const W_SERVICE: usize = 3;
+pub const W_IO: usize = 4;
+pub const W_RELIABILITY: usize = 5;
+
+/// Configuration that every peer must agree on. It lives in the replicated
+/// state, so a change is ordered with the commands it affects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedConfig {
+    pub version: u32,
+    pub policy: Policy,
+    /// Bucket width for the tie rule, in millionths of the cost range.
+    pub bucket_micros: u32,
+    /// Cost weights in per-mille; they sum to 1000.
+    pub weights: [u32; 6],
+    /// Normalization limits: a measurement at or above its limit maps to 1.0.
+    pub max_queue: u32,
+    pub rtt_limit_us: u32,
+    pub service_limit_us: u32,
+    pub io_limit_us: u32,
+    pub lease_ms: u64,
+    /// Number of travel-time scenarios the planner evaluates (the load knob).
+    pub plan_effort: u32,
+    /// An assignment older than this is reassigned even if its worker looks alive.
+    pub work_timeout_ms: u64,
+    /// Period of automatic fault injection; 0 disables it.
+    pub fault_period_ms: u64,
+    pub fault_max_ms: u64,
+    /// How long completed request records are kept for duplicate detection.
+    pub retain_ms: u64,
+}
+
+impl SharedConfig {
+    /// Reject settings under which the cluster cannot assign work at all. Client- and
+    /// operator-supplied values end up in the replicated log, so they are checked before use.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.bucket_micros == 0 {
+            return Err("bucket must be greater than 0".into());
+        }
+        if self.max_queue == 0 {
+            return Err("max-queue must be at least 1".into());
+        }
+        if self.weights.iter().any(|w| *w > 1_000_000) || self.weights.iter().all(|w| *w == 0) {
+            return Err("weights must not all be zero (and each at most 1000000)".into());
+        }
+        if self.rtt_limit_us == 0 || self.service_limit_us == 0 || self.io_limit_us == 0 {
+            return Err("normalization limits must be greater than 0".into());
+        }
+        if self.lease_ms == 0 || self.work_timeout_ms < 100 || self.retain_ms < 1_000 {
+            return Err("lease-ms must be > 0, work-timeout >= 100 ms, retain-ms >= 1000 ms".into());
+        }
+        if self.plan_effort == 0 || self.plan_effort > 100_000 {
+            return Err("effort must be between 1 and 100000".into());
+        }
+        Ok(())
+    }
+}
+
+impl Default for SharedConfig {
+    fn default() -> Self {
+        SharedConfig {
+            version: 1,
+            policy: Policy::Metric,
+            bucket_micros: 50_000,
+            weights: [400, 150, 50, 250, 50, 100],
+            max_queue: 16,
+            rtt_limit_us: 20_000,
+            service_limit_us: 200_000,
+            io_limit_us: 20_000,
+            lease_ms: 1_000,
+            plan_effort: 300,
+            work_timeout_ms: 5_000,
+            fault_period_ms: 0,
+            fault_max_ms: 20_000,
+            retain_ms: 60_000,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Worker selection
+// ---------------------------------------------------------------------------
+
+/// One peer's bid for one attempt at one request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BidEntry {
+    pub node: NodeId,
+    /// Cost in millionths; lower is better.
+    pub cost: u32,
+    /// Which local measurement sample produced the cost.
+    pub sample_version: u64,
+    /// Random tie-break value, fixed for the attempt.
+    pub nonce: u64,
+}
+
+/// The evidence recorded with an assignment so every replica can re-check the winner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Selection {
+    Metric {
+        bids: Vec<BidEntry>,
+        /// Eligible peers whose bid did not arrive before the deadline.
+        missing: Vec<NodeId>,
+        bucket_micros: u32,
+        config_version: u32,
+    },
+    StaticId,
+    Random,
+}
+
+// ---------------------------------------------------------------------------
+// Replicated commands
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    /// Proposing node and its local sequence number; lets the proposer see its command apply.
+    pub origin: NodeId,
+    pub seq: u64,
+    /// Proposer's wall clock. The state machine uses only this, never a local clock.
+    pub ts_ms: u64,
+    pub kind: CmdKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CmdKind {
+    /// Appended by a new coordinator so entries from its term can commit.
+    Noop,
+    /// AssignIfUnassigned: create attempt 1 unless the request already exists.
+    Assign {
+        request: RequestId,
+        incident: IncidentSpec,
+        worker: NodeId,
+        selection: Selection,
+    },
+    /// ReassignIfCurrent: move the request to a new worker if `old_attempt` is still current.
+    Reassign {
+        request: RequestId,
+        old_attempt: u32,
+        worker: NodeId,
+        selection: Selection,
+    },
+    /// CompleteIfCurrent: accept a plan if the attempt is current and resource versions match.
+    Complete {
+        request: RequestId,
+        attempt: u32,
+        plan: Plan,
+    },
+    /// ExpireIfVersion, batched: release each lease whose resource version still matches.
+    ExpireLeases {
+        items: Vec<(ResourceId, u64)>,
+    },
+    OfferResource {
+        request: RequestId,
+        spec: ResourceSpec,
+    },
+    MarkIneligible {
+        node: NodeId,
+    },
+    MarkEligible {
+        node: NodeId,
+    },
+    /// The peers' agreed choice of which node goes silent, and for how long.
+    FaultInject {
+        fault_id: u64,
+        victim: NodeId,
+        duration_ms: u64,
+    },
+    SetConfig(SharedConfig),
+    /// Drop completed request records and expired items older than `before_ms`.
+    Gc {
+        before_ms: u64,
+    },
+}
+
+/// Result of applying one command to the state machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outcome {
+    Ok,
+    /// The command had already taken effect; the stored result stands.
+    Duplicate,
+    /// The attempt named by the command has been superseded.
+    Stale,
+    /// A resource version did not match; the worker must plan again.
+    Conflict,
+    Rejected,
+}
+
+// ---------------------------------------------------------------------------
+// Network messages
+// ---------------------------------------------------------------------------
+
+/// Everything that travels on a TCP connection is one of these.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Frame {
+    Peer { from: NodeId, msg: PeerMsg },
+    Client(ClientMsg),
+    Reply(NodeReply),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum PeerMsg {
+    Raft(RaftMsg),
+    Bid(Bid),
+    /// A command sent to the current coordinator for ordering.
+    Forward(Command),
+    Ping {
+        seq: u64,
+        sent_us: u64,
+    },
+    Pong {
+        seq: u64,
+        sent_us: u64,
+    },
+    /// "A round for this request is open; bid if you can." Sent by the coordinator when it opens
+    /// a round for overdue work and has no bid of its own to announce the round with.
+    CallForBids {
+        request: RequestId,
+        attempt: u32,
+        round: u32,
+    },
+}
+
+/// BID(requestId, attempt, nodeId, cost, sampleVersion, nonce) from the survey,
+/// plus a round number for retries that happen before any assignment commits.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Bid {
+    pub request: RequestId,
+    pub attempt: u32,
+    pub round: u32,
+    pub entry: BidEntry,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum ClientOp {
+    SubmitIncident(IncidentSpec),
+    OfferResource(ResourceSpec),
+    /// Authoritative status of an earlier request.
+    GetStatus(RequestId),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum ClientMsg {
+    Request { id: RequestId, op: ClientOp },
+    Admin(AdminReq),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum NodeReply {
+    Response { id: RequestId, node: NodeId, result: OpResult },
+    Admin(AdminResp),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum RequestState {
+    Unknown,
+    Assigned { worker: NodeId, attempt: u32 },
+    Completed { worker: NodeId, attempt: u32 },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum OpResult {
+    Plan { plan: Plan, worker: NodeId, attempt: u32 },
+    ResourceOffered { resource: ResourceId },
+    Status(RequestState),
+}
+
+/// Control-plane requests. These are answered even while a node is "silent",
+/// so that the demo can observe a node during its simulated failure.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum AdminReq {
+    Status,
+    /// Status without the state fingerprint, which costs a full encoding of the state. For
+    /// sampling a node during a run without disturbing what is being measured.
+    Sample,
+    /// Ignore all peer and client traffic for this long.
+    Silence {
+        duration_ms: u64,
+    },
+    /// Spin extra CPU threads to create artificial load.
+    Burn {
+        threads: u32,
+        duration_ms: u64,
+    },
+    /// Add a fixed delay to every plan this node computes, making it a slow worker
+    /// without taking CPU from other processes on the same machine.
+    Slow {
+        delay_ms: u64,
+        duration_ms: u64,
+    },
+    /// Ask the cluster to agree on a victim now (`None` lets the coordinator pick).
+    Fault {
+        victim: Option<NodeId>,
+        duration_ms: Option<u64>,
+    },
+    SetConfig(SharedConfig),
+    /// Ask the coordinator to hand its role to `to`: a planned change, not a failure.
+    Transfer {
+        to: NodeId,
+    },
+    /// Make this node's links to its peers lossy for a while: each outgoing peer message is
+    /// dropped with probability `drop_permille` / 1000, and otherwise sent twice with
+    /// probability `dup_permille` / 1000.
+    Chaos {
+        drop_permille: u32,
+        dup_permille: u32,
+        duration_ms: u64,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum AdminResp {
+    Status(Box<NodeStatus>),
+    Ok,
+    Err(String),
+}
+
+/// Per-class message counters: `(messages, bytes)`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct NetCounters {
+    pub vote: (u64, u64),
+    pub append: (u64, u64),
+    pub snapshot: (u64, u64),
+    pub bid: (u64, u64),
+    pub forward: (u64, u64),
+    pub ping: (u64, u64),
+    pub client_in: (u64, u64),
+    pub client_out: (u64, u64),
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct NodeStatus {
+    pub id: NodeId,
+    pub role: String,
+    pub term: Term,
+    pub leader: Option<NodeId>,
+    pub commit: Index,
+    pub applied: Index,
+    pub last_index: Index,
+    pub base_index: Index,
+    pub silent: bool,
+    /// Locally caught up and allowed to bid.
+    pub ready: bool,
+    pub eligible: Vec<NodeId>,
+    pub queue_len: u32,
+    /// Fingerprint of the replicated state at `applied`.
+    pub state_hash: u64,
+    pub config: Option<SharedConfig>,
+    /// Latest cost sample: total and the six normalized components.
+    pub cost: u32,
+    pub components: [u32; 6],
+    pub sent: NetCounters,
+    pub elections_started: u64,
+    pub times_leader: u64,
+    pub jobs_done: u64,
+    pub jobs_stale: u64,
+    pub jobs_conflict: u64,
+    pub bid_rounds: u64,
+    pub bid_retries: u64,
+    pub recoveries: u64,
+    pub last_recovery_ms: u64,
+    /// Log entries applied between rejoining and being caught up, for the latest recovery.
+    pub last_recovery_entries: u64,
+    /// Client requests and bids dropped while this node was catching up.
+    pub shed: u64,
+    pub fsync_us: u64,
+    /// Log syncs that took 100 ms or longer.
+    pub slow_fsyncs: u64,
+    // Counters taken from the replicated state (identical on caught-up peers).
+    pub incidents: u64,
+    pub resources: u64,
+    pub requests_open: u64,
+    pub assigned_by_node: Vec<(NodeId, u64)>,
+    pub completed_by_node: Vec<(NodeId, u64)>,
+    pub reassignments: u64,
+    pub conflicts: u64,
+    pub stale_completions: u64,
+    pub rejected: u64,
+    pub log_bytes: u64,
+    /// How often this node was without a coordinator, and how long the latest time lasted, on
+    /// its own clock (from giving up on the old one to hearing from the new one).
+    pub leader_losses: u64,
+    pub last_leaderless_ms: u64,
+    /// Bid age: time from making a winning bid to starting the work, summed over `bid_age_n` jobs.
+    pub bid_age_us: u64,
+    pub bid_age_n: u64,
+    /// Request records held for duplicate detection (open and completed).
+    pub requests_kept: u64,
+    /// CPU time this process has used, in hundredths of a second, and its resident memory.
+    /// Both are 0 where they cannot be read (memory: anywhere but Linux).
+    pub cpu_centis: u64,
+    pub rss_kb: u64,
+    /// Peer messages dropped and duplicated on purpose (`AdminReq::Chaos`).
+    pub chaos_dropped: u64,
+    pub chaos_duplicated: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_configuration_is_valid_and_broken_ones_are_named() {
+        assert!(SharedConfig::default().validate().is_ok());
+        let broken: [(&str, fn(&mut SharedConfig)); 6] = [
+            ("bucket", |c| c.bucket_micros = 0),
+            ("max-queue", |c| c.max_queue = 0),
+            ("weights", |c| c.weights = [0; 6]),
+            ("limits", |c| c.service_limit_us = 0),
+            ("lease", |c| c.lease_ms = 0),
+            ("effort", |c| c.plan_effort = 0),
+        ];
+        for (word, change) in broken {
+            let mut c = SharedConfig::default();
+            change(&mut c);
+            let err = c.validate().expect_err(word);
+            assert!(err.contains(word), "the message for {word} should name it: {err}");
+        }
+    }
+}
