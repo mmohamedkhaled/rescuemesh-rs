@@ -1,0 +1,1 @@
+for ns in c1 c2 c3; do echo "== $ns"; ip netns exec $ns tc -s qdisc show dev eth0 | grep -E "Sent|dropped|requeues" | head -3; ip netns exec $ns nstat -az TcpRetransSegs TcpExtTCPLostRetransmit TcpExtTCPTimeouts TcpExtTCPSpuriousRTOs TcpExtTCPReordering TcpExtTCPSACKReorder TcpExtTCPLossProbes 2>/dev/null | awk 'NF>=2 && $2>0{print "  "$1,$2}'; done

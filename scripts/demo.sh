@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Phase 1 demonstration: the four required cloud scenarios, one after another,
+# on a local three-node cluster. Each step prints what to look for.
+#
+#   scripts/demo.sh            run all scenarios
+#   scripts/demo.sh 3          run only scenario 3 (cluster must already be up)
+#
+# For the six-machine demo, start rm-node on each cloud machine yourself and set
+#   NODES=host1:7001,host2:7001,host3:7001 scripts/demo.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+BIN=${RM_BIN:-target/release}
+NODES=${NODES:-127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003}
+OUT=${OUT:-results/demo}
+USERS=${USERS:-12}
+ctl() { "$BIN/rm-ctl" --nodes "$NODES" "$@"; }
+CLUSTER=${CLUSTER:-scripts/cluster.sh}
+LOAD_PREFIX=${LOAD_PREFIX:-}
+DATA=${RM_DATA:-data}
+load() { $LOAD_PREFIX "$BIN/rm-load" --nodes "$NODES" "$@"; }
+say() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
+only=${1:-all}
+want() { [[ "$only" == all || "$only" == "$1" ]]; }
+
+if [[ "$only" == all && ( "$NODES" == 127.0.0.1:* || -n "${MANAGED:-}" ) ]]; then
+  cargo build --release
+  $CLUSTER clean
+  $CLUSTER start
+  sleep 2
+fi
+mkdir -p "$OUT"
+
+if want 1; then
+  say "1. Normal operation: different peers are elected as load changes"
+  ctl status
+  load run --policy metric --users "$USERS" --duration 10 --label normal --out "$OUT/normal"
+  echo "Look at 'shares': each peer won roughly a third of the elections."
+  ctl status
+  ctl check
+fi
+
+if want 2; then
+  say "2. Load imbalance: node 3 becomes slow 3 s into the run"
+  load run --policy metric --users "$USERS" --duration 15 --label imbalance --out "$OUT/imbalance" \
+    --slow-at 3 --slow-node 3 --slow-delay-ms 60 --slow-ms 12000
+  echo "Per-second completions by worker (node1,node2,node3):"
+  cut -d, -f1,2,5,6,7 "$OUT/imbalance/timeline.csv" | column -s, -t
+  echo "Node 3's share drops after second 3: its bids carry its longer queue and service time."
+  sleep 3
+fi
+
+if want 3; then
+  say "3. Server failure: the coordinator goes silent for 8 s under load"
+  ctl status
+  load run --policy metric --users "$USERS" --duration 20 --label failure --out "$OUT/failure" \
+    --silence-at 5 --silence-node leader --silence-ms 8000
+  echo "Per-second completions by worker (node1,node2,node3) and retried requests:"
+  cut -d, -f1,2,4,5,6,7,8 "$OUT/failure/timeline.csv" | column -s, -t
+  echo "No request failed; the silent node's column is zero while it is away."
+fi
+
+if want 4; then
+  say "4. Server recovery: the node is back, caught up, and eligible again"
+  ctl status
+  ctl check
+  echo "Recovery events from the node logs:"
+  grep -h -E '"ev":"(silent_start|silent_end|recovered|eligible|ineligible|became_leader)"' $DATA/node*/events.jsonl 2>/dev/null | tail -12 || true
+fi
+
+if want 5; then
+  say "5. Peers agree on a fault victim (automatic fault injection)"
+  ctl fault --ms 5000
+  sleep 1
+  ctl status
+  echo "One node shows SILENT: the coordinator nominated it and a majority committed the choice."
+  sleep 6
+  ctl status
+  ctl check
+fi
