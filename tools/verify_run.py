@@ -24,11 +24,18 @@ def percentile(sorted_values, p):
     return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * (rank - lo)
 
 
+def start_of(r):
+    # rm-load writes the start time with three decimals, so a request that began a fraction of a
+    # microsecond before the window reads "-0.000". It was outside the window; keep it outside.
+    v = float(r["start_ms"])
+    return min(v, -1e-9) if r["start_ms"].startswith("-") else v
+
+
 def check(run_dir):
     s = json.load(open(os.path.join(run_dir, "summary.json")))
     rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
     end_ms = s["measured_s"] * 1000
-    recs = [(float(r["start_ms"]), int(r["latency_us"]) / 1000, r["ok"] == "1", int(r["worker"]), r["kind"], int(r["unmet"])) for r in rows]
+    recs = [(start_of(r), int(r["latency_us"]) / 1000, r["ok"] == "1", int(r["worker"]), r["kind"], int(r["unmet"])) for r in rows]
     started = [r for r in recs if r[0] >= 0]
     # The summary's window: started after the warm-up and answered before the window closed.
     inside = [r for r in started if r[0] + r[1] <= end_ms + 1.0]
@@ -66,8 +73,8 @@ def check(run_dir):
     if s.get("first_reassigned_done_ms") is not None:
         # First answer for a request that was open when the fault began and was answered as a later attempt.
         a = (s.get("fault_at_s") or 0.0) * 1000
-        late = [float(r["start_ms"]) + int(r["latency_us"]) / 1000 - a for r in rows
-                if r["ok"] == "1" and int(r["attempt"]) > 1 and 0 <= float(r["start_ms"]) <= a <= float(r["start_ms"]) + int(r["latency_us"]) / 1000 <= end_ms + 1.0]
+        late = [start_of(r) + int(r["latency_us"]) / 1000 - a for r in rows
+                if r["ok"] == "1" and int(r["attempt"]) > 1 and 0 <= start_of(r) <= a <= start_of(r) + int(r["latency_us"]) / 1000 <= end_ms + 1.0]
         mine["first_reassigned"], theirs["first_reassigned"] = (min(late) if late else -1.0), s["first_reassigned_done_ms"]
     failed_any = sum(1 for r in started if not r[2])
     mine["failed"], theirs["failed"] = failed_any, s["failed"]
