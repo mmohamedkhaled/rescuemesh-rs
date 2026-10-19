@@ -23,6 +23,7 @@ earlier one says so in a line starting "Closed" or "Answered".
 | 11 | D47-D52 | Third audit: two Raft safety gaps, overdue work, tests, examples |
 | 12 | D53-D58 | Gaps against the survey: configuration check, leadership transfer, Bully and ring baselines, new measurements; a machine crash |
 | 13 | D59-D62 | The rest of the survey's plan: lossy links, CPU/memory/queue sampling, failover measure, cold starts; what was judged not worth doing |
+| 14 | D63-D67 | The final campaign read; default weights; experiments repeated on a quiet machine; election timeout; six-machine tooling |
 
 ---
 
@@ -823,3 +824,105 @@ deduplication space; coordinator utilization". None of these was recorded.
 Totals after this section: 79 unit tests, 1 in `rm-ctl`, 7 in `rm-load`, 13 end to end; 29
 mutations. End-to-end suite: 15 release runs in a row without a failure on Windows, debug once;
 the new measurements were run once on Linux (`tools/try_new.sh`).
+
+---
+
+## 14. Reading the final campaign, and what followed (2026-10-19)
+
+The campaign started on Oct 12 (`results/sim-final2`, 1,380 runs) and the six studies queued behind
+it (`results/study2`) finished on Oct 13. `tools/analyse.sh` produces every summary below;
+`tools/inspect_runs.py` looks inside single runs.
+
+### D63. The default cost weights put service time first (2026-10-19)
+**Decision.** `SharedConfig::default` weights are now 250/100/50/500/50/50 (queue, CPU, delay,
+service time, I/O, reliability), was 400/150/50/250/50/100.
+**Why.** D42 left the choice to the team until the comparison was repeated at the campaign's sample
+size. It was, 30 runs each, one peer made 60 ms slower per plan (`results/study30`): 759 +- 14
+against 672 +- 9 requests per second, p99 80 against 186 ms, the slow peer's share 3.1% against
+4.3%. On a healthy cluster: 887 +- 9 against 903 +- 19 requests per second and p99 33 against 32 ms over 10 runs each
+(`results/study3/weights-healthy`), so no measurable difference. Changed while closing the open Phase 1 items; it is one
+line in `src/types.rs`, and the team should confirm it.
+**Consequence.** `results/sim-final2` was measured with the old weights. The experiments where the
+weights matter (`imbalance`) were repeated with the new ones (D64); on a healthy cluster they make
+no measurable difference, so `scale` and `durability` stand.
+
+### D64. Three experiments repeated on a quiet machine (2026-10-19)
+**Why.** The campaign's load-average log shows that the other job on the host ran during
+`imbalance`, `failure` and `periodic` (load average 15-24 on 20 cores) and had stopped by `prevote`,
+`scale` and `durability` (5-10). The first three are therefore pessimistic: `imbalance` with the
+metric policy gave 334 requests per second in the campaign and 707 in the bucket study a day later
+with the same setting.
+**What.** `tools/rerun_quiet.sh` repeated the three on Oct 19 with nothing else running, on the
+current code and default weights, into `results/sim-final3`: 241 runs, no failed request, identical replicas in every run, and every number recomputed from the
+raw data (`tools/verify_run.py`: 0 disagreements). 4 slow log syncs in all, against 261 in the
+campaign's runs of the same experiments.
+
+| Experiment | Campaign (loaded host, old weights) | Repeated on a quiet machine |
+|---|---|---|
+| `imbalance`, metric | 334 req/s, p99 225 ms, slow peer 9% | 751 +- 21 req/s, p99 83 ms, slow peer 3% |
+| `imbalance`, random / static | 90 / 30 req/s | 96 / 30 req/s |
+| `failure`, longest gap at 8 / 32 / 64 users | 318 / 226 / 249 ms (worst 3,067) | 225 / 211 / 224 ms (worst 306) |
+| `failure`, recovery at 8 / 32 / 64 users | 419 / 622 / 1,019 ms | 485 / 803 / 658 ms |
+| `periodic`, longest gap at 16 / 64 users | 164 / 166 ms | 165 / 185 ms |
+| `periodic`, throughput at 16 / 64 users | 432 / 500 req/s | 615 / 662 req/s |
+
+The first answer for a request that had to move to another worker (D61) came 666, 659 and 702 ms
+after the fault at 8, 32 and 64 users: a new coordinator is elected first (about 200 ms), then it
+suspects the silent peer after its own 400 ms. Recovery time rises with the entries missed (about
+42 ms per 1,000, correlation 0.45) but varies from run to run.
+**Use.** For the report: `imbalance`, `failure`, `periodic` from `sim-final3`; `prevote`, `scale`,
+`durability` from `sim-final2`. Both are the same code apart from the default weights (D63).
+
+### D65. The election timeout stays at 150-300 ms (2026-10-19)
+The coordinator silenced for 8 s at 16 users, 8 runs per range (`results/study2`, `results/study3`):
+
+| Range | Longest gap (ms) | Elections per run (mean / max) |
+|---|---|---|
+| 50-100 ms | 103 | 1.25 / 3 |
+| 75-150 ms | 131 | 1.0 / 1 |
+| 100-200 ms | 151 | 1.0 / 1 |
+| **150-300 ms (default)** | **222** | **1.0 / 1** |
+| 500-1000 ms | 629 | 1.0 / 1 |
+
+**Decision.** Keep 150-300 ms for now.
+**Why.** The outage is roughly proportional to the timeout, and 100-200 ms would cut it by a third
+with no extra election in these runs. But these are 0.2 ms emulated links, and D58 showed that a
+disk under load slows vote writes enough to cause extra elections. 50-100 ms already does that here.
+The campaign was also measured with 150-300.
+**Open.** Re-test 100-200 against 150-300 on the physical machines (30 runs of `failure`). Adopt
+100-200 if it starts no extra election there.
+
+### D66. What the campaign showed, and three things that looked wrong (2026-10-19)
+- **No failed request and no divergence** in any of the 1,621 runs and 219 study runs.
+- **On a healthy cluster, bidding does not beat a random choice.** 647 against 691 requests per
+  second at 16 users, 724 against 725 at 32, 603 against 591 at 128. The first emulated campaign
+  (older code, `sim-full`) had shown 640 against 474 at 16 users, and the documents said bidding was
+  faster at every load; on the final code it is not. Bidding pays off under imbalance (D64), which
+  is the trade-off the survey predicted (its Table 14). Statements in `known-issues.md` and section 6
+  of this log that relied on the older result are superseded.
+- **One failure run with a 3 s gap** (`failure/u8_r6`; every other run under 400 ms). Not a protocol
+  fault: that run alone contains all 36 slow log syncs (100 ms or more) of the whole experiment and
+  7 elections. The other job was loading the shared disk; with one peer silenced, every commit needs
+  both remaining disks, and the vote writes of the election were slow too. Repeated on a quiet
+  machine in D64.
+- **One 465 ms pause at one user** (`scale/metric_u1_r23`): one request, during a run with 5 slow
+  log syncs. The disk again.
+- **One run where the verifier disagreed** (`scale/metric_u8_r13`, longest gap 30.1 against 27.7 ms).
+  `rm-load` writes start times with three decimals, so a request that began a fraction of a
+  microsecond before the window reads "-0.000", which Python parsed as -0.0 and counted inside the
+  window. `tools/verify_run.py` now treats a leading minus as outside. Afterwards all 1,381 + 241 runs agree.
+- `periodic` compared only two replicas in 8 of 60 runs: a fault was still in progress when the run
+  ended, so the victim was silent. Expected, and recorded in `consistent_nodes`.
+
+### D67. Running on real machines, and an overview document (2026-10-19)
+- `scripts/ssh-cluster.sh` starts, stops, restarts and cleans the three cloud peers on separate
+  machines over SSH, with the same commands as `cluster.sh` and `sim6.sh`, so `demo.sh` and
+  `experiments.sh` run unchanged (`CLUSTER=scripts/ssh-cluster.sh MANAGED=1`). It also deploys the
+  sources and builds, copies binaries, reports clock offsets and collects event logs. Tried against
+  three stand-in machines on one host (`tools/try_ssh_cluster.sh`: start, status, load, restart,
+  consistency, collect, clean); not yet on real machines. The clock reading uses nanoseconds divided
+  down, because `date +%s%3N` returned nanoseconds with the `date` in this WSL image.
+- `docs/RescueMesh-Phase1-overview.pdf`, built by `tools/overview/build.py` from the result sets,
+  explains the system, the decisions, the results, the status, and the procedure for six machines
+  (including Windows lab machines, where a node inside WSL is not reachable from other machines).
+  Every number in it is computed from the runs when it is built.

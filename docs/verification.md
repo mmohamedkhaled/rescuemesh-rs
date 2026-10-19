@@ -1,6 +1,6 @@
 # What is verified, and how to check it again
 
-Written 2026-10-12, updated the same day after the third audit and the work on the survey's gaps (design log D47-D62). This is the map from each claim the system makes to the test or measurement
+Written 2026-10-12, updated 2026-10-19 (design log D47-D67). This is the map from each claim the system makes to the test or measurement
 that supports it, with the commands to repeat the check. Where a claim has no automated check, it
 says so.
 
@@ -112,6 +112,7 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | The public interface is usable from outside the crate | the seven programs in `examples/` build and run (by hand; they assert nothing) |
 | CPU time and memory of a node are readable; the fault-relative measures are computed as defined | `loadmon::tests::process_totals_are_readable`; `rm-load` tests for the first reassigned completion and the queue spread |
 | The reported numbers match the raw data | `tools/verify_run.py` (all 460 runs of the first emulated campaign agreed); `rm-load` tests for the gap and fault-phase rules and the CSV columns |
+| The final measurements agree with their raw data | `tools/verify_run.py --all`: 1,381 runs of `sim-final2`, 241 of `sim-final3`, 153 of `study2` and `study3`, 0 disagreements (after the window-boundary fix of D66) |
 
 ## 3. Not verified automatically
 
@@ -119,7 +120,8 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 - That a completion which is in the log twice starts only one new plan (D50): fixed by reading, no test.
 - The examples' output (they are run and read, not asserted).
 - The columns `coordinator_gap_ms`, `bid_age_ms`, `cpu_cores`, `rss_mb` and `queue_spread`: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.)
-- `tools/after_campaign.sh`, `tools/restart_campaign.sh`, and the `bucket`, `election`, `transfer`, `lossy`, `growth` and `coldstart` studies and their summaries (queued, not yet seen to finish; `tools/try_new.sh` and `tools/try_transfer.sh` ran small versions of four of them once).
+- `scripts/ssh-cluster.sh` on real machines: tried only against three stand-in machines on one host (`tools/try_ssh_cluster.sh`).
+- The overview PDF's numbers are computed from the result sets when it is built; its prose was checked by reading.
 - `scripts/sim6.sh`, `scripts/experiments.sh`, `tools/*.sh` (they are run, not tested; `selfcheck.sh` runs one experiment end to end).
 - `scripts/plot.py` (figures are drawn from `aggregate.csv`; nobody has compared a figure with its numbers by hand since the last change).
 - Behaviour on real separate machines, with separate disks and memory.

@@ -1,7 +1,7 @@
 # Known issues and open work
 
-Current as of 2026-10-12, after the third audit. This file says what is open now. How each thing was found and
-decided is in `docs/design-log.md` (D1-D62); what is tested is in `docs/verification.md`; how to
+Current as of 2026-10-19, after the final campaign was read. This file says what is open now. How each thing was found and
+decided is in `docs/design-log.md` (D1-D67); what is tested is in `docs/verification.md`; how to
 work on this machine is in `docs/HANDOVER.md`.
 
 Earlier versions of this file listed eleven issues (B1-B11) seen on the first development laptop.
@@ -10,52 +10,37 @@ resolve.
 
 ---
 
-## 1. In progress
+## 1. Measurements: finished
 
-**The full measurement campaign** was started again on 2026-10-12 at 20:08 on the emulated six machines
-(`tools/campaign.sh`, log `results/campaign.log`, results `results/sim-final2`, in WSL under `~/rm`),
-on the current code. The first attempt (16:45, `results/sim-final`, code before D47) was ended by a
-machine crash at 19:32 with `imbalance`, `failure` and `periodic` finished and `prevote` half done (D58).
-When it ends, `tools/after_campaign.sh` runs six more studies into `results/study2`: bucket width,
-election timeouts, leadership transfer, lossy links, a 10-minute growth run, and cold starts (D57, D59-D61).
-30 runs of about 10,000 requests for every configuration:
+Nothing is running. The final measurements are complete and checked against their raw data:
 
-| Experiment | Configurations |
-|---|---|
-| `imbalance` | 3 policies, one slow peer, 16 users |
-| `failure` | coordinator silent for 2-20 s, at 8, 32 and 64 users |
-| `periodic` | the peers agree on a victim every 30 s, at 16 and 64 users, 60 s runs |
-| `prevote` | default; no pre-vote; no pre-vote and no check-quorum |
-| `scale` | 3 policies at 1, 4, 8, 16, 32, 64 and 128 users |
-| `durability` | fsync on and off at the same seven loads |
-| weights | default and service-heavy cost weights, one slow peer (`results/study30`) |
+| Result set | What | Runs |
+|---|---|---|
+| `results/sim-final2` | Full campaign (Oct 12-13): `prevote`, `scale`, `durability` used from here | 1,380 |
+| `results/sim-final3` | `imbalance`, `failure`, `periodic` repeated on a quiet machine with the current default weights (D64) | 241 |
+| `results/study2`, `study3`, `study30` | Parameter studies: weights, bucket width, election timeouts, transfer, lossy links, growth, cold starts | 219 |
 
-The first run of the new campaign gave 366 req/s for `imbalance` with the metric policy, against
-about 480 in the first attempt. That is one run, minutes after a reboot, with a different load on
-the host; compare `fsync_ms` and the load average in the log before reading anything into it, and
-compare `imbalance` in `sim-final` and `sim-final2` when both are complete.
-
-It takes most of a day. When it has finished: check the log for "RUN FAILED", run
-`tools/summ.py`, `tools/verify_run.py --all`, `scripts/plot.py` and `tools/study_summ.py` on the
-results, and replace section 4 below with the new numbers.
+No request failed and no run ended with diverging replicas. The result sets live in WSL under
+`~/rm/results`. Summaries without the per-request logs are copied to `results/` in the Windows
+checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce every summary, run
+`tools/analyse.sh`.
 
 ## 2. Open
 
 | # | Item | Notes |
 |---|---|---|
-| 1 | **Default cost weights** | With one slow peer, weights 250/100/50/500/50/50 (service time first) gave 580 req/s and p95 45 ms against 461 req/s and 132 ms for the default, with no loss on a healthy cluster (8 runs each, D42). The default was not changed: it is the team's decision, and only one kind of imbalance was tried. If adopted, change `SharedConfig::default` and rerun `imbalance`. |
-| 2 | **Real separate machines** | Nothing has run on more than one physical machine. The emulation gives each node its own network stack, address, cores and data directory, but one disk and one memory, and no per-machine `/proc/stat`, so nodes ran without `--system-cpu`. |
-| 3 | **Another job on the test host** | A mutation-testing run uses 6-8 of the 20 cores throughout (load average 7-13). Tail latencies are therefore pessimistic. Each campaign logs the load average. **After the reboot of Oct 12 that job restarted by itself (`pmu-heavy2.service`) and is heavier: load average about 22 on 20 cores at 20:11, against 7-13 before, and the first `imbalance` runs of `sim-final2` gave 340-366 req/s against about 480. The whole of `sim-final2` is measured under that load unless the job is paused; it is the user's job and was not touched.** |
-| 4 | **CPU and memory over time** | Recorded since D60 (`cpu_cores`, `rss_mb` per run; `--sample-ms` for a timeline). Memory is read on Linux only. Not yet looked at for any campaign. |
-| 5 | **Planner effort for the demo machines** | 300 was chosen on the laptop. Pick a value that makes the peers CPU-bound at the intended load (`rm-ctl config --effort N`). |
-| 6 | **Untested settings** | Suspicion timeout at 64 users (a short timeout is more likely to fire wrongly when the loop is busy); imbalance caused by CPU shortage or a slow disk instead of slow plans. |
-| 7 | **A burst can herd** | A burst of simultaneous requests can still all go to one peer (D35). The test that asserted otherwise was changed (D52); the end-to-end suite then passed 40 release and 20 debug runs in a row. The behaviour itself is unchanged. |
-| 11 | **One fix without a test** | A completion that is in the log twice now starts one new plan, not two (D50). No test forces that case. |
-| 12 | **The machine crashed once under this load** | Oct 12, 19:32, cause unknown (D58). If it happens again, `tools/restart_campaign.sh` starts the campaign over; results already written are kept. |
-| 8 | **The Phase 1 report**, and each member's contribution section | Material: `README.md`, the design log, this file, `verification.md`, figures in `results/*/figures`. |
-| 9 | **Version control** | Nothing is committed yet. The tree is ready to commit and push (69 files); the repository will be public, so the course's project description, the survey PDF (student IDs on its cover) and the work-distribution file (members' names) are not in it. The course requires a clear history. |
-| 13 | **What is still missing from the survey** | Six studies are queued but not run or read. Three things were judged not worth doing and must be stated in the report: delay to the client in the bid, Bully and ring in the running cloud, a reconciliation state (Phase 2). Listed in `docs/phase1-status.md`, section 3. |
-| 10 | **Phase 2** | Not started. Requirements and first design questions are in `docs/HANDOVER.md`, section 7. |
+| 1 | **Real separate machines** | Nothing has run on more than one physical machine. The procedure is in `docs/physical-testing.md`. `scripts/ssh-cluster.sh` has only been tried against stand-in machines (D67). |
+| 2 | **The Phase 1 report** and each member's contribution section | Not started. The work is divided in `docs/phase1-remaining-work.md`. |
+| 3 | **Election timeout** | 150-300 ms is kept; 100-200 ms cut the outage by a third with no extra election on the emulated machines. Re-test on the physical machines before deciding (D65). |
+| 4 | **Planner effort for the demo machines** | 300 was chosen on a laptop. Pick a value for the lab hardware (`docs/physical-testing.md`, section 3). |
+| 5 | **Default cost weights changed** | 250/100/50/500/50/50 since D63. The team should confirm it. |
+| 6 | **Untested settings** | Suspicion timeout at 64 users; imbalance caused by CPU shortage (`rm-ctl burn`, meaningful only on separate machines) or a slow disk. |
+| 7 | **A burst can herd** | A burst of simultaneous requests can still all go to one peer (D35). The behaviour is unchanged; the test no longer asserts otherwise (D52). |
+| 8 | **One fix without a test** | A completion that is in the log twice starts one new plan, not two (D50). |
+| 9 | **Another job on the test host** | A mutation-testing job (`pmu-heavy2.service`) shares the WSL machine and restarts by itself. It loaded the host during the first three experiments of the campaign, which were therefore repeated (D64). Check the load average before measuring. |
+| 10 | **The machine crashed once** | Oct 12, 19:32, cause unknown (D58). |
+| 11 | **Parts of the survey's plan left out** | Delay to the client in the bid; Bully and ring in the running cloud; reordering on the running system. Each was judged not worth doing (D62), and the report must say so. |
+| 12 | **Phase 2** | Not started. Requirements and first design questions are in `docs/HANDOVER.md`, section 7. |
 
 ## 3. Limits accepted by decision (state them in the report)
 
@@ -79,34 +64,30 @@ results, and replace section 4 below with the new numbers.
   so a stall delays requests rather than piling them up.
 - `p99_during_fault_ms` in results produced before 2026-10-12 is too low (D39).
 
-## 4. Results so far
+## 4. Results
 
-These come from `results/sim-full` (emulated machines, **code before D31-D46**, 30 runs for
-imbalance, failure and pre-vote, 10 for scale and durability). All 460 runs ended with identical
-replicas and no failed request, and every reported number was recomputed from the raw data (D37).
-They will be replaced by the campaign in section 1.
-
-| Question | Result |
-|---|---|
-| One slow peer, 16 users | metric 486 req/s, random 95, static 31; the slow peer gets 6% / 33% / 100% of the work |
-| Healthy cluster | 4 users: metric 231, random 205 req/s. 16: 640 vs 474. 64: 819 vs 591. 128: 754 vs 540 |
-| Cost of fsync | 613 vs 894 req/s at 16 users; 943 vs 966 at 64 (log sync 2-3 ms) |
-| Pre-vote | 0 elections with it, 38 without, 37 without pre-vote and check-quorum; longest gap 26 ms vs 481 ms |
-| Silent coordinator | 8 users: longest gap 248 ms, recovery 218 ms. 32 users: 301 ms (worst 991), recovery 830 ms. 64 users: 907 ms (worst 16,381) |
-
-Measured since, on the current code (smaller samples):
+These are the final results from the emulated six machines. 30 runs per configuration, mean with
+the 95% confidence interval, each run one sample. Figures and the full discussion are in the
+overview PDF (`python tools/overview/build.py`) and in design log D63-D66.
 
 | Question | Result |
 |---|---|
-| Silent coordinator at 64 users, 40 runs | longest gap 178-335 ms (the 16 s case is gone, D34) |
-| 63 users, healthy | about 1150 req/s, from one client machine or from three (D45) |
-| Clocks 6 s apart, silent coordinator | 4 reassignments per run, as with no skew (was 862 before D44) |
-| Bid window 5 / 20 / 50 / 100 ms, silent worker | p99 43 / 54 / 80 / 130 ms; mean unchanged (D43) |
-| Suspicion timeout 150-2000 ms, silent worker | no measurable difference, no false suspicion (D43) |
-| Periodic agreed faults, one 60 s run at 16 users | 2 faults, longest gap 314 ms, no failed request |
+| One slow peer, 16 users (`sim-final3`) | Metric bidding 751 +- 21 req/s, p99 83 ms, the slow peer gets 3% of the work. Random 96 req/s (p99 545 ms), static 30 req/s |
+| Healthy cluster, metric against random (`sim-final2`) | 16 users: 647 against 691 req/s. 32 users: 724 against 725. 64 users: 682 against 662. 128 users: 603 against 591. Bidding brings no gain without imbalance. An older campaign showed bidding ahead; on the final code it is not (D66) |
+| Healthy cluster, highest-ID policy | Saturates one peer: 439 req/s at 16 users, 368 at 128 |
+| Cost weights, one slow peer (30 runs each) | New default 759 +- 14 against old 672 +- 9 req/s; p99 80 against 186 ms. Healthy: 887 +- 9 against 903 +- 19 (no difference) |
+| Coordinator silent for 2-20 s (`sim-final3`) | Longest gap without an answer 225 / 211 / 224 ms at 8 / 32 / 64 users (worst 306). Rejoin 0.5-0.8 s. First answer for a reassigned request after 0.66-0.70 s |
+| Periodic agreed faults, 60 s runs | Longest gap 165 ms at 16 users and 185 ms at 64 (worst 330); 615 and 662 req/s |
+| Pre-vote | 0 elections per run with it, 38.7 without, 37.6 without pre-vote and check-quorum; longest gap 27 against 487 ms |
+| Cost of log sync | 1 user: 92 against 129 req/s without sync. 128 users: 606 against 586 (no cost) |
+| Election timeout, coordinator silent | Longest gap 103 / 131 / 151 / 222 / 629 ms for 50-100 / 75-150 / 100-200 / 150-300 / 500-1000 ms; extra elections only at 50-100 |
+| Bucket width | 0.01-0.2 the same (about 705 req/s with a slow peer); 1.0 (nonce only) 95 req/s |
+| Leadership transfer against failure | Longest gap 29 against 206 ms |
+| Lost and duplicated peer messages | 0 / 1 / 5 / 10%: 892 / 816 / 545 / 350 req/s, p99 32 / 165 / 209 / 318 ms, no failed request, no election |
+| Cold starts of all three, 30 times | Coordinator after 205 ms on average (at most 275), always in term 1 |
+| 10 minutes at 32 users | 682,284 requests (1,137 req/s, 6.1 cores for three nodes); memory flat at about 225 MB per node after two minutes; log compacted to 5 MB; at most 79,716 request records kept |
 
-Log sync time bounds throughput and drifted between 2 ms and 8 ms on this disk between
-experiments. Compare runs only at similar `fsync_ms` (a column in `runs.csv`).
+Log sync time bounds throughput; compare runs only at similar `fsync_ms` (a column in `runs.csv`).
 
 ## 5. What became of B1-B11
 

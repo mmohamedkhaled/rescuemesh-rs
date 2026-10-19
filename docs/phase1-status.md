@@ -1,7 +1,7 @@
 # Phase 1: what is required, what is done, what is missing
 
-Written 2026-10-12, 19:15; rewritten the same day after the gaps against the survey were
-worked on (design log D53-D62). Phase 1 is due **November 4, 8 PM**.
+Written 2026-10-12; updated 2026-10-19 after the final campaign was read (design log D53-D67).
+Phase 1 is due **Wednesday, November 4, 8 PM**.
 
 Sources: the project text (`RescueMesh_Term_Project_v2.pdf`), the team's Phase 0 survey
 (`205_survey.pdf`), and the state of the code. (The two PDFs are kept out of the repository; ask a
@@ -21,11 +21,11 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 | Requirement | State | Notes |
 |---|---|---|
 | Three-node cloud and the Incident Processing and Coordination Service | Done | The plan combines severity, age, distance, resource availability and capability, as the text asks |
-| Distributed election for workload assignment; justify the load metrics | Partly | Implemented with six metrics, and justified in the design log (D5-D8, D35, D42). The default weights are still an open team decision (D42) |
+| Distributed election for workload assignment; justify the load metrics | Done | Six metrics; the weights chosen from 30-run measurements (D42, D63); bidding against two baselines measured with and without a slow peer |
 | Concurrent request processing; document the client and cloud-node parallelization models | Partly | Implemented. Described in the README and module comments; not yet written in a report |
 | Inject server failures of up to 20 s; transparent continuation | Done | The peers agree on a victim themselves, periodically (D12); clients never name a peer |
 | Server rejoin and state recovery | Done | Log replay or snapshot; a peer must prove it is caught up before it takes work (D11) |
-| Stress across increasing client loads; statistically meaningful data | Partly | The campaign was cut short by a machine crash at 19:32 (D58) and was started again at 20:08 on the current code: `results/sim-final2`, 30 runs of about 10,000 requests per configuration, 1 to 128 users. It takes most of a day |
+| Stress across increasing client loads; statistically meaningful data | Done (emulated) | 1,621 runs on six emulated machines, 30 per configuration, 1 to 128 users; no failed request; every number recomputed from the raw data. Not yet on physical machines |
 
 ### 1.2 Design points the text calls out
 
@@ -37,7 +37,7 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 | Every state-changing operation has an unambiguous identifier | Done |
 | Incident, resource and assignment records carry the fields listed in the text | Done |
 | A client is not hardwired to one server | Done: multicast, first answer wins (D21) |
-| Measure failover time and recovery time under different loads | Partly: collected at 8, 32 and 64 users by the campaign; not yet read and written up |
+| Measure failover time and recovery time under different loads | Done: at 8, 32 and 64 users (`sim-final3`) |
 
 ### 1.3 Demonstration scenarios that belong to Phase 1
 
@@ -56,22 +56,22 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 |---|---|
 | Latency: mean, median, p95, p99 | Collected |
 | Throughput against the number of concurrent clients | Collected |
-| Election frequency, duration, message overhead | Partly: counts and bytes are in `runs.csv`; duration is now there too as `coordinator_gap_ms` (D55); not analysed |
+| Election frequency, duration, message overhead | Measured: `elections`, `coordinator_gap_ms`, `vote_msgs`, `vote_bytes`; to be written up |
 | Load distribution and whether the policy is fair and effective | Collected |
-| Behaviour before, during and after an injected failure | Collected |
+| Behaviour before, during and after an injected failure | Collected (`sim-final3`) |
 | Recovery and convergence time after a rejoin | Collected |
 | CPU, memory, network, queue behaviour | Done since D60: `cpu_cores` and `rss_mb` in every `runs.csv`; queue, memory and log size over time with `rm-load --sample-ms`. Memory is read on Linux only |
-| Results checked against raw data, summarized and plotted | **Not done** until the campaign finishes |
+| Results checked against raw data, summarized and plotted | Done: `tools/analyse.sh`, `scripts/plot.py`, the overview PDF |
 
 ### 1.5 Engineering and report
 
 | Requirement | State |
 |---|---|
-| Shared design log with alternatives and reversals | Done (D1-D62) |
+| Shared design log with alternatives and reversals | Done (D1-D67) |
 | Message formats, error handling, timeouts, retries, state ownership defined | Done (README) |
 | Workload generator and fault-injection controls | Done |
 | Clear which functions come from libraries and which we wrote | Done (README table) |
-| **Version control with a clear history** | **Not done: nothing is committed** (the tree is ready: 69 files, `.gitignore` set for a public repository). The crash of Oct 12 destroyed one source file, which was recovered only because a second copy existed (D58) |
+| Version control with a clear history | Done | Public repository; course PDFs, personal data and results kept out |
 | **Phase 1 report** | **Not started.** The material exists in the README, the design log, `known-issues.md` and `verification.md` |
 | **Contribution section for each member** | **Not started** |
 | Every member can explain the architecture at the demo | For the team. The seven programs in `examples/` are a way in |
@@ -163,21 +163,19 @@ whether it is worth doing (design log D59-D62).
 5. **The commit time of a replacement assignment.** The first answer for a reassigned request is
    measured instead (D61).
 
-**Built and tested, with the measurement queued behind the campaign**
-(`tools/after_campaign.sh` runs them into `results/study2`; then
-`python3 tools/study_summ.py results/study2`, and a design-log entry with the numbers)
+**Built, tested and measured** (`results/study2`, `study3`; design log D63-D66)
 
-| Study | Answers |
+| Study | Answer |
 |---|---|
-| `bucket` | Bucket width of the tie rule: 0.01, 0.05, 0.2, 1.0 |
-| `election` | Election timeouts 50-100, 150-300, 500-1000 ms. **The default stays unjustified until this is read** |
-| `transfer` | A planned change of coordinator against a failure |
-| `lossy` | 0, 1, 5, 10% of peer messages dropped and duplicated |
-| `growth` | Log, memory and retained records over a 10-minute run; queue spread; CPU |
-| `coldstart` | Split votes and time to a coordinator when all three start together, 30 times |
+| `bucket` | 0.01-0.2 behave the same; 1.0 (the nonce alone) gives a slow peer a third of the work. 0.05 kept |
+| `election` | Outage roughly proportional to the timeout (151 ms at 100-200 against 222 at 150-300); extra elections at 50-100. 150-300 kept until re-tested on real machines (D65) |
+| `transfer` | A planned hand-over interrupts service for 29 ms against 206 ms for a failure |
+| `lossy` | 1-10% lost and doubled peer messages cost latency and throughput, never correctness |
+| `growth` | Memory, log size and retained records flat after two minutes of a 10-minute run |
+| `coldstart` | 30 of 30 cold starts elected a coordinator in term 1, after 205 ms on average |
 
-**Measured in every new run, not yet looked at across the campaign**
-`coordinator_gap_ms`, `bid_age_ms`, `first_reassigned_done_ms`, `cpu_cores`, `rss_mb`.
+`coordinator_gap_ms`, `bid_age_ms`, `first_reassigned_done_ms`, `cpu_cores` and `rss_mb` are in
+every run of `sim-final3`; the report should use them.
 
 **Changed on purpose (state it in the report, section 2.2)**
 Who proposes the winner; who answers a status query; the I/O term.
@@ -186,16 +184,12 @@ Who proposes the winner; who answers a status query; the I/O term.
 
 ## 4. What is left for Phase 1, in order
 
-1. **Commit and push the work**, in several commits that follow the order it was done in. The
-   course requires a clear history, and the crash showed what an uncommitted tree risks. It does
-   not need to wait for the campaign: results are not part of the repository.
-2. **Read the campaign when it finishes** (`results/sim-final2`): check for "RUN FAILED", run
-   `tools/summ.py`, `tools/verify_run.py --all`, `scripts/plot.py`, `tools/study_summ.py` on
-   `results/study30` and `results/study2`; replace the numbers in `known-issues.md`.
-3. **Decide the default cost weights** (D42) and rerun `imbalance` if they change.
-4. **Run on the six physical machines**: the four demo scenarios and the key experiments.
-5. **Look at the CPU and memory now recorded per run** (`cpu_cores`, `rss_mb`; D60) and report them.
-6. **Read the six queued studies** (section 3) and write their results into the design log;
-   decide the default election timeout and bucket width from them.
-7. **Write the report**, including the deviations in 2.2 and each member's contribution section.
-8. Analyse the election measurements (frequency, duration, overhead), which are collected but unread.
+The work is divided among five students, with a timeline, in `docs/phase1-remaining-work.md`.
+
+1. **Run on the six physical machines** (`docs/physical-testing.md`): the demo scenarios first,
+   then `imbalance`, `failure`, `scale` and `durability`, and the election-timeout re-check (D65).
+2. **Choose the planner effort** for the lab hardware.
+3. **Write the report**, including the deviations in 2.2, the items left out in section 3, and
+   each member's contribution section.
+4. **Rehearse the demo** on the six machines; every member must be able to explain the architecture.
+5. **Confirm the new default cost weights** as a team (D63).

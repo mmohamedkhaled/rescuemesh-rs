@@ -30,7 +30,8 @@ The course's project description and the team's Phase 0 survey are referred to b
 Where to read next: `docs/design-log.md` (every decision and why), `docs/known-issues.md` (open work
 and results so far), `docs/phase1-status.md` (the Phase 1 requirements and the survey's plan, item by
 item: done or missing), `docs/verification.md` (which test supports which claim), `docs/HANDOVER.md`
-(how to work on the development machine, and what Phase 2 requires).
+(how to work on the development machine, and what Phase 2 requires), `docs/physical-testing.md`
+(the six-machine procedure), `docs/phase1-remaining-work.md` (what is left, divided among five students).
 
 ## What is in the box
 
@@ -201,7 +202,7 @@ the two system calls that read CPU time.
 ## Running on the six demo machines
 
 The full procedure (network, clocks, choosing the planner effort, the demo, the experiments, Windows
-lab machines, troubleshooting) is section 9 of `docs/RescueMesh-Phase1-overview.pdf`. In short, from
+lab machines, troubleshooting) is `docs/physical-testing.md`, also section 9 of the overview PDF. In short, from
 one client machine with SSH access to the three cloud machines:
 
 ```bash

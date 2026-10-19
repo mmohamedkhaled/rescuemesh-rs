@@ -1,7 +1,8 @@
 # Handover for the next Claude session
 
-Written 2026-10-12, updated the same day after a third audit. Read this first, then
-`docs/known-issues.md` (results and open items) and `docs/design-log.md` (decisions D1-D62, with reasons). The project text is
+Written 2026-10-12, last updated 2026-10-19 after the final campaign was read. Read this first,
+then `docs/known-issues.md` (results and open items), `docs/design-log.md` (decisions D1-D67, with
+reasons) and `docs/phase1-remaining-work.md` (what is left, divided among five students). The project text is
 `RescueMesh_Term_Project_v2.pdf`; the team's Phase 0 survey is `205_survey.pdf`. Both PDFs are in the
 working folder but are not in the repository (see section 6).
 
@@ -122,71 +123,43 @@ Traps that cost time in earlier sessions:
 
 ## 5. Phase 1: what is finished and what is not
 
-Finished: the cloud, both elections, planner, fault injection (manual, agreed, periodic), recovery,
-client middleware, workload generator, experiment scripts, figures, the emulated machines, and three
-audits with fixes (D23-D52), parameter studies, an audit of the measurement code, seven examples, and the
-work on the gaps against the survey (D53-D57: configuration check, leadership transfer, Bully and ring
-baselines in simulation, two new measurements) and on the rest of its plan (D59-D61: lossy links,
-CPU/memory/queue sampling, the first reassigned completion, cold starts; D62 says what was left out and why).
+**Finished:** the cloud, both elections, the planner, fault injection (manual, agreed, periodic),
+recovery, leadership transfer, client middleware, workload generator, experiment and analysis
+scripts, the emulated machines, three audits with fixes (D23-D52), the work on the survey's gaps
+(D53-D62), seven examples, the final measurements (D63-D66), and the tooling for real machines (D67).
 
-**The third audit (Oct 12, about 17:00-17:40)** read everything again and fixed: a snapshot that
-wiped entries a follower had acknowledged (D47), an acknowledgement that could leave before a
-term write was on disk (D48), overdue work that never moved under the baselines or when it was
-the coordinator's own (D49), a duplicated conflict that planned a request twice (D50, no test),
-and smaller things (D51). It changed sources in the Windows checkout and in `~/rm-test` only.
+**State on Oct 19, evening.** Nothing is running in WSL.
+- **Final results.** `results/sim-final2`: the full campaign, used for `prevote`, `scale` and
+  `durability`. `results/sim-final3`: `imbalance`, `failure` and `periodic`, repeated on a quiet
+  machine with the new default weights. The studies are in `results/study2`, `study3` and
+  `study30`. No failed request; every run verified against its raw data.
+- **Where the results live.** In WSL under `~/rm/results`, with summaries (no per-request logs)
+  copied to `results/` in the Windows checkout by `tools/fetch_results.sh`. `tools/analyse.sh DIR`
+  prints every summary; `tools/inspect_runs.py` looks inside single runs.
+- **The overview PDF.** `docs/RescueMesh-Phase1-overview.pdf` is built from those copies by
+  `python tools/overview/build.py`. It is git-ignored at the user's request; the generator is
+  tracked. `tools/overview/render.sh` renders its pages to PNG for checking.
+- **Older result sets.** `results/sim-final` (the attempt cut short by the crash) and
+  `results/sim-full` (the first campaign, older code) are kept only for comparison.
+- **The other job.** `pmu-heavy2.service` belongs to the user and was not running on Oct 19. When
+  it runs it loads 6-15 cores; check the load average before measuring (D64).
+- **Default cost weights.** They changed to 250/100/50/500/50/50 (D63); the team should confirm it.
 
-**The crash (Oct 12, 19:32).** The machine went down without a clean shutdown. It destroyed
-`src/node.rs` (restored from `~/rm-test`) and killed the campaign in `prevote` (D58). Since then:
-- `~/rm` holds the current code. The campaign was started again at 20:08 with
-  `tools/restart_campaign.sh`: results in `results/sim-final2`, log `results/campaign.log`.
-  `results/sim-final` is the first, incomplete attempt on older code; keep it for comparison.
-- `tools/after_campaign.sh` is waiting in the background. When the log says "campaign done" it
-  runs the `bucket`, `election`, `transfer`, `lossy`, `growth` and `coldstart` studies into
-  `results/study2`. If the list of studies changes, sync `~/rm-test` and run `tools/rewait.sh` there.
-- A hidden `wsl -- sleep 259200` on Windows keeps the Linux VM alive. If the machine restarts
-  again, nothing resumes by itself: run `wsl -d Ubuntu -- bash /root/rm-test/tools/restart_campaign.sh`.
-- **Do not run `tools/launch.sh` while the campaign is running: it kills it.**
-- **Do not run `tools/selfcheck.sh` with changed code before the studies have started**: it rewrites
-  `~/rm-test`, and `after_campaign.sh` copies `~/rm-test` into `~/rm` before it runs them.
-- `/root/pmuw`, the user's other job, was also stopped by the crash. It was not restarted by us; it
-  came back by itself (`pmu-heavy2.service`) and loads the machine more than before.
-- `tools/progress.sh` (run inside WSL) prints which experiment is running, how many runs are done
-  and whether any failed. At 20:50 `imbalance` was finished (90 runs) and `failure` had started,
-  with no failed run. Expected end: Oct 13, between about 16:00 and 20:00, then about an hour of
-  studies. That is an estimate; `scale` and `durability` have never been run at this size.
-
-**In progress when this was written (Oct 12, evening)**
-- The full campaign, `tools/campaign.sh`, was started in `~/rm` with results in `results/sim-final`
-  and log `results/campaign.log`: imbalance, failure, periodic, prevote, scale and durability at 30
-  runs each and every load, then the weights comparison at 30 runs (`results/study30`). It takes
-  most of a day. Check for "campaign done"; then:
-  `python3 tools/summ.py results/sim-final`, `python3 tools/verify_run.py --all results/sim-final`,
-  `python3 scripts/plot.py results/sim-final`, `python3 tools/study_summ.py results/study30`,
-  and copy the results (without `requests.csv`) to the Windows checkout as was done for `sim-full`.
-  Look for lines "RUN FAILED" in the log. (Paths in this list say `sim-final`; the campaign that
-  counts is now `sim-final2`, and `results/study2` has the three newer studies.)
-- The parameter studies are finished and written up (design log D42-D46). `results/study` in WSL.
-
-**Not done**
-1. **Read and write up the campaign** when it finishes; replace the numbers in
-   `known-issues.md` that come from `results/sim-full` (older code, and its `p99_during_fault_ms`
-   is too low, D39).
-2. **A decision on the default cost weights** (D42). The data favours 250/100/50/500/50/50. It was
-   left to the team; if adopted, change `SharedConfig::default` and rerun `imbalance`.
-3. **Real machines.** Nothing has run on more than one physical machine. Not emulated: separate
-   disks, memory, `/proc/stat` (so nodes ran without `--system-cpu`).
-4. **Resource metrics.** The project text asks for CPU, memory, network and queue behaviour "where
-   relevant". Messages and bytes per class, queue length and cost are in the node status; memory
-   and CPU over time are not recorded per run.
-5. **The Phase 1 report** and each member's contribution section. The material is in `README.md`,
-   the design log, `known-issues.md` and `verification.md`; figures in `results/*/figures`.
-6. **A work distribution for Phase 2.** The Phase 1 one covered what remains of Phase 1 only, and is no longer in the folder (section 1).
-7. Untested settings: suspicion timeout at 64 users; imbalance caused by CPU shortage or a slow
-   disk rather than slow plans (D42, D43).
-8. Open by decision, to state in the report: the control channel is unauthenticated; the delay
-   term in the bid is peer-to-peer, not to the client; `--no-fsync` plus power loss is unsafe;
-   retention and expiry times still assume clocks within seconds (D44); latency is measured with
-   closed-loop users, so a stall delays the next request instead of piling requests up.
+**Not done** (divided in `docs/phase1-remaining-work.md`)
+1. **Physical machines.** Nothing has run on real hardware. Procedure: `docs/physical-testing.md`.
+   `scripts/ssh-cluster.sh` has only been tried against stand-in machines.
+2. **The Phase 1 report** and each member's contribution section.
+3. **Demo rehearsal** on the six machines.
+4. **Election timeout on real machines:** re-test 100-200 ms against 150-300 ms (D65).
+5. **Planner effort** for the lab hardware.
+6. **A work distribution for Phase 2.**
+7. **Open by decision, to state in the report:**
+   - the control channel and peer messages are unauthenticated;
+   - the delay term in the bid is peer-to-peer, not to the client;
+   - `--no-fsync` plus power loss is unsafe;
+   - retention and expiry times still assume clocks within seconds (D44);
+   - latency is measured with closed-loop users;
+   - the items of the survey left out (D62).
 
 The requirements of the project text and the plan in the team's survey are checked item by item in
 `docs/phase1-status.md`; it also lists where the code differs from the survey's proposal and which
@@ -198,8 +171,9 @@ How to check your own work here: `docs/verification.md` (tests per claim, `tools
 
 ## 6. Version control
 
-State on Oct 12, 21:00: branch `main` has **no commits yet**; 69 files are ready to be tracked. The
-remote `origin` is `github.com/mmohamedkhaled/rescuemesh-rs`.
+State on Oct 19: the work up to Oct 12 is committed and pushed to `origin`
+(`github.com/mmohamedkhaled/rescuemesh-rs`) in twelve commits. Later changes were given to the user
+as further commit commands.
 
 **The user commits and pushes themselves.** They asked for the commands, not for the commit: do
 not run `git commit` or `git push`. Commit messages must **not** carry a "Co-Authored-By: Claude"
