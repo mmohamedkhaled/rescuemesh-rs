@@ -113,7 +113,10 @@ fi
 
 if want election; then
   # Election timeout range, with the heartbeat at a third of the minimum. The coordinator is silent for 8 s.
-  for t in "50 100 15" "150 300 50" "500 1000 150"; do
+  # ELECTION_SETS="100 200 33;75 150 25" replaces the list: min, max and heartbeat per set, ";" between sets.
+  sets=("50 100 15" "150 300 50" "500 1000 150")
+  [[ -n "${ELECTION_SETS:-}" ]] && IFS=";" read -ra sets <<<"$ELECTION_SETS"
+  for t in "${sets[@]}"; do
     set -- $t
     fresh --election-min $1 --election-max $2 --heartbeat $3
     for run in $(seq 1 $RUNS); do
