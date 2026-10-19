@@ -122,6 +122,14 @@ def f1(x):
 
 def build():
     K = keyfigures.key_numbers()
+    el = K["election"]
+    if "100-200" in el:
+        K["election_text"] = (
+            f"Shorter timeouts shorten the outage: {f0(el['100-200'][0])} ms at 100-200 against {f0(el['150-300'][0])} ms at the default "
+            f"150-300. At 50-100 ms some runs started extra elections (up to {el['50-100'][2]:.0f} in a run). 150-300 ms stays the default "
+            "for now: the campaign was measured with it, and on real machines, with real network jitter and disks that stall, a "
+            "narrower margin may cause elections that the emulation did not show. 100-200 ms is a candidate to adopt if it starts no "
+            "extra election on the physical machines (design log D65).")
     F = figures.all_figures(FIG_DIR)
     src = data.USED
     today = datetime.date.today().strftime("%B %d, %Y").replace(" 0", " ")
@@ -162,8 +170,10 @@ def build():
         f"On a healthy cluster bidding brings no clear gain: at 16 users metric served {f0(K['scale_metric_16_thr'])} and random "
         f"{f0(K['scale_random_16_thr'])} requests per second, at 32 users both about {f0(K['scale_metric_32_thr'])}. Its value is under imbalance, "
         "which is the trade-off the survey predicted.",
-        f"When the coordinator stops responding, service resumes within about {f0(K['fail_8_gap'])}-{f0(K['fail_64_gap'])} ms; "
-        f"the returning peer catches up in {f1(K['fail_8_rec'] / 1000)}-{f1(K['fail_64_rec'] / 1000)} s depending on load.",
+        f"When the coordinator stops responding, service resumes after {f0(min(K['fail_8_gap'], K['fail_32_gap'], K['fail_64_gap']))}-"
+        f"{f0(max(K['fail_8_gap'], K['fail_32_gap'], K['fail_64_gap']))} ms on average (worst run {f0(max(K['fail_8_gapmax'], K['fail_32_gapmax'], K['fail_64_gapmax']))} ms); "
+        f"the returning peer catches up in {f1(min(K['fail_8_rec'], K['fail_32_rec'], K['fail_64_rec']) / 1000)}-"
+        f"{f1(max(K['fail_8_rec'], K['fail_32_rec'], K['fail_64_rec']) / 1000)} s.",
         f"Pre-vote matters: without it a returning peer forced {f1(K['prevote_no-pre-vote_elections'])} elections per run, with it "
         f"{f1(K['prevote_default_elections'])}.",
     ])
@@ -253,7 +263,7 @@ def build():
 
     # ------------------------------------------------------------------ 4 decisions
     story += [Spacer(1, 10), P("4. The main design decisions", "h1"),
-              P("Every decision, alternative and reversal is recorded in <font face='Courier'>docs/design-log.md</font> (entries D1-D66); "
+              P("Every decision, alternative and reversal is recorded in <font face='Courier'>docs/design-log.md</font> (entries D1-D67); "
                 "this table is the short version. The numbers are the ones that settled each decision.")]
     dec = [
         ["Decision", "Instead of", "Why", "Log"],
@@ -370,12 +380,15 @@ def build():
     first = ""
     if K.get("fail_8_first"):
         first = (f" The first answer for a request that had to move to another worker came {f0(K['fail_8_first'])}, {f0(K['fail_32_first'])} and "
-                 f"{f0(K['fail_64_first'])} ms after the fault at 8, 32 and 64 users.")
+                 f"{f0(K['fail_64_first'])} ms after the fault at 8, 32 and 64 users: a new coordinator must be elected first (about 200 ms), "
+                 "then it suspects the silent peer after 400 ms and the work is bid for again.")
     story += [P(f"Service continues: the longest time without any answer was {f0(K['fail_8_gap'])}, {f0(K['fail_32_gap'])} and {f0(K['fail_64_gap'])} ms on "
                 f"average at 8, 32 and 64 users (worst runs {f0(K['fail_8_gapmax'])}, {f0(K['fail_32_gapmax'])}, {f0(K['fail_64_gapmax'])} ms). That is the "
-                f"election timeout, plus the 400 ms suspicion for requests the silent peer was holding.{first} The returning peer replays "
-                f"{f0(K['fail_8_rec_entries'])} to {f0(K['fail_64_rec_entries'])} entries and is caught up after {f1(K['fail_8_rec'] / 1000)} to "
-                f"{f1(K['fail_64_rec'] / 1000)} s; recovery time grows with what it missed. No request failed and every run ended with identical replicas.")]
+                f"election timeout: requests the silent peer was not holding are answered by the others as soon as there is a new coordinator.{first} "
+                f"The returning peer replays {f0(K['fail_8_rec_entries'])} to {f0(K['fail_64_rec_entries'])} entries on average and is caught up after "
+                f"{f1(min(K['fail_8_rec'], K['fail_32_rec'], K['fail_64_rec']) / 1000)} to {f1(max(K['fail_8_rec'], K['fail_32_rec'], K['fail_64_rec']) / 1000)} s; "
+                "the time rises with the entries missed (about 42 ms per 1,000, correlation 0.45) but varies from run to run. "
+                "No request failed and every run ended with identical replicas.")]
     story += [P("6.4 The peers inject the failures themselves", "h2"),
               P(f"Every 30 s the peers agree on a victim, silent for a random time up to 20 s, during 60 s runs. Longest gap without an answer: "
                 f"{f0(K['per_16_gap'])} ms on average at 16 users (worst {f0(K['per_16_gapmax'])}) and {f0(K['per_64_gap'])} ms at 64 users "
@@ -457,7 +470,7 @@ def build():
         ["Latency, throughput, election overhead, load distribution, failure and recovery behaviour", "<b>Measured</b>"],
         ["CPU, memory, network, queue behaviour", "Recorded per run since D60; to be written up"],
         ["Demo scenarios: normal, imbalance, failure, recovery, scale", "Scripted (scripts/demo.sh); <b>not yet rehearsed on six machines</b>"],
-        ["Design log with alternatives and reversals", "<b>Done</b> (D1-D66)"],
+        ["Design log with alternatives and reversals", "<b>Done</b> (D1-D67)"],
         ["Version control with a clear history", "<b>Done</b>; public repository without course material or personal data"],
         ["Phase 1 report and contribution sections", "<b>Not started</b>"],
     ], [8.5 * cm, W - 8.5 * cm])]
@@ -589,7 +602,9 @@ target\\release\\rm-load.exe --nodes $N run --users 32 --duration 60 --label run
     story += [PageBreak(), P("Appendix: where to read more", "h1"), table([
         ["Document", "What it holds"],
         ["README.md", "How to build, run, test; message formats; timers; command reference"],
-        ["docs/design-log.md", "Every decision (D1-D66): what, what else was considered, why, and the number behind it"],
+        ["docs/design-log.md", "Every decision (D1-D67): what, what else was considered, why, and the number behind it"],
+        ["docs/phase1-remaining-work.md", "The remaining Phase 1 work, divided among five students, with a timeline"],
+        ["docs/physical-testing.md", "Section 9 of this document as a Markdown file in the repository"],
         ["docs/phase1-status.md", "The project text and the team's survey, item by item"],
         ["docs/verification.md", "Which test or measurement supports each claim, and what has none"],
         ["docs/known-issues.md", "Open items and accepted limits"],
