@@ -266,7 +266,9 @@ impl Default for SharedConfig {
             version: 1,
             policy: Policy::Metric,
             bucket_micros: 50_000,
-            weights: [400, 150, 50, 250, 50, 100],
+            // Service time first (design log D42, D63): with one slow peer 759 against 672 req/s and
+            // p99 80 against 186 ms over 30 runs each; no difference on a healthy cluster.
+            weights: [250, 100, 50, 500, 50, 50],
             max_queue: 16,
             rtt_limit_us: 20_000,
             service_limit_us: 200_000,
