@@ -44,12 +44,15 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 |---|---|
 | `scripts/cluster.sh` | Start, stop, restart or wipe a local three-node cluster |
 | `scripts/sim6.sh` | The same on six emulated machines (network namespaces) |
+| `scripts/ssh-cluster.sh` | The same on three real cloud machines, over SSH; also deploys, compares clocks, collects event logs |
 | `scripts/demo.sh` | Normal operation, load imbalance, server failure, server recovery, agreed fault |
 | `scripts/experiments.sh` | The measurement campaigns (`quick` or `full`) |
 | `scripts/plot.py` | Figures from the experiment results |
 | `tools/campaign.sh`, `tools/study.sh` | The full campaign and the parameter studies on the emulated machines |
 | `tools/restart_campaign.sh`, `tools/after_campaign.sh`, `tools/rewait.sh` | Start the campaign again from the verified copy; run the newer studies when it ends; replace the waiting script |
 | `tools/progress.sh` | Where a running campaign is: experiment, runs done, failed runs |
+| `tools/analyse.sh`, `tools/inspect_runs.py`, `tools/fetch_results.sh` | Summaries, checks and figures for a finished campaign; the longest gaps of a run and what was open across them; copying results to Windows |
+| `tools/overview/build.py` | Builds `docs/RescueMesh-Phase1-overview.pdf` (system, decisions, results, status, testing on six machines) from the results |
 | `tools/try_transfer.sh`, `tools/try_new.sh` | A quick look at leadership transfer and at the newer measurements on a local cluster |
 | `tools/verify_run.py` | Recompute a run's reported numbers from its raw request log |
 | `tools/selfcheck.sh`, `tools/mutation_check.py` | Tests plus a measurement check on Linux; proof that each test fails without its fix |
@@ -197,7 +200,22 @@ the two system calls that read CPU time.
 
 ## Running on the six demo machines
 
-On each of the three cloud machines (same `--cluster` string everywhere):
+The full procedure (network, clocks, choosing the planner effort, the demo, the experiments, Windows
+lab machines, troubleshooting) is section 9 of `docs/RescueMesh-Phase1-overview.pdf`. In short, from
+one client machine with SSH access to the three cloud machines:
+
+```bash
+export CLOUD_HOSTS=you@10.0.0.1,you@10.0.0.2,you@10.0.0.3   # node 1, 2, 3 in order
+export NODES=10.0.0.1:7001,10.0.0.2:7001,10.0.0.3:7001
+export CLUSTER=scripts/ssh-cluster.sh MANAGED=1
+scripts/ssh-cluster.sh deploy && scripts/ssh-cluster.sh clocks && scripts/ssh-cluster.sh start
+scripts/demo.sh                      # or: RUNS=30 scripts/experiments.sh full imbalance
+```
+
+`ssh-cluster.sh` has the same commands as `cluster.sh` and `sim6.sh`, so the demo and experiment scripts
+run unchanged. It has been tried against stand-in machines on one host, not yet on real ones.
+
+By hand instead, on each of the three cloud machines (same `--cluster` string everywhere):
 
 ```bash
 rm-node --id 1 --cluster 1=10.0.0.1:7001,2=10.0.0.2:7001,3=10.0.0.3:7001 --data /var/tmp/rm --system-cpu
