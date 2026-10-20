@@ -44,7 +44,7 @@ Name: ______________________
 - `failure`, `periodic`, `prevote` (`results/sim-final3`, `results/sim-final2`).
 - The election-timeout study (`results/study2`, `results/study3`).
 - `coldstart` and `transfer` (`results/study2`).
-- Election overhead (D68): one election per fault, about 7 vote messages, 12 ms without a coordinator after giving up on the old one.
+- Election overhead (D69): one election per fault, about 7 vote messages, 12 ms without a coordinator after giving up on the old one.
 
 **On the physical machines:**
 - Run the `failure` experiment at 8, 32 and 64 users.
@@ -103,12 +103,12 @@ Name: ______________________
 - `scale`, the three policies on a healthy cluster (`sim-final2`).
 - The 30-run weights comparison (`study30`, `study3`).
 - The bucket-width study (`study2`).
-- `cpuload` (`sim-final4`): bidding against real CPU load on one peer (D68).
+- `cpuload` (`sim-final4`): bidding against real CPU load on one peer (D69).
 - Bid age (`bid_age_ms`, `sim-final3`): about 6 ms at 8 users, 22 ms at 32 and 70 ms at 64. Bids are older under load, so the choice is made on staler measurements; explain what that costs.
 
 **On the physical machines:**
 - Choose the planner effort for the lab hardware (overview PDF, section 9.3).
-- Run `imbalance` (an added delay) and `cpuload` (real CPU load from busy threads, `scripts/experiments.sh full cpuload`). On the emulated machines bidding gave the loaded peer 20% of the work and 722 against 587 requests per second for random (D68); check that it holds on real hardware.
+- Run `imbalance` (an added delay) and `cpuload` (real CPU load from busy threads, `scripts/experiments.sh full cpuload`). On the emulated machines bidding gave the loaded peer 20% of the work and 722 against 587 requests per second for random (D69); check that it holds on real hardware.
 
 **Report sections:**
 - Load-balancing policy.

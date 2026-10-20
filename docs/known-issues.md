@@ -1,7 +1,7 @@
 # Known issues and open work
 
-Current as of 2026-10-20 (D68). This file says what is open now. How each thing was found and
-decided is in `docs/design-log.md` (D1-D68); what is tested is in `docs/verification.md`; how to
+Current as of 2026-10-20 (D69). This file says what is open now. How each thing was found and
+decided is in `docs/design-log.md` (D1-D69); what is tested is in `docs/verification.md`; how to
 work on this machine is in `docs/HANDOVER.md`.
 
 Earlier versions of this file listed eleven issues (B1-B11) seen on the first development laptop.
@@ -18,8 +18,8 @@ Nothing is running. The final measurements are complete and checked against thei
 |---|---|---|
 | `results/sim-final2` | Full campaign (Oct 12-13): `prevote`, `scale`, `durability` used from here | 1,380 |
 | `results/sim-final3` | `imbalance`, `failure`, `periodic` repeated on a quiet machine with the current default weights (D64) | 241 |
-| `results/sim-final4` | `cpuload`: real CPU load on one peer, 30 runs per policy (Oct 20, D68) | 90 |
-| `results/check-d68` | 10 `periodic` runs that check the `coordinator_gap_ms` fix (D68); not for throughput | 10 |
+| `results/sim-final4` | `cpuload`: real CPU load on one peer, 30 runs per policy (Oct 20, D69) | 90 |
+| `results/check-d68` | 10 `periodic` runs that check the `coordinator_gap_ms` fix (D69); not for throughput | 10 |
 | `results/study2`, `study3`, `study30` | Parameter studies: weights, bucket width, election timeouts, transfer, lossy links, growth, cold starts | 219 |
 
 No request failed and no run ended with diverging replicas. The result sets live in WSL under
@@ -36,9 +36,9 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 | 3 | **Election timeout** | 150-300 ms is kept; 100-200 ms cut the outage by a third with no extra election on the emulated machines. Re-test on the physical machines before deciding (D65). |
 | 4 | **Planner effort for the demo machines** | 300 was chosen on a laptop. Pick a value for the lab hardware (`docs/physical-testing.md`, section 3). |
 | 5 | **Default cost weights changed** | 250/100/50/500/50/50 since D63. The team should confirm it. |
-| 6 | **Untested setting** | Imbalance caused by a slow disk on one peer. (Closed on Oct 20, D68: the suspicion timeout at 64 and 128 users, no false suspicion in 630 runs; CPU shortage on one peer, the `cpuload` experiment.) |
+| 6 | **Untested setting** | Imbalance caused by a slow disk on one peer. (Closed on Oct 20, D69: the suspicion timeout at 64 and 128 users, no false suspicion in 630 runs; CPU shortage on one peer, the `cpuload` experiment.) |
 | 7 | **A burst can herd** | A burst of simultaneous requests can still all go to one peer (D35). The behaviour is unchanged; the test no longer asserts otherwise (D52). |
-| 8 | ~~One fix without a test~~ | Closed on Oct 20 (D68): `a_conflicting_completion_in_the_log_twice_starts_one_new_plan`, also in the mutation check. |
+| 8 | ~~One fix without a test~~ | Closed on Oct 20 (D69): `a_conflicting_completion_in_the_log_twice_starts_one_new_plan`, also in the mutation check. |
 | 9 | **Another job on the test host** | A mutation-testing job (`pmu-heavy2.service`) shares the WSL machine and restarts by itself. It loaded the host during the first three experiments of the campaign, which were therefore repeated (D64). Check the load average before measuring. |
 | 10 | **The machine crashed once** | Oct 12, 19:32, cause unknown (D58). |
 | 11 | **Parts of the survey's plan left out** | Delay to the client in the bid; Bully and ring in the running cloud; reordering on the running system. Each was judged not worth doing (D62), and the report must say so. |

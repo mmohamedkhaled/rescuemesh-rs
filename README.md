@@ -8,9 +8,13 @@ Educational system only. All incidents, zones and resources are synthetic.
 
 ## Quick start
 
+For the interactive local website, run `python dashboard/launcher.py` (or double-click
+`dashboard/start.cmd`). Open `http://127.0.0.1:8765` to manage client workloads, cloud-peer faults,
+repeated experiments, and result charts. See [the dashboard guide](dashboard/README.md).
+
 ```bash
 cargo build --release
-cargo test --release            # 87 unit tests + 13 end-to-end tests, about 10 s
+cargo test --release            # 88 unit tests + 13 end-to-end tests, about 10 s
 cargo run --release --example quickstart   # three peers in one process, one incident, its plan
 
 scripts/cluster.sh start        # three nodes on 127.0.0.1:7001-7003

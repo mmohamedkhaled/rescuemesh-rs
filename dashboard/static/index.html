@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#142233"><title>RescueMesh Lab — Simulation workspace</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css"><script src="/app.js" defer></script></head>
+<body>
+<aside class="rail">
+  <a class="brand" href="/" aria-label="RescueMesh Lab home"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M8 9L28 10L18 28Z"/><circle cx="8" cy="9" r="4"/><circle cx="28" cy="10" r="4"/><circle cx="18" cy="28" r="4"/></svg><span>RescueMesh<small>SIMULATION LAB</small></span></a>
+  <div class="rail-label">WORKSPACE</div>
+  <nav aria-label="Main navigation">
+    <button class="nav active" data-view="overview"><span data-icon="grid"></span>Overview</button>
+    <button class="nav" data-view="clients"><span data-icon="users"></span>Simulated clients</button>
+    <button class="nav" data-view="experiments"><span data-icon="flask"></span>Experiments</button>
+    <button class="nav" data-view="results"><span data-icon="chart"></span>Results & analysis</button>
+    <button class="nav" data-view="requirements"><span data-icon="book"></span>PDF requirements</button>
+  </nav>
+  <div class="rail-bottom"><span class="local-dot"></span> LOCAL WORKSPACE<p>Rust engine · Phase 1<br>All data stays on this computer.</p><button class="rail-link" data-action="engine">Engine configuration <span>↗</span></button></div>
+</aside>
+<div class="workspace">
+  <header class="topbar"><span class="breadcrumb">WORKSPACE <b>/</b> CAMPUS RESPONSE</span><div class="connection"><span id="connection-dot" class="dot"></span><span id="connection-text">Connecting to local engine</span></div></header>
+  <main>
+    <div class="page-heading"><div><div class="eyebrow">RESCUEMESH LAB / PHASE 1</div><h1 id="page-title">Simulation overview</h1><p id="page-description">Observe the cluster. Change the conditions. Follow the evidence.</p></div><div class="toolbar"><button class="button ghost" data-action="check" id="check-button">Check replicas</button><button class="button secondary" data-action="stop" id="stop-button">Stop cluster</button><button class="button primary" data-action="start" id="start-button">Start cluster <span>↗</span></button></div></div>
+    <div id="error-banner" class="banner" hidden></div>
+    <div id="page"></div>
+    <footer>RescueMesh · CSCE 4411 experiment workspace<span>Local simulation on one physical machine</span></footer>
+  </main>
+</div>
+<dialog id="modal"><div id="modal-content"></div></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+</body></html>

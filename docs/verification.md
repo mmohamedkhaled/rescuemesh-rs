@@ -1,6 +1,6 @@
 # What is verified, and how to check it again
 
-Written 2026-10-12, updated 2026-10-20 (design log D47-D68). This is the map from each claim the system makes to the test or measurement
+Written 2026-10-12, updated 2026-10-20 (design log D47-D69). This is the map from each claim the system makes to the test or measurement
 that supports it, with the commands to repeat the check. Where a claim has no automated check, it
 says so.
 
@@ -120,8 +120,8 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 
 - `rm-ctl` beyond its option handling (exercised by `demo.sh` and the scripts).
 - The examples' output (they are run and read, not asserted).
-- The columns `coordinator_gap_ms`, `bid_age_ms`, `cpu_cores`, `rss_mb` and `queue_spread`: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.) `coordinator_gap_ms` was wrong in `periodic` runs until D68; the fix is checked only by 10 new runs that give plausible values (7-14 ms where an election happened, `results/check-d68`).
-- `cargo clippy`: only style suggestions, left on purpose (D68).
+- The columns `coordinator_gap_ms`, `bid_age_ms`, `cpu_cores`, `rss_mb` and `queue_spread`: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.) `coordinator_gap_ms` was wrong in `periodic` runs until D69; the fix is checked only by 10 new runs that give plausible values (7-14 ms where an election happened, `results/check-d68`).
+- `cargo clippy`: only style suggestions, left on purpose (D69).
 - `scripts/ssh-cluster.sh` on real machines: tried only against three stand-in machines on one host (`tools/try_ssh_cluster.sh`).
 - The overview PDF's numbers are computed from the result sets when it is built; its prose was checked by reading.
 - `scripts/sim6.sh`, `scripts/experiments.sh`, `tools/*.sh` (they are run, not tested; `selfcheck.sh` runs one experiment end to end).

@@ -1,6 +1,6 @@
 # Phase 1: what is required, what is done, what is missing
 
-Written 2026-10-12; updated 2026-10-20 (design log D53-D68).
+Written 2026-10-12; updated 2026-10-20 (design log D53-D69).
 Phase 1 is due **Wednesday, November 4, 8 PM**.
 
 Sources: the project text (`RescueMesh_Term_Project_v2.pdf`), the team's Phase 0 survey
@@ -44,7 +44,7 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 | Scenario | State |
 |---|---|
 | Normal cloud operation: different peers elected as load changes | Done (`scripts/demo.sh`, step 1) |
-| Load imbalance | Done (step 2, an added delay); also measured with real CPU load on one peer (`cpuload`, D68) |
+| Load imbalance | Done (step 2, an added delay); also measured with real CPU load on one peer (`cpuload`, D69) |
 | Server failure during active workload | Done (step 3) |
 | Server recovery | Done (step 4) |
 | Scale/stress | Partly: scripts done; results wait for the campaign |
@@ -56,8 +56,8 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 |---|---|
 | Latency: mean, median, p95, p99 | Collected |
 | Throughput against the number of concurrent clients | Collected |
-| Election frequency, duration, message overhead | Done (D68): one election per fault, about 7 vote messages (250-290 bytes), 12 ms without a coordinator after giving up on the old one; no election in 630 healthy runs; bidding about 5.7 messages per request |
-| Load distribution and whether the policy is fair and effective | Done: shares per peer in every run; a slow or CPU-loaded peer gets 3% or 20% of the work under bidding, 33% under random (D64, D68) |
+| Election frequency, duration, message overhead | Done (D69): one election per fault, about 7 vote messages (250-290 bytes), 12 ms without a coordinator after giving up on the old one; no election in 630 healthy runs; bidding about 5.7 messages per request |
+| Load distribution and whether the policy is fair and effective | Done: shares per peer in every run; a slow or CPU-loaded peer gets 3% or 20% of the work under bidding, 33% under random (D64, D69) |
 | Behaviour before, during and after an injected failure | Collected (`sim-final3`) |
 | Recovery and convergence time after a rejoin | Collected |
 | CPU, memory, network, queue behaviour | Done since D60: `cpu_cores` and `rss_mb` in every `runs.csv`; queue, memory and log size over time with `rm-load --sample-ms`. Memory is read on Linux only |
@@ -67,7 +67,7 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 
 | Requirement | State |
 |---|---|
-| Shared design log with alternatives and reversals | Done (D1-D68) |
+| Shared design log with alternatives and reversals | Done (D1-D69) |
 | Message formats, error handling, timeouts, retries, state ownership defined | Done (README) |
 | Workload generator and fault-injection controls | Done |
 | Clear which functions come from libraries and which we wrote | Done (README table) |
@@ -132,7 +132,7 @@ version, the bucket width and the kind of evidence against the configuration in 
 | Bully and compare-and-forward baselines under their own assumptions | **Done in simulation** (D56): message counts match the survey's hand-worked cases (2 and 5 for Bully, 5 for the ring's worst case); stale takeover and two leaders under a false suspicion are shown. **Not** built into the running cloud |
 | Leadership transfer tested separately from hard failure | **Done** (D54, `results/study2`): longest gap 29 ms for a transfer against 206 ms for a failure |
 | Bid age | **Measured** (`bid_age_ms`, `sim-final3`): about 6 ms at 8 users, 9 ms at 16 with a slow peer, 22 ms at 32 and 70 ms at 64. Bids get older as load grows; the report should discuss it |
-| Coordinator replacement time recorded separately | **Measured** since D55 (`coordinator_gap_ms`): how long the peers that stayed up were without a coordinator, on their own clocks; 12 ms on average after a coordinator failure. It does not include the time to notice the failure. Wrong in `periodic` runs until D68 |
+| Coordinator replacement time recorded separately | **Measured** since D55 (`coordinator_gap_ms`): how long the peers that stayed up were without a coordinator, on their own clocks; 12 ms on average after a coordinator failure. It does not include the time to notice the failure. Wrong in `periodic` runs until D69 |
 | Loss of majority: updates stop, service resumes with a quorum | **Done**: simulation test and, since D57, an end-to-end test on three real nodes |
 | Vary the bucket width | **Done** (D57, D65): 0.01-0.2 the same; 1.0 gives a slow peer a third of the work; 0.05 kept |
 | Vary the election timeouts | **Done** (D65): 50-100, 75-150, 100-200, 150-300 and 500-1000 ms, coordinator silent for 8 s |

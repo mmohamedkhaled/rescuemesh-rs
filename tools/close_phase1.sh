@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks and measurements for the items closed on Oct 20 (design log D68), in one detached job:
+# Checks and measurements for the items closed on Oct 20 (design log D69), in one detached job:
 #   1. ~/rm-test: format, lint, release and debug tests, every example run to completion;
 #   2. ~/rm, emulated six machines: `cpuload` (real CPU load on one peer, 30 runs per policy) into
 #      results/sim-final4, and 5 runs of `periodic` into results/check-d68 to check coordinator_gap_ms;

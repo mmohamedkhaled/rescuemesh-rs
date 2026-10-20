@@ -38,7 +38,7 @@ MUT = [
     # Measurements and lossy links (design log D59-D61).
     ("src/net.rs", "if now_ms >= self.until_ms.load(Ordering::Relaxed) {", "if false && now_ms >= self.until_ms.load(Ordering::Relaxed) {", "injected_faults_follow", ["--lib"]),
     ("src/bin/rm-load.rs", "*attempt > 1 && *start <= fault_from", "*start <= fault_from", "the_first_reassigned_completion", ["--bin", "rm-load"]),
-    # Closing the open Phase 1 items (design log D68).
+    # Closing the open Phase 1 items (design log D69).
     ("src/node.rs", "Outcome::Conflict if mine && awaited && my_attempt", "Outcome::Conflict if mine && my_attempt", "a_conflicting_completion_in_the_log_twice", ["--lib"]),
 ]
 BACKUP = ".mutation-backup"
@@ -78,4 +78,8 @@ for path, orig, mut, test, args in MUT:
     else:
         print(f"MISSED {test}  ({path}): the test passed with the fix removed")
         ok = False
+# The release build now holds the last mutation. Cargo rebuilds by modification time, and a copy that
+# keeps the sources' older times (rsync -a) would leave that build in place: the crate is rebuilt
+# from scratch next time instead (this happened once: design log D69).
+subprocess.run(["cargo", "clean", "--release", "-p", "rescuemesh"], capture_output=True)
 sys.exit(0 if ok else 1)

@@ -263,7 +263,7 @@ def build():
 
     # ------------------------------------------------------------------ 4 decisions
     story += [Spacer(1, 10), P("4. The main design decisions", "h1"),
-              P("Every decision, alternative and reversal is recorded in <font face='Courier'>docs/design-log.md</font> (entries D1-D68); "
+              P("Every decision, alternative and reversal is recorded in <font face='Courier'>docs/design-log.md</font> (entries D1-D69); "
                 "this table is the short version. The numbers are the ones that settled each decision.")]
     dec = [
         ["Decision", "Instead of", "Why", "Log"],
@@ -465,7 +465,7 @@ def build():
         ["Seven examples", "Runnable programs that show one part each (cargo run --release --example NAME)"],
     ], [4 * cm, W - 4 * cm])]
     story += [P("All 101 tests pass in release and debug builds, last checked on Oct 20 on Linux by tools/close_phase1.sh, which also runs every "
-                "example, the raw-data recomputation and the mutation check (D68).")]
+                "example, the raw-data recomputation and the mutation check (D69).")]
 
     # ------------------------------------------------------------------ 8 status
     story += [PageBreak(), P("8. What is done and what is not", "h1"), P("8.1 Against the project text", "h2"), table([
@@ -479,7 +479,7 @@ def build():
         ["Latency, throughput, election overhead, load distribution, failure and recovery behaviour", "<b>Measured</b>"],
         ["CPU, memory, network, queue behaviour", "<b>Measured</b> per run since D60; to be written up in the report"],
         ["Demo scenarios: normal, imbalance, failure, recovery, scale", "Scripted (scripts/demo.sh); <b>not yet rehearsed on six machines</b>"],
-        ["Design log with alternatives and reversals", "<b>Done</b> (D1-D68)"],
+        ["Design log with alternatives and reversals", "<b>Done</b> (D1-D69)"],
         ["Version control with a clear history", "<b>Done</b>; public repository without course material or personal data"],
         ["Phase 1 report and contribution sections", "<b>Not started</b>"],
     ], [8.5 * cm, W - 8.5 * cm])]
@@ -563,7 +563,7 @@ ctl config --fault-period 30000                # ... every 30 s (0 turns it off)
 ctl transfer --to 1                            # planned change of coordinator
 ctl chaos --drop 5 --dup 5 --ms 20000          # lossy peer links for 20 s
 """), P("<font face='Courier'>burn</font> needs the peer to have cores of its own: separate machines, or the emulated machines, where each node is pinned to four cores. "
-      "<font face='Courier'>scripts/experiments.sh full cpuload</font> measures it for all three policies (D68)."),
+      "<font face='Courier'>scripts/experiments.sh full cpuload</font> measures it for all three policies (D69)."),
               P("9.5 Load from three client machines", "h2"),
               P("Build on machines 5 and 6 as well (<font face='Courier'>cargo build --release</font>), then start the same command on all "
                 "three client machines at the same time, with different seeds and labels, and add their throughputs:"), code("""
@@ -612,7 +612,7 @@ target\\release\\rm-load.exe --nodes $N run --users 32 --duration 60 --label run
     story += [PageBreak(), P("Appendix: where to read more", "h1"), table([
         ["Document", "What it holds"],
         ["README.md", "How to build, run, test; message formats; timers; command reference"],
-        ["docs/design-log.md", "Every decision (D1-D68): what, what else was considered, why, and the number behind it"],
+        ["docs/design-log.md", "Every decision (D1-D69): what, what else was considered, why, and the number behind it"],
         ["docs/phase1-remaining-work.md", "The remaining Phase 1 work, divided among five students, with a timeline"],
         ["docs/physical-testing.md", "Section 9 of this document as a Markdown file in the repository"],
         ["docs/phase1-status.md", "The project text and the team's survey, item by item"],
