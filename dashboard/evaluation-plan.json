@@ -1,0 +1,341 @@
+[
+  {
+    "name": "balanced-8-64-effort30",
+    "configuration": {
+      "scenario": "normal",
+      "levels": [
+        8,
+        64
+      ],
+      "policies": [
+        "metric",
+        "random",
+        "static"
+      ],
+      "repeats": 30,
+      "duration": 15,
+      "warmup": 2,
+      "requests": 10000,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 1001,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "slow-worker-60ms",
+    "configuration": {
+      "policies": [
+        "metric",
+        "random",
+        "static"
+      ],
+      "levels": [
+        32
+      ],
+      "repeats": 30,
+      "duration": 16,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 2001,
+      "scenario": "imbalance",
+      "slow_ms": 60,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "coordinator-silence-20s",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        8,
+        64
+      ],
+      "repeats": 30,
+      "duration": 30,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 3001,
+      "scenario": "failure",
+      "fault_ms": 20000,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "peer-loss-dup-10pct",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        32
+      ],
+      "repeats": 30,
+      "duration": 20,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 4001,
+      "scenario": "lossy",
+      "requests": 10000,
+      "drop": 10,
+      "dup": 10,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "planned-transfer",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        32
+      ],
+      "repeats": 30,
+      "duration": 12,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 5001,
+      "scenario": "transfer",
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "pre-vote-return",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        32
+      ],
+      "repeats": 30,
+      "duration": 15,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 6001,
+      "scenario": "prevote",
+      "fault_ms": 8000,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "durability",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        32
+      ],
+      "repeats": 30,
+      "duration": 20,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 7001,
+      "scenario": "durability",
+      "requests": 10000,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "periodic-agreed-faults",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        32
+      ],
+      "repeats": 10,
+      "duration": 40,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 8001,
+      "scenario": "periodic",
+      "fault_ms": 20000,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "scale-low-high",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        1,
+        16,
+        128,
+        256
+      ],
+      "repeats": 30,
+      "duration": 20,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 10001,
+      "scenario": "normal",
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "growth-no-new-resources",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        32
+      ],
+      "repeats": 1,
+      "duration": 600,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 11001,
+      "scenario": "normal",
+      "offer_ratio": 0,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  },
+  {
+    "name": "growth-with-resource-offers",
+    "configuration": {
+      "policies": [
+        "metric"
+      ],
+      "levels": [
+        32
+      ],
+      "repeats": 1,
+      "duration": 600,
+      "warmup": 2,
+      "resources": 1000,
+      "effort": 30,
+      "seed": 12001,
+      "scenario": "normal",
+      "offer_ratio": 0.05,
+      "engine": {
+        "workers": 2,
+        "election_min": 150,
+        "election_max": 300,
+        "heartbeat": 50,
+        "bid_window": 20,
+        "suspect_ms": 400,
+        "fsync": true,
+        "pre_vote": true,
+        "check_quorum": true
+      }
+    }
+  }
+]

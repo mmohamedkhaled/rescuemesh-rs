@@ -828,6 +828,9 @@ impl Raft {
                 } else if self.role == Role::PreCandidate && granted && for_term == self.term + 1 {
                     self.votes += 1;
                     if self.votes as usize >= self.majority() {
+                        // A delayed pre-vote must not consume the actual ballot's timeout.
+                        // The real election starts now and needs a full election interval.
+                        self.reset_election_deadline(now);
                         self.campaign(now, out, false);
                     }
                 }

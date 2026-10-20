@@ -16,7 +16,7 @@ def request(path,data=None):
 
 checked=[]
 for scenario in ['imbalance','lossy','transfer','durability','prevote','periodic','recovery']:
-    duration=12 if scenario=='periodic' else 8 if scenario in ['prevote','recovery'] else 3
+    duration=18 if scenario=='periodic' else 8 if scenario in ['prevote','recovery'] else 3
     data=dict(scenario=scenario,levels=[2],policies=['metric'],repeats=1,duration=duration,
         warmup=0,resources=40,effort=20,fault_ms=1000,slow_ms=30,drop=2,dup=2)
     campaign=request('/api/campaign',data)

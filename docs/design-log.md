@@ -25,6 +25,7 @@ earlier one says so in a line starting "Closed" or "Answered".
 | 13 | D59-D62 | The rest of the survey's plan: lossy links, CPU/memory/queue sampling, failover measure, cold starts; what was judged not worth doing |
 | 14 | D63-D68 | The final campaign read; default weights; experiments repeated on a quiet machine; election timeout; six-machine tooling; a local dashboard |
 | 15 | D69 | Open Phase 1 items closed without real machines: a test for D50, a measurement fix, real CPU load, election overhead |
+| 16 | D70-D71 | Local dashboard audit, measurement fixes, and the pre-vote ballot deadline correction |
 
 ---
 
@@ -1018,3 +1019,102 @@ performance evidence; larger repeated experiments and six physical machines rema
   crate's release build when it finishes.
 - **Merged with the dashboard (D68)** on Oct 20; both entries were numbered D68 at first, and this
   one became D69. The merged code builds without warnings and the 101 tests pass.
+
+### D70. Audit dashboard experiments against their raw evidence (2026-10-20)
+
+The user requested extensive testing following the supplied slides, investigation of surprising
+results, fixes, and a report. The saved evaluation plan uses fresh state, 30 repetitions per main
+condition, paired workload seeds and randomized condition blocks. Fixed-budget comparisons use
+10,000 measured requests; scheduled faults use timed windows. The report under
+`docs/dashboard-audit-2026-10-20/` contains the actual coverage and run-level intervals. Raw
+requests, timelines, commands, event logs, before-fix reproductions and audit indexes stay local
+under ignored `dashboard/runtime/audit-20261020/`.
+
+**Measurement fixes.** A 50-request imbalance run ended after 0.123 seconds, before its scheduled
+slowdown. Scheduled conditions now require timed runs, with sufficient observation for recovery.
+The requested campaign seed was also ignored: 1234 became 1. The campaign now preserves the
+starting seed and increments per repetition. Conditions are shuffled within each seed block.
+The plan pins startup settings so a comparison ending with sync or pre-vote disabled cannot
+silently change the next experiment. Recorded native settings and injection events are checked.
+
+**Presentation fixes.** Same-policy variants receive distinct, order-stable curve colors. Summary
+CSV exports preserve variant flags and workload settings. The inspector calls the native sync
+field a terminal sample, rather than a mean, and displays observed coordinator changes. The
+report distinguishes completed requests from incident plans with all needs fulfilled, rejected
+version races from accepted conflicting reservations, and native metrics from external working
+sets. A report link opens the local HTML, figures, CSV and printable PDF.
+
+**An unsuccessful transfer is an outcome.** The audit initially stopped at a delivered transfer
+that did not cause a takeover. The coordinator's 300 ms transfer deadline is intentionally bounded;
+the trace records 254-337 ms disk-sync stalls nearby, and the coordinator continued serving.
+Requiring takeover success confused an observed condition with its outcome. The corrected audit
+requires delivery and records takeover frequency separately. The first 12 attempts, including
+the unsuccessful handover, remain in the analysis; repetitions 13-30 continue in a second
+campaign. The original audit index and cancelled next run are preserved. This avoids retrying
+an unsuccessful attempt until the result looks favorable. No Raft rule or timeout was retuned.
+
+**Windows persistence.** A reader briefly held the audit index without delete sharing, and its
+atomic replacement raised WinError 5 while native runs continued. JSON persistence now uses
+unique temporary files and bounded retries for `PermissionError`, keeping the old complete
+document until replacement succeeds. A persistent denial still raises. The audit can resume
+its recorded active campaign and collect already completed runs without changing their state
+or timing. The original/pending indexes are retained, and temporary/persistent denial have
+separate regression tests. The same persistence helper is used for dashboard metadata.
+
+**Censored recovery.** Another new-audit assumption required recovery by the native timing
+sample. A pre-vote-disabled peer took 6,138 ms to catch up and recorded 47 election attempts;
+its recovery event occurred after the measured window. The later consistency check correctly
+waited for three matching replicas. This run remains in the comparison, with its false native
+timing-sample recovery flag and separate later event evidence. Fifteen complete seed pairs were
+retained and the remaining fifteen continued separately. The guard now requires fault delivery,
+while delayed recovery is a measured outcome. Native summaries are not rewritten. The UI and
+report make the observation windows explicit, and a regression covers censored recovery.
+
+**Additional checks.** The raw CSV verifier recomputes numerical results. `rm-audit-log` reads a
+stopped peer's snapshot and retained log without writing, replays the production state machine,
+and separately checks current-attempt and resource-version/lease preconditions for accepted
+completions. It does not recheck compacted history or establish which persisted tail entries
+were committed. Separate dashboard trials exercise simultaneous starts, quorum loss, stable-ID
+retry, delayed old workers and recovery before renewed eligibility. Browser checks cover actual
+variant data, exports, stable colors, report assets and mobile layout.
+
+**Interpretation.** Healthy-load metric bidding is not universally faster than random selection.
+It avoids an intentionally slow peer, where random and static routing approach the slow peer's
+capacity bound. Shared-host disk and scheduling stalls sometimes approach the election timeout;
+snapshot encoding also runs on the node event loop. These observations remain in the report,
+including outliers and unsuccessful transfers. Three processes on one laptop do not establish
+six-machine isolation, real power-loss durability, live reordering or Phase 2 completion.
+
+### D71. Give the actual ballot a fresh deadline after pre-vote (2026-10-20)
+
+**Trigger.** In the dashboard study, pre-vote-enabled run
+`cd0ab9ba1e8f49c791c5f0227ee53aad` had a 5,592 ms service gap and repeated pre-vote/ballot rounds
+before a coordinator appeared in term 9. The trace did not contain one five-second event-loop
+pause. Inspection found that the successful pre-vote path called `campaign` without resetting
+the deadline set when pre-vote began. A delayed grant could leave only a few milliseconds for
+the actual ballot, including its durable vote writes.
+
+**Reproduction and fix.** The new deterministic test delivers the required pre-vote one
+millisecond before the old deadline, then checks that the real candidate survives its full
+minimum election interval. The original implementation fails: it has already become a
+pre-candidate again. Resetting the deadline immediately before the real election fixes the
+test. No majority, persistence or log rule changes. This proves a timing defect; it does not
+attribute every millisecond of the observed service gap to that defect.
+
+**Checkpoint verification.** The regression fails before the change. After merging upstream
+084b62f, all 104 Rust tests pass sequentially (81 library, two retained-log auditor, one rm-ctl,
+seven rm-load and thirteen end-to-end); 14 dashboard tests, formatting, JavaScript syntax and
+actual-data Chromium checks pass. One periodic integration test initially observed one rather
+than two silences in eight seconds during the parallel suite; it passed in isolation and in the
+full serial suite. Both outcomes are retained. Dedicated protocol trials and the fresh 60-run
+paired performance retest remain pending at this interim publication.
+
+**Report rendering.** Chromium caught leading blank lines being treated as raw Markdown tables
+and figure links. The generated-block renderer now strips those boundaries. Exported PDF
+pages were inspected for readable tables and figures.
+
+**Measurement revisions.** Existing broad-matrix measurements use the original native
+executables. Their hashes were retained and verified unchanged during the narrow library/bin
+test commands. Remaining original-matrix runs will keep those executables; the focused
+post-fix campaign rebuilds all executables and is reported separately. This preserves the
+diagnostic evidence and avoids silently mixing binaries within one comparison.

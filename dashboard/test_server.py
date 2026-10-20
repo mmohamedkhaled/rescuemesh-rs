@@ -1,14 +1,111 @@
 """Measurement and validation regressions for the dashboard boundary."""
 import csv
+import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import server
+from audit_campaigns import condition_errors
 
 
 class DashboardTests(unittest.TestCase):
+    def test_atomic_json_retries_a_windows_reader_lock_without_truncating_the_old_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'audit.json'
+            path.write_text('{"old": true}')
+            replace=Path.replace
+            attempts=[]
+            def locked_once(source,destination):
+                attempts.append(source)
+                if len(attempts)==1:
+                    self.assertEqual(json.loads(path.read_text()),{'old':True})
+                    raise PermissionError('destination held by a Windows reader')
+                return replace(source,destination)
+            with patch.object(Path,'replace',locked_once),patch.object(server.time,'sleep'):
+                server.save_json(path,{'new':True})
+            self.assertEqual(len(attempts),2)
+            self.assertEqual(json.loads(path.read_text()),{'new':True})
+            self.assertEqual(list(Path(temp).glob('*.tmp')),[])
+
+    def test_atomic_json_does_not_hide_a_persistent_access_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'audit.json';path.write_text('{"old": true}')
+            with patch.object(Path,'replace',side_effect=PermissionError('persistent denial')) as replace,patch.object(server.time,'sleep'):
+                with self.assertRaises(PermissionError):server.save_json(path,{'new':True})
+            self.assertEqual(replace.call_count,12)
+            self.assertEqual(json.loads(path.read_text()),{'old':True})
+            self.assertEqual(list(Path(temp).glob('*.tmp')),[])
+
+    def test_delivered_transfer_can_time_out_and_remains_a_measured_outcome(self):
+        run={'scenario':'transfer','summary':{'seed':5012,'leader_changes':0},'settings':{'seed':5012}}
+        with tempfile.TemporaryDirectory() as temp:
+            directory=Path(temp)
+            self.assertTrue(condition_errors(run,directory))
+            (directory/'node2-events.jsonl').write_text(json.dumps({'ev':'transfer','node':2,'to':3})+'\n')
+            self.assertEqual(condition_errors(run,directory),[])
+
+    def test_a_delivered_fault_keeps_censored_recovery_as_an_outcome(self):
+        run={'scenario':'prevote','summary':{'seed':6015,'fault_ms':8000,'recovered':False},'settings':{'seed':6015}}
+        with tempfile.TemporaryDirectory() as temp:
+            directory=Path(temp)
+            self.assertTrue(condition_errors(run,directory))
+            (directory/'node3-events.jsonl').write_text(json.dumps({'ev':'silent_start','node':3,'duration_ms':8000})+'\n')
+            self.assertEqual(condition_errors(run,directory),[])
+
+    def test_periodic_delivery_does_not_require_recovery_before_the_observation_ends(self):
+        run={'scenario':'periodic','summary':{'seed':8001,'recoveries':0},'settings':{'seed':8001}}
+        with tempfile.TemporaryDirectory() as temp:
+            directory=Path(temp)
+            path=directory/'node1-events.jsonl'
+            path.write_text(json.dumps({'ev':'fault_agreed','node':1})+'\n')
+            self.assertTrue(condition_errors(run,directory))
+            path.write_text(path.read_text()+json.dumps({'ev':'silent_start','node':1})+'\n')
+            self.assertEqual(condition_errors(run,directory),[])
+
+    def test_campaign_preserves_the_requested_seed_in_native_workload_settings(self):
+        engine=server.Engine.__new__(server.Engine)
+        engine.lock=threading.RLock()
+        engine.jobs={}
+        engine.campaign=None
+        engine.config=server.startup({})
+        engine.campaign_cancel=threading.Event()
+        engine.start=lambda *args,**kwargs:None
+        engine.configure=lambda *args,**kwargs:None
+        observed=[]
+        def run(settings,**kwargs):
+            observed.append(settings.copy())
+            job={'id':str(len(observed)),'status':'completed'}
+            engine.jobs[job['id']]=job
+            return job
+        engine.run=run
+        with patch.object(server.threading.Thread,'start',lambda thread:thread.run()),patch.object(server,'save_json'):
+            campaign=engine.start_campaign({'seed':1234,'repeats':2,'levels':[8],'policies':['metric','random']})
+        self.assertEqual(campaign['status'],'completed')
+        self.assertEqual(sorted(s['seed'] for s in observed),[1234,1234,1235,1235])
+
+    def test_scheduled_conditions_cannot_finish_before_the_injection(self):
+        for scenario in ['imbalance','failure','recovery','periodic','transfer','prevote']:
+            with self.subTest(scenario=scenario), self.assertRaises(ValueError):
+                server.validate_scenario(server.workload({'requests':50}),scenario,1000)
+        server.validate_scenario(server.workload({'requests':10000}),'normal',8000)
+
+    def test_periodic_scenarios_allow_time_for_fault_and_recovery(self):
+        with self.assertRaises(ValueError):
+            server.validate_scenario(server.workload({'duration':15}),'periodic',20000)
+        server.validate_scenario(server.workload({'duration':36}),'periodic',20000)
+
+    def test_trial_order_is_reproducible_and_interleaves_policies(self):
+        order=server.campaign_order(['metric','random','static'],[8,64],3,[None],1234)
+        self.assertEqual(order,server.campaign_order(['metric','random','static'],[8,64],3,[None],1234))
+        self.assertEqual(len(order),18)
+        for repetition in range(1,4):
+            block=order[(repetition-1)*6:repetition*6]
+            self.assertEqual({row[2] for row in block},{repetition})
+            self.assertEqual({(p,u) for p,u,_,_ in block},{(p,u) for p in ['metric','random','static'] for u in [8,64]})
+
     def test_invalid_loads_cannot_launch_processes(self):
         for value in [-1,0,257,1.5,True,float('nan')]:
             with self.subTest(value=value), self.assertRaises(ValueError):

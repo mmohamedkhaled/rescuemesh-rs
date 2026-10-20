@@ -7,6 +7,24 @@ use super::storage::MemStorage;
 use super::*;
 use crate::types::{CmdKind, Command};
 
+#[test]
+fn a_real_election_gets_a_fresh_timeout_after_delayed_pre_votes() {
+    let cfg = RaftConfig::new(1, vec![2, 3]);
+    let minimum_ballot_time = cfg.election_min_ms;
+    let (mut node, _) = Raft::new(cfg, Box::new(MemStorage::new()), 1, 42);
+    let mut out = Out::default();
+    node.start_election(1000, &mut out);
+    assert_eq!(node.role(), Role::PreCandidate);
+    // The necessary pre-vote arrives just before this round would expire.
+    let granted_at = node.election_deadline - 1;
+    node.handle(2, RaftMsg::PreVoteResp { term: node.term(), for_term: node.term() + 1, granted: true }, granted_at, &mut out);
+    assert_eq!(node.role(), Role::Candidate);
+    let ballot_term = node.term();
+    node.tick(granted_at + minimum_ballot_time - 1, &mut out);
+    assert_eq!(node.role(), Role::Candidate, "the actual ballot must have its own election timeout");
+    assert_eq!(node.term(), ballot_term);
+}
+
 struct Sim {
     now: u64,
     rng: SplitMix64,

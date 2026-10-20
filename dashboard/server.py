@@ -8,6 +8,7 @@ import itertools
 import json
 import math
 import os
+import random
 from pathlib import Path
 import socket
 import statistics
@@ -66,6 +67,26 @@ def workload(data):
         ('resources', 400, 10, 10000, True), ('seed', 1, 1, 2**31-1, True), ('requests', 0, 0, 100000, True)]}
 
 
+def validate_scenario(settings, scenario, fault_ms):
+    timed = ['imbalance', 'failure', 'recovery', 'periodic', 'transfer', 'prevote']
+    if settings['requests'] and scenario in timed:
+        raise ValueError('Use a timed run (request budget 0) for scheduled conditions; a request budget can end before the fault or outlast the slowdown')
+    minimum = fault_ms / 1000 + (16 if scenario == 'periodic' else 6)
+    if scenario in ['failure', 'recovery', 'prevote', 'periodic'] and settings['duration'] < minimum:
+        raise ValueError(f'This scenario requires at least {minimum:g} measured seconds to observe a fault and recovery')
+
+
+def campaign_order(policies, levels, repeats, variants, seed):
+    # Randomized blocks keep a policy from always running on a colder or quieter host.
+    rng = random.Random(seed)
+    order = []
+    for repeat in range(1, repeats + 1):
+        block = list(itertools.product(policies, levels, [repeat], variants))
+        rng.shuffle(block)
+        order.extend(block)
+    return order
+
+
 def read_json(path, default=None):
     try:
         return json.loads(path.read_text(encoding='utf-8'))
@@ -75,9 +96,21 @@ def read_json(path, default=None):
 
 def save_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix('.tmp')
-    temp.write_text(json.dumps(data, indent=2, allow_nan=False), encoding='utf-8')
-    temp.replace(path)
+    temp = path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+    try:
+        temp.write_text(json.dumps(data, indent=2, allow_nan=False), encoding='utf-8')
+        for attempt in range(12):
+            try:
+                temp.replace(path)
+                return
+            except PermissionError:
+                # Windows readers may briefly open the destination without delete sharing.
+                # Keep the old complete file until replacement succeeds; never truncate it.
+                if attempt==11:raise
+                time.sleep(min(.01*2**attempt,.25))
+    finally:
+        try:temp.unlink(missing_ok=True)
+        except OSError:pass
 
 
 def terminate(proc):
@@ -404,19 +437,21 @@ class Engine:
         fault_ms = number(data,'fault_ms',8000,1000,20000,True)
         slow_ms = number(data,'slow_ms',60,1,500,True)
         drop, dup = number(data,'drop',5,0,20), number(data,'dup',5,0,20)
-        if scenario in ['failure','recovery','prevote'] and not settings['requests'] and settings['duration'] < fault_ms/1000+6:
-            raise ValueError('Duration must leave at least six seconds beyond the injected silence')
+        validate_scenario(settings, scenario, fault_ms)
+        if settings['seed'] + repeats - 1 > 2**31-1:
+            raise ValueError('Starting seed plus repetitions exceeds the supported seed range')
         config = startup(data.get('engine',self.config))
         variants = [True,False] if scenario in ['prevote','durability'] else [None]
         total = len(policies)*len(levels)*repeats*len(variants)
         if total > 720:
             raise ValueError('Limit the experiment to 720 runs')
         self.campaign_cancel.clear()
-        self.campaign = dict(id=uuid.uuid4().hex,status='running',total=total,done=0,current=None,scenario=scenario,created=time.time(),runs=[],configuration=data)
+        order = campaign_order(policies, levels, repeats, variants, settings['seed'])
+        self.campaign = dict(id=uuid.uuid4().hex,status='running',total=total,done=0,current=None,scenario=scenario,created=time.time(),runs=[],configuration=data,order=order)
         campaign = self.campaign
         def worker():
             try:
-                for policy, users, repeat, variant in itertools.product(policies,levels,range(1,repeats+1),variants):
+                for policy, users, repeat, variant in order:
                     if self.campaign_cancel.is_set(): break
                     engine = config.copy()
                     if scenario=='prevote': engine['pre_vote']=variant
@@ -426,7 +461,7 @@ class Engine:
                     self.configure({'policy':policy,'plan_effort':number(data,'effort',300,1,10000,True),
                                     'fault_period_ms':10000 if scenario=='periodic' else 0,'fault_max_ms':max(1001,fault_ms)},internal=True)
                     variant_name = '' if variant is None else (' / enabled' if variant else ' / disabled')
-                    params = dict(settings,users=users,seed=repeat)
+                    params = dict(settings,users=users,seed=settings['seed']+repeat-1)
                     job = self.run(params,name=f'{scenario} / {policy} / {users} users / r{repeat}{variant_name}',campaign=campaign['id'],
                                    scenario=scenario,fault_ms=fault_ms,slow_ms=slow_ms,drop=drop,dup=dup)
                     campaign['current'] = job['id']
@@ -560,6 +595,18 @@ class Handler(BaseHTTPRequestHandler):
                         for file in directory.iterdir():
                             if file.is_file(): archive.write(file,file.name)
                     return self.output(stream.getvalue(),content_type='application/zip',filename=f'rescuemesh-{run_id[:8]}.zip')
+            if path.startswith('/audit/'):
+                name=path[len('/audit/'):] or 'index.html'
+                allowed={'index.html','report.md','report.pdf','figures.pdf','runs.csv','recovery-order.csv',
+                         'balanced-load.svg','balanced-load.png','slow-worker.svg','slow-worker.png',
+                         'retention.svg','retention.png','failure-recovery.svg','failure-recovery.png',
+                         'variants.svg','variants.png','latency-cdf.svg','latency-cdf.png','memory.svg','memory.png'}
+                file=ROOT/'docs'/'dashboard-audit-2026-10-20'/name
+                if name not in allowed or not file.is_file():
+                    return self.output({'error':'Evaluation report artifact not available'},404)
+                mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
+                      '.csv':'text/csv; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.pdf':'application/pdf'}
+                return self.output(file.read_bytes(),content_type=mime[file.suffix])
             files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/favicon.svg':'favicon.svg'}
             if path in files:
                 mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'}

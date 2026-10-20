@@ -1,13 +1,19 @@
 # What is verified, and how to check it again
 
-Written 2026-10-12, updated 2026-10-20 (design log D47-D69). This is the map from each claim the system makes to the test or measurement
+Written 2026-10-12, updated 2026-10-20 (design log D47-D71). This is the map from each claim the system makes to the test or measurement
 that supports it, with the commands to repeat the check. Where a claim has no automated check, it
 says so.
+
+The 20 October dashboard checkpoint passes the full 104-test release suite sequentially,
+14 Python tests and actual-data Chromium checks. One periodic test initially failed its
+eight-second timing expectation during parallel execution and passed alone and sequentially.
+Use `cargo test --release -- --test-threads=1` on a busy laptop. The separate dashboard report
+records incomplete campaign and protocol coverage; these regression results do not complete it.
 
 ## 1. Commands
 
 ```bash
-cargo test --release                 # 80 unit tests, 1 in rm-ctl, 7 in rm-load, 13 end-to-end (about 10 s)
+cargo test --release                 # 81 library, 2 rm-audit-log, 1 rm-ctl, 7 rm-load, 13 end-to-end
 cargo test                           # the same in a debug build: overflow checks are on
 cargo fmt --check                    # style (rustfmt.toml)
 python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (30, several minutes)

@@ -12,9 +12,14 @@ For the interactive local website, run `python dashboard/launcher.py` (or double
 `dashboard/start.cmd`). Open `http://127.0.0.1:8765` to manage client workloads, cloud-peer faults,
 repeated experiments, and result charts. See [the dashboard guide](dashboard/README.md).
 
+The [interim dashboard evaluation](docs/dashboard-audit-2026-10-20/report.md) records 520 verified
+runs and 6,014,888 measured completed operations, with zero failed requests or observed replica
+divergences. It includes adverse outcomes, current fixes and pending validation; load scaling,
+retention observations and the focused election-fix retest are still in progress.
+
 ```bash
 cargo build --release
-cargo test --release            # 88 unit tests + 13 end-to-end tests, about 10 s
+cargo test --release            # unit and end-to-end checks
 cargo run --release --example quickstart   # three peers in one process, one incident, its plan
 
 scripts/cluster.sh start        # three nodes on 127.0.0.1:7001-7003
@@ -25,8 +30,9 @@ scripts/cluster.sh stop
 ```
 
 Requires Rust 1.75 or newer. The figures script additionally needs Python 3 with matplotlib.
-Builds and tests pass on Linux and Windows; the scripts are bash, so measure on Linux (or WSL2 with the
-repository on the Linux file system, not `/mnt`). Log sync time bounds throughput, so each run records `fsync_ms`.
+Builds and tests pass on Linux and Windows. The dashboard supports Windows directly; the shell scripts
+require bash. For WSL2 measurements, keep the repository on the Linux file system rather than `/mnt`.
+Log sync time can bound throughput, so each run records `fsync_ms` (a terminal smoothed sample).
 
 The course's project description and the team's Phase 0 survey are referred to by file name
 (`RescueMesh_Term_Project_v2.pdf`, `205_survey.pdf`) but are not part of this repository.
@@ -44,6 +50,8 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `rm-node` | One cloud peer |
 | `rm-load` | Workload generator and experiment runner (many simulated users per process) |
 | `rm-ctl`  | Inspect the cluster, inject faults and load, change shared configuration |
+| `rm-dashboard-bridge` | JSON interface used by the local dashboard for existing client and admin operations |
+| `rm-audit-log` | Read-only replay and completion-precondition audit of a stopped peer's retained log |
 
 | Script | Purpose |
 |---|---|
