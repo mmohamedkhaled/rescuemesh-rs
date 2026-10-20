@@ -349,35 +349,7 @@ pub fn start(cfg: NodeConfig, listener: TcpListener) -> std::io::Result<NodeHand
     let (events_tx, events_rx) = mpsc::unbounded_channel();
     let silent = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(NetStats::default());
-    let clock = Clock::new();
-
     let mut tasks = vec![tokio::spawn(net::serve(listener, events_tx.clone(), silent.clone(), stats.clone()))];
-    let chaos = Arc::new(Chaos::default());
-    let (net, writer_tasks) = PeerNet::start(cfg.id, &cfg.peers, silent.clone(), stats.clone(), chaos.clone());
-    tasks.extend(writer_tasks);
-
-    let peers: Vec<NodeId> = cfg.peers.iter().map(|p| p.0).collect();
-    let mut all = peers.clone();
-    all.push(cfg.id);
-    all.sort_unstable();
-
-    let mut rc = RaftConfig::new(cfg.id, peers);
-    rc.election_min_ms = cfg.election_min_ms;
-    rc.election_max_ms = cfg.election_max_ms;
-    rc.heartbeat_ms = cfg.heartbeat_ms;
-    rc.pre_vote = cfg.pre_vote;
-    rc.check_quorum = cfg.check_quorum;
-    rc.keep_tail = cfg.keep_tail;
-    let synced_tx = events_tx.clone();
-    let on_synced = Box::new(move |ticket, micros| {
-        let _ = synced_tx.send(Event::Synced { ticket, micros });
-    });
-    let storage: Box<dyn Storage> = Box::new(WalStorage::open(cfg.data_dir.join("raft"), cfg.fsync, on_synced)?);
-    let (raft, restore) = Raft::new(rc, storage, clock.ms(), now_us());
-    let sm = match restore {
-        Some((_, data)) => StateMachine::restore(&data),
-        None => StateMachine::new(&all),
-    };
 
     // Planner thread pool.
     let (job_tx, job_rx) = std::sync::mpsc::channel::<Job>();
@@ -388,65 +360,109 @@ pub fn start(cfg: NodeConfig, listener: TcpListener) -> std::io::Result<NodeHand
         std::thread::Builder::new().name(format!("planner-{}-{i}", cfg.id)).spawn(move || worker_loop(rx, ev, slow))?;
     }
 
-    let file = match &cfg.event_log {
-        Some(p) => {
-            if let Some(dir) = p.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            Some(std::fs::OpenOptions::new().create(true).append(true).open(p)?)
-        }
-        None => None,
-    };
-
-    let now = clock.ms();
-    let node = Node {
-        mon: LoadMon::new(cfg.workers as u32, cfg.system_cpu),
-        rng: SplitMix64::from_time(cfg.id as u64),
-        boot_floor: raft.last_index(),
-        log: EventLog::open(cfg.id, file),
-        cfg,
-        clock,
-        raft,
-        out: Out::default(),
-        sm,
-        net,
-        silent,
-        chaos,
-        stats,
-        job_tx,
-        slow,
-        // Starting from the clock keeps sequence numbers unique across restarts.
-        next_seq: now_us(),
-        pending: HashMap::new(),
-        rounds: HashMap::new(),
-        waiters: HashMap::new(),
-        my_jobs: HashMap::new(),
-        tentative: HashMap::new(),
-        work_seen: FirstSeen::new(),
-        lease_seen: FirstSeen::new(),
-        next_sweep: now + GC_MS,
-        reads: HashMap::new(),
-        next_token: 0,
-        silent_until: None,
-        rejoined_at: now,
-        rejoin_applied: 0,
-        ready: false,
-        recovery_pending: false,
-        next_duty: now,
-        next_ping: now,
-        next_sample: now,
-        next_gc: now + GC_MS,
-        next_fault: 0,
-        next_eligible_try: 0,
-        expire_inflight: None,
-        suspect_at: HashMap::new(),
-        ping_seq: 0,
-        ping_open: HashMap::new(),
-        leaderless_since: None,
-        counters: Counters::default(),
-    };
+    let (node, peer_tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, silent, stats)?;
+    tasks.extend(peer_tasks);
     tasks.push(tokio::spawn(node.run(events_rx)));
     Ok(NodeHandle { events: events_tx, addr, tasks })
+}
+
+impl Node {
+    /// Everything of a node except its listener and planner threads: peer links, log, state
+    /// machine. Jobs go to `job_tx`; a test can hold the other end instead of a planner pool.
+    fn assemble(
+        cfg: NodeConfig,
+        events_tx: &mpsc::UnboundedSender<Event>,
+        job_tx: std::sync::mpsc::Sender<Job>,
+        slow: Slowdown,
+        silent: Arc<AtomicBool>,
+        stats: Arc<NetStats>,
+    ) -> std::io::Result<(Node, Vec<tokio::task::JoinHandle<()>>)> {
+        let clock = Clock::new();
+        let chaos = Arc::new(Chaos::default());
+        let (net, tasks) = PeerNet::start(cfg.id, &cfg.peers, silent.clone(), stats.clone(), chaos.clone());
+
+        let peers: Vec<NodeId> = cfg.peers.iter().map(|p| p.0).collect();
+        let mut all = peers.clone();
+        all.push(cfg.id);
+        all.sort_unstable();
+
+        let mut rc = RaftConfig::new(cfg.id, peers);
+        rc.election_min_ms = cfg.election_min_ms;
+        rc.election_max_ms = cfg.election_max_ms;
+        rc.heartbeat_ms = cfg.heartbeat_ms;
+        rc.pre_vote = cfg.pre_vote;
+        rc.check_quorum = cfg.check_quorum;
+        rc.keep_tail = cfg.keep_tail;
+        let synced_tx = events_tx.clone();
+        let on_synced = Box::new(move |ticket, micros| {
+            let _ = synced_tx.send(Event::Synced { ticket, micros });
+        });
+        let storage: Box<dyn Storage> = Box::new(WalStorage::open(cfg.data_dir.join("raft"), cfg.fsync, on_synced)?);
+        let (raft, restore) = Raft::new(rc, storage, clock.ms(), now_us());
+        let sm = match restore {
+            Some((_, data)) => StateMachine::restore(&data),
+            None => StateMachine::new(&all),
+        };
+
+        let file = match &cfg.event_log {
+            Some(p) => {
+                if let Some(dir) = p.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                Some(std::fs::OpenOptions::new().create(true).append(true).open(p)?)
+            }
+            None => None,
+        };
+
+        let now = clock.ms();
+        let node = Node {
+            mon: LoadMon::new(cfg.workers as u32, cfg.system_cpu),
+            rng: SplitMix64::from_time(cfg.id as u64),
+            boot_floor: raft.last_index(),
+            log: EventLog::open(cfg.id, file),
+            cfg,
+            clock,
+            raft,
+            out: Out::default(),
+            sm,
+            net,
+            silent,
+            chaos,
+            stats,
+            job_tx,
+            slow,
+            // Starting from the clock keeps sequence numbers unique across restarts.
+            next_seq: now_us(),
+            pending: HashMap::new(),
+            rounds: HashMap::new(),
+            waiters: HashMap::new(),
+            my_jobs: HashMap::new(),
+            tentative: HashMap::new(),
+            work_seen: FirstSeen::new(),
+            lease_seen: FirstSeen::new(),
+            next_sweep: now + GC_MS,
+            reads: HashMap::new(),
+            next_token: 0,
+            silent_until: None,
+            rejoined_at: now,
+            rejoin_applied: 0,
+            ready: false,
+            recovery_pending: false,
+            next_duty: now,
+            next_ping: now,
+            next_sample: now,
+            next_gc: now + GC_MS,
+            next_fault: 0,
+            next_eligible_try: 0,
+            expire_inflight: None,
+            suspect_at: HashMap::new(),
+            ping_seq: 0,
+            ping_open: HashMap::new(),
+            leaderless_since: None,
+            counters: Counters::default(),
+        };
+        Ok((node, tasks))
+    }
 }
 
 /// Artificial slowdown shared with the planner threads: `(delay_ms, until_wall_ms)`.
@@ -851,7 +867,10 @@ impl Node {
                 self.log.write("stepped_down", serde_json::json!({ "term": term }));
             }
             RaftEvent::LeaderChanged { leader, term } => match leader {
-                None => self.leaderless_since = Some(now),
+                // Time without a coordinator is measured only while this node is up: a silenced
+                // node's own silence is not a coordinator gap (it would count up to 20 s).
+                None if !self.is_silent() => self.leaderless_since = Some(now),
+                None => {}
                 Some(l) => {
                     let gap = self.leaderless_since.take().map(|t| now - t);
                     if let Some(ms) = gap {
@@ -1226,6 +1245,7 @@ impl Node {
         self.silent_until = Some(now.saturating_add(duration_ms));
         self.ready = false;
         self.rounds.clear();
+        self.leaderless_since = None;
         self.log.write("silent_start", serde_json::json!({ "duration_ms": duration_ms, "was_leader": self.raft.is_leader() }));
     }
 
@@ -1589,6 +1609,51 @@ mod tests {
         // Commands other peers forward, and results of this node's own work, are not new work.
         assert!(!sheddable(&Event::Peer(2, PeerMsg::Forward(cmd()))));
         assert!(!sheddable(&Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1 }));
+    }
+
+    /// D50: a completion that was retried can be in the log twice. When it conflicts, only the
+    /// copy the job is waiting for may start a new plan.
+    #[tokio::test]
+    async fn a_conflicting_completion_in_the_log_twice_starts_one_new_plan() {
+        let dir = std::env::temp_dir().join(format!("rm-node-d50-{}", now_us()));
+        let mut cfg = NodeConfig::new(1, Vec::new(), dir.clone());
+        cfg.fsync = false;
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let (job_tx, jobs) = std::sync::mpsc::channel();
+        let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (mut node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
+        node.sm.config.policy = Policy::StaticId;
+        let mut index = 0;
+        let mut apply = |node: &mut Node, origin: NodeId, seq: u64, kind: CmdKind| {
+            index += 1;
+            node.on_apply(Apply::Entry(crate::raft::Entry { term: 1, index, cmd: Command { origin, seq, ts_ms: 0, kind } }));
+        };
+
+        // One pump, and two requests both assigned to this node.
+        let offer = RequestId { client: 99, seq: 1 };
+        apply(&mut node, 2, 1, CmdKind::OfferResource { request: offer, spec: ResourceSpec { owner: 1, kind: ResourceKind::Pump, quantity: 1, zone: 0, ttl_ms: 1_000_000 } });
+        let pump = node.sm.offers[&offer].0;
+        let (r1, r2) = (RequestId { client: 1, seq: 1 }, RequestId { client: 1, seq: 2 });
+        for (seq, request) in [(2, r1), (3, r2)] {
+            apply(&mut node, 2, seq, CmdKind::Assign { request, incident: incident(), worker: 1, selection: Selection::StaticId });
+        }
+        assert_eq!(jobs.try_iter().count(), 2);
+
+        // Both plans chose the pump. r2's is applied first and takes it.
+        let item = PlanItem { resource: pump, version: node.sm.resources[&pump].version, kind: ResourceKind::Pump, zone: 0, eta: 1 };
+        let plan = Plan { items: vec![item], ..Plan::default() };
+        apply(&mut node, 1, 10, CmdKind::Complete { request: r2, attempt: 1, plan: plan.clone() });
+
+        // r1's completion was submitted as seq 11, retried, and committed twice.
+        node.my_jobs.get_mut(&r1).unwrap().submitted = Some(11);
+        for _ in 0..2 {
+            apply(&mut node, 1, 11, CmdKind::Complete { request: r1, attempt: 1, plan: plan.clone() });
+        }
+        assert_eq!(node.sm.stats.conflicts, 2, "both copies conflict in the state machine");
+        assert_eq!(jobs.try_iter().count(), 1, "one new plan, not two");
+        assert_eq!(node.my_jobs[&r1].conflicts, 1);
+        assert_eq!(node.counters.jobs_conflict, 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

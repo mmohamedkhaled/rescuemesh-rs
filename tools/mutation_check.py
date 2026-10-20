@@ -38,6 +38,8 @@ MUT = [
     # Measurements and lossy links (design log D59-D61).
     ("src/net.rs", "if now_ms >= self.until_ms.load(Ordering::Relaxed) {", "if false && now_ms >= self.until_ms.load(Ordering::Relaxed) {", "injected_faults_follow", ["--lib"]),
     ("src/bin/rm-load.rs", "*attempt > 1 && *start <= fault_from", "*start <= fault_from", "the_first_reassigned_completion", ["--bin", "rm-load"]),
+    # Closing the open Phase 1 items (design log D68).
+    ("src/node.rs", "Outcome::Conflict if mine && awaited && my_attempt", "Outcome::Conflict if mine && my_attempt", "a_conflicting_completion_in_the_log_twice", ["--lib"]),
 ]
 BACKUP = ".mutation-backup"
 # A source file is changed in place while its test runs. If the machine stops in that moment the
