@@ -1,16 +1,16 @@
 # What is verified, and how to check it again
 
-Written 2026-10-12, updated 2026-10-19 (design log D47-D67). This is the map from each claim the system makes to the test or measurement
+Written 2026-10-12, updated 2026-10-20 (design log D47-D68). This is the map from each claim the system makes to the test or measurement
 that supports it, with the commands to repeat the check. Where a claim has no automated check, it
 says so.
 
 ## 1. Commands
 
 ```bash
-cargo test --release                 # 79 unit tests, 1 in rm-ctl, 7 in rm-load, 13 end-to-end (about 10 s)
+cargo test --release                 # 80 unit tests, 1 in rm-ctl, 7 in rm-load, 13 end-to-end (about 10 s)
 cargo test                           # the same in a debug build: overflow checks are on
 cargo fmt --check                    # style (rustfmt.toml)
-python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (29, several minutes)
+python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (30, several minutes)
 cargo build --release --examples     # the seven examples; run each with: cargo run --release --example NAME
 ```
 
@@ -72,6 +72,7 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | Applying any command twice changes nothing more | `sm::tests::applying_any_command_twice_changes_nothing_more` (20 seeds x 1,500) |
 | Each conditional command: assign, reassign, complete, expire, offer, eligibility, fault, config, gc | one test each in `sm::tests` |
 | Two plans that claim one resource: one is accepted, the other is a conflict | `conflicting_claims_on_one_resource` |
+| A conflicting completion that is in the log twice starts one new plan, not two (D50) | `a_conflicting_completion_in_the_log_twice_starts_one_new_plan` (one node, entries applied by hand) |
 | Unusable configuration never takes effect; huge client lifetimes do not overflow | `an_unusable_configuration_is_rejected`, `a_huge_lifetime_from_a_client_does_not_overflow`, `types::tests` |
 | Replicas agree at the end of every run | `consistent` and `consistent_nodes` columns; `rm-ctl check` |
 
@@ -112,14 +113,15 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | The public interface is usable from outside the crate | the seven programs in `examples/` build and run (by hand; they assert nothing) |
 | CPU time and memory of a node are readable; the fault-relative measures are computed as defined | `loadmon::tests::process_totals_are_readable`; `rm-load` tests for the first reassigned completion and the queue spread |
 | The reported numbers match the raw data | `tools/verify_run.py` (all 460 runs of the first emulated campaign agreed); `rm-load` tests for the gap and fault-phase rules and the CSV columns |
-| The final measurements agree with their raw data | `tools/verify_run.py --all`: 1,381 runs of `sim-final2`, 241 of `sim-final3`, 153 of `study2` and `study3`, 0 disagreements (after the window-boundary fix of D66) |
+| The final measurements agree with their raw data | `tools/verify_run.py --all`: 1,381 runs of `sim-final2`, 241 of `sim-final3`, 153 of `study2` and `study3`, 90 of `sim-final4` and 11 of `check-d68`, 0 disagreements (after the window-boundary fix of D66) |
+| The whole check can be repeated in one job | `tools/close_phase1.sh` (Oct 20): format, tests in both builds, every example, `cpuload`, the periodic check, `verify_run.py`, mutation check |
 
 ## 3. Not verified automatically
 
 - `rm-ctl` beyond its option handling (exercised by `demo.sh` and the scripts).
-- That a completion which is in the log twice starts only one new plan (D50): fixed by reading, no test.
 - The examples' output (they are run and read, not asserted).
-- The columns `coordinator_gap_ms`, `bid_age_ms`, `cpu_cores`, `rss_mb` and `queue_spread`: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.)
+- The columns `coordinator_gap_ms`, `bid_age_ms`, `cpu_cores`, `rss_mb` and `queue_spread`: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.) `coordinator_gap_ms` was wrong in `periodic` runs until D68; the fix is checked only by 10 new runs that give plausible values (7-14 ms where an election happened, `results/check-d68`).
+- `cargo clippy`: only style suggestions, left on purpose (D68).
 - `scripts/ssh-cluster.sh` on real machines: tried only against three stand-in machines on one host (`tools/try_ssh_cluster.sh`).
 - The overview PDF's numbers are computed from the result sets when it is built; its prose was checked by reading.
 - `scripts/sim6.sh`, `scripts/experiments.sh`, `tools/*.sh` (they are run, not tested; `selfcheck.sh` runs one experiment end to end).

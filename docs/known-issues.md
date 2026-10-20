@@ -1,7 +1,7 @@
 # Known issues and open work
 
-Current as of 2026-10-19, after the final campaign was read. This file says what is open now. How each thing was found and
-decided is in `docs/design-log.md` (D1-D67); what is tested is in `docs/verification.md`; how to
+Current as of 2026-10-20 (D68). This file says what is open now. How each thing was found and
+decided is in `docs/design-log.md` (D1-D68); what is tested is in `docs/verification.md`; how to
 work on this machine is in `docs/HANDOVER.md`.
 
 Earlier versions of this file listed eleven issues (B1-B11) seen on the first development laptop.
@@ -18,6 +18,8 @@ Nothing is running. The final measurements are complete and checked against thei
 |---|---|---|
 | `results/sim-final2` | Full campaign (Oct 12-13): `prevote`, `scale`, `durability` used from here | 1,380 |
 | `results/sim-final3` | `imbalance`, `failure`, `periodic` repeated on a quiet machine with the current default weights (D64) | 241 |
+| `results/sim-final4` | `cpuload`: real CPU load on one peer, 30 runs per policy (Oct 20, D68) | 90 |
+| `results/check-d68` | 10 `periodic` runs that check the `coordinator_gap_ms` fix (D68); not for throughput | 10 |
 | `results/study2`, `study3`, `study30` | Parameter studies: weights, bucket width, election timeouts, transfer, lossy links, growth, cold starts | 219 |
 
 No request failed and no run ended with diverging replicas. The result sets live in WSL under
@@ -34,9 +36,9 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 | 3 | **Election timeout** | 150-300 ms is kept; 100-200 ms cut the outage by a third with no extra election on the emulated machines. Re-test on the physical machines before deciding (D65). |
 | 4 | **Planner effort for the demo machines** | 300 was chosen on a laptop. Pick a value for the lab hardware (`docs/physical-testing.md`, section 3). |
 | 5 | **Default cost weights changed** | 250/100/50/500/50/50 since D63. The team should confirm it. |
-| 6 | **Untested settings** | Suspicion timeout at 64 users; imbalance caused by CPU shortage (`rm-ctl burn`, meaningful only on separate machines) or a slow disk. |
+| 6 | **Untested setting** | Imbalance caused by a slow disk on one peer. (Closed on Oct 20, D68: the suspicion timeout at 64 and 128 users, no false suspicion in 630 runs; CPU shortage on one peer, the `cpuload` experiment.) |
 | 7 | **A burst can herd** | A burst of simultaneous requests can still all go to one peer (D35). The behaviour is unchanged; the test no longer asserts otherwise (D52). |
-| 8 | **One fix without a test** | A completion that is in the log twice starts one new plan, not two (D50). |
+| 8 | ~~One fix without a test~~ | Closed on Oct 20 (D68): `a_conflicting_completion_in_the_log_twice_starts_one_new_plan`, also in the mutation check. |
 | 9 | **Another job on the test host** | A mutation-testing job (`pmu-heavy2.service`) shares the WSL machine and restarts by itself. It loaded the host during the first three experiments of the campaign, which were therefore repeated (D64). Check the load average before measuring. |
 | 10 | **The machine crashed once** | Oct 12, 19:32, cause unknown (D58). |
 | 11 | **Parts of the survey's plan left out** | Delay to the client in the bid; Bully and ring in the running cloud; reordering on the running system. Each was judged not worth doing (D62), and the report must say so. |
@@ -81,6 +83,9 @@ overview PDF (`python tools/overview/build.py`) and in design log D63-D66.
 | Pre-vote | 0 elections per run with it, 38.7 without, 37.6 without pre-vote and check-quorum; longest gap 27 against 487 ms |
 | Cost of log sync | 1 user: 92 against 129 req/s without sync. 128 users: 606 against 586 (no cost) |
 | Election timeout, coordinator silent | Longest gap 103 / 131 / 151 / 222 / 629 ms for 50-100 / 75-150 / 100-200 / 150-300 / 500-1000 ms; extra elections only at 50-100 |
+| Real CPU load on one peer, 16 users (`sim-final4`) | Metric bidding 722 +- 22 req/s, p99 47 ms, the loaded peer gets 20% of the work. Random 587 +- 6 req/s (p99 63 ms, 33%), static 225 +- 14 req/s (p99 95 ms) |
+| Election overhead (`sim-final3/failure`) | One election per fault; 6.6-7.6 vote messages (250-290 bytes) per election; peers that stayed up were without a coordinator for 12 ms on average (at most 29). On a healthy cluster: no election in 630 runs up to 128 users; bidding costs about 5.7 messages per request |
+| Bid age (`sim-final3`) | About 6 ms at 8 users, 9 ms at 16 with a slow peer, 22 ms at 32, 70 ms at 64 |
 | Bucket width | 0.01-0.2 the same (about 705 req/s with a slow peer); 1.0 (nonce only) 95 req/s |
 | Leadership transfer against failure | Longest gap 29 against 206 ms |
 | Lost and duplicated peer messages | 0 / 1 / 5 / 10%: 892 / 816 / 545 / 350 req/s, p99 32 / 165 / 209 / 318 ms, no failed request, no election |

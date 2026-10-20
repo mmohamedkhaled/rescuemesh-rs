@@ -92,7 +92,7 @@ ctl transfer --to 1                            # planned change of coordinator
 ctl chaos --drop 5 --dup 5 --ms 20000          # lossy peer links for 20 s
 ```
 
-`burn` is only meaningful on separate machines; on one host it loaded every peer.
+`burn` needs the peer to have cores of its own: separate machines, or the emulated machines, where each node is pinned to four cores (D68). On one host without pinning it loads every peer. `scripts/experiments.sh full cpuload` measures it for all three policies.
 
 ## 5. Load from three client machines
 

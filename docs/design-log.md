@@ -24,6 +24,7 @@ earlier one says so in a line starting "Closed" or "Answered".
 | 12 | D53-D58 | Gaps against the survey: configuration check, leadership transfer, Bully and ring baselines, new measurements; a machine crash |
 | 13 | D59-D62 | The rest of the survey's plan: lossy links, CPU/memory/queue sampling, failover measure, cold starts; what was judged not worth doing |
 | 14 | D63-D67 | The final campaign read; default weights; experiments repeated on a quiet machine; election timeout; six-machine tooling |
+| 15 | D68 | Open Phase 1 items closed without real machines: a test for D50, a measurement fix, real CPU load, election overhead |
 
 ---
 
@@ -926,3 +927,49 @@ The campaign was also measured with 150-300.
   explains the system, the decisions, the results, the status, and the procedure for six machines
   (including Windows lab machines, where a node inside WSL is not reachable from other machines).
   Every number in it is computed from the runs when it is built.
+
+---
+
+## 15. Closing the open Phase 1 items that need no real machines (2026-10-20)
+
+### D68. A test for D50, a measurement fix, real CPU load, and election overhead (2026-10-20)
+- **D50 now has a test.** `Node::assemble` builds a node without its listener and planner threads
+  (`start` calls it), so a unit test can apply log entries to one node and count the jobs it starts.
+  `a_conflicting_completion_in_the_log_twice_starts_one_new_plan`: two requests plan against one
+  pump, the other plan takes it, and this node's completion is committed twice; both copies
+  conflict in the state machine, one new plan starts. Removing the `awaited` guard makes it fail
+  (added to `tools/mutation_check.py`).
+- **`coordinator_gap_ms` was wrong in `periodic` runs.** rm-load excludes the silenced peer only
+  when it injected the fault itself; with agreed faults it does not know the victim, so the
+  victim's own silence (up to 20 s) was counted: 11.4 s on average in `sim-final3/periodic`. No
+  document used that value. The node now does not time a leaderless period that begins while it is
+  silent, and drops one that is open when its silence starts. Checked with 10 new `periodic` runs (`results/check-d68`): 7-14 ms where an
+  election happened, 0 where none did. Only that column is read from those runs: the log sync was
+  1.9-2.1 ms that day against 4-4.5 ms on Oct 19, so their throughput is not comparable.
+- **Real CPU load on one peer** (`cpuload`, new in `experiments.sh`). Four busy threads on node 3,
+  which has four cores of its own on the emulated machines, instead of the added delay of
+  `imbalance`. Known-issues item 6 said this was meaningful only on separate machines; with each
+  node pinned to its own cores it is meaningful here too. 30 runs per policy, 16 users,
+  `results/sim-final4`: bidding 722 +- 22 requests per second, p99 47 +- 2 ms, and
+  the loaded peer gets 20% of the work; random 587 +- 6, p99 63 +- 2 ms, 33%; highest-ID 225 +- 14,
+  p99 95 +- 6 ms, 100%. No failed request, no election, all 90 runs consistent and verified against
+  their raw data. Bidding sees the load through the node's own CPU time, which includes the busy
+  threads. The gain is smaller than with the added delay of `imbalance` (751 against 96), because
+  a node with four busy threads on its four cores still finishes plans, only more slowly, while
+  the added delay holds every plan back by 60 ms.
+- **False suspicion under load.** The other half of item 6: in the 630 healthy `scale` runs of
+  `sim-final2`, up to 128 users, no peer was suspected and no election started (0 reassignments,
+  0 elections). The 400 ms suspicion timeout holds at that load.
+- **Election overhead,** from `sim-final3/failure` (one coordinator silenced per run, 30 runs at
+  each load): exactly one election per fault; 6.6-7.6 vote messages (250-290 bytes) per election;
+  the peers that stayed up were without a coordinator for 12 ms on average (at most 29) after
+  giving up on the old one. The outage clients see (about 225 ms, D64) is mostly detection, the
+  election timeout. On a healthy cluster no election runs; the steady cost is bidding, about 5.7
+  messages per request.
+- **Bid age grows with load:** about 6 ms at 8 users, 22 ms at 32 and 70 ms at 64 (`sim-final3`),
+  10.5 ms in `cpuload`. At high load a peer is chosen on measurements that much older.
+- **Checks on Oct 20:** 101 tests pass in release and debug builds (80 unit, 1 rm-ctl, 7 rm-load,
+  13 end-to-end), the seven examples run to completion, `cargo fmt --check` is clean, and the
+  mutation check catches all 30 mutations. `cargo clippy` reports only style suggestions (mostly
+  `map_or` that could be `is_some_and`); they are left, because two mutation patterns match that
+  text. All of it is repeated by `tools/close_phase1.sh`.

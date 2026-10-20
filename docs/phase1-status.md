@@ -1,6 +1,6 @@
 # Phase 1: what is required, what is done, what is missing
 
-Written 2026-10-12; updated 2026-10-19 after the final campaign was read (design log D53-D67).
+Written 2026-10-12; updated 2026-10-20 (design log D53-D68).
 Phase 1 is due **Wednesday, November 4, 8 PM**.
 
 Sources: the project text (`RescueMesh_Term_Project_v2.pdf`), the team's Phase 0 survey
@@ -44,7 +44,7 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 | Scenario | State |
 |---|---|
 | Normal cloud operation: different peers elected as load changes | Done (`scripts/demo.sh`, step 1) |
-| Load imbalance | Done (step 2) |
+| Load imbalance | Done (step 2, an added delay); also measured with real CPU load on one peer (`cpuload`, D68) |
 | Server failure during active workload | Done (step 3) |
 | Server recovery | Done (step 4) |
 | Scale/stress | Partly: scripts done; results wait for the campaign |
@@ -56,8 +56,8 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 |---|---|
 | Latency: mean, median, p95, p99 | Collected |
 | Throughput against the number of concurrent clients | Collected |
-| Election frequency, duration, message overhead | Measured: `elections`, `coordinator_gap_ms`, `vote_msgs`, `vote_bytes`; to be written up |
-| Load distribution and whether the policy is fair and effective | Collected |
+| Election frequency, duration, message overhead | Done (D68): one election per fault, about 7 vote messages (250-290 bytes), 12 ms without a coordinator after giving up on the old one; no election in 630 healthy runs; bidding about 5.7 messages per request |
+| Load distribution and whether the policy is fair and effective | Done: shares per peer in every run; a slow or CPU-loaded peer gets 3% or 20% of the work under bidding, 33% under random (D64, D68) |
 | Behaviour before, during and after an injected failure | Collected (`sim-final3`) |
 | Recovery and convergence time after a rejoin | Collected |
 | CPU, memory, network, queue behaviour | Done since D60: `cpu_cores` and `rss_mb` in every `runs.csv`; queue, memory and log size over time with `rm-load --sample-ms`. Memory is read on Linux only |
@@ -67,7 +67,7 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 
 | Requirement | State |
 |---|---|
-| Shared design log with alternatives and reversals | Done (D1-D67) |
+| Shared design log with alternatives and reversals | Done (D1-D68) |
 | Message formats, error handling, timeouts, retries, state ownership defined | Done (README) |
 | Workload generator and fault-injection controls | Done |
 | Clear which functions come from libraries and which we wrote | Done (README table) |
@@ -101,7 +101,7 @@ records" (section 9), and that is what the code does.
 | The coordinator orders updates but does not automatically win the worker election | Yes | Used (D1) |
 | Baselines for comparison: static ID and uniform random, on the same agreement layer | `Policy::{StaticId, Random}` | Used (D7) |
 | Bully and compare-and-forward baselines "tested under their own assumptions" | `src/baseline.rs`: classic Bully and Chang-Roberts, in simulation | Done in simulation (D56); see 2.3 |
-| Leadership transfer, tested separately from hard failure | `Raft::transfer_leadership`, `rm-ctl transfer`, `rm-load --transfer-at` | Implemented and tested (D54); the measurement is queued |
+| Leadership transfer, tested separately from hard failure | `Raft::transfer_leadership`, `rm-ctl transfer`, `rm-load --transfer-at` | Implemented, tested and measured (D54): longest gap 29 ms against 206 ms for a failure |
 
 ### 2.2 Where the code differs from what the survey wrote
 
@@ -112,7 +112,7 @@ The report should say that the proposal was changed here, and why.
 | "Any peer may submit the proposed winner for agreement" | Only the peer that believes it won proposes | One log entry per request in place of three (D4). Exception: for overdue work under the baselines the coordinator proposes for the winner (D49) |
 | The communication term is delay (and the project text also mentions reliability towards the originating client) | Round-trip time between peers, not to the client | Stated as a limit (design log section 8, "Not fixed, by decision"). **Still open** |
 | I/O term is `1 - b_i`, with `b_i` the available I/O capability | Normalized log-sync time (a slow disk costs more) | Same direction; the only I/O a peer does is the log |
-| Election timeouts "chosen from measured communication and scheduling delays"; 150-300 ms "is an example, not an automatic RescueMesh setting" | 150-300 ms is the default | The study that varies them is queued (D57). Until it is read, the default is unjustified |
+| Election timeouts "chosen from measured communication and scheduling delays"; 150-300 ms "is an example, not an automatic RescueMesh setting" | 150-300 ms is the default | Measured at five ranges (D65): 100-200 ms shortens the outage with no extra elections on emulated machines; to be re-tested on real machines before the default changes |
 | For a status query "any contacted peer forwards the query to the current coordinator" | Only the coordinator answers; the others ignore it | The client multicasts, so the coordinator always receives the query itself; forwarding would add a hop |
 | A conflicting version causes "retry or visible reconciliation" | Retry three times, then commit a plan that claims nothing and escalates | The visible reconciliation state belongs to client-side claims in Phase 2 (`IncidentStatus` has only `Open` and `Planned`) |
 
@@ -123,23 +123,23 @@ version, the bucket width and the kind of evidence against the configuration in 
 
 | Planned | State |
 |---|---|
-| Static-ID, uniform-random and metric-bid ranking on the same agreement layer and workloads | Done (`scale`, `imbalance`) |
+| Static-ID, uniform-random and metric-bid ranking on the same agreement layer and workloads | Done (`scale`, `imbalance`, `cpuload`) |
 | At least 30 runs per configuration, at least 10,000 requests per run, warm-up, recorded seeds, run-level confidence intervals | Running (`results/sim-final2`) |
 | Balanced and uneven load: throughput, worker distribution, p50/p95/p99 | Done |
 | One node silent for up to 20 s, including the coordinator; reassignment; reconstruction before eligibility | Done (`failure`, `periodic`) |
 | A returning old coordinator or worker cannot commit a conflicting update or publish a superseded result | Done by tests (simulation and end to end) |
 | Vary load, metric weights, collection window | Done (`scale`, D42, D43) |
 | Bully and compare-and-forward baselines under their own assumptions | **Done in simulation** (D56): message counts match the survey's hand-worked cases (2 and 5 for Bully, 5 for the ring's worst case); stale takeover and two leaders under a false suspicion are shown. **Not** built into the running cloud |
-| Leadership transfer tested separately from hard failure | **Implemented and tested** (D54). First look, 3 runs on a local cluster: longest gap 27-41 ms for a transfer against 180-309 ms for a failure. The 8-run study on the emulated machines is queued |
-| Bid age | **Measured** since D55 (`bid_age_ms` in `runs.csv`). First look: 16-18 ms at 8 users on a local cluster. Not yet analysed |
-| Coordinator replacement time recorded separately | **Measured** since D55 (`coordinator_gap_ms`): how long the peers that stayed up were without a coordinator, on their own clocks. It does not include the time to notice the failure |
+| Leadership transfer tested separately from hard failure | **Done** (D54, `results/study2`): longest gap 29 ms for a transfer against 206 ms for a failure |
+| Bid age | **Measured** (`bid_age_ms`, `sim-final3`): about 6 ms at 8 users, 9 ms at 16 with a slow peer, 22 ms at 32 and 70 ms at 64. Bids get older as load grows; the report should discuss it |
+| Coordinator replacement time recorded separately | **Measured** since D55 (`coordinator_gap_ms`): how long the peers that stayed up were without a coordinator, on their own clocks; 12 ms on average after a coordinator failure. It does not include the time to notice the failure. Wrong in `periodic` runs until D68 |
 | Loss of majority: updates stop, service resumes with a quorum | **Done**: simulation test and, since D57, an end-to-end test on three real nodes |
-| Vary the bucket width | **Queued** (D57): 0.01, 0.05, 0.2 and 1.0, with a slow peer and on a healthy cluster |
-| Vary the election timeouts | **Queued** (D57): 50-100, 150-300 and 500-1000 ms, coordinator silent for 8 s |
+| Vary the bucket width | **Done** (D57, D65): 0.01-0.2 the same; 1.0 gives a slow peer a third of the work; 0.05 kept |
+| Vary the election timeouts | **Done** (D65): 50-100, 75-150, 100-200, 150-300 and 500-1000 ms, coordinator silent for 8 s |
 | Queue spread between peers | **Measured** since D60 when a run is sampled (`queue_spread`, `nodes_timeline.csv`) |
-| Delay, loss, duplication and reordering | Loss and duplication: **done** on the running system (D59): an end-to-end test at 10% each, and the study `lossy` queued. Reordering: simulation only |
-| Three simultaneous candidates: split votes, extra terms, time to a coordinator | Simulation tests (20 seeds); on the running system the study `coldstart` is **queued** (D61) |
-| Long runs and growing request count: retained log, bid and deduplication space, coordinator utilization | **Queued** (D60): the study `growth`, one 10-minute run sampled every second |
+| Delay, loss, duplication and reordering | Loss and duplication: **done** on the running system (D59, study `lossy`): 0-10% costs latency and throughput, never correctness. Reordering: simulation only |
+| Three simultaneous candidates: split votes, extra terms, time to a coordinator | Simulation tests (20 seeds) and **done** on the running system (D61, study `coldstart`): 30 of 30 cold starts elected in term 1, after 205 ms on average |
+| Long runs and growing request count: retained log, bid and deduplication space, coordinator utilization | **Done** (D60, study `growth`): memory, log size and retained records flat after two minutes of a 10-minute run |
 | Worker failover time "from fault injection to a committed replacement assignment"; first accepted completion of an affected request | The second is **measured** since D61 (`first_reassigned_done_ms`). The commit time of the replacement itself is not recorded; it precedes that by one plan |
 | "If metric bids do not improve load distribution enough to offset their cost, we will revise the choice" | Answered so far in favour of bidding (640 against 474 req/s at 16 users on the emulated machines, older code); to be confirmed by the campaign |
 
@@ -187,7 +187,7 @@ Who proposes the winner; who answers a status query; the I/O term.
 The work is divided among five students, with a timeline, in `docs/phase1-remaining-work.md`.
 
 1. **Run on the six physical machines** (`docs/physical-testing.md`): the demo scenarios first,
-   then `imbalance`, `failure`, `scale` and `durability`, and the election-timeout re-check (D65).
+   then `imbalance`, `cpuload`, `failure`, `scale` and `durability`, and the election-timeout re-check (D65).
 2. **Choose the planner effort** for the lab hardware.
 3. **Write the report**, including the deviations in 2.2, the items left out in section 3, and
    each member's contribution section.

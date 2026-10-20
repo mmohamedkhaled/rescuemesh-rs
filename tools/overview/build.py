@@ -263,7 +263,7 @@ def build():
 
     # ------------------------------------------------------------------ 4 decisions
     story += [Spacer(1, 10), P("4. The main design decisions", "h1"),
-              P("Every decision, alternative and reversal is recorded in <font face='Courier'>docs/design-log.md</font> (entries D1-D67); "
+              P("Every decision, alternative and reversal is recorded in <font face='Courier'>docs/design-log.md</font> (entries D1-D68); "
                 "this table is the short version. The numbers are the ones that settled each decision.")]
     dec = [
         ["Decision", "Instead of", "Why", "Log"],
@@ -368,6 +368,12 @@ def build():
     story += [P(f"This is what bidding is for. Metric bidding moves work away from the slow peer ({K['imb_metric_share'] * 100:.0f}% of the work) and serves "
                 f"{f0(K['imb_metric_thr'])} &plusmn; {f0(K['imb_metric_thr_ci'])} requests per second with p95 {f0(K['imb_metric_p95'])} ms. Random choice gives the "
                 f"slow peer a third of the work and serves {f0(K['imb_random_thr'])}; static choice gives it everything and serves {f0(K['imb_static_thr'])}.")]
+    if "cpu_metric_thr" in K:
+        story += [P(f"With real CPU load in place of the added delay (four busy threads on the peer's four cores, experiment cpuload) the effect "
+                    f"is smaller but the same: the loaded peer gets {K['cpu_metric_share'] * 100:.0f}% of the work under bidding and "
+                    f"{K['cpu_random_share'] * 100:.0f}% under random choice; {f0(K['cpu_metric_thr'])} &plusmn; {f0(K['cpu_metric_thr_ci'])} against "
+                    f"{f0(K['cpu_random_thr'])} &plusmn; {f0(K['cpu_random_thr_ci'])} requests per second, p99 {f0(K['cpu_metric_p99'])} against "
+                    f"{f0(K['cpu_random_p99'])} ms; static choice {f0(K['cpu_static_thr'])}. A peer that is short of CPU still finishes plans, only more slowly.")]
     story += fig(F.get("weights"), 16.5, "Figure 5. The old and new default cost weights with one slow peer, 30 runs each.")
     wh = ""
     if "wh_new_thr" in K:
@@ -388,7 +394,10 @@ def build():
                 f"The returning peer replays {f0(K['fail_8_rec_entries'])} to {f0(K['fail_64_rec_entries'])} entries on average and is caught up after "
                 f"{f1(min(K['fail_8_rec'], K['fail_32_rec'], K['fail_64_rec']) / 1000)} to {f1(max(K['fail_8_rec'], K['fail_32_rec'], K['fail_64_rec']) / 1000)} s; "
                 "the time rises with the entries missed (about 42 ms per 1,000, correlation 0.45) but varies from run to run. "
-                "No request failed and every run ended with identical replicas.")]
+                "No request failed and every run ended with identical replicas."
+                + (f" Each fault caused exactly one election, with {f1(K['fail_32_votes'])} vote messages on average at 32 users; the peers that "
+                   f"stayed up were without a coordinator for {f0(K['fail_32_cgap'])} ms after giving up on the old one. The rest of the outage "
+                   "is detection, the election timeout." if "fail_32_cgap" in K else ""))]
     story += [P("6.4 The peers inject the failures themselves", "h2"),
               P(f"Every 30 s the peers agree on a victim, silent for a random time up to 20 s, during 60 s runs. Longest gap without an answer: "
                 f"{f0(K['per_16_gap'])} ms on average at 16 users (worst {f0(K['per_16_gapmax'])}) and {f0(K['per_64_gap'])} ms at 64 users "
@@ -445,18 +454,18 @@ def build():
     # ------------------------------------------------------------------ 7 verification
     story += [Spacer(1, 10), P("7. How it is checked", "h1"), table([
         ["Check", "What it covers"],
-        ["79 unit tests", "Raft under a simulated network with virtual time, loss, delay, reordering, silence, restarts, power loss and snapshots "
+        ["80 unit tests", "Raft under a simulated network with virtual time, loss, delay, reordering, silence, restarts, power loss and snapshots "
                           "(15 seeds of random churn); the state machine with two property tests over 20 x 1,500 random commands; selection, "
-                          "planner, transport, client, statistics; Bully and the ring"],
+                          "planner, transport, client, statistics; Bully and the ring; one node applying a conflicting completion that is in the log twice"],
         ["13 end-to-end tests", "Three real nodes over TCP: agreement, idempotent retry, coordinator failure under load, reassignment with one "
                                 "accepted completion, agreed and periodic faults, snapshot restore, a slow peer avoided, overdue work, loss of a "
                                 "majority, leadership transfer, 10% lost and duplicated messages"],
-        ["Mutation check", "tools/mutation_check.py removes each of 29 fixes in turn; its test must fail. All 29 are caught"],
+        ["Mutation check", "tools/mutation_check.py removes each of 30 fixes in turn; its test must fail. All 30 are caught"],
         ["Raw-data recomputation", "tools/verify_run.py recomputes every reported number from each run's request log, in Python, independently of rm-load"],
         ["Seven examples", "Runnable programs that show one part each (cargo run --release --example NAME)"],
     ], [4 * cm, W - 4 * cm])]
-    story += [P("Tests pass on Windows and Linux, release and debug builds. One fix (a duplicated conflict starting two plans, D50) has no "
-                "automated test because no test can force a duplicate into the log at a chosen moment.")]
+    story += [P("All 101 tests pass in release and debug builds, last checked on Oct 20 on Linux by tools/close_phase1.sh, which also runs every "
+                "example, the raw-data recomputation and the mutation check (D68).")]
 
     # ------------------------------------------------------------------ 8 status
     story += [PageBreak(), P("8. What is done and what is not", "h1"), P("8.1 Against the project text", "h2"), table([
@@ -468,15 +477,15 @@ def build():
         ["Rejoin and state recovery", "<b>Done</b>"],
         ["Stress with statistically meaningful data", "<b>Done</b> on emulated machines; not on physical machines"],
         ["Latency, throughput, election overhead, load distribution, failure and recovery behaviour", "<b>Measured</b>"],
-        ["CPU, memory, network, queue behaviour", "Recorded per run since D60; to be written up"],
+        ["CPU, memory, network, queue behaviour", "<b>Measured</b> per run since D60; to be written up in the report"],
         ["Demo scenarios: normal, imbalance, failure, recovery, scale", "Scripted (scripts/demo.sh); <b>not yet rehearsed on six machines</b>"],
-        ["Design log with alternatives and reversals", "<b>Done</b> (D1-D67)"],
+        ["Design log with alternatives and reversals", "<b>Done</b> (D1-D68)"],
         ["Version control with a clear history", "<b>Done</b>; public repository without course material or personal data"],
         ["Phase 1 report and contribution sections", "<b>Not started</b>"],
     ], [8.5 * cm, W - 8.5 * cm])]
     story += [P("8.2 What is left before November 4", "h2")]
     story += B([
-        "<b>Run on six physical machines</b> (section 9): the four demo scenarios, then at least the imbalance, failure and scale experiments.",
+        "<b>Run on six physical machines</b> (section 9): the four demo scenarios, then at least the imbalance, cpuload, failure and scale experiments.",
         "<b>Write the report</b>: architecture, protocols and messages, election rationale, load-balancing evidence, fault model and "
         "recovery, consistency model, test plan, methodology, the decisions that changed, and each member's contribution.",
         "<b>Rehearse the demo</b>; every member should be able to explain the whole architecture.",
@@ -553,7 +562,8 @@ ctl fault --ms 5000                            # the peers agree on a victim
 ctl config --fault-period 30000                # ... every 30 s (0 turns it off)
 ctl transfer --to 1                            # planned change of coordinator
 ctl chaos --drop 5 --dup 5 --ms 20000          # lossy peer links for 20 s
-"""), P("On separate machines, <font face='Courier'>burn</font> is meaningful (it was not on one host, where it loaded every peer)."),
+"""), P("<font face='Courier'>burn</font> needs the peer to have cores of its own: separate machines, or the emulated machines, where each node is pinned to four cores. "
+      "<font face='Courier'>scripts/experiments.sh full cpuload</font> measures it for all three policies (D68)."),
               P("9.5 Load from three client machines", "h2"),
               P("Build on machines 5 and 6 as well (<font face='Courier'>cargo build --release</font>), then start the same command on all "
                 "three client machines at the same time, with different seeds and labels, and add their throughputs:"), code("""
@@ -602,7 +612,7 @@ target\\release\\rm-load.exe --nodes $N run --users 32 --duration 60 --label run
     story += [PageBreak(), P("Appendix: where to read more", "h1"), table([
         ["Document", "What it holds"],
         ["README.md", "How to build, run, test; message formats; timers; command reference"],
-        ["docs/design-log.md", "Every decision (D1-D67): what, what else was considered, why, and the number behind it"],
+        ["docs/design-log.md", "Every decision (D1-D68): what, what else was considered, why, and the number behind it"],
         ["docs/phase1-remaining-work.md", "The remaining Phase 1 work, divided among five students, with a timeline"],
         ["docs/physical-testing.md", "Section 9 of this document as a Markdown file in the repository"],
         ["docs/phase1-status.md", "The project text and the team's survey, item by item"],

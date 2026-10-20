@@ -44,6 +44,7 @@ Name: ______________________
 - `failure`, `periodic`, `prevote` (`results/sim-final3`, `results/sim-final2`).
 - The election-timeout study (`results/study2`, `results/study3`).
 - `coldstart` and `transfer` (`results/study2`).
+- Election overhead (D68): one election per fault, about 7 vote messages, 12 ms without a coordinator after giving up on the old one.
 
 **On the physical machines:**
 - Run the `failure` experiment at 8, 32 and 64 users.
@@ -102,10 +103,12 @@ Name: ______________________
 - `scale`, the three policies on a healthy cluster (`sim-final2`).
 - The 30-run weights comparison (`study30`, `study3`).
 - The bucket-width study (`study2`).
+- `cpuload` (`sim-final4`): bidding against real CPU load on one peer (D68).
+- Bid age (`bid_age_ms`, `sim-final3`): about 6 ms at 8 users, 22 ms at 32 and 70 ms at 64. Bids are older under load, so the choice is made on staler measurements; explain what that costs.
 
 **On the physical machines:**
 - Choose the planner effort for the lab hardware (overview PDF, section 9.3).
-- Run `imbalance` twice: once with `rm-ctl slow`, and once with real CPU load from `rm-ctl burn`, which is only meaningful on separate machines.
+- Run `imbalance` (an added delay) and `cpuload` (real CPU load from busy threads, `scripts/experiments.sh full cpuload`). On the emulated machines bidding gave the loaded peer 20% of the work and 722 against 587 requests per second for random (D68); check that it holds on real hardware.
 
 **Report sections:**
 - Load-balancing policy.
@@ -203,6 +206,11 @@ Name: ______________________
 - **Write your own contribution paragraph** for the report: your role, what you did, which sections you wrote.
 - **Review in pairs:** 1 with 2, 3 with 5, 4 with 5. Each section is read by one other student before it goes to Student 5.
 - **Add any new decision to `docs/design-log.md`**, with the reason and the number.
+- **Ask the instructor early** (Student 5, by Fri Oct 23), because the project text leaves these open:
+  - what is submitted, and how: report format and length, repository link or archive;
+  - whether the command-line client (`rm-load`, `rm-ctl watch`) is an acceptable client frontend;
+  - whether the large campaign on emulated machines, plus a smaller set on the six real machines, meets the "statistically meaningful" requirement;
+  - that the contribution section covers five members (the text says four).
 - **Commit your work with a clear message.** The repository is public, so no student IDs, course PDFs or personal data.
 
 ## Timeline

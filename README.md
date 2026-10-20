@@ -285,6 +285,7 @@ python3 scripts/plot.py results/full
 |---|---|
 | `scale` | Throughput and latency (mean, p50, p95, p99) against users, per policy; bid overhead |
 | `imbalance` | With one slow peer, does each policy move work away from it? |
+| `cpuload` | The same with real CPU load on one peer (busy threads on its cores) instead of an added delay |
 | `failure` | Coordinator silent for 2–20 s: interruption, latency during the fault, reassignments, recovery time |
 | `periodic` | The peers themselves agree on a victim every 30 s (silent up to 20 s): the project's own failure model |
 | `prevote` | Election churn with and without pre-vote and check-quorum |
@@ -302,7 +303,7 @@ How to read `runs.csv`:
 - A request counts as "during the fault" if it was open at any moment of it.
 - `recovery_ms` and `recovery_entries` are valid only where `recovered` is 1.
 - `coordinator_gap_ms` is the longest time a peer that stayed up was without a coordinator, on its own
-  clock (it does not include the time to notice a failure). `bid_age_ms` is the mean time from a winning
+  clock (it does not include the time to notice a failure; a node does not count its own silence). `bid_age_ms` is the mean time from a winning
   bid to the start of its work.
 - `first_reassigned_done_ms` is the time from the start of the fault to the first answer for a request
   that was open then and had to be given to another worker (0 if none was).

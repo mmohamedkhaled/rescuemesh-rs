@@ -44,6 +44,12 @@ def key_numbers():
         K[f"imb_{pol}_p99"] = m(im[pol], "p99_ms")
         K[f"imb_{pol}_share"] = m(im[pol], "share3")
 
+    cl = data.by_label(data.experiment("cpuload"))
+    for pol in cl:
+        K[f"cpu_{pol}_thr"], K[f"cpu_{pol}_thr_ci"] = mh(cl[pol], "throughput")
+        K[f"cpu_{pol}_p99"] = m(cl[pol], "p99_ms")
+        K[f"cpu_{pol}_share"] = m(cl[pol], "share3")
+
     fa = data.by_label_users(data.experiment("failure"))
     for (lab, u), r in fa.items():
         K[f"fail_{u}_gap"], K[f"fail_{u}_gap_ci"] = mh(r, "max_gap_ms")
@@ -53,6 +59,9 @@ def key_numbers():
         K[f"fail_{u}_p99f"] = m(r, "p99_during_fault_ms")
         K[f"fail_{u}_reassign"] = m(r, "reassignments")
         K[f"fail_{u}_elections"] = m(r, "elections")
+        K[f"fail_{u}_votes"] = m(r, "vote_msgs")
+        if "coordinator_gap_ms" in r[0]:
+            K[f"fail_{u}_cgap"] = m(r, "coordinator_gap_ms")
         if "first_reassigned_done_ms" in r[0]:
             vals = [float(x["first_reassigned_done_ms"]) for x in r if float(x["first_reassigned_done_ms"]) > 0]
             K[f"fail_{u}_first"] = sum(vals) / len(vals) if vals else 0.0

@@ -1,7 +1,7 @@
 # Handover for the next Claude session
 
 Written 2026-10-12, last updated 2026-10-19 after the final campaign was read. Read this first,
-then `docs/known-issues.md` (results and open items), `docs/design-log.md` (decisions D1-D67, with
+then `docs/known-issues.md` (results and open items), `docs/design-log.md` (decisions D1-D68, with
 reasons) and `docs/phase1-remaining-work.md` (what is left, divided among five students). The project text is
 `RescueMesh_Term_Project_v2.pdf`; the team's Phase 0 survey is `205_survey.pdf`. Both PDFs are in the
 working folder but are not in the repository (see section 6).
@@ -126,12 +126,13 @@ Traps that cost time in earlier sessions:
 **Finished:** the cloud, both elections, the planner, fault injection (manual, agreed, periodic),
 recovery, leadership transfer, client middleware, workload generator, experiment and analysis
 scripts, the emulated machines, three audits with fixes (D23-D52), the work on the survey's gaps
-(D53-D62), seven examples, the final measurements (D63-D66), and the tooling for real machines (D67).
+(D53-D62), seven examples, the final measurements (D63-D66), the tooling for real machines (D67), and on Oct 20 a test for D50, a
+fix to `coordinator_gap_ms`, the `cpuload` experiment and the election-overhead numbers (D68).
 
-**State on Oct 19, evening.** Nothing is running in WSL.
+**State on Oct 20.** Nothing is running in WSL.
 - **Final results.** `results/sim-final2`: the full campaign, used for `prevote`, `scale` and
   `durability`. `results/sim-final3`: `imbalance`, `failure` and `periodic`, repeated on a quiet
-  machine with the new default weights. The studies are in `results/study2`, `study3` and
+  machine with the new default weights. `results/sim-final4`: `cpuload` (D68). The studies are in `results/study2`, `study3` and
   `study30`. No failed request; every run verified against its raw data.
 - **Where the results live.** In WSL under `~/rm/results`, with summaries (no per-request logs)
   copied to `results/` in the Windows checkout by `tools/fetch_results.sh`. `tools/analyse.sh DIR`
