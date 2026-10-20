@@ -926,3 +926,39 @@ The campaign was also measured with 150-300.
   explains the system, the decisions, the results, the status, and the procedure for six machines
   (including Windows lab machines, where a node inside WSL is not reachable from other machines).
   Every number in it is computed from the runs when it is built.
+
+### D68. A local interactive experiment dashboard (2026-10-20)
+
+The user requested a website for interacting with simulated clients, changing loads and other
+criteria, and exploring the measurements required by the supplied PDFs. They chose local operation.
+
+**Implementation.** `dashboard/` serves a browser interface using Python's standard-library HTTP
+server. It supervises only its own Rust processes on free loopback ports. The new
+`rm-dashboard-bridge` reads JSON on stdin and calls the existing client and admin API. It adds no
+alternative consensus, selection, or reservation path. A hosted Worker cannot launch these local
+executables or speak their raw TCP protocol, so the complete application runs on this PC.
+
+**Controls.** Client groups have independent concurrency, think time, traffic mix and seeds. A load
+edit restarts the group and labels the unfinished run cancelled. Manual clients submit actual
+incidents/offers and can retry a fixed request. Shared settings, startup timers and fault controls
+are exposed with validation. Controlled campaigns start fresh state for each repetition and lock
+manual interventions so their conditions are not changed by the operator mid-run.
+
+**Evidence.** Native `rm-load` summaries and CSV files supply results. Comparisons pool independent
+repetitions within a campaign and configuration, with run-level Student-t intervals; one repetition
+has no interval. Live plan throughput and completed-run all-operation throughput are labelled
+separately. Monitoring uses `AdminReq::Sample` rather than hashing full state every second.
+Configuration, seed and raw output accompany each result. The interface displays Windows memory
+as unavailable and explicitly shows how many replicas participated in a consistency check.
+
+**Limits.** This is still one physical host, using closed-loop clients. CPU load is shared. Native
+resource seeding/timer randomness is not a deterministic replay. Phase 2 discovery, P2P and offline
+reconciliation remain unimplemented and are listed in the requirements view. The dashboard does
+not turn a Phase 1 online resource-version conflict into a Phase 2 disconnected-client scenario.
+
+**Verification.** The 100 Rust tests and five dashboard validation/statistics tests pass. Chromium
+exercised actual incident submission and retry, client load edits, node silence/recovery, a four-run
+comparison, exports and mobile layout. Seven further presets were exercised in nine actual runs,
+including pre-vote and durability variants. Independent recomputation checked all 13 campaign
+runs with zero numerical disagreements. These short application checks are not report-quality
+performance evidence; larger repeated experiments and six physical machines remain necessary.
