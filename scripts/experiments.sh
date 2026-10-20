@@ -12,6 +12,7 @@
 # Experiments:
 #   scale      throughput and latency against number of users, for each policy
 #   imbalance  one slow peer: does each policy move work away from it?
+#   cpuload    one peer under real CPU load (busy threads on its cores) instead of an added delay
 #   failure    coordinator silent for a random time up to 20 s, under three loads
 #   periodic   the peers themselves agree on a victim every 30 s (silent up to 20 s)
 #   prevote    election churn with and without pre-vote / check-quorum
@@ -80,6 +81,18 @@ if want imbalance; then
         --slow-at 0 --slow-node 3 --slow-delay-ms 60 --slow-ms 25000 \
         --seed "$run" --run "$run" --label "$policy" --out "$OUT/imbalance/${policy}_r${run}"
       sleep 4
+    done
+  done
+fi
+
+# Real CPU load: four busy threads on node 3. On the emulated machines each node has four cores of
+# its own, so they compete with its planner; on one shared host this would load every node alike.
+if want cpuload; then
+  fresh
+  for policy in metric random static; do
+    for run in $(seq 1 $RUNS); do
+      load run --policy "$policy" --effort "$EFFORT" --users 16 --duration 20 --warmup 2         --burn-at 0 --burn-node 3 --burn-threads 4 --burn-ms 25000         --seed "$run" --run "$run" --label "$policy" --out "$OUT/cpuload/${policy}_r${run}"
+      sleep 6
     done
   done
 fi
