@@ -1,6 +1,7 @@
 """Finish an audit after its queued campaigns, preserving all checks and failing on disagreement."""
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -33,7 +34,18 @@ def main():
                         '--','--nocapture'],cwd=ROOT,stdout=output,stderr=subprocess.STDOUT,check=True)
     status.update(stage='build-auditor')
     write(args.evidence/'finalization.json',status)
+    # Copied sources may retain old mtimes. Force Cargo to observe the changed engine sources.
+    native_names=['rm-node.exe','rm-load.exe','rm-dashboard-bridge.exe']
+    revisions=dict(before_build={name:hashlib.sha256((ROOT/'target/release'/name).read_bytes()).hexdigest()
+                                for name in native_names})
+    for source in ['src/node.rs','src/raft/mod.rs']:(ROOT/source).touch()
     subprocess.run(['cargo','build','--release','--bins'],cwd=ROOT,check=True)
+    revisions.update(rebuilt_at=time.time(),
+        after_build={name:hashlib.sha256((ROOT/'target/release'/name).read_bytes()).hexdigest() for name in native_names},
+        source_sha256={name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+                       for name in ['src/node.rs','src/raft/mod.rs','src/bin/rm-load.rs']})
+    write(args.evidence/'native-revisions.json',revisions)
+
     if args.post_fix_plan:
         status.update(stage='focused-post-fix-campaigns')
         write(args.evidence/'finalization.json',status)

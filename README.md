@@ -12,10 +12,11 @@ For the interactive local website, run `python dashboard/launcher.py` (or double
 `dashboard/start.cmd`). Open `http://127.0.0.1:8765` to manage client workloads, cloud-peer faults,
 repeated experiments, and result charts. See [the dashboard guide](dashboard/README.md).
 
-The [interim dashboard evaluation](docs/dashboard-audit-2026-10-20/report.md) records 520 verified
-runs and 6,014,888 measured completed operations, with zero failed requests or observed replica
-divergences. It includes adverse outcomes, current fixes and pending validation; load scaling,
-retention observations and the focused election-fix retest are still in progress.
+The [completed local dashboard evaluation](docs/dashboard-audit-2026-10-20/report.md) records
+702 verified controlled runs, 9,978,139 measured operations and 90 dedicated protocol trials.
+No request failed or replica divergence was observed. The report includes load scaling,
+resource fulfillment, retention, unsuccessful transfers, the election fix and its focused retest.
+Three processes on one PC do not replace physical-machine or Phase 2 testing.
 
 ```bash
 cargo build --release

@@ -1,7 +1,7 @@
 # Known issues and open work
 
-Current as of 2026-10-20 (D71). This file says what is open now. How each thing was found and
-decided is in `docs/design-log.md` (D1-D71); what is tested is in `docs/verification.md`; how to
+Current as of 2026-10-20 (D72). This file says what is open now. How each thing was found and
+decided is in `docs/design-log.md` (D1-D72); what is tested is in `docs/verification.md`; how to
 work on this machine is in `docs/HANDOVER.md`.
 
 Earlier versions of this file listed eleven issues (B1-B11) seen on the first development laptop.
@@ -13,7 +13,7 @@ resolve.
 ## 1. Measurements: finished
 
 The emulated-machine measurements below are complete and checked against their raw data.
-The separate Windows dashboard audit is still in progress (D70-D71; section 4):
+The separate Windows dashboard audit is also complete (D70-D72; section 4):
 
 | Result set | What | Runs |
 |---|---|---|
@@ -70,11 +70,11 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 ## 4. Results
 
 The [20 October local dashboard evaluation](dashboard-audit-2026-10-20/report.md) is a separate
-Windows laptop study. Its interim checkpoint includes 520 verified runs; remaining performance
-and protocol checks are pending. It also identifies the pre-vote ballot deadline correction
-(D71), with a deterministic before/after regression and a focused performance retest still to
-come. The older emulated-machine results below use different conditions and should not be
-compared directly with laptop throughput or read as a universal metric-policy advantage.
+Windows laptop study: 702 controlled runs, 9,978,139 measured operations, 90 dedicated protocol
+trials and 2,106 retained-log checks. No requests failed or replica divergence was observed;
+700 runs compared three replicas and two final periodic-fault runs compared two. D71 fixes the
+pre-vote ballot deadline; D72 records the completed focused retest, browser checks and limits. The older emulated-machine results below use different
+conditions and should not be compared directly with laptop throughput or read as a universal metric-policy advantage.
 
 These are the final results from the emulated six machines. 30 runs per configuration, mean with
 the 95% confidence interval, each run one sample. Figures and the full discussion are in the

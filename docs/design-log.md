@@ -25,7 +25,7 @@ earlier one says so in a line starting "Closed" or "Answered".
 | 13 | D59-D62 | The rest of the survey's plan: lossy links, CPU/memory/queue sampling, failover measure, cold starts; what was judged not worth doing |
 | 14 | D63-D68 | The final campaign read; default weights; experiments repeated on a quiet machine; election timeout; six-machine tooling; a local dashboard |
 | 15 | D69 | Open Phase 1 items closed without real machines: a test for D50, a measurement fix, real CPU load, election overhead |
-| 16 | D70-D71 | Local dashboard audit, measurement fixes, and the pre-vote ballot deadline correction |
+| 16 | D70-D72 | Local dashboard audit, measurement fixes, and the pre-vote ballot deadline correction |
 
 ---
 
@@ -1118,3 +1118,62 @@ executables. Their hashes were retained and verified unchanged during the narrow
 test commands. Remaining original-matrix runs will keep those executables; the focused
 post-fix campaign rebuilds all executables and is reported separately. This preserves the
 diagnostic evidence and avoids silently mixing binaries within one comparison.
+
+### D72. Complete the Windows dashboard evaluation and preserve adverse outcomes (2026-10-20)
+
+**Coverage.** The completed local report records 702 controlled runs and 9,978,139 measured
+completed operations, independently recomputed from raw request CSV. No request failed and
+no replica divergence was observed: 700 runs compared all three replicas; two final periodic
+faults were still active when only two replicas were compared. There were 90 additional
+protocol trials: 30 simultaneous starts, 30 majority-loss/stable-ID retries and 30 delayed old
+workers. All completed their stated checks. The stopped-log auditor checked 2,106 node
+logs and 8,570,765 per-log accepted completion preconditions, with no failed audit. These
+checks can repeat a completion across replicas; compacted history is not independently
+rechecked, and persisted tails can include uncommitted entries.
+
+**Load and fulfillment.** Thirty repetitions per load gave metric throughput of 63.5, 475.8,
+1,204.0 and 1,300.9 ops/s at 1, 16, 128 and 256 users. Raising 128 to 256 added 97.0 +/- 89.7
+ops/s but increased p99 by 217.1 +/- 98.0 ms (paired 95% intervals). More concurrent clients
+therefore gave diminishing throughput gains and longer tails. Metric was slower than random
+at 8 healthy users and inconclusive at 64; it is not universally faster. After a 60 ms slow-peer
+injection, metric/random/static achieved 786.6/99.4/34.4 ops/s, with 1.4%/32.2%/100% of incident
+work sent to the slow peer. The fixed-pool ten-minute run had 57.2% unmet plans; the run with
+new offers had 1.5%. A returned answer does not guarantee that all resource needs were met.
+Each long condition has one observation, rather than a replicated causal interval.
+
+**Failure and elections.** All sixty 20-second coordinator-silence runs recovered; the worst
+observed service gap was 1,448.4 ms. Only 23 of 30 delivered transfers produced an observed
+target takeover; all seven unsuccessful attempts remain in the results. In the rebuilt
+pre-vote comparison, enabled/disabled mean longest gaps were 257.1/557.7 ms and election
+attempts 1.13/38.97 per run. All sixty focused runs recovered. The deterministic before/after
+regression isolates the D71 deadline defect. Before/after laptop throughput also changes with
+host time and upstream node/measurement changes, so it is not attributed solely to that fix.
+Fourteen of thirty cold starts needed term 2, with recorded term-1 ballots from all three peers;
+this is consistent with split votes. First coordinator observation averaged 584.7 ms (worst
+781), distinct from process-launch/readiness API time. No timeout was retuned to remove it.
+
+**Retention and resource pressure.** After minute two, the fixed-pool run retained roughly
+44,000-61,000 requests per peer, with 1,000 resources; the resource-offer run intentionally grew
+to about 25,840 resources with a one-hour TTL. Log compaction kept observed tails below about
+5 MB. External working sets varied with Windows pressure and resource creation; this does not
+prove every internal map is bounded or rule out a leak. Timeline endpoints are asynchronous;
+the authoritative later check compares equal applied indexes.
+
+**Verification and presentation.** The release suite passes sequentially: 104 Rust tests,
+14 Python tests, formatting and JavaScript syntax. Actual-data Chromium checks pass for
+variant separation, CSV/SVG export, filtering, report assets and mobile bounds. A full browser
+workflow also passes cluster start, resource/incident submission, stable-ID retry, client-load
+editing, silence/recovery, a four-run campaign and raw ZIP export. Those small QA runs are
+excluded from the performance matrix. Final mobile QA exposed an unbroken executable hash
+extending outside the page; the report now wraps long text. Its PDF is printed and checked.
+The initial parallel periodic-test timing failure remains recorded rather than hidden.
+
+**Reproducibility.** Original executables were retained through 642 runs. Before the separate
+60-run focused retest, source timestamps were refreshed so Cargo cannot reuse an older build
+after source copying (the D69 handover warned about this). Executable/source hashes identify
+both revisions. Full raw evidence remains local; Git contains the report and aggregate data.
+The checkpoint was published first at the user's request, then these remaining checks ran.
+
+**Still outside the evidence.** Six physical machines, independent disks/network links, real
+power-loss durability, live TCP reordering and Phase 2 discovery/P2P/offline behavior remain.
+The team must integrate the analysis into its formal report and add actual member contributions.

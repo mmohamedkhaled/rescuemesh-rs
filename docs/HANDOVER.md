@@ -1,17 +1,21 @@
 # Handover for the next Claude session
 
 Written 2026-10-12, last updated 2026-10-19 after the final campaign was read. Read this first,
-then `docs/known-issues.md` (results and open items), `docs/design-log.md` (decisions D1-D71, with
+then `docs/known-issues.md` (results and open items), `docs/design-log.md` (decisions D1-D72, with
 reasons) and `docs/phase1-remaining-work.md` (what is left, divided among five students). The project text is
 `RescueMesh_Term_Project_v2.pdf`; the team's Phase 0 survey is `205_survey.pdf`. Both PDFs are in the
 working folder but are not in the repository (see section 6).
 
-Checkpoint on 2026-10-20: the separate Windows dashboard audit has 520 verified runs and an
-interim report in `docs/dashboard-audit-2026-10-20/`. D70 records the measurement fixes; D71
-records the pre-vote ballot deadline bug and its passing before/after regression. Remaining
-load, retention, focused post-fix performance and protocol checks are still pending. Original
-measurement binaries are retained until their planned matrix finishes; do not rebuild them
-mid-campaign. This historical handover also describes older WSL measurements and paths.
+Completed on 2026-10-20: the separate Windows dashboard audit has 702 verified controlled runs,
+9,978,139 measured operations, 90 protocol trials and 2,106 stopped retained-log checks. The
+report, figures, CSV and PDF are in `docs/dashboard-audit-2026-10-20/`. D70 records measurement
+fixes; D71 corrects the pre-vote ballot deadline; D72 records final results and limitations.
+The measured original executables were preserved through their 642-run matrix; 60 focused
+post-fix runs use a separately fingerprinted rebuild. All 104 Rust tests, 14 dashboard tests
+and both real-data and interactive Chromium workflows pass. Raw evidence stays in ignored
+`dashboard/runtime/audit-20261020/` on the Windows laptop. No evaluation helpers remain active;
+the local dashboard remains available. This historical handover also describes older WSL
+measurements and paths. Six physical machines, the team's formal report and Phase 2 remain.
 
 ## 1. What this is
 

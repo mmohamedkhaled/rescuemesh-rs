@@ -1,14 +1,16 @@
 # What is verified, and how to check it again
 
-Written 2026-10-12, updated 2026-10-20 (design log D47-D71). This is the map from each claim the system makes to the test or measurement
+Written 2026-10-12, updated 2026-10-20 (design log D47-D72). This is the map from each claim the system makes to the test or measurement
 that supports it, with the commands to repeat the check. Where a claim has no automated check, it
 says so.
 
 The 20 October dashboard checkpoint passes the full 104-test release suite sequentially,
 14 Python tests and actual-data Chromium checks. One periodic test initially failed its
 eight-second timing expectation during parallel execution and passed alone and sequentially.
-Use `cargo test --release -- --test-threads=1` on a busy laptop. The separate dashboard report
-records incomplete campaign and protocol coverage; these regression results do not complete it.
+Use `cargo test --release -- --test-threads=1` on a busy laptop. The completed dashboard report
+records 702 controlled runs and 90 protocol trials;
+2,106 stopped retained logs pass the scoped replay checks. Both actual-data and interactive
+Chromium workflows pass. Physical-machine and Phase 2 coverage remain outside this study.
 
 ## 1. Commands
 

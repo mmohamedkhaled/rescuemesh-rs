@@ -78,7 +78,39 @@ def main():
         if r['scenario']=='durability':variant='sync '+('on' if r['engine_settings']['fsync'] else 'off')
         groups[r['_campaign_name'],s['policy'],s['users'],variant].append(r)
     findings=[]
+    growth_summary={r['_campaign_name']:r['summary'] for r in runs if r['settings']['duration']>=600}
+    if {'growth-no-new-resources','growth-with-resource-offers'}<=growth_summary.keys():
+        fixed=growth_summary['growth-no-new-resources'];offers=growth_summary['growth-with-resource-offers']
+        ratios=[]
+        for name in ['growth-no-new-resources','growth-with-resource-offers']:
+            items=[r for r in runs if r['_campaign_name']==name]
+            incidents=sum(checks[r['id']]['incidents'] for r in items)
+            ratios.append(100*growth_summary[name]['unmet_plans']/max(1,incidents))
+        findings.append(f'The two ten-minute observations returned answers without request failures, but '
+            f'{ratios[0]:.1f}% of incident plans had unmet needs with a fixed resource pool, compared with '
+            f'{ratios[1]:.1f}% while resources were continually offered. Request success does not mean every '
+            'resource need was fulfilled. These single-run observations are consistent with resource contention; '
+            'they are not a replicated causal estimate.')
+    scaling=sorted((key[2],items) for key,items in groups.items()
+                   if key[0]=='scale-low-high' and key[1]=='Metric')
+    if scaling:
+        findings.append('The metric load sweep measured '+ '; '.join(
+            f"{users} users: {interval([r['summary']['throughput'] for r in items])} ops/s, "
+            f"p99 {interval([r['summary']['latency_ms']['p99'] for r in items])} ms (n={len(items)})"
+            for users,items in scaling)+'. Each point uses fresh-state timed runs; the lowest load has fewer requests per run.')
+        by_users={users:{r['summary']['seed']:r['summary'] for r in items} for users,items in scaling}
+        if 128 in by_users and 256 in by_users:
+            seeds=sorted(by_users[128].keys() & by_users[256].keys())
+            throughput=[by_users[256][s]['throughput']-by_users[128][s]['throughput'] for s in seeds]
+            tails=[by_users[256][s]['latency_ms']['p99']-by_users[128][s]['latency_ms']['p99'] for s in seeds]
+            mean,half=confidence(throughput)
+            conclusion=('the throughput difference is inconclusive' if half is None or mean-half<=0<=mean+half else
+                        'throughput increased' if mean-half>0 else 'throughput decreased')
+            findings.append(f'Across {len(seeds)} paired seeds, raising concurrency from 128 to 256 changed throughput by '
+                +interval(throughput)+' ops/s and p99 by '+interval(tails)+' ms; '+conclusion+
+                '. More concurrent users increase outstanding work; these shared-host observations are not a universal capacity limit.')
     for users in [8,64]:
+
         metric=groups.get(('balanced-8-64-effort30','Metric',users,''),[])
         random=groups.get(('balanced-8-64-effort30','Random',users,''),[])
         if not metric or not random:continue
@@ -129,7 +161,15 @@ def main():
             'commit\'s node assembly and periodic coordinator-gap measurement changes. Before/after performance '
             'is descriptive and cannot isolate the deadline change from source revision and host-time effects; '
             'the deterministic regression isolates the deadline defect.')
+    revision_path=args.evidence/'native-revisions.json'
+    if revision_path.exists():
+        revision=json.loads(revision_path.read_text())
+        texts.append('Native executable SHA-256 fingerprints: original rm-node '+revision['before_build']['rm-node.exe']+
+            '; rebuilt rm-node '+revision['after_build']['rm-node.exe']+'. '
+            'The changed engine source timestamps were refreshed before rebuilding to avoid stale Cargo artifacts after source copies. '
+            'Full executable and source fingerprints remain in the local evidence index.')
     texts.append('Intervals are nominal 95% Student-t confidence intervals across completed fresh-state repetitions. '
+
         'A mean p99 is the mean of the per-run p99 values, not a percentile pooled over all requests. '
         'Closed-loop throughput multiplied by mean response time should approximately equal concurrency when think time is zero. '
         'End-of-run fsync_ms is a smoothed terminal sample, not the average of every disk write. '
@@ -372,7 +412,7 @@ def main():
         f"accepted completions checked; {sum(x.get('safe') is False for x in log_checks)} failed audits. "
         'The auditor uses the production decoder/state machine plus independent preconditions for current attempts, distinct '
         'resources, lease absence and exact versions. Compacted history inside snapshots is not rechecked. '
-        'Persisted tails can contain uncommitted entries, so audit counts are not completed-request counts.')
+        'Persisted tails can contain uncommitted entries. A completion may be checked on several replicas; these are per-log checks, not distinct completed-request counts.')
     if protocol:
         texts.append(table(['Protocol check','Runs','Observed'],[
             ['Fresh simultaneous starts',len(protocol.get('cold_start',[])),'Common coordinator and all peers ready'],
@@ -393,9 +433,18 @@ def main():
                     f"{max(t['ready_ms'] for t in cold):.1f}"]]))
             texts.append('Cold-start event intervals use the single host\'s wall clock. The dashboard API duration '
                 'also includes launching processes, readiness polling and bridge overhead, so it is not labelled '
-                'as Raft election time. Observed final ready terms: '+
-                ', '.join(f"{term}: {count} peer observations" for term,count in sorted(collections.Counter(
-                    term for trial in cold for term in trial['terms']).items()))+'.')
+                'as Raft election time. Observed final ready term by trial: '+
+                ', '.join(f"term {term}: {count} trials" for term,count in sorted(collections.Counter(
+                    max(trial['terms']) for trial in cold).items()))+'.')
+            term2=[trial for trial in cold if max(trial['terms'])==2]
+            competing=sum(len({e['node'] for ee in trial['events'].values() for e in ee
+                if e['ev']=='election_started' and not e['pre_vote'] and e['term']==1})==3 for trial in term2)
+            texts.append(f'All three peers recorded actual term-1 ballots in {competing}/{len(term2)} trials '
+                'that settled in term 2, consistent with split votes. In trial 1, nodes 1 and 2 logged their '
+                'first ballots at 245 ms after the first process start, and node 1 became coordinator in '
+                'term 2 at 445 ms. The deadline correction gives each ballot its full interval; it does not '
+                'eliminate legitimate competing candidacies. No simultaneous-coordinator or replica-divergence '
+                'outcome was observed by these readiness checks. The saved events do not expose every vote grant.')
     recovery_orders=[]
     for r in runs:
         if r['scenario'] not in ['failure','recovery','prevote','periodic']:continue
@@ -482,6 +531,9 @@ def main():
             +checkpoint['parallel_suite_first_attempt']+
             ' Final protocol trials and the post-campaign regression remain pending.' if args.interim else
             'The interim checkpoint verification and its initial parallel timing-test failure remain in local evidence.')
+    texts.append('Final-report mobile QA caught an unbroken 64-character executable hash extending beyond '
+        'the page width. The report now wraps long text; table sections retain their own horizontal scroll. '
+        'The repeated Chromium bounds check verifies the fix.')
     regression_path=args.evidence/'regression-tests.log'
     if regression_path.exists():
         regression=regression_path.read_text()
@@ -499,6 +551,13 @@ def main():
                 '. Actual durability variants, stable distinct colors, condition-preserving CSV/SVG export, filtering, '
                 'report assets and mobile page bounds were checked. Full-report PDF printing is included. '
                 f"Browser page errors: {len(browser.get('browser_errors',[]))}.")
+    workflow_path=ROOT/'dashboard/test-artifacts/check-results.json'
+    if workflow_path.exists():
+        workflow=json.loads(workflow_path.read_text())
+        texts.append('Interactive Chromium workflow: '+('passed' if workflow.get('passed') else 'failed')+
+            '. Actual cluster start, resource offer, incident, stable-ID retry, client-load edit, silence/recovery, '
+            'four-run campaign, charts, raw ZIP/SVG exports, input/origin validation and mobile bounds were checked. '
+            f'These small QA runs are excluded from the {len(runs):,}-run performance matrix.')
     if election_fix:
         texts.append('## Raft election deadline defect and focused retest\n')
         texts.append('During original run cd0ab9ba1e8f49c791c5f0227ee53aad, pre-vote was enabled yet the '
@@ -728,7 +787,7 @@ def main():
     (args.out/'index.html').write_text('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         '<title>RescueMesh evaluation</title>'
         '<style>body{font:15px/1.7 system-ui,sans-serif;color:#182a3a;background:#f5f7f9;margin:0;padding:40px}'
-        'main{max-width:1400px;margin:auto;background:white;padding:40px}h1{font-size:32px}h2{margin-top:42px}'
+        'main{max-width:1400px;margin:auto;background:white;padding:40px;overflow-wrap:anywhere}h1{font-size:32px}h2{margin-top:42px}'
         'table{border-collapse:collapse;font-size:11px;white-space:nowrap}th,td{padding:9px;border-bottom:1px solid #dce2e6;text-align:left}'
         'th{background:#edf2f5}.table{overflow:auto}img{width:100%;height:auto}a{color:#2d7897}nav{display:flex;gap:20px;flex-wrap:wrap}'
         '@media(max-width:700px){body{padding:8px}main{padding:16px}h1{font-size:25px}}'
