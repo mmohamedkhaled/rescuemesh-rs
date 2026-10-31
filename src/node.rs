@@ -1,5 +1,7 @@
-//! A cloud peer. One event loop owns all protocol state: Raft, the replicated
-//! state machine, open bid rounds, and the requests this node is working on.
+//! A cloud peer. One event loop owns all protocol state: the shared log, the
+//! replicated state machine, open bid rounds, and the requests this node is working on.
+//! There is no coordinator: every peer proposes to the log, and every ready peer runs the
+//! periodic jobs (failure suspicion, lease expiry, overdue work, garbage collection, faults).
 //!
 //! Parallelization model:
 //!   - One async task (this loop) handles every message, timer and state change.
@@ -11,7 +13,7 @@
 //!
 //! Request path:
 //!   client --multicast--> all peers --bids--> local winner proposes Assign
-//!   --Raft commit--> winner plans --Raft commit of Complete--> reply to client
+//!   --chosen in the shared log--> winner plans --Complete chosen--> reply to client
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -25,9 +27,9 @@ use tokio::sync::mpsc;
 
 use crate::loadmon::LoadMon;
 use crate::net::{self, Chaos, MsgClass, NetStats, PeerNet, ReplyTx};
+use crate::paxos::storage::{Storage, WalStorage};
+use crate::paxos::{Apply, Out, Paxos, PaxosConfig, PaxosEvent};
 use crate::planner::{self, World, WorldView};
-use crate::raft::storage::{Storage, WalStorage};
-use crate::raft::{Apply, Out, Raft, RaftConfig, RaftEvent};
 use crate::select;
 use crate::sm::StateMachine;
 use crate::types::*;
@@ -42,11 +44,15 @@ const MAX_ROUNDS: u32 = 40;
 const MAX_CONFLICT_RETRIES: u32 = 3;
 /// Longest the loop works on queued events before it must tick and flush.
 const BATCH_BUDGET: Duration = Duration::from_millis(10);
-const LEADER_DUTY_MS: u64 = 50;
+/// How often every ready peer runs the periodic jobs the coordinator used to run.
+const DUTY_MS: u64 = 50;
 const PING_MS: u64 = 500;
 const SAMPLE_MS: u64 = 200;
+/// A peer proposes `Gc` if none has been applied for this long plus a second per node ID.
 const GC_MS: u64 = 5_000;
 const WAITER_TTL_MS: u64 = 120_000;
+/// Status reads and resource offers: the peer of rank r acts after r times this.
+const RANK_DELAY_MS: u64 = 100;
 
 #[derive(Clone, Debug)]
 pub struct NodeConfig {
@@ -57,20 +63,15 @@ pub struct NodeConfig {
     pub fsync: bool,
     /// Planner threads.
     pub workers: usize,
-    pub election_min_ms: u64,
-    pub election_max_ms: u64,
-    pub heartbeat_ms: u64,
-    pub pre_vote: bool,
-    pub check_quorum: bool,
-    /// Take a snapshot after this many applied entries.
+    /// Take a snapshot after this many applied slots.
     pub snapshot_every: u64,
-    /// Log entries kept behind a snapshot for peers that are only slightly behind.
+    /// Chosen slots kept behind a snapshot for peers that are only slightly behind.
     pub keep_tail: u64,
     /// How long to wait for the other peers' bids.
     pub bid_window_ms: u64,
     /// How long to wait for an assignment to commit before bidding again.
     pub assign_timeout_ms: u64,
-    /// A peer that has not acknowledged the coordinator for this long is suspected.
+    /// A peer this node has not heard from for this long is suspected.
     pub suspect_ms: u64,
     /// Measure whole-machine CPU instead of this process only.
     pub system_cpu: bool,
@@ -86,11 +87,6 @@ impl NodeConfig {
             data_dir,
             fsync: true,
             workers: 2,
-            election_min_ms: 150,
-            election_max_ms: 300,
-            heartbeat_ms: 50,
-            pre_vote: true,
-            check_quorum: true,
             snapshot_every: 20_000,
             keep_tail: 2_000,
             bid_window_ms: 20,
@@ -154,8 +150,8 @@ struct Round {
     won: bool,
     /// When this node made its bid in the current round.
     bid_at: Option<Instant>,
-    /// Opened by the coordinator because the work has been assigned for too long. The other
-    /// peers do not know about such a round unless they are told.
+    /// Opened because the work has been assigned for too long (every eligible peer but the
+    /// worker opens it on its own clock).
     overdue: bool,
     deadline: u64,
     fallback_at: u64,
@@ -183,10 +179,14 @@ struct PendingCmd {
     tries: u32,
 }
 
+/// Client operations that the peers take in turn (see `rank`).
+enum Delayed {
+    Offer(ResourceSpec),
+    Read(RequestId, ReplyTx),
+}
+
 #[derive(Default)]
 struct Counters {
-    elections_started: u64,
-    times_leader: u64,
     jobs_done: u64,
     jobs_stale: u64,
     jobs_conflict: u64,
@@ -198,8 +198,6 @@ struct Counters {
     slow_fsyncs: u64,
     /// Client requests and bids dropped while this node was catching up.
     shed: u64,
-    leader_losses: u64,
-    last_leaderless_ms: u64,
     bid_age_us: u64,
     bid_age_n: u64,
 }
@@ -239,7 +237,7 @@ impl EventLog {
 pub struct Node {
     cfg: NodeConfig,
     clock: Clock,
-    raft: Raft,
+    paxos: Paxos,
     out: Out,
     sm: StateMachine,
     net: PeerNet,
@@ -263,11 +261,13 @@ pub struct Node {
     work_seen: FirstSeen<RequestId>,
     lease_seen: FirstSeen<ResourceId>,
     next_sweep: u64,
+    /// Status reads waiting for their barrier: sequence number of the `Noop` -> (request, target, reply).
     reads: HashMap<u64, (RequestId, RequestId, ReplyTx)>,
-    next_token: u64,
+    /// Reads and offers waiting for this node's turn: `(due, request, what)`.
+    delayed: Vec<(u64, RequestId, Delayed)>,
 
-    /// Entries at or below this index were already in the log at startup; their
-    /// side effects (starting work, going silent) belong to a previous life.
+    /// Slots at or below this were already chosen at startup; their side effects
+    /// (starting work, going silent) belong to a previous life.
     boot_floor: Index,
     silent_until: Option<u64>,
     rejoined_at: u64,
@@ -278,26 +278,31 @@ pub struct Node {
     next_duty: u64,
     next_ping: u64,
     next_sample: u64,
+    /// Propose `Gc` at this time unless one is applied first.
     next_gc: u64,
     next_fault: u64,
+    /// When a `FaultInject` last took effect, on this node's clock (0: never).
+    last_fault_ok: u64,
     next_eligible_try: u64,
     expire_inflight: Option<u64>,
     suspect_at: HashMap<NodeId, u64>,
+    /// When this node last heard anything from each peer, on its own clock.
+    last_heard: HashMap<NodeId, u64>,
     ping_seq: u64,
     ping_open: HashMap<NodeId, (u64, bool)>,
-    leaderless_since: Option<u64>,
 
     counters: Counters,
     log: EventLog,
 }
 
-/// Keep-alive traffic goes first (see `Node::run`). Forwarded commands are load, not keep-alive:
-/// a retry covers one that waits too long.
+/// Keep-alive traffic goes first (see `Node::run`): the shared log (including `Alive` and
+/// catch-up), pings, disk reports, the control plane. Bids, client requests and finished plans
+/// are load.
 fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<Event>) {
     let urgent = match &ev {
-        Event::Peer(_, PeerMsg::Raft(_) | PeerMsg::Ping { .. } | PeerMsg::Pong { .. }) => true,
+        Event::Peer(_, PeerMsg::Paxos(_) | PeerMsg::Ping { .. } | PeerMsg::Pong { .. }) => true,
         Event::Admin(..) | Event::JobStart { .. } | Event::Synced { .. } | Event::Shutdown => true,
-        Event::Peer(_, PeerMsg::Bid(_) | PeerMsg::CallForBids { .. } | PeerMsg::Forward(_)) | Event::Client { .. } | Event::JobDone { .. } => false,
+        Event::Peer(_, PeerMsg::Bid(_)) | Event::Client { .. } | Event::JobDone { .. } => false,
     };
     if urgent {
         high.push(ev);
@@ -309,7 +314,16 @@ fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<
 /// What a node that is still catching up may drop: new work it cannot take anyway.
 /// Status queries are kept, and so is everything in the urgent class.
 fn sheddable(ev: &Event) -> bool {
-    matches!(ev, Event::Client { op: ClientOp::SubmitIncident(_) | ClientOp::OfferResource(_), .. } | Event::Peer(_, PeerMsg::Bid(_) | PeerMsg::CallForBids { .. }))
+    matches!(ev, Event::Client { op: ClientOp::SubmitIncident(_) | ClientOp::OfferResource(_), .. } | Event::Peer(_, PeerMsg::Bid(_)))
+}
+
+/// This node's turn for a client operation that one peer is enough for: its position in an
+/// order of the peers drawn from the request ID. The order changes with every request, so no
+/// peer is special; rank 0 acts at once, the others only if it has not after their delay.
+fn rank(id: RequestId, me: NodeId, nodes: &[NodeId]) -> usize {
+    let key = |n: NodeId| (crate::util::mix(id.client ^ crate::util::mix(id.seq) ^ n as u64), n);
+    let mine = key(me);
+    nodes.iter().filter(|n| **n != me && key(**n) < mine).count()
 }
 
 /// Entries between snapshots for one node: a tenth longer per node ID, so that the peers do
@@ -386,19 +400,16 @@ impl Node {
         all.push(cfg.id);
         all.sort_unstable();
 
-        let mut rc = RaftConfig::new(cfg.id, peers);
-        rc.election_min_ms = cfg.election_min_ms;
-        rc.election_max_ms = cfg.election_max_ms;
-        rc.heartbeat_ms = cfg.heartbeat_ms;
-        rc.pre_vote = cfg.pre_vote;
-        rc.check_quorum = cfg.check_quorum;
-        rc.keep_tail = cfg.keep_tail;
+        let mut pc = PaxosConfig::new(cfg.id, peers.clone());
+        pc.keep_tail = cfg.keep_tail;
         let synced_tx = events_tx.clone();
         let on_synced = Box::new(move |ticket, micros| {
             let _ = synced_tx.send(Event::Synced { ticket, micros });
         });
-        let storage: Box<dyn Storage> = Box::new(WalStorage::open(cfg.data_dir.join("raft"), cfg.fsync, on_synced)?);
-        let (raft, restore) = Raft::new(rc, storage, clock.ms(), now_us());
+        let storage: Box<dyn Storage> = Box::new(WalStorage::open(cfg.data_dir.join("paxos"), cfg.fsync, on_synced)?);
+        let (mut paxos, restore) = Paxos::new(pc, storage, clock.ms(), now_us());
+        // A (re)started node is not caught up until it has heard from a peer.
+        paxos.rejoin();
         let sm = match restore {
             Some((_, data)) => StateMachine::restore(&data),
             None => StateMachine::new(&all),
@@ -418,11 +429,13 @@ impl Node {
         let node = Node {
             mon: LoadMon::new(cfg.workers as u32, cfg.system_cpu),
             rng: SplitMix64::from_time(cfg.id as u64),
-            boot_floor: raft.last_index(),
+            boot_floor: paxos.last_chosen(),
             log: EventLog::open(cfg.id, file),
+            last_heard: peers.iter().map(|p| (*p, now)).collect(),
+            next_gc: now + GC_MS + cfg.id as u64 * 1_000,
             cfg,
             clock,
-            raft,
+            paxos,
             out: Out::default(),
             sm,
             net,
@@ -442,7 +455,7 @@ impl Node {
             lease_seen: FirstSeen::new(),
             next_sweep: now + GC_MS,
             reads: HashMap::new(),
-            next_token: 0,
+            delayed: Vec::new(),
             silent_until: None,
             rejoined_at: now,
             rejoin_applied: 0,
@@ -451,14 +464,13 @@ impl Node {
             next_duty: now,
             next_ping: now,
             next_sample: now,
-            next_gc: now + GC_MS,
             next_fault: 0,
+            last_fault_ok: 0,
             next_eligible_try: 0,
             expire_inflight: None,
             suspect_at: HashMap::new(),
             ping_seq: 0,
             ping_open: HashMap::new(),
-            leaderless_since: None,
             counters: Counters::default(),
         };
         Ok((node, tasks))
@@ -511,11 +523,11 @@ impl Node {
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Event>) {
         let mut tick = tokio::time::interval(Duration::from_millis(5));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        self.log.write("start", serde_json::json!({ "last_index": self.raft.last_index(), "term": self.raft.term() }));
-        // Events that wait their turn. Protocol traffic that keeps the cluster alive (Raft messages,
-        // pings, disk reports, planner hand-offs) is handled first; client requests, bids and finished
-        // plans wait here when the loop is saturated. Otherwise a busy coordinator that is also
-        // catching a peer up answers heartbeats late, is declared dead, and the cluster flaps.
+        self.log.write("start", serde_json::json!({ "applied": self.paxos.applied_index(), "last_chosen": self.paxos.last_chosen() }));
+        // Events that wait their turn. Protocol traffic that keeps the cluster alive (the shared
+        // log, pings, disk reports, planner hand-offs) is handled first; client requests, bids and
+        // finished plans wait here when the loop is saturated. Otherwise a busy peer that is also
+        // catching another one up answers late, is suspected, and work moves for no reason.
         let mut low: std::collections::VecDeque<Event> = std::collections::VecDeque::new();
         let mut last_backlog_log = 0u64;
         loop {
@@ -540,7 +552,7 @@ impl Node {
             }
             // A node that is still catching up cannot take work, and the other peers hold the
             // same client requests. Queueing them here only delays its own recovery.
-            if !self.ready && !self.raft.is_leader() && !low.is_empty() {
+            if !self.ready && !low.is_empty() {
                 let before = low.len();
                 low.retain(|ev| !sheddable(ev));
                 self.counters.shed += (before - low.len()) as u64;
@@ -571,46 +583,40 @@ impl Node {
             self.on_tick();
             let ticked = started.elapsed();
             self.pump();
-            // A slow iteration delays heartbeats and can trigger elections, so it is worth recording.
+            // A slow iteration delays the shared log and can look like a failure, so it is worth recording.
             let total = started.elapsed();
             if total.as_millis() >= 50 {
-                self.log.write("slow_loop", serde_json::json!({ "ms": total.as_millis() as u64, "tick_ms": ticked.as_millis() as u64, "applied": self.raft.applied_index() }));
+                self.log.write("slow_loop", serde_json::json!({ "ms": total.as_millis() as u64, "tick_ms": ticked.as_millis() as u64, "applied": self.paxos.applied_index() }));
             }
         }
     }
 
-    /// Drive Raft to quiescence: replicate, send, apply, and repeat while applying produces more work.
-    /// Disk writes happen on the log writer thread, so nothing here blocks.
+    /// Drive the shared log to quiescence: send, apply, and repeat while applying produces more
+    /// work. Disk writes happen on the log writer thread, so nothing here blocks.
     fn pump(&mut self) {
         loop {
-            let now = self.clock.ms();
-            self.raft.replicate(now, &mut self.out);
-            self.raft.flush(&mut self.out);
-            self.raft.replicate(now, &mut self.out);
+            self.paxos.flush(&mut self.out);
             let out = std::mem::take(&mut self.out);
-            if out.msgs.is_empty() && out.applies.is_empty() && out.events.is_empty() && out.reads.is_empty() {
+            if out.msgs.is_empty() && out.applies.is_empty() && out.events.is_empty() {
                 break;
             }
             for (to, m) in out.msgs {
-                self.net.send(to, PeerMsg::Raft(m));
+                self.net.send(to, PeerMsg::Paxos(m));
             }
             for ev in out.events {
-                self.on_raft_event(ev);
+                self.on_paxos_event(ev);
             }
             for a in out.applies {
                 self.on_apply(a);
             }
-            for (token, _) in out.reads {
-                self.on_read_ready(token);
-            }
         }
-        // Peers apply the same entries, so with one threshold they would all rewrite their logs at
-        // the same moment and every commit would wait. Each node is offset by a tenth per ID.
-        if self.raft.applied_index() >= self.raft.snapshot_index() + snapshot_interval(self.cfg.snapshot_every, self.id()) {
+        // Peers apply the same slots, so with one threshold they would all rewrite their logs at
+        // the same moment and every slot would wait. Each node is offset by a tenth per ID.
+        if self.paxos.applied_index() >= self.paxos.snapshot_index() + snapshot_interval(self.cfg.snapshot_every, self.id()) {
             let t = Instant::now();
             let data = self.sm.snapshot();
             let (bytes, encode_ms) = (data.len(), t.elapsed().as_millis() as u64);
-            self.raft.compact(self.sm.applied, data);
+            self.paxos.compact(self.sm.applied, data);
             self.log.write("snapshot", serde_json::json!({ "index": self.sm.applied, "bytes": bytes, "encode_ms": encode_ms }));
         }
     }
@@ -618,28 +624,11 @@ impl Node {
     fn on_event(&mut self, ev: Event) {
         let now = self.clock.ms();
         match ev {
-            Event::Peer(from, msg) => match msg {
-                PeerMsg::Raft(m) => self.raft.handle(from, m, now, &mut self.out),
-                PeerMsg::Bid(b) => self.on_bid(b),
-                PeerMsg::CallForBids { request, attempt, round } => {
-                    if self.join_round(request, attempt, round) {
-                        self.try_decide(request, false);
-                    }
-                }
-                PeerMsg::Forward(cmd) => {
-                    // Only the coordinator orders commands; a misdirected forward is dropped and retried by its origin.
-                    let _ = self.raft.propose(cmd);
-                }
-                PeerMsg::Ping { seq, sent_us } => self.net.send(from, PeerMsg::Pong { seq, sent_us }),
-                PeerMsg::Pong { seq, sent_us } => {
-                    self.mon.record_rtt(from, now_us().saturating_sub(sent_us));
-                    if let Some(p) = self.ping_open.get_mut(&from) {
-                        if p.0 == seq {
-                            p.1 = true;
-                        }
-                    }
-                }
-            },
+            Event::Peer(from, msg) => {
+                // Anything from a peer shows it is alive (failure detection, `duties`).
+                self.last_heard.insert(from, now);
+                self.on_peer(from, msg, now);
+            }
             Event::Client { id, op, reply } => self.on_client(id, op, reply),
             Event::Admin(req, reply) => self.on_admin(req, reply),
             Event::JobStart { request, attempt, reply } => {
@@ -659,7 +648,7 @@ impl Node {
             }
             Event::JobDone { request, attempt, plan, service_us } => self.on_job_done(request, attempt, plan, service_us),
             Event::Synced { ticket, micros } => {
-                // A slow disk delays commits without any protocol fault, so make it visible.
+                // A slow disk delays the log without any protocol fault, so make it visible.
                 if micros >= 100_000 {
                     self.log.write("slow_fsync", serde_json::json!({ "ms": micros / 1000 }));
                     self.counters.slow_fsyncs += 1;
@@ -667,9 +656,25 @@ impl Node {
                 if micros > 0 {
                     self.mon.record_fsync(micros);
                 }
-                self.raft.on_synced(ticket, micros, &mut self.out);
+                self.paxos.on_synced(ticket, micros, &mut self.out);
             }
             Event::Shutdown => {}
+        }
+    }
+
+    fn on_peer(&mut self, from: NodeId, msg: PeerMsg, now: u64) {
+        match msg {
+            PeerMsg::Paxos(m) => self.paxos.handle(from, m, now, &mut self.out),
+            PeerMsg::Bid(b) => self.on_bid(b),
+            PeerMsg::Ping { seq, sent_us } => self.net.send(from, PeerMsg::Pong { seq, sent_us }),
+            PeerMsg::Pong { seq, sent_us } => {
+                self.mon.record_rtt(from, now_us().saturating_sub(sent_us));
+                if let Some(p) = self.ping_open.get_mut(&from) {
+                    if p.0 == seq {
+                        p.1 = true;
+                    }
+                }
+            }
         }
     }
 
@@ -677,7 +682,7 @@ impl Node {
     // Commands
     // -----------------------------------------------------------------------
 
-    /// Send a command for ordering and keep retrying until this node sees it applied.
+    /// Send a command to the shared log and keep retrying until this node sees it applied.
     /// Every command is conditional, so a duplicate caused by a retry is harmless.
     fn submit(&mut self, kind: CmdKind) -> u64 {
         self.next_seq += 1;
@@ -688,18 +693,27 @@ impl Node {
         seq
     }
 
-    fn dispatch(&mut self, cmd: &Command) {
-        if self.raft.is_leader() {
-            let _ = self.raft.propose(cmd.clone());
-        } else if let Some(leader) = self.raft.leader() {
-            self.net.send(leader, PeerMsg::Forward(cmd.clone()));
+    /// Hand a command to this node's proposer. A node that is not caught up, or silent, proposes
+    /// nothing of its own; the command waits in `pending`. The proposer ignores a command that it
+    /// already holds, so a retry does not queue it twice.
+    fn dispatch(&mut self, cmd: &Command) -> bool {
+        if !self.ready || self.is_silent() {
+            return false;
         }
+        self.paxos.propose(cmd.clone());
+        true
     }
 
     fn retry_pending(&mut self, now: u64) {
         let due: Vec<u64> = self.pending.iter().filter(|(_, p)| p.retry_at <= now).map(|(s, _)| *s).collect();
+        let can_propose = self.ready && !self.is_silent();
         for seq in due {
             let p = self.pending.get_mut(&seq).unwrap();
+            if !can_propose {
+                // Waiting to be caught up does not use up the command's tries.
+                p.retry_at = now + CMD_RETRY_MS;
+                continue;
+            }
             p.tries += 1;
             if p.tries > CMD_MAX_TRIES {
                 self.pending.remove(&seq);
@@ -735,6 +749,11 @@ impl Node {
             self.pending.remove(&e.cmd.seq);
             if self.expire_inflight == Some(e.cmd.seq) {
                 self.expire_inflight = None;
+            }
+            // A status read's barrier: everything chosen before the read arrived is applied now.
+            if let Some((id, target, reply)) = self.reads.remove(&e.cmd.seq) {
+                let state = self.sm.request_state(target);
+                self.send_reply(&reply, id, OpResult::Status(state));
             }
         }
         let live = e.index > self.boot_floor;
@@ -825,10 +844,11 @@ impl Node {
             }
             CmdKind::FaultInject { fault_id, victim, duration_ms } => {
                 if outcome == Outcome::Ok {
+                    self.last_fault_ok = self.clock.ms();
                     self.log.write("fault_agreed", serde_json::json!({ "fault_id": fault_id, "victim": victim, "duration_ms": duration_ms }));
-                    // Obey only a live decision: entries replayed after a restart (`live`) or while
+                    // Obey only a live decision: slots replayed after a restart (`live`) or while
                     // catching up (`ready`) describe a window that has already passed. The duration
-                    // counts from now, not from the coordinator's timestamp, so clocks that disagree
+                    // counts from now, not from the proposer's timestamp, so clocks that disagree
                     // between machines cannot shorten, stretch or cancel the fault.
                     if *victim == me && live && self.ready {
                         self.begin_silence(*duration_ms);
@@ -841,51 +861,21 @@ impl Node {
                     self.next_fault = 0;
                 }
             }
-            CmdKind::Noop | CmdKind::ExpireLeases { .. } | CmdKind::Gc { .. } => {}
+            CmdKind::Gc { .. } => {
+                // Someone collected garbage; this node's own turn moves on.
+                self.next_gc = self.clock.ms() + GC_MS + self.id() as u64 * 1_000;
+            }
+            CmdKind::Noop | CmdKind::ExpireLeases { .. } => {}
         }
     }
 
-    fn on_raft_event(&mut self, ev: RaftEvent) {
-        let now = self.clock.ms();
+    fn on_paxos_event(&mut self, ev: PaxosEvent) {
         match ev {
-            RaftEvent::ElectionStarted { term, pre_vote } => {
-                if !pre_vote {
-                    self.counters.elections_started += 1;
-                }
-                self.log.write("election_started", serde_json::json!({ "term": term, "pre_vote": pre_vote, "silent": self.is_silent() }));
-            }
-            RaftEvent::BecameLeader { term, waited_ms } => {
-                self.counters.times_leader += 1;
-                self.suspect_at.clear();
-                self.next_fault = 0;
-                self.log.write("became_leader", serde_json::json!({ "term": term, "waited_ms": waited_ms }));
-            }
-            RaftEvent::SteppedDown { term } => {
-                // Reads waiting for a leadership check will not get one from this node any more;
-                // the client's retry reaches the new coordinator.
-                self.reads.clear();
-                self.log.write("stepped_down", serde_json::json!({ "term": term }));
-            }
-            RaftEvent::LeaderChanged { leader, term } => match leader {
-                // Time without a coordinator is measured only while this node is up: a silenced
-                // node's own silence is not a coordinator gap (it would count up to 20 s).
-                None if !self.is_silent() => self.leaderless_since = Some(now),
-                None => {}
-                Some(l) => {
-                    let gap = self.leaderless_since.take().map(|t| now - t);
-                    if let Some(ms) = gap {
-                        self.counters.leader_losses += 1;
-                        self.counters.last_leaderless_ms = ms;
-                    }
-                    self.log.write("leader", serde_json::json!({ "leader": l, "term": term, "leaderless_ms": gap }));
-                    // Commands that were waiting for a coordinator go to the new one now, not at
-                    // their next retry, which can be most of a retry period away.
-                    for p in self.pending.values_mut() {
-                        p.retry_at = now;
-                    }
-                }
-            },
-            RaftEvent::SnapshotInstalled { .. } => {}
+            PaxosEvent::GapFill { slot } => self.log.write("gap_fill", serde_json::json!({ "slot": slot })),
+            PaxosEvent::Amnesic => self.log.write("amnesic", serde_json::json!({})),
+            PaxosEvent::VotingResumed { min_round } => self.log.write("voting_resumed", serde_json::json!({ "min_round": min_round })),
+            // Logged by `on_apply` as `snapshot_installed`.
+            PaxosEvent::SnapshotInstalled { .. } => {}
         }
     }
 
@@ -917,19 +907,47 @@ impl Node {
                     return;
                 }
                 self.add_waiter(id, reply, None);
-                // A light write needs no worker election; the coordinator orders it directly.
-                if self.raft.is_leader() && !self.is_silent() {
+                // A light write needs no worker election. One peer submitting it is enough, so the
+                // peers take turns by rank; a second copy is a duplicate the state machine ignores.
+                self.schedule(id, Delayed::Offer(spec));
+            }
+            // A node that is not caught up does not answer reads (its state may be old); that is
+            // decided when its turn comes (`run_delayed`).
+            ClientOp::GetStatus(target) => self.schedule(id, Delayed::Read(target, reply)),
+        }
+    }
+
+    /// Queue a client operation for this node's turn (`rank`), and run it at once if that is now.
+    fn schedule(&mut self, id: RequestId, op: Delayed) {
+        let now = self.clock.ms();
+        let due = now + RANK_DELAY_MS * rank(id, self.id(), &self.sm.nodes) as u64;
+        self.delayed.push((due, id, op));
+        self.run_delayed(now);
+    }
+
+    fn run_delayed(&mut self, now: u64) {
+        if self.delayed.is_empty() {
+            return;
+        }
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed).into_iter().partition(|d| d.0 <= now);
+        self.delayed = wait;
+        for (_, id, op) in due {
+            // Not caught up, or silent: neither reads nor offers (the other peers take them).
+            if !self.ready || self.is_silent() {
+                continue;
+            }
+            match op {
+                // Another peer's copy was applied first: nothing to do.
+                Delayed::Offer(_) if self.sm.offers.contains_key(&id) => {}
+                Delayed::Offer(spec) => {
                     self.submit(CmdKind::OfferResource { request: id, spec });
                 }
-            }
-            ClientOp::GetStatus(target) => {
-                if self.raft.is_leader() && !self.is_silent() {
-                    self.next_token += 1;
-                    let token = self.next_token;
-                    let now = self.clock.ms();
-                    if self.raft.read_index(token, now, &mut self.out).is_ok() {
-                        self.reads.insert(token, (id, target, reply));
-                    }
+                // A linearizable read: a no-op through the log is the barrier. The answer goes
+                // out when it is applied (`on_apply`), from state that includes everything
+                // chosen before the read arrived.
+                Delayed::Read(target, reply) => {
+                    let seq = self.submit(CmdKind::Noop);
+                    self.reads.insert(seq, (id, target, reply));
                 }
             }
         }
@@ -971,15 +989,6 @@ impl Node {
         let Some(done) = &rec.done else { return };
         let result = OpResult::Plan { plan: done.plan.clone(), worker: rec.worker, attempt: rec.attempt };
         self.reply(id, result);
-    }
-
-    fn on_read_ready(&mut self, token: u64) {
-        // Leadership was confirmed by a majority after the read arrived, and this
-        // node has applied everything up to the read index, so the answer is current.
-        if let Some((id, target, reply)) = self.reads.remove(&token) {
-            let state = self.sm.request_state(target);
-            self.send_reply(&reply, id, OpResult::Status(state));
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -1028,14 +1037,6 @@ impl Node {
             let msg = Bid { request, attempt: r.attempt, round: r.round, entry };
             for (peer, _) in &self.cfg.peers {
                 self.net.send(*peer, PeerMsg::Bid(msg.clone()));
-            }
-        } else if r.overdue && policy == Policy::Metric {
-            // The others learn of a round from its first bid. The coordinator opened this one and
-            // cannot bid in it (the overdue work is its own, or its queue is full), so it says so;
-            // otherwise nobody else would ever bid and the work would stay where it is.
-            let msg = PeerMsg::CallForBids { request, attempt: r.attempt, round: r.round };
-            for (peer, _) in &self.cfg.peers {
-                self.net.send(*peer, msg.clone());
             }
         }
         self.try_decide(request, policy != Policy::Metric);
@@ -1127,11 +1128,11 @@ impl Node {
         };
         self.rounds.get_mut(&request).unwrap().decided = true;
         if winner != Some(me) || !self.can_serve() {
-            // The baselines exchange no messages, so the other peers do not know about a round the
-            // coordinator opened for overdue work, and the winner would never propose itself. The
-            // coordinator proposes for it; every replica checks the choice against replicated
-            // state as it does for any assignment.
-            if let Some(worker) = winner.filter(|w| *w != me && overdue && policy != Policy::Metric && attempt > 1 && self.raft.is_leader()) {
+            // The baselines exchange no messages, so the winner of an overdue round may not have
+            // opened it yet. Every peer that sees the work overdue proposes the reassignment for
+            // the winner; every replica checks the choice against replicated state as it does for
+            // any assignment, and a second copy is stale.
+            if let Some(worker) = winner.filter(|w| *w != me && overdue && policy != Policy::Metric && attempt > 1) {
                 self.submit(CmdKind::Reassign { request, old_attempt: attempt - 1, worker, selection });
             }
             return;
@@ -1245,8 +1246,9 @@ impl Node {
         self.silent_until = Some(now.saturating_add(duration_ms));
         self.ready = false;
         self.rounds.clear();
-        self.leaderless_since = None;
-        self.log.write("silent_start", serde_json::json!({ "duration_ms": duration_ms, "was_leader": self.raft.is_leader() }));
+        // Reads waiting here are answered by the other peers; the client retries.
+        self.reads.clear();
+        self.log.write("silent_start", serde_json::json!({ "duration_ms": duration_ms }));
     }
 
     fn end_silence(&mut self) {
@@ -1254,36 +1256,35 @@ impl Node {
         self.silent.store(false, Ordering::Relaxed);
         self.silent_until = None;
         self.rejoined_at = now;
-        self.rejoin_applied = self.raft.applied_index();
+        self.rejoin_applied = self.paxos.applied_index();
         self.recovery_pending = true;
-        self.log.write("silent_end", serde_json::json!({ "applied": self.rejoin_applied, "term": self.raft.term() }));
+        self.paxos.rejoin();
+        // Nothing was heard during the silence because nothing was listened to: start the
+        // suspicion clocks afresh rather than suspect every peer at once.
+        for t in self.last_heard.values_mut() {
+            *t = now;
+        }
+        self.log.write("silent_end", serde_json::json!({ "applied": self.rejoin_applied }));
     }
 
-    /// A returning node may not take work until it has heard from the current
-    /// coordinator and applied everything the coordinator had committed.
+    /// A returning node may not take work until it has heard from a peer and applied
+    /// everything that peer had chosen at that moment (that peer and this one are a majority).
     fn check_ready(&mut self, now: u64) {
-        if self.ready || self.is_silent() {
-            return;
-        }
-        let caught_up = if self.raft.is_leader() {
-            self.raft.committed_in_term()
-        } else {
-            self.raft.leader().is_some() && self.raft.last_leader_contact() > self.rejoined_at && self.raft.applied_index() >= self.raft.leader_commit_seen()
-        };
-        if !caught_up {
+        if self.ready || self.is_silent() || !self.paxos.caught_up() {
             return;
         }
         self.ready = true;
         let ms = now - self.rejoined_at;
+        let applied = self.paxos.applied_index();
         self.counters.recoveries += 1;
         self.counters.last_recovery_ms = ms;
-        self.counters.last_recovery_entries = self.raft.applied_index().saturating_sub(self.rejoin_applied);
+        self.counters.last_recovery_entries = applied.saturating_sub(self.rejoin_applied);
         self.log.write(
             "recovered",
             serde_json::json!({
                 "recovery_ms": ms,
-                "entries_replayed": self.raft.applied_index().saturating_sub(self.rejoin_applied),
-                "applied": self.raft.applied_index(),
+                "entries_replayed": applied.saturating_sub(self.rejoin_applied),
+                "applied": applied,
                 "after_silence": self.recovery_pending,
                 "shed": self.counters.shed,
             }),
@@ -1303,12 +1304,16 @@ impl Node {
 
     fn on_tick(&mut self) {
         let now = self.clock.ms();
-        self.raft.tick(now, &mut self.out);
         if matches!(self.silent_until, Some(t) if now >= t) {
             self.end_silence();
         }
+        // Only a caught-up node that is not silent proposes its own commands or fills gaps; any
+        // node votes.
+        self.paxos.set_active(self.ready && !self.is_silent());
+        self.paxos.tick(now, &mut self.out);
         self.check_ready(now);
         self.retry_pending(now);
+        self.run_delayed(now);
         self.scan_rounds(now);
 
         // Ask to be let back in once caught up (also clears an agreed fault that was never detected).
@@ -1334,9 +1339,9 @@ impl Node {
             }
         }
         if now >= self.next_duty {
-            self.next_duty = now + LEADER_DUTY_MS;
-            if self.raft.is_leader() && self.raft.committed_in_term() && !self.is_silent() {
-                self.leader_duties(now);
+            self.next_duty = now + DUTY_MS;
+            if self.ready && !self.is_silent() {
+                self.duties(now);
             }
             self.waiters.retain(|_, w| now < w.since + WAITER_TTL_MS);
             if now >= self.next_sweep {
@@ -1349,19 +1354,22 @@ impl Node {
         }
     }
 
-    /// Periodic work done only by the current coordinator. Each item only
-    /// proposes a conditional command; the decision itself is made by the log.
-    fn leader_duties(&mut self, now: u64) {
+    /// The periodic jobs a coordinator used to do, now done by every ready, non-silent peer.
+    /// Each only proposes a conditional command, so copies from several peers are harmless; the
+    /// offsets and turns below only keep the number of copies down.
+    fn duties(&mut self, now: u64) {
         let wall = now_ms();
+        let me = self.id();
 
-        // Failure detection: a timeout is a suspicion, not proof. A wrongly
-        // suspected peer simply asks to be marked eligible again.
+        // Failure detection: a peer this node has heard nothing from (not even `Alive`) for
+        // `suspect_ms` is suspected. A timeout is a suspicion, not proof: a wrongly suspected
+        // peer asks to be marked eligible again.
         let peers: Vec<NodeId> = self.cfg.peers.iter().map(|p| p.0).collect();
         for p in peers {
             if !self.sm.is_eligible(p) {
                 continue;
             }
-            let quiet = now.saturating_sub(self.raft.last_ack_ms(p));
+            let quiet = now.saturating_sub(self.last_heard.get(&p).copied().unwrap_or(self.rejoined_at));
             if quiet > self.cfg.suspect_ms && now >= self.suspect_at.get(&p).copied().unwrap_or(0) {
                 self.suspect_at.insert(p, now + 1_000);
                 self.log.write("suspect", serde_json::json!({ "peer": p, "quiet_ms": quiet }));
@@ -1370,45 +1378,60 @@ impl Node {
         }
 
         // Lease expiry. A lease runs for `lease_ms` from when this node saw it granted, on this
-        // node's clock; the timestamp inside the lease was written by the worker's clock. (A node
-        // that learns of a lease late, from a snapshot or after a restart, counts from then.)
+        // node's clock (a node that learns of a lease late counts from then). The worker whose plan
+        // holds the lease expires it; the others step in only after twice as long.
         if self.expire_inflight.is_none() {
             let lease_ms = self.sm.config.lease_ms;
             let lease_seen = &mut self.lease_seen;
-            let items: Vec<(ResourceId, u64)> =
-                self.sm.resources.values().filter(|r| r.lease.is_some()).filter(|r| lease_seen.age(r.id, r.version, now) >= lease_ms).map(|r| (r.id, r.version)).collect();
+            let sm = &self.sm;
+            let holder = |r: &Resource| r.lease.as_ref().and_then(|l| sm.requests.get(&l.request)).map(|q| q.worker);
+            let items: Vec<(ResourceId, u64)> = sm
+                .resources
+                .values()
+                .filter(|r| r.lease.is_some())
+                .filter(|r| lease_seen.age(r.id, r.version, now) >= if holder(r) == Some(me) { lease_ms } else { 2 * lease_ms })
+                .map(|r| (r.id, r.version))
+                .collect();
             if !items.is_empty() {
                 self.expire_inflight = Some(self.submit(CmdKind::ExpireLeases { items }));
             }
         }
 
-        // Work that has been assigned for too long is offered to the other peers. Measured the
-        // same way: from when this node saw the assignment.
-        let timeout = self.sm.config.work_timeout_ms;
-        let open: Vec<(RequestId, u32, NodeId)> = self.sm.open.iter().filter_map(|id| self.sm.requests.get(id).map(|r| (*id, r.attempt, r.worker))).collect();
-        for (request, attempt, worker) in open {
-            if self.work_seen.age(request, attempt as u64, now) >= timeout {
-                self.start_round(request, attempt + 1, Some(worker), true);
+        // Work that has been assigned for too long is offered again: every eligible peer except
+        // the stuck worker opens the round for the next attempt, timed on its own clock from
+        // when it saw the assignment.
+        if self.sm.is_eligible(me) {
+            let timeout = self.sm.config.work_timeout_ms;
+            let open: Vec<(RequestId, u32, NodeId)> = self.sm.open.iter().filter_map(|id| self.sm.requests.get(id).map(|r| (*id, r.attempt, r.worker))).collect();
+            for (request, attempt, worker) in open {
+                if worker != me && self.work_seen.age(request, attempt as u64, now) >= timeout {
+                    self.start_round(request, attempt + 1, Some(worker), true);
+                }
             }
         }
 
+        // Garbage collection, if nobody has done it for a while (`next_gc` moves on whenever a
+        // `Gc` is applied, whoever proposed it).
         if now >= self.next_gc {
-            self.next_gc = now + GC_MS;
+            self.next_gc = now + GC_MS + me as u64 * 1_000;
             self.submit(CmdKind::Gc { before_ms: wall.saturating_sub(self.sm.config.retain_ms) });
         }
 
-        // Fault injection: the coordinator nominates a victim and a duration, and
-        // the choice takes effect only when a majority has committed it.
+        // Fault injection: every peer runs the timer, offset by a second per node ID, and proposes
+        // only if no fault took effect in the current period. The state machine accepts one
+        // pending fault at a time, and only when every peer is eligible.
         let period = self.sm.config.fault_period_ms;
         if period > 0 {
             if self.next_fault == 0 {
-                self.next_fault = now.saturating_add(period);
+                self.next_fault = now.saturating_add(period + me as u64 * 1_000);
             } else if now >= self.next_fault {
                 self.next_fault = now.saturating_add(period);
-                let victim = self.sm.nodes[self.rng.below(self.sm.nodes.len() as u64) as usize];
-                let max = self.sm.config.fault_max_ms.max(1_001);
-                let duration_ms = self.rng.range(1_000, max);
-                self.submit(CmdKind::FaultInject { fault_id: wall, victim, duration_ms });
+                if self.last_fault_ok == 0 || now >= self.last_fault_ok + period {
+                    let victim = self.sm.nodes[self.rng.below(self.sm.nodes.len() as u64) as usize];
+                    let max = self.sm.config.fault_max_ms.max(1_001);
+                    let duration_ms = self.rng.range(1_000, max);
+                    self.submit(CmdKind::FaultInject { fault_id: wall, victim, duration_ms });
+                }
             }
         }
     }
@@ -1455,8 +1478,8 @@ impl Node {
                 AdminResp::Ok
             }
             AdminReq::Fault { victim, duration_ms } => {
-                if self.raft.leader().is_none() {
-                    AdminResp::Err("no coordinator known".into())
+                if self.is_silent() {
+                    AdminResp::Err("this node is silent".into())
                 } else {
                     let victim = victim.unwrap_or_else(|| self.sm.nodes[self.rng.below(self.sm.nodes.len() as u64) as usize]);
                     let max = self.sm.config.fault_max_ms.max(1_001);
@@ -1465,27 +1488,14 @@ impl Node {
                     AdminResp::Ok
                 }
             }
-            AdminReq::Transfer { to } => {
-                let now = self.clock.ms();
-                if self.is_silent() {
-                    AdminResp::Err("this node is silent".into())
-                } else {
-                    match self.raft.transfer_leadership(to, now, &mut self.out) {
-                        Ok(()) => {
-                            self.log.write("transfer", serde_json::json!({ "to": to }));
-                            AdminResp::Ok
-                        }
-                        Err(e) => AdminResp::Err(e.into()),
-                    }
-                }
-            }
             AdminReq::SetConfig(c) => {
+                // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {
                     AdminResp::Err(e)
                 } else if c.version <= self.sm.config.version {
                     AdminResp::Err(format!("version must be greater than {}", self.sm.config.version))
-                } else if self.raft.leader().is_none() {
-                    AdminResp::Err("no coordinator known".into())
+                } else if self.is_silent() {
+                    AdminResp::Err("this node is silent".into())
                 } else {
                     self.submit(CmdKind::SetConfig(c));
                     AdminResp::Ok
@@ -1498,15 +1508,16 @@ impl Node {
     /// `with_hash` adds the state fingerprint, which encodes the whole state.
     fn status(&self, with_hash: bool) -> NodeStatus {
         let comps = self.mon.components(&self.sm.config, 0);
+        let pc = self.paxos.counters();
         NodeStatus {
             id: self.id(),
-            role: self.raft.role().name().to_string(),
-            term: self.raft.term(),
-            leader: self.raft.leader(),
-            commit: self.raft.commit_index(),
-            applied: self.raft.applied_index(),
-            last_index: self.raft.last_index(),
-            base_index: self.raft.base_index(),
+            chosen_upto: self.paxos.chosen_upto(),
+            // The state machine's own index, not the core's: the core counts a slot as applied
+            // when it hands it over, and the state machine applies it at the end of the event
+            // batch. The fingerprint below belongs to this index (design log D75).
+            applied: self.sm.applied,
+            max_slot_seen: self.paxos.max_slot_seen(),
+            base_index: self.paxos.base_index(),
             silent: self.is_silent(),
             ready: self.ready,
             eligible: self.sm.eligible.iter().copied().collect(),
@@ -1516,8 +1527,13 @@ impl Node {
             cost: select::cost_micros(&self.sm.config.weights, &comps),
             components: comps,
             sent: self.stats.snapshot(),
-            elections_started: self.counters.elections_started,
-            times_leader: self.counters.times_leader,
+            proposals: pc.proposals,
+            slots_lost: pc.slots_lost,
+            paxos_rejects: pc.rejects,
+            gap_fills: pc.gap_fills,
+            catchup_slots: pc.catchup_slots,
+            catchup_snapshots: pc.catchup_snapshots,
+            amnesic: self.paxos.amnesic(),
             jobs_done: self.counters.jobs_done,
             jobs_stale: self.counters.jobs_stale,
             jobs_conflict: self.counters.jobs_conflict,
@@ -1538,9 +1554,7 @@ impl Node {
             conflicts: self.sm.stats.conflicts,
             stale_completions: self.sm.stats.stale_completions,
             rejected: self.sm.stats.rejected,
-            log_bytes: self.raft.log_bytes(),
-            leader_losses: self.counters.leader_losses,
-            last_leaderless_ms: self.counters.last_leaderless_ms,
+            log_bytes: self.paxos.log_bytes(),
             bid_age_us: self.counters.bid_age_us,
             bid_age_n: self.counters.bid_age_n,
             requests_kept: self.sm.requests.len() as u64,
@@ -1555,6 +1569,7 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paxos::PaxosMsg;
 
     fn reply() -> ReplyTx {
         mpsc::unbounded_channel().0
@@ -1565,11 +1580,8 @@ mod tests {
     fn bid() -> PeerMsg {
         PeerMsg::Bid(Bid { request: RequestId { client: 1, seq: 1 }, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 } })
     }
-    fn call_for_bids() -> PeerMsg {
-        PeerMsg::CallForBids { request: RequestId { client: 1, seq: 1 }, attempt: 2, round: 0 }
-    }
-    fn cmd() -> Command {
-        Command { origin: 2, seq: 1, ts_ms: 0, kind: CmdKind::Noop }
+    fn paxos(m: PaxosMsg) -> PeerMsg {
+        PeerMsg::Paxos(m)
     }
     fn is_urgent(ev: Event) -> bool {
         let (mut high, mut low) = (Vec::new(), std::collections::VecDeque::new());
@@ -1581,8 +1593,13 @@ mod tests {
     #[test]
     fn keep_alive_traffic_is_urgent_and_load_waits() {
         let id = RequestId { client: 1, seq: 1 };
-        // What keeps the cluster alive.
-        assert!(is_urgent(Event::Peer(2, PeerMsg::Raft(crate::raft::RaftMsg::RequestVoteResp { term: 1, granted: true }))));
+        let ballot = crate::paxos::Ballot { round: 1, node: 2 };
+        // What keeps the cluster alive: the shared log, liveness, catch-up, disk reports.
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Prepare { slot: 1, ballot }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Accepted { slot: 1, ballot }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Alive { chosen_upto: 1, applied: 1, max_slot: 1, max_round: 1 }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::CatchUp { from: 1 }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Slots { first: 1, values: Vec::new() }))));
         assert!(is_urgent(Event::Peer(2, PeerMsg::Ping { seq: 1, sent_us: 0 })));
         assert!(is_urgent(Event::Peer(2, PeerMsg::Pong { seq: 1, sent_us: 0 })));
         assert!(is_urgent(Event::Synced { ticket: 1, micros: 1 }));
@@ -1591,8 +1608,6 @@ mod tests {
         // What is load.
         assert!(!is_urgent(Event::Client { id, op: ClientOp::SubmitIncident(incident()), reply: reply() }));
         assert!(!is_urgent(Event::Peer(2, bid())));
-        assert!(!is_urgent(Event::Peer(2, call_for_bids())));
-        assert!(!is_urgent(Event::Peer(2, PeerMsg::Forward(cmd()))));
         assert!(!is_urgent(Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1 }));
     }
 
@@ -1603,12 +1618,135 @@ mod tests {
         assert!(sheddable(&Event::Client { id, op: ClientOp::SubmitIncident(incident()), reply: reply() }));
         assert!(sheddable(&Event::Client { id, op: ClientOp::OfferResource(offer), reply: reply() }));
         assert!(sheddable(&Event::Peer(2, bid())));
-        assert!(sheddable(&Event::Peer(2, call_for_bids())));
         // A status query is cheap and may be the reason someone is looking at this node.
         assert!(!sheddable(&Event::Client { id, op: ClientOp::GetStatus(id), reply: reply() }));
-        // Commands other peers forward, and results of this node's own work, are not new work.
-        assert!(!sheddable(&Event::Peer(2, PeerMsg::Forward(cmd()))));
+        // The shared log, and results of this node's own work, are not new work.
+        assert!(!sheddable(&Event::Peer(2, paxos(PaxosMsg::CatchUp { from: 1 }))));
         assert!(!sheddable(&Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1 }));
+    }
+
+    #[test]
+    fn rank_is_a_permutation_that_changes_with_the_request() {
+        let nodes = [1, 2, 3];
+        let mut first = [0usize; 3];
+        for seq in 0..1_000 {
+            let id = RequestId { client: 7, seq };
+            let mut ranks: Vec<usize> = nodes.iter().map(|n| rank(id, *n, &nodes)).collect();
+            if let Some(n) = nodes.iter().position(|n| rank(id, *n, &nodes) == 0) {
+                first[n] += 1;
+            }
+            ranks.sort_unstable();
+            assert_eq!(ranks, vec![0, 1, 2], "every request orders the three peers");
+        }
+        for (i, n) in first.iter().enumerate() {
+            assert!((250..=400).contains(n), "node {} acts first for {n} of 1000 requests", i + 1);
+        }
+    }
+
+    /// A node assembled with two peers it cannot reach, and no planner pool.
+    fn lone_node(name: &str, id: NodeId) -> (Node, std::sync::mpsc::Receiver<Job>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rm-node-{name}-{}", now_us()));
+        let peers = (1..=3u8).filter(|p| *p != id).map(|p| (p, "127.0.0.1:1".to_string())).collect();
+        let mut cfg = NodeConfig::new(id, peers, dir.clone());
+        cfg.fsync = false;
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let (job_tx, jobs) = std::sync::mpsc::channel();
+        let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
+        (node, jobs, dir)
+    }
+
+    /// A node that is not caught up answers no reads: its state may be old.
+    #[tokio::test]
+    async fn a_peer_that_is_not_ready_answers_no_status_read() {
+        let (mut node, _jobs, dir) = lone_node("read", 1);
+        // Find a request this node acts on first, so no rank delay is involved.
+        let id = (0..100).map(|seq| RequestId { client: 3, seq }).find(|id| rank(*id, 1, &[1, 2, 3]) == 0).unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        assert!(!node.ready);
+        node.on_event(Event::Client { id, op: ClientOp::GetStatus(id), reply: tx.clone() });
+        node.on_tick();
+        assert!(node.reads.is_empty() && node.paxos.queued() == 0, "no barrier while not ready");
+        assert!(rx.try_recv().is_err());
+        node.ready = true;
+        node.on_event(Event::Client { id, op: ClientOp::GetStatus(id), reply: tx });
+        node.on_tick();
+        assert_eq!(node.reads.len(), 1, "a ready node starts the read with a barrier in the log");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The status must describe one moment: the applied index it reports is the one its state
+    /// fingerprint was taken at. A slot the core has handed over but the state machine has not
+    /// applied yet (it is applied at the end of the event batch) must not be counted.
+    #[tokio::test]
+    async fn status_reports_the_index_its_state_hash_belongs_to() {
+        let (mut node, _jobs, dir) = lone_node("status", 1);
+        let gc = vec![Command { origin: 2, seq: 1, ts_ms: 1, kind: CmdKind::Gc { before_ms: 0 } }];
+        let ballot = crate::paxos::Ballot { round: 1, node: 2 };
+        node.on_event(Event::Peer(2, PeerMsg::Paxos(PaxosMsg::Chosen { slot: 1, ballot, value: Some(gc) })));
+        // A status request handled in the same batch, before the batch is applied.
+        let before = node.status(true);
+        assert_eq!((before.applied, before.state_hash), (node.sm.applied, node.sm.hash()), "applied {} reported with the state of {}", before.applied, node.sm.applied);
+        node.pump();
+        let after = node.status(true);
+        assert_eq!((after.applied, after.state_hash), (1, node.sm.hash()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Under a baseline policy nobody bids, so the winner of an overdue round may not know of it.
+    /// A peer that sees the work overdue proposes the reassignment for the computed winner.
+    #[tokio::test]
+    async fn overdue_work_under_a_baseline_is_reassigned_to_the_computed_winner() {
+        let (mut node, _jobs, dir) = lone_node("overdue", 1);
+        node.ready = true;
+        node.sm.config.policy = Policy::StaticId;
+        let request = RequestId { client: 1, seq: 1 };
+        let assign = CmdKind::Assign { request, incident: incident(), worker: 3, selection: Selection::StaticId };
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 1, cmd: Command { origin: 3, seq: 1, ts_ms: 0, kind: assign } }));
+        // Node 1 sees node 3's work overdue. Without node 3 the static winner is node 2, not node 1.
+        node.start_round(request, 2, Some(3), true);
+        let proposed: Vec<&CmdKind> = node.pending.values().map(|p| &p.cmd.kind).collect();
+        assert!(
+            proposed.iter().any(|k| matches!(k, CmdKind::Reassign { request: r, old_attempt: 1, worker: 2, .. } if *r == request)),
+            "node 1 proposes the reassignment to node 2: {proposed:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A node returning from a silence heard nothing during it because it listened to nothing. It
+    /// must not suspect its peers for that: its suspicion clocks start again when the silence ends.
+    #[tokio::test]
+    async fn a_returning_peer_does_not_suspect_peers_it_could_not_hear() {
+        let (mut node, _jobs, dir) = lone_node("rejoin", 1);
+        node.begin_silence(100);
+        // Longer than the suspicion timeout (400 ms) since this node last heard anything.
+        std::thread::sleep(Duration::from_millis(600));
+        node.on_tick();
+        assert!(!node.is_silent(), "the silence is over");
+        // Caught up at once (as when the backlog is small), and the periodic jobs run.
+        node.ready = true;
+        let now = node.clock.ms();
+        node.duties(now);
+        let suspected: Vec<&CmdKind> = node.pending.values().map(|p| &p.cmd.kind).filter(|k| matches!(k, CmdKind::MarkIneligible { .. })).collect();
+        assert!(suspected.is_empty(), "healthy peers were suspected: {suspected:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two peers each believe they won a request (they saw different bids) and both propose the
+    /// assignment. The first in the log takes effect; the second is a duplicate and starts nothing.
+    #[tokio::test]
+    async fn two_winners_for_one_request_assign_once() {
+        let (mut node, jobs, dir) = lone_node("two-winners", 1);
+        node.sm.config.policy = Policy::StaticId;
+        let request = RequestId { client: 1, seq: 1 };
+        let assign = |worker| CmdKind::Assign { request, incident: incident(), worker, selection: Selection::StaticId };
+        // Node 3 proposed itself; node 2, which missed a bid, proposed itself too.
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 1, cmd: Command { origin: 3, seq: 1, ts_ms: 0, kind: assign(3) } }));
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 2, cmd: Command { origin: 2, seq: 1, ts_ms: 0, kind: assign(2) } }));
+        assert_eq!(node.sm.stats.assigned.values().sum::<u64>(), 1, "one assignment took effect");
+        assert_eq!((node.sm.requests[&request].worker, node.sm.requests[&request].attempt), (3, 1), "the first in the log stands");
+        assert!(jobs.try_iter().next().is_none(), "node 1 was not the worker and starts nothing");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// D50: a completion that was retried can be in the log twice. When it conflicts, only the
@@ -1626,7 +1764,7 @@ mod tests {
         let mut index = 0;
         let mut apply = |node: &mut Node, origin: NodeId, seq: u64, kind: CmdKind| {
             index += 1;
-            node.on_apply(Apply::Entry(crate::raft::Entry { term: 1, index, cmd: Command { origin, seq, ts_ms: 0, kind } }));
+            node.on_apply(Apply::Entry(crate::paxos::Entry { index, cmd: Command { origin, seq, ts_ms: 0, kind } }));
         };
 
         // One pump, and two requests both assigned to this node.

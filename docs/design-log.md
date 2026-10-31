@@ -26,6 +26,7 @@ earlier one says so in a line starting "Closed" or "Answered".
 | 14 | D63-D68 | The final campaign read; default weights; experiments repeated on a quiet machine; election timeout; six-machine tooling; a local dashboard |
 | 15 | D69 | Open Phase 1 items closed without real machines: a test for D50, a measurement fix, real CPU load, election overhead |
 | 16 | D70-D72 | Local dashboard audit, measurement fixes, and the pre-vote ballot deadline correction |
+| 17 | D73-D76 | Raft replaced by a leaderless shared log (branch `shared-log`; Raft kept at tag `raft-final`): the decision, what changed around it, two bugs found, first measurements |
 
 ---
 
@@ -1177,3 +1178,148 @@ The checkpoint was published first at the user's request, then these remaining c
 **Still outside the evidence.** Six physical machines, independent disks/network links, real
 power-loss durability, live TCP reordering and Phase 2 discovery/P2P/offline behavior remain.
 The team must integrate the analysis into its formal report and add actual member contributions.
+
+---
+
+## 17. Raft replaced by a leaderless shared log (2026-10-31)
+
+Everything in sections 1-16 that mentions a coordinator describes the Raft design, which is kept at
+the git tag `raft-final` (commit 09c328a) and built from the worktree `../rescuemesh-raft` for
+comparisons. The work below is on the branch `shared-log`.
+
+### D73. Raft replaced by a leaderless shared log (2026-10-31)
+**Decision.** The three peers keep one numbered log of commands and apply it in order to the
+unchanged state machine (`sm.rs`), as before. No peer fills the log for the others: the value at
+each position (slot) is decided by its own single-decree Paxos instance among the three peers, and
+any peer may propose the next empty slot. A slot holds a batch of up to 512 commands. A slot is
+final once two of the three have accepted a value for it. Worker election (bidding, D4), the cost
+function, the planner, the client middleware and the workloads are unchanged.
+**Why.** The course instructor requires that the cloud peers have no coordinator or leader of any
+kind, not even one that only orders updates (confirmed by the team on 2026-10-31). Raft has a
+leader by construction, so it had to go.
+**Alternatives considered.**
+- *Keep Raft:* violates the requirement.
+- *Per-record Paxos* (`docs/superpowers/specs/2026-10-31-leaderless-per-record-paxos-design.md`): one
+  Paxos register per record (request, resource, ...). Better under heavy contention, because unrelated
+  records never collide; but it splits the state into records and needs claiming of several records
+  at once (a plan takes several resources), a new recovery and a new consistency check. Much more
+  work and risk four days before the deadline.
+- *"Announce and do":* a peer that takes work tells the others. Two peers can take the same work or
+  the same resource.
+- *"Announce and wait for two OKs" with one-time votes:* a tie gets stuck when one peer is down, and a
+  vote, once given, can never be changed (Paxos's ballots are exactly what fixes this).
+- *Majority locks that expire:* a slow holder overlaps the next one.
+- *Agreement of all three, or Lamport-clock ordering:* stops when one peer fails.
+- *An external database:* a large extra system that hides the part the course grades.
+**What the design keeps.** The deterministic state machine, multi-resource completion as one atomic
+conditional command, recovery by replaying the slots a peer missed, the consistency check at the
+same applied index, and the durability rule of D9 (a `Promise` or `Accepted` is never sent before
+its write is on disk).
+**Expected costs, to confirm or refute** (measured in `docs/raft-vs-shared-log.md`, D76):
+higher latency (two round trips and two disk syncs per slot, against one of each for a Raft
+follower's entry); collisions when several peers propose the same slot; more messages; no "nothing
+commits until a new coordinator is elected" phase when a peer fails; agreement work spread over all
+three peers instead of concentrated on the coordinator.
+**How it was checked.** `src/paxos/tests.rs`: 27 tests (and 6 for its storage), including two randomized ones over 200 seeds
+each (loss 15%, duplication 5%, delay up to 25 ms, random silence, restarts, compaction, and power
+loss on asynchronous disks) that check after every message that no slot is chosen with two values
+and that every node's applied log is a prefix of the others'. Twelve mutations of the critical rules
+(ballot comparisons, durable before reply, adopting the highest accepted value, the gap filler, the
+majority, the readiness bookmark, the lost-disk rule, the empty slot, the snapshot install) each make a test fail; all 47 entries of `tools/mutation_check.py` are caught.
+The 14 end-to-end tests run on real nodes; the four demo scenarios pass on one machine (D76).
+
+### D74. What changed around the shared log (2026-10-31)
+- **The coordinator's jobs run on every ready peer** every 50 ms: suspicion, lease expiry, overdue
+  work, `Gc`, fault injection. Every command is conditional, so copies are harmless; offsets (a
+  second per node ID for `Gc` and the fault timer, twice the lease time for a lease whose plan is
+  another peer's) only keep the copies down.
+- **Failure detection** uses `Alive` (every 50 ms to each peer, carrying `chosen_upto`): a peer heard
+  from not at all for `suspect_ms` (400 ms) is suspected. A node returning from a silence resets its
+  clocks for this; otherwise it suspected both healthy peers at once.
+- **Readiness.** A returning or restarted peer is ready once it has applied what the first peer it
+  hears from had chosen (`chosen_upto` in that peer's `Alive`); that peer and itself are a majority.
+  Until then it votes (its disk is intact) but proposes nothing of its own, bids on nothing and
+  answers no reads. Then `MarkEligible` and bidding, as D11.
+- **Overdue work.** Every eligible peer except the stuck worker opens the round for the next attempt
+  on its own clock. `CallForBids` (D49) existed because only the coordinator noticed overdue work and
+  could not bid on its own; it is no longer needed and was removed. Under the baselines each such
+  peer proposes `Reassign` for the computed winner; a second copy is `Stale`.
+- **Status reads** pass a no-op through the log as a barrier and are answered when it is applied.
+  Reads and resource offers are taken by the peers in turn: the order of the three peers is drawn
+  from a hash of the request ID, and the peer of rank r acts after r x 100 ms. The order changes with
+  every request, so no peer is special.
+- **Lost disk.** A peer that starts with an empty disk while another reports `chosen_upto > 0` votes
+  only after it has caught up from both others and waited 2 s, then refuses ballots below the
+  highest round it has seen, plus one. A stricter test (any slot or round seen) was tried first and
+  misfired on a new cluster, where a proposal sent before the first `Alive` made the others think
+  history existed; the rule is the one in the design. A lost disk can still lose a vote given just
+  before the loss: the same class of limit as `--no-fsync`.
+- **Results keep their shape.** Message counter classes keep their names: `vote_msgs` now counts
+  Paxos phase 1, `append_msgs` phase 2, `Chosen` and catch-up, `snapshot` snapshot transfers, and
+  `ping` also counts `Alive`. In `runs.csv` the Raft-only `elections`, `leader_changes` and
+  `coordinator_gap_ms` are gone, and `proposals`, `slots_lost`, `paxos_rejects`, `gap_fills`,
+  `catchup_slots`, `catchup_snapshots` are added at the end; every other column keeps its name and
+  meaning. In `nodes_timeline.csv` the `role` column became `state` (silent, syncing, ready).
+  `NodeStatus` lost `role`, `term`, `leader`, `commit` and `last_index` and gained `chosen_upto`,
+  `max_slot_seen`, the counters above and `amnesic`.
+- **Removed:** leadership transfer (`AdminReq::Transfer`, `rm-ctl transfer`, `rm-load --transfer-at`),
+  the Raft flags of `rm-node`, the `prevote` experiment, and the election, transfer and cold-start
+  studies. `rm-load --silence-node` takes a node number, `worker` or `any` (a peer drawn from the
+  seed); `leader` is refused with an explanation.
+- **Tests that changed with the design.** The coordinator hand-over test is gone; "service continues
+  while the coordinator is silent" runs once for each peer; "overdue work of the coordinator itself"
+  became "overdue work of any peer" (nodes 1 and 3). New: a returning peer goes from not ready to ready
+  to eligible while the other two are never suspected; a status read sees a completion that came
+  before it; two winners for one request assign once (node-level). Because a slot holds a batch, 300
+  offers and 120 simultaneous requests made only 76 slots, so the test cluster's snapshot interval is
+  100 instead of 300.
+
+### D75. Two defects found while building, both fixed with a test that failed first (2026-10-31)
+- **A status could mix two moments.** The status reported the core's applied index, which counts a
+  slot when the core hands it to the node; the node applies it at the end of the event batch. A
+  status request handled in between showed the new index with the old state's fingerprint, and the
+  end-to-end check reported diverged replicas (1 run in 5 of the periodic-fault test; every
+  replicated counter was equal, only the last `Gc` was missing). The Raft build has the same window,
+  smaller because only the leader's periodic `Gc` could fall into it. Now the status reports the state
+  machine's own index. Test: `status_reports_the_index_its_state_hash_belongs_to`; the end-to-end
+  suite then passed 10 runs in a row.
+- **An empty slot.** A proposer that had given way to another peer's accepted value, and later found
+  no accepted value in a retried phase 1, proposed an empty batch: a slot that applies nothing and
+  leaves the state machine's index behind the log's. It now proposes a no-op. Test:
+  `a_proposer_that_gave_way_never_proposes_an_empty_slot`.
+- **A test that passed for the wrong reason.** The mutation check first missed "majority = 1": in
+  `two_silent_peers_choose_nothing` the remaining node had never heard a peer, so its own acceptor
+  never voted and nothing was chosen anyway. The test now lets the peers hear each other first, and
+  the mutation is caught.
+- **Rules checked twice hide each other.** The full mutation check (45 entries) first caught 41. The
+  four misses were tests that could not see their rule: a Raft entry still pointed at an end-to-end test
+  that no longer runs Raft; the baseline "propose for the winner" path was masked because the winner
+  now notices overdue work itself; the not-ready read gate existed twice, so removing one changed
+  nothing; and the suspicion-clock reset after a silence was masked by readiness timing. Each got a
+  test that isolates it (or the duplicate check was removed), and all 47 entries are now caught.
+
+### D76. First measurements: the shared log against Raft (2026-10-31)
+**What was run.** Both builds on the same laptop through the same scripts, alternating between them,
+5 runs per configuration (quick mode): healthy cluster at 1, 8, 32 and 64 users, one slow peer, one
+CPU-loaded peer, one peer silent for 8 s, one silent for 10 s, periodic agreed faults. 100 runs, no
+failed request, every run consistent. Full method and tables: `docs/raft-vs-shared-log.md`.
+**Results.** Raft is faster everywhere: 27 against 11 req/s for one user (median 33 against 84 ms),
+784 against 279 req/s at 64 users, 280 against 90 with a slow peer, 310 against 93 with a peer silent.
+The shared log needs fewer agreement messages per request under load (2.3 against 7.5 at 64 users,
+because one slot carries a batch), never elects anything (longest gap when a peer fails 251-288 ms,
+against 392 ± 416 ms when Raft's coordinator fails), and a returning peer is ready after 13-15 ms
+against 98-622 ms. Both avoid a slow peer (1% of the work).
+**Why it is slower.** Each slot needs two disk syncs in a row (the promise and the acceptance), and
+syncs take about 11 ms on this laptop's virtual disk, so a request, which needs two slots, pays about
+50 ms of disk before its plan. Under load, each peer also has only one proposal in flight (the
+starting setting of the design), so commands queue behind it; collisions cost less (0.03-0.14 lost
+slots per request).
+**Long pauses.** A few runs of both builds paused for seconds (Raft up to 2.6 s, the shared log up to
+4.1 s, once on a healthy cluster). Every such run also recorded log syncs of 100 ms or more, and no run
+without slow syncs paused that long. The shared log syncs more often and so meets them more often
+(12 of 50 runs against 4 of 50). Correlation, not a proven cause.
+**Tie-break.** Equal rounds are broken by node ID, so in a collision node 3's proposal wins more often.
+It is not a role (node 3 has no duty the others lack, and loses to any higher round), but it is an
+unevenness; the work shares stayed even (about 0.33 each).
+**Open.** Let each peer have a few proposals in flight (the design allows about 4, after measuring),
+and repeat on a machine with a faster disk. Neither has been done yet.

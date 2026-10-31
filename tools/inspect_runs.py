@@ -26,7 +26,9 @@ def detail(run_dir):
     s, rows, holes, done = gaps(run_dir)
     print(f"\n### {run_dir}")
     print(f"  users {s['users']}  measured {s['measured_s']:.1f} s  completed {s['completed']}  max_gap {s.get('max_gap_ms')}  fault at {s.get('fault_at_s')} s for {s.get('fault_ms')} ms on node {s.get('fault_node')}")
-    print(f"  elections {s.get('elections')}  leader_changes {s.get('leader_changes')}  reassignments {s.get('reassignments')}  slow_fsyncs {s.get('slow_fsyncs')}  recovery {s.get('last_recovery_ms')} ms")
+    # Raft results have elections and leader changes; shared-log results have collisions and gap fills.
+    agreement = f"elections {s.get('elections')}  leader_changes {s.get('leader_changes')}" if "elections" in s else f"slots_lost {s.get('slots_lost')}  gap_fills {s.get('gap_fills')}"
+    print(f"  {agreement}  reassignments {s.get('reassignments')}  slow_fsyncs {s.get('slow_fsyncs')}  recovery {s.get('last_recovery_ms')} ms")
     for width, x, y in holes:
         print(f"  hole of {width:.1f} ms from {x:.1f} to {y:.1f}")
         # Requests that were open across the hole: who did them, how long they took.

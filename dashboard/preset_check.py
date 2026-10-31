@@ -15,8 +15,8 @@ def request(path,data=None):
 
 
 checked=[]
-for scenario in ['imbalance','lossy','transfer','durability','prevote','periodic','recovery']:
-    duration=18 if scenario=='periodic' else 8 if scenario in ['prevote','recovery'] else 3
+for scenario in ['imbalance','lossy','durability','periodic','recovery']:
+    duration=18 if scenario=='periodic' else 8 if scenario in ['recovery'] else 3
     data=dict(scenario=scenario,levels=[2],policies=['metric'],repeats=1,duration=duration,
         warmup=0,resources=40,effort=20,fault_ms=1000,slow_ms=30,drop=2,dup=2)
     campaign=request('/api/campaign',data)
@@ -31,10 +31,9 @@ for scenario in ['imbalance','lossy','transfer','durability','prevote','periodic
     assert all(r['status']=='completed' and r['summary']['consistent'] for r in runs),runs
     for run in runs:
         assert run['shared_config']['policy']==run['summary']['policy']
-        if scenario in ['prevote','recovery']:
+        if scenario in ['recovery']:
             assert run['summary']['fault_ms']==1000
             assert run['summary']['recovered'],run['summary']
-    if scenario=='prevote': assert {r['engine_settings']['pre_vote'] for r in runs}=={True,False}
     if scenario=='durability': assert {r['engine_settings']['fsync'] for r in runs}=={True,False}
     if scenario=='lossy': assert sum(r['summary']['chaos_dropped']+r['summary']['chaos_duplicated'] for r in runs)>0
     if scenario=='periodic': assert any(r['summary']['recoveries']>0 for r in runs)

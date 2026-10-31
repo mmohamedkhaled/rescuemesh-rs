@@ -42,10 +42,10 @@ run / sweep options:
   --label NAME
   --timeout-ms MS      client retry timeout (default 1000)
 fault and load injection during a run (times are seconds after the warm-up):
-  --silence-at S --silence-node N|leader|worker --silence-ms MS
+  --silence-at S --silence-node N|worker|any --silence-ms MS
+                       worker: the peer holding the most work; any: a peer chosen from --seed
   --burn-at S --burn-node N --burn-threads T --burn-ms MS
   --slow-at S --slow-node N --slow-delay-ms X --slow-ms MS
-  --transfer-at S      the coordinator hands its role to the next peer (a planned change, no failure)
   --chaos-drop PCT --chaos-dup PCT   every node drops / duplicates that share of its peer messages for the whole run
   --sample-ms MS       record every node's queue, CPU, memory and log size every MS ms (nodes_timeline.csv)
 ";
@@ -68,7 +68,6 @@ struct Params {
     silence: Option<(f64, String, u64)>,
     burn: Option<(f64, usize, u32, u64)>,
     slow: Option<(f64, usize, u64, u64)>,
-    transfer_at: Option<f64>,
     /// Percent of peer messages dropped and duplicated by every node during the run.
     chaos: (f64, f64),
     sample_ms: u64,
@@ -116,8 +115,6 @@ struct RunSummary {
     forward_msgs: u64,
     snapshot_msgs: u64,
     snapshot_bytes: u64,
-    elections: u64,
-    leader_changes: u64,
     reassignments: u64,
     conflicts: u64,
     stale_completions: u64,
@@ -150,9 +147,6 @@ struct RunSummary {
     answered_late: u64,
     /// The silenced node finished a recovery during this run (otherwise the recovery columns are 0).
     recovered: bool,
-    /// Longest time a peer that stayed up was without a coordinator during the run, on its own
-    /// clock: from giving up on the old coordinator to hearing from the new one. 0 if none changed.
-    coordinator_gap_ms: u64,
     /// Mean time from a winning bid to the start of its work (how stale the bid was when used).
     bid_age_ms: f64,
     /// The survey's "first accepted completion of an affected request": time from the start of the
@@ -166,6 +160,14 @@ struct RunSummary {
     queue_spread: f64,
     chaos_dropped: u64,
     chaos_duplicated: u64,
+    /// Shared log, summed over the nodes: proposals started, slots lost to another proposer
+    /// (collisions), rejections, gaps filled, slots and snapshots received through catch-up.
+    proposals: u64,
+    slots_lost: u64,
+    paxos_rejects: u64,
+    gap_fills: u64,
+    catchup_slots: u64,
+    catchup_snapshots: u64,
 }
 
 fn gen_incident(rng: &mut SplitMix64, user: u64) -> IncidentSpec {
@@ -251,7 +253,7 @@ async fn seed(nodes: &[String], count: u64, seed: u64) {
 async fn wait_for_cluster(nodes: &[String]) {
     for _ in 0..200 {
         let st = cluster_status(nodes).await;
-        let ready = st.iter().flatten().filter(|s| s.ready && s.leader.is_some()).count();
+        let ready = st.iter().flatten().filter(|s| s.ready && !s.silent).count();
         if ready >= 2 {
             return;
         }
@@ -401,14 +403,15 @@ async fn run_once(p: &Params) -> RunSummary {
     let mut fault: Option<(f64, NodeId, u64)> = None;
     let fault_task = p.silence.clone().map(|(at, who, ms)| {
         let nodes = p.nodes.clone();
+        let seed = p.seed;
         tokio::spawn(async move {
             tokio::time::sleep(warmup + Duration::from_secs_f64(at)).await;
             let st = cluster_status(&nodes).await;
-            let leader = st.iter().flatten().find_map(|s| s.leader);
             let victim: NodeId = match who.as_str() {
-                "leader" => leader.unwrap_or(1),
-                // The node currently holding the most work that is not the coordinator.
-                "worker" => st.iter().flatten().filter(|s| Some(s.id) != leader).max_by_key(|s| s.queue_len).map_or(1, |s| s.id),
+                // The node currently holding the most work.
+                "worker" => st.iter().flatten().filter(|s| !s.silent).max_by_key(|s| s.queue_len).map_or(1, |s| s.id),
+                // A peer drawn from the run's seed: every peer is equally likely over a campaign.
+                "any" => 1 + SplitMix64::new(seed ^ 0xA11).below(nodes.len() as u64) as NodeId,
                 n => n.parse().unwrap_or(1),
             };
             let at_ms = t0.elapsed().as_secs_f64() * 1e3 - warmup.as_secs_f64() * 1e3;
@@ -429,18 +432,6 @@ async fn run_once(p: &Params) -> RunSummary {
         tokio::spawn(async move {
             tokio::time::sleep(warmup + Duration::from_secs_f64(at)).await;
             let _ = admin(&addr, AdminReq::Slow { delay_ms, duration_ms: ms }).await;
-        });
-    }
-
-    if let Some(at) = p.transfer_at {
-        let nodes = p.nodes.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(warmup + Duration::from_secs_f64(at)).await;
-            let st = cluster_status(&nodes).await;
-            if let Some(leader) = st.iter().flatten().find(|s| s.role == "leader" && !s.silent).map(|s| s.id) {
-                let to = leader % nodes.len() as NodeId + 1;
-                let _ = admin(&nodes[leader as usize - 1], AdminReq::Transfer { to }).await;
-            }
         });
     }
 
@@ -545,8 +536,6 @@ async fn run_once(p: &Params) -> RunSummary {
         forward_msgs: delta_sum(&|s| s.sent.forward.0),
         snapshot_msgs: delta_sum(&|s| s.sent.snapshot.0),
         snapshot_bytes: delta_sum(&|s| s.sent.snapshot.1),
-        elections: delta_sum(&|s| s.elections_started),
-        leader_changes: delta_sum(&|s| s.times_leader),
         reassignments: delta_top(&|s| s.reassignments),
         conflicts: delta_top(&|s| s.conflicts),
         stale_completions: delta_top(&|s| s.stale_completions),
@@ -564,17 +553,18 @@ async fn run_once(p: &Params) -> RunSummary {
                 v.iter().sum::<f64>() / v.len() as f64
             }
         },
-        coordinator_gap_ms: {
-            let lost_before = |id: NodeId| before.iter().flatten().find(|x| x.id == id).map_or(0, |x| x.leader_losses);
-            let silenced = fault.map(|f| f.1);
-            after.iter().flatten().filter(|x| Some(x.id) != silenced && x.leader_losses > lost_before(x.id)).map(|x| x.last_leaderless_ms).max().unwrap_or(0)
-        },
         bid_age_ms: delta_sum(&|s| s.bid_age_us) as f64 / 1e3 / delta_sum(&|s| s.bid_age_n).max(1) as f64,
         cpu_cores: delta_sum(&|s| s.cpu_centis) as f64 / 100.0 / measured_s.max(1e-9),
         rss_mb: top(&after, |s| s.rss_kb) as f64 / 1024.0,
         queue_spread: queue_spread(&samples),
         chaos_dropped: delta_sum(&|s| s.chaos_dropped),
         chaos_duplicated: delta_sum(&|s| s.chaos_duplicated),
+        proposals: delta_sum(&|s| s.proposals),
+        slots_lost: delta_sum(&|s| s.slots_lost),
+        paxos_rejects: delta_sum(&|s| s.paxos_rejects),
+        gap_fills: delta_sum(&|s| s.gap_fills),
+        catchup_slots: delta_sum(&|s| s.catchup_slots),
+        catchup_snapshots: delta_sum(&|s| s.catchup_snapshots),
         ..RunSummary::default()
     };
 
@@ -636,13 +626,20 @@ async fn run_once(p: &Params) -> RunSummary {
     std::fs::write(p.out.join("nodes_after.json"), serde_json::to_string_pretty(&after).unwrap()).unwrap();
     if !samples.is_empty() {
         let mut f = std::io::BufWriter::new(std::fs::File::create(p.out.join("nodes_timeline.csv")).unwrap());
-        writeln!(f, "t_ms,node,role,queue,cost,cpu_centis,rss_kb,log_bytes,applied,base_index,requests_kept,requests_open,incidents,resources").unwrap();
+        // `state` replaces Raft's `role` column: silent, syncing (not caught up) or ready.
+        writeln!(f, "t_ms,node,state,queue,cost,cpu_centis,rss_kb,log_bytes,applied,base_index,requests_kept,requests_open,incidents,resources").unwrap();
         for (t, n) in &samples {
             writeln!(
                 f,
                 "{t:.0},{},{},{},{:.4},{},{},{},{},{},{},{},{},{}",
                 n.id,
-                n.role,
+                if n.silent {
+                    "silent"
+                } else if !n.ready {
+                    "syncing"
+                } else {
+                    "ready"
+                },
                 n.queue_len,
                 n.cost as f64 / 1e6,
                 n.cpu_centis,
@@ -758,15 +755,23 @@ fn node_target_ok(value: &str, nodes: usize, names: &[&str]) -> bool {
 fn params(args: &Args, nodes: Vec<String>) -> Params {
     let label = args.string("label", "run");
     // A node number that does not exist would otherwise stop the run at the moment of the injection.
-    for (key, names) in [("silence-node", &["leader", "worker"][..]), ("burn-node", &[]), ("slow-node", &[])] {
+    if args.get("silence-node") == Some("leader") {
+        eprintln!("--silence-node leader: this build has no coordinator (the shared log has no leader); use a node number, worker or any");
+        std::process::exit(2);
+    }
+    if args.has("transfer-at") {
+        eprintln!("--transfer-at belongs to the Raft build (tag raft-final): the shared log has no coordinator to hand over");
+        std::process::exit(2);
+    }
+    for (key, names) in [("silence-node", &["worker", "any"][..]), ("burn-node", &[]), ("slow-node", &[])] {
         if let Some(v) = args.get(key) {
             if !node_target_ok(v, nodes.len(), names) {
-                eprintln!("--{key} must be a node number between 1 and {}{}", nodes.len(), if names.is_empty() { "" } else { ", or leader or worker" });
+                eprintln!("--{key} must be a node number between 1 and {}{}", nodes.len(), if names.is_empty() { "" } else { ", or worker or any" });
                 std::process::exit(2);
             }
         }
     }
-    let silence = args.get("silence-at").map(|at| (at.parse().expect("silence-at"), args.string("silence-node", "leader"), args.num("silence-ms", 10_000)));
+    let silence = args.get("silence-at").map(|at| (at.parse().expect("silence-at"), args.string("silence-node", "worker"), args.num("silence-ms", 10_000)));
     let burn = args.get("burn-at").map(|at| (at.parse().expect("burn-at"), args.num("burn-node", 1usize), args.num("burn-threads", 4u32), args.num("burn-ms", 20_000u64)));
     let slow = args.get("slow-at").map(|at| (at.parse().expect("slow-at"), args.num("slow-node", 1usize), args.num("slow-delay-ms", 50u64), args.num("slow-ms", 20_000u64)));
     Params {
@@ -786,7 +791,6 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
         silence,
         burn,
         slow,
-        transfer_at: args.get("transfer-at").map(|at| at.parse().expect("transfer-at")),
         chaos: (args.num::<f64>("chaos-drop", 0.0).clamp(0.0, 100.0), args.num::<f64>("chaos-dup", 0.0).clamp(0.0, 100.0)),
         sample_ms: args.num("sample-ms", 0),
     }
@@ -818,12 +822,15 @@ fn append_csv(path: &Path, header: &str, line: &str) {
     writeln!(f, "{line}").unwrap();
 }
 
-const RUN_HEADER: &str = "label,policy,effort,users,run,seed,throughput,mean_ms,p50_ms,p95_ms,p99_ms,failed,share1,share2,share3,fairness,vote_msgs,append_msgs,bid_msgs,elections,reassignments,conflicts,retried,duplicates,max_gap_ms,recovery_ms,consistent,leader_changes,bid_bytes,vote_bytes,append_bytes,fault_ms,p99_during_fault_ms,completed,slow_fsyncs,fsync_ms,recovery_entries,recovered,consistent_nodes,answered_late,unmet_plans,coordinator_gap_ms,bid_age_ms,first_reassigned_done_ms,cpu_cores,rss_mb,queue_spread,chaos_dropped,chaos_duplicated";
+/// The columns both designs share keep their names and places; the Raft-only `elections`,
+/// `leader_changes` and `coordinator_gap_ms` are gone, and the shared log's counters are at the end.
+/// `vote_msgs` counts Paxos phase 1 and `append_msgs` phase 2, learning and catch-up (D74).
+const RUN_HEADER: &str = "label,policy,effort,users,run,seed,throughput,mean_ms,p50_ms,p95_ms,p99_ms,failed,share1,share2,share3,fairness,vote_msgs,append_msgs,bid_msgs,reassignments,conflicts,retried,duplicates,max_gap_ms,recovery_ms,consistent,bid_bytes,vote_bytes,append_bytes,fault_ms,p99_during_fault_ms,completed,slow_fsyncs,fsync_ms,recovery_entries,recovered,consistent_nodes,answered_late,unmet_plans,bid_age_ms,first_reassigned_done_ms,cpu_cores,rss_mb,queue_spread,chaos_dropped,chaos_duplicated,proposals,slots_lost,paxos_rejects,gap_fills,catchup_slots,catchup_snapshots";
 
 fn run_line(s: &RunSummary, run: usize) -> String {
     let sh: Vec<f64> = s.share_by_worker.values().copied().collect();
     format!(
-        "{},{},{},{},{},{},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{},{:.3},{},{},{:.2},{},{},{},{},{},{},{:.3},{:.1},{:.3},{:.1},{:.3},{},{}",
+        "{},{},{},{},{},{},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{:.3},{},{},{:.2},{},{},{},{},{},{:.3},{:.1},{:.3},{:.1},{:.3},{},{},{},{},{},{},{},{}",
         s.label,
         s.policy,
         s.plan_effort,
@@ -843,7 +850,6 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.vote_msgs,
         s.append_msgs,
         s.bid_msgs,
-        s.elections,
         s.reassignments,
         s.conflicts,
         s.retried,
@@ -851,7 +857,6 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.max_gap_ms.unwrap_or(0.0),
         s.last_recovery_ms,
         s.consistent.map_or("unknown", |c| if c { "yes" } else { "NO" }),
-        s.leader_changes,
         s.bid_bytes,
         s.vote_bytes,
         s.append_bytes,
@@ -865,14 +870,19 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.consistent_nodes,
         s.answered_late,
         s.unmet_plans,
-        s.coordinator_gap_ms,
         s.bid_age_ms,
         s.first_reassigned_done_ms.unwrap_or(0.0),
         s.cpu_cores,
         s.rss_mb,
         s.queue_spread,
         s.chaos_dropped,
-        s.chaos_duplicated
+        s.chaos_duplicated,
+        s.proposals,
+        s.slots_lost,
+        s.paxos_rejects,
+        s.gap_fills,
+        s.catchup_slots,
+        s.catchup_snapshots
     )
 }
 
@@ -1026,7 +1036,9 @@ mod tests {
 
     #[test]
     fn a_node_to_inject_into_must_exist() {
-        assert!(node_target_ok("leader", 3, &["leader", "worker"]));
+        assert!(node_target_ok("worker", 3, &["worker", "any"]));
+        assert!(node_target_ok("any", 3, &["worker", "any"]));
+        assert!(!node_target_ok("leader", 3, &["worker", "any"]), "there is no coordinator to silence");
         assert!(node_target_ok("3", 3, &[]));
         for bad in ["0", "4", "leader", "-1", "x"] {
             assert!(!node_target_ok(bad, 3, &[]), "{bad}");

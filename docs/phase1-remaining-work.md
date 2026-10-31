@@ -29,31 +29,36 @@ Write your name next to a role; any two students can swap roles.
 
 ## The five roles
 
-### Student 1: Coordinator election and fault tolerance
+### Student 1: Shared-log agreement and fault tolerance
 
 Name: ______________________
 
+*Changed on 2026-10-31:* the instructor requires that the cloud have no coordinator, so Raft was replaced
+by a leaderless shared log (design log D73-D76). This role now owns the shared log. Raft stays at the
+tag `raft-final` as the design that was replaced, and its results are the comparison.
+
 **Own and explain:**
-- Raft: terms, votes, pre-vote, check-quorum, leadership transfer (`src/raft/mod.rs`).
-- Failure detection: suspicion after 400 ms, `MarkIneligible`.
-- Agreed fault injection (`FaultInject`, `fault_period_ms`).
+- The shared log: per-slot Paxos, ballots, durability rule, gap filling, catch-up, readiness, lost disk
+  (`src/paxos/mod.rs`, `src/paxos/storage.rs`, `src/paxos/tests.rs`).
+- Failure detection: `Alive` every 50 ms, suspicion after 400 ms, `MarkIneligible`.
+- Agreed fault injection (`FaultInject`, `fault_period_ms`), now proposed by any peer.
+- Why Raft was replaced, and the alternatives that were considered (D73), with the comparison
+  (`docs/raft-vs-shared-log.md`).
 - Bully and the ring baselines (`src/baseline.rs`).
-- Design log D9-D12, D23, D25, D47, D48, D54, D56.
+- Design log D9, D11-D12, D25, D73-D76 (and D10, D23, D47, D48, D54, D56 for the Raft design).
 
 **Existing results to analyse:**
-- `failure`, `periodic`, `prevote` (`results/sim-final3`, `results/sim-final2`).
-- The election-timeout study (`results/study2`, `results/study3`).
-- `coldstart` and `transfer` (`results/study2`).
-- Election overhead (D69): one election per fault, about 7 vote messages, 12 ms without a coordinator after giving up on the old one.
+- `docs/raft-vs-shared-log.md`: both designs on the same machine and harness.
+- `failure`, `periodic` of the Raft build (`results/sim-final3`), as the earlier design.
 
 **On the physical machines:**
-- Run the `failure` experiment at 8, 32 and 64 users.
-- Repeat the election-timeout comparison 100-200 ms against 150-300 ms. On the emulated machines 100-200 ms cut the outage from 222 to 151 ms with no extra elections. 150-300 ms stays the default unless the real network agrees (D65).
+- Run the `failure` experiment at 8, 32 and 64 users (`SILENCE_NODES="worker any"`).
+- Measure collisions (`slots_lost`) and the time a returning peer needs to catch up.
 
 **Report sections:**
-- Election algorithm for the coordinator, and the rationale from the survey, including the Bully and ring comparison.
+- Agreement among the peers without a coordinator: the shared log, and why it replaced Raft.
 - Fault model, failure detection, failover behaviour.
-- Election frequency, duration and message overhead.
+- Agreement cost: messages, round trips, collisions; the comparison with Raft.
 - Behaviour before, during and after a failure.
 
 **Demo scenario:** server failure (`scripts/demo.sh 3`, or `rm-ctl silence`), plus an agreed fault (`rm-ctl fault`).
@@ -63,9 +68,9 @@ Name: ______________________
 Name: ______________________
 
 **Own and explain:**
-- Log replication, the writer thread and durability (`src/raft/storage.rs`).
+- Durable storage of the shared log and the writer thread (`src/paxos/storage.rs`).
 - Snapshots and paced catch-up.
-- How a returning node proves it is current.
+- How a returning node proves it is current (the readiness bookmark, D74).
 - The replicated state machine and its conditional commands (`src/sm.rs`).
 - One accepted completion per request.
 - Design log D11, D14-D19, D24, D31-D33, D44, D53.
@@ -196,7 +201,7 @@ Name: ______________________
 
   | Student | Example |
   |---|---|
-  | 1 | `election_baselines`, `raft_in_memory` |
+  | 1 | `shared_log_in_memory`, `election_baselines` (`raft_in_memory` for the earlier design) |
   | 2 | `conflicting_claims`, `failover` |
   | 3 | `worker_election`, `planner` |
   | 4 | `failover` |
@@ -232,7 +237,7 @@ Name: ______________________
 
 | Student | Code to defend | Real-machine work | Report sections | Demo |
 |---|---|---|---|---|
-| 1 | Raft election, faults, baselines | `failure`; election-timeout re-check | 4 | Server failure, agreed fault |
+| 1 | Shared-log agreement, faults, baselines | `failure`; collisions | 4 | Server failure, agreed fault |
 | 2 | Replication, storage, state machine | `durability`; recovery after 2/10/20 s | 4 | Server recovery |
 | 3 | Bidding, metrics, planner | Effort calibration; `imbalance` x2 | 4 | Normal operation, imbalance |
 | 4 | Event loop, transport, types | Setting up all six machines | 4 + test bed | Setup and support |

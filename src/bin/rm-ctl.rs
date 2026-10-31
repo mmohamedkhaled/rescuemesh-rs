@@ -18,7 +18,6 @@ rm-ctl [--nodes a:p,b:p,c:p] <command>
   burn --node N --threads T --ms D   artificial CPU load on node N
   slow --node N --delay-ms X --ms D  node N takes X ms longer per plan for D ms
   fault [--victim N] [--ms D]    ask the peers to agree on a node to silence
-  transfer --to N                the coordinator hands its role to node N (no failure involved)
   chaos --drop PCT --dup PCT --ms D  every node drops / duplicates that share of its peer messages for D ms
   config [--policy metric|static|random] [--effort N] [--bucket F] [--lease-ms N]
          [--weights q,c,d,s,b,r] [--work-timeout MS] [--max-queue N]
@@ -40,8 +39,8 @@ fn pct(x: u32) -> String {
 
 async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
     println!(
-        "{:<4} {:<13} {:>5} {:>6} {:>9} {:>9} {:>6} {:<7} {:>5} {:>6}  {:<9} {:>9} {:>9}",
-        "node", "role", "term", "leader", "commit", "applied", "queue", "state", "cost", "cpu", "eligible", "assigned", "done"
+        "{:<4} {:>9} {:>9} {:>6} {:<7} {:>5} {:>6}  {:<9} {:>9} {:>9} {:>6} {:>5}",
+        "node", "chosen", "applied", "queue", "state", "cost", "cpu", "eligible", "assigned", "done", "lost", "gaps"
     );
     let mut all = Vec::new();
     for (i, a) in addrs.iter().enumerate() {
@@ -51,6 +50,8 @@ async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
             Some(s) => {
                 let state = if s.silent {
                     "SILENT"
+                } else if s.amnesic {
+                    "amnesic"
                 } else if !s.ready {
                     "syncing"
                 } else {
@@ -59,12 +60,9 @@ async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
                 let assigned = s.assigned_by_node.iter().find(|x| x.0 == s.id).map_or(0, |x| x.1);
                 let done = s.completed_by_node.iter().find(|x| x.0 == s.id).map_or(0, |x| x.1);
                 println!(
-                    "{:<4} {:<13} {:>5} {:>6} {:>9} {:>9} {:>6} {:<7} {:>5} {:>6}  {:<9} {:>9} {:>9}",
+                    "{:<4} {:>9} {:>9} {:>6} {:<7} {:>5} {:>6}  {:<9} {:>9} {:>9} {:>6} {:>5}",
                     s.id,
-                    s.role,
-                    s.term,
-                    s.leader.map_or("-".to_string(), |l| l.to_string()),
-                    s.commit,
+                    s.chosen_upto,
                     s.applied,
                     s.queue_len,
                     state,
@@ -72,7 +70,9 @@ async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
                     pct(s.components[W_CPU]),
                     format!("{:?}", s.eligible),
                     assigned,
-                    done
+                    done,
+                    s.slots_lost,
+                    s.gap_fills
                 );
             }
         }
@@ -161,10 +161,11 @@ async fn main() {
         Some("fault") => {
             let victim = args.get("victim").map(|v| v.parse::<NodeId>().expect("victim id"));
             let duration_ms = args.get("ms").map(|v| v.parse::<u64>().expect("ms"));
-            // A silent node accepts the request but cannot pass it on, so ask one that is not silent.
+            // Any peer can propose the fault, but a silent one cannot pass it on, so ask one that
+            // is caught up and not silent.
             let mut to = addrs[0].clone();
             for a in &addrs {
-                if status(a).await.map_or(false, |s| !s.silent && s.leader.is_some()) {
+                if status(a).await.map_or(false, |s| !s.silent && s.ready) {
                     to = a.clone();
                     break;
                 }
@@ -172,23 +173,8 @@ async fn main() {
             send(&to, AdminReq::Fault { victim, duration_ms }).await
         }
         Some("transfer") => {
-            let to: NodeId = args.num("to", 0);
-            // Only the coordinator can hand its role over, so find it first.
-            let mut leader = None;
-            for a in &addrs {
-                if let Some(s) = status(a).await {
-                    if !s.silent && s.role == "leader" {
-                        leader = Some(a.clone());
-                    }
-                }
-            }
-            match leader {
-                Some(a) => send(&a, AdminReq::Transfer { to }).await,
-                None => {
-                    eprintln!("no coordinator found");
-                    std::process::exit(1);
-                }
-            }
+            eprintln!("transfer belongs to the Raft build (tag raft-final): the shared log has no coordinator to hand over");
+            std::process::exit(2);
         }
         Some("config") => {
             let Some(current) = first_config(&addrs).await else {

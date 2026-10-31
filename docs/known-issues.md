@@ -1,6 +1,11 @@
 # Known issues and open work
 
-Current as of 2026-10-20 (D72). This file says what is open now. How each thing was found and
+Current as of 2026-10-31 (D76). This file says what is open now.
+
+**Since 2026-10-31 the cloud has no coordinator** (branch `shared-log`, design log D73-D76): Raft was
+replaced by a leaderless shared log at the instructor's request. Sections 1 and 4 report results of the
+Raft build (tag `raft-final`); the comparison of both builds on one machine is in
+`docs/raft-vs-shared-log.md`. Items about elections and the coordinator no longer apply to `rm-node`. How each thing was found and
 decided is in `docs/design-log.md` (D1-D72); what is tested is in `docs/verification.md`; how to
 work on this machine is in `docs/HANDOVER.md`.
 
@@ -34,7 +39,8 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 |---|---|---|
 | 1 | **Real separate machines** | Nothing has run on more than one physical machine. The procedure is in `docs/physical-testing.md`. `scripts/ssh-cluster.sh` has only been tried against stand-in machines (D67). |
 | 2 | **The Phase 1 report** and each member's contribution section | Not started. The work is divided in `docs/phase1-remaining-work.md`. |
-| 3 | **Election timeout** | 150-300 ms is kept; 100-200 ms cut the outage by a third with no extra election on the emulated machines. Re-test on the physical machines before deciding (D65). |
+| 3 | ~~Election timeout~~ | No longer applies: the shared log has no elections (D73). The Raft build kept 150-300 ms (D65). |
+| 3a | **Shared log measured on one machine only** | `docs/raft-vs-shared-log.md` is a quick comparison (about 5 runs per configuration) on this laptop. The full campaign and the physical machines are still to do. |
 | 4 | **Planner effort for the demo machines** | 300 was chosen on a laptop. Pick a value for the lab hardware (`docs/physical-testing.md`, section 3). |
 | 5 | **Default cost weights changed** | 250/100/50/500/50/50 since D63. The team should confirm it. |
 | 6 | **Untested setting** | Imbalance caused by a slow disk on one peer. (Closed on Oct 20, D69: the suspicion timeout at 64 and 128 users, no false suspicion in 630 runs; CPU shortage on one peer, the `cpuload` experiment.) |
@@ -48,17 +54,28 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 ## 3. Limits accepted by decision (state them in the report)
 
 - Three fixed peers, no membership change; progress needs two.
-- The coordinator orders every command and its event loop is the throughput ceiling (about one
-  core per node).
+- Every slot of the shared log costs two round trips to a majority and two disk syncs. Peers that
+  propose at the same moment collide on the same slot; the losers retry in the next one
+  (`slots_lost`). Equal rounds are broken by node ID, so under contention node 3's proposals win
+  more often (D76). A slot carries a batch of up to 512 commands, which absorbs much of this.
+- A slot left half-decided by a peer that died pauses applying for everyone until it is fetched
+  from a peer or filled (150 ms plus 50 ms per node ID).
+- A peer that lost its disk does not vote until it has caught up from both others and waited 2 s.
+  It can still have forgotten a promise or an accepted value given just before the loss (the same
+  class of limit as `--no-fsync` below). If one of the other two is down meanwhile, there is no
+  majority until it returns.
+- A status read costs a no-op slot in the log (the barrier); reads and resource offers are also
+  started by the second and third peer in turn after 100 and 200 ms, so a read may be answered
+  more than once (the client uses the first answer).
 - A replaced worker may still finish its plan; the result is rejected. The cost is wasted CPU.
 - The control channel (`rm-ctl`) has no authentication, and peer messages are not authenticated.
 - Bully and the ring are compared with Raft in simulation only; they are not part of the running cloud (D56).
+- Raft is kept compiled for comparison (`src/raft/`, tag `raft-final`) but `rm-node` does not use it.
 - A recovering node's `bid_retries` counter is inflated by rounds it opens while replaying (D52).
 - The delay term in a bid is round-trip time between peers, not to the originating client.
 - A snapshot is sent as one message.
-- `--no-fsync` plus an operating-system crash can lose acknowledged entries. The coordinator
-  repairs such a node so it rejoins (D24), but a committed entry may then exist on fewer than a
-  majority.
+- `--no-fsync` plus an operating-system crash can lose promises and accepted values a peer had
+  already reported; Paxos assumes that never happens, so a chosen value could then be lost.
 - How long completed requests are kept for duplicate detection, and when incidents and offers
   expire, still compare clocks of different machines. Those times are 60 s to an hour, so a skew of
   seconds does not matter. Work timeouts, lease expiry and fault duration no longer depend on

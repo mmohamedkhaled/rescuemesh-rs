@@ -31,6 +31,8 @@ def table(name, cols, extra=None):
     r = rows(name)
     if not r:
         return
+    # Results from the Raft build (tag raft-final) and from the shared log differ in a few columns.
+    cols = [c for c in cols if c in r[0]]
     bad = sum(x["consistent"] != "yes" for x in r)
     failed = sum(int(x["failed"]) for x in r)
     print(f"\n== {name} ({len(r)} runs; not consistent: {bad}; failed requests: {failed})")
@@ -97,10 +99,9 @@ for study in ("bidwindow", "suspect", "reliability"):
     table(study, ["throughput", "mean_ms", "p99_ms", "p99_during_fault_ms", "max_gap_ms", "reassignments", "recovery_ms"], extra)
 table("bucket", ["throughput", "p95_ms", "p99_ms", "share3", "fairness", "bid_age_ms"])
 table("bucket-healthy", ["throughput", "p99_ms", "fairness", "bid_age_ms"])
-table("election", ["max_gap_ms", "coordinator_gap_ms", "elections", "p99_during_fault_ms", "throughput", "reassignments"])
-table("transfer", ["max_gap_ms", "coordinator_gap_ms", "elections", "p99_ms", "reassignments", "throughput"])
-table("lossy", ["throughput", "mean_ms", "p99_ms", "retried", "elections", "reassignments", "chaos_dropped", "chaos_duplicated", "failed"])
-table("skew", ["throughput", "p99_ms", "max_gap_ms", "reassignments", "conflicts", "recovery_ms", "elections"])
+# The election-timeout, transfer and cold-start studies belong to the Raft build (tag raft-final).
+table("lossy", ["throughput", "mean_ms", "p99_ms", "retried", "elections", "slots_lost", "reassignments", "chaos_dropped", "chaos_duplicated", "failed"])
+table("skew", ["throughput", "p99_ms", "max_gap_ms", "reassignments", "conflicts", "recovery_ms", "elections", "slots_lost"])
 
 r = rows("clients")
 if r:
@@ -142,25 +143,4 @@ def growth():
                   f"{max(int(r['requests_kept']) for r in v):21d} {spread:19.2f}")
 
 
-def coldstart():
-    """Three peers started together: time to the first coordinator, its term, elections needed."""
-    runs = []
-    for p in sorted(glob.glob(f"{base}/coldstart/*.jsonl")):
-        ev = [json.loads(line) for line in open(p) if line.strip()]
-        starts = [e["t_ms"] for e in ev if e["ev"] == "start"]
-        leaders = sorted((e for e in ev if e["ev"] == "became_leader"), key=lambda e: e["t_ms"])
-        if not starts or not leaders:
-            continue
-        real = sum(1 for e in ev if e["ev"] == "election_started" and not e.get("pre_vote") and e["t_ms"] <= leaders[0]["t_ms"])
-        runs.append((leaders[0]["t_ms"] - max(starts), leaders[0]["term"], real))
-    if runs:
-        n = len(runs)
-        ms, mh = ci([r[0] for r in runs])
-        print(f"\n== coldstart ({n} cold starts of all three peers)")
-        print(f"  time from the last peer starting to a coordinator: {ms:.0f}±{mh:.0f} ms (longest {max(r[0] for r in runs):.0f} ms)")
-        print(f"  first coordinator elected in term 1: {sum(r[1] == 1 for r in runs)} of {n}; highest term needed: {max(r[1] for r in runs)}")
-        print(f"  elections started before a coordinator existed: {sum(r[2] for r in runs) / n:.2f} per start; starts with more than one candidate: {sum(r[2] > 1 for r in runs)} of {n}")
-
-
 growth()
-coldstart()

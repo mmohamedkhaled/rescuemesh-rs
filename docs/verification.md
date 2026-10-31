@@ -1,6 +1,8 @@
 # What is verified, and how to check it again
 
-Written 2026-10-12, updated 2026-10-20 (design log D47-D72). This is the map from each claim the system makes to the test or measurement
+Written 2026-10-12, updated 2026-10-20 (design log D47-D72) and on 2026-10-31 for the shared log that
+replaced Raft (branch `shared-log`, D73-D76). Claims about Raft below describe the core kept for
+comparison (tag `raft-final`); `rm-node` no longer uses it. This is the map from each claim the system makes to the test or measurement
 that supports it, with the commands to repeat the check. Where a claim has no automated check, it
 says so.
 
@@ -15,11 +17,12 @@ Chromium workflows pass. Physical-machine and Phase 2 coverage remain outside th
 ## 1. Commands
 
 ```bash
-cargo test --release                 # 81 library, 2 rm-audit-log, 1 rm-ctl, 7 rm-load, 13 end-to-end
+cargo test --release                 # 120 library, 3 rm-audit-log, 1 rm-ctl, 7 rm-load, 14 end-to-end
 cargo test                           # the same in a debug build: overflow checks are on
 cargo fmt --check                    # style (rustfmt.toml)
-python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (30, several minutes)
-cargo build --release --examples     # the seven examples; run each with: cargo run --release --example NAME
+python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (47, about an hour)
+python tools/mutation_check.py paxos # only the shared-log core (12 mutations)
+cargo build --release --examples     # the eight examples; run each with: cargo run --release --example NAME
 ```
 
 On Linux (WSL), without disturbing an experiment that is running in `~/rm`:
@@ -29,7 +32,7 @@ wsl -d Ubuntu -- bash -lc 'bash /mnt/e/rescuemesh-rs/rescuemesh-rs/tools/selfche
 ```
 
 `selfcheck.sh` copies the sources to `~/rm-test`, runs the release and debug tests, then does three
-short runs on a local cluster (plain, a silenced coordinator, periodic agreed faults) and
+short runs on a local cluster (plain, a silenced worker, periodic agreed faults) and
 recomputes their reported numbers from the raw data. Expected output ends like this:
 
 ```
@@ -49,7 +52,31 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 
 ## 2. Claims and what supports them
 
-### Coordinator election and replication (Raft)
+### The shared log (per-slot Paxos, no coordinator)
+
+| Claim | Check |
+|---|---|
+| No slot is ever chosen with two values; every node's applied log is a prefix of the others'; nodes converge after the faults stop | `paxos::tests::safety_holds_under_loss_delay_duplication_and_churn` (200 seeds: loss 15%, duplication 5%, delay up to 25 ms, silence, restarts, compaction, three proposers), checked after every message |
+| A promise or accepted value is never revealed before it is durable; nothing chosen is lost when unsynced writes are lost | `a_promise_is_not_revealed_before_it_is_durable`, `an_accepted_is_not_revealed_before_it_is_durable`, `safety_holds_with_slow_disks_and_power_loss` (200 seeds), `nothing_is_chosen_until_a_majority_has_synced` |
+| An acceptor keeps its promises: lower ballots are refused in phase 1 and in phase 2 | `a_lower_ballot_is_rejected_after_a_promise`, `an_accept_below_the_promise_is_rejected` |
+| A proposer finishes a value that may already be chosen (highest accepted ballot); it never proposes an empty slot | `the_highest_accepted_value_is_adopted`, `a_proposer_that_gave_way_never_proposes_an_empty_slot` |
+| Peers proposing at the same moment collide safely: every value is chosen exactly once | `three_proposers_at_once_collide_safely` (20 seeds), `three_proposers_keep_proposing_and_every_value_is_chosen_once`, `one_proposer_chooses_in_order` |
+| One silent peer does not stop the log; two do (nothing is chosen without a majority) | `one_silent_peer_does_not_stop_proposals`, `two_silent_peers_choose_nothing`; end to end: `without_a_majority_nothing_commits_and_service_resumes_afterwards` |
+| A slot left by a proposer that died is filled with its value if it may have been chosen, else with a no-op; a lost `Chosen` is fetched, not refilled | `a_gap_left_by_a_dead_proposer_is_filled_with_its_accepted_value`, `a_gap_with_no_accepted_value_is_filled_with_a_noop`, `a_gap_fill_waits_for_a_lost_chosen_message` |
+| Catch-up works far behind and while new slots are chosen, uses the snapshot past the compaction point, is paced, and is silent on a healthy cluster | `catch_up_after_1000_missed_slots_while_new_slots_are_chosen`, `a_peer_behind_the_compaction_point_gets_the_snapshot`, `catch_up_is_paced` (at most 2 batches in flight), `no_catch_up_traffic_without_loss`, `a_prepare_for_a_compacted_slot_is_answered_compacted` |
+| Promises, accepted values and chosen slots survive a restart; storage survives torn writes, rewrites and a damaged snapshot | `restart_keeps_promises_and_accepted_values`, `paxos::storage::tests` (6 tests) |
+| A returning peer is ready only after applying what a peer it heard from had chosen; a not-ready peer votes but proposes nothing | `a_returning_peer_is_not_caught_up_until_it_reaches_the_bookmark`, `an_inactive_peer_votes_but_does_not_propose`; end to end: `a_returning_peer_is_not_ready_then_ready_then_eligible` |
+| A peer that lost its disk does not vote until caught up from both and 2 s later; a new cluster votes at once | `a_lost_disk_does_not_vote_until_caught_up_from_both_and_waited`, `three_empty_peers_vote_at_once` |
+| Any one peer can fail without interrupting service, and comes back | `tests/cluster.rs::service_continues_while_any_one_peer_is_silent` (each peer in turn); demo steps 3 and 4 |
+| A status read sees every completion that came before it, whichever peer answers; a peer that is not ready answers none | `a_status_read_after_a_completion_sees_it`, `node::tests::a_peer_that_is_not_ready_answers_no_status_read` |
+| The status's applied index is the one its fingerprint belongs to (D75) | `node::tests::status_reports_the_index_its_state_hash_belongs_to` |
+| Two peers that both believe they won a request: the first assignment in the log stands | `node::tests::two_winners_for_one_request_assign_once` |
+| The per-request turn for reads and offers is a permutation that changes with the request | `node::tests::rank_is_a_permutation_that_changes_with_the_request` |
+| A peer returning from a silence does not suspect the peers it could not hear | `node::tests::a_returning_peer_does_not_suspect_peers_it_could_not_hear` |
+| Overdue work under a baseline is reassigned by whichever peer sees it, to the computed winner | `node::tests::overdue_work_under_a_baseline_is_reassigned_to_the_computed_winner`; end to end: `overdue_work_is_reassigned_under_a_baseline_policy` |
+| Each critical rule of the core is shown to be caught when broken | `tools/mutation_check.py` (the `src/paxos` and node entries) |
+
+### Coordinator election and replication (Raft, kept for comparison at tag `raft-final`)
 
 | Claim | Check |
 |---|---|
@@ -68,9 +95,9 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | Catch-up is paced, not sent all at once | `catch_up_is_paced_by_acknowledgements` |
 | A peer waiting for a snapshot still hears its leader | `a_peer_waiting_for_a_snapshot_still_hears_its_leader` |
 | A node far behind is restored from a snapshot, on real files | `tests/cluster.rs::a_node_far_behind_is_restored_from_a_snapshot` |
-| The coordinator role can be handed over without a timeout, losing nothing; a transfer to an unreachable peer is given up | `leadership_is_handed_over_without_waiting_for_a_timeout` (10 seeds), `a_transfer_to_an_unreachable_peer_is_abandoned`, `tests/cluster.rs::the_coordinator_role_can_be_handed_over_under_load` |
-| Without a majority nothing commits and nothing is answered; service resumes when it is back | `minority_cannot_commit`, `tests/cluster.rs::without_a_majority_nothing_commits_and_service_resumes_afterwards` |
-| Reads are served only after leadership is confirmed | `read_index_needs_a_majority`, `a_retried_request_returns_the_stored_result` (status query) |
+| The coordinator role can be handed over without a timeout, losing nothing; a transfer to an unreachable peer is given up | `leadership_is_handed_over_without_waiting_for_a_timeout` (10 seeds), `a_transfer_to_an_unreachable_peer_is_abandoned` (the end-to-end test is only on `raft-final`) |
+| Without a majority nothing commits | `minority_cannot_commit` |
+| Reads are served only after leadership is confirmed | `read_index_needs_a_majority` |
 
 ### Replicated state and idempotency
 
@@ -100,12 +127,12 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 
 | Claim | Check |
 |---|---|
-| Service continues while the coordinator is silent; every request is answered once | `service_continues_while_the_coordinator_is_silent` |
+| Service continues while any one peer is silent; every request is answered once | `service_continues_while_any_one_peer_is_silent` |
 | Work of a silent worker is reassigned; exactly one completion is accepted | `work_of_a_silent_worker_is_reassigned_once`, `only_the_current_attempt_can_complete` |
-| Work that is overdue although its worker is alive moves to another peer, under a baseline policy and when it is the coordinator's own | `overdue_work_is_reassigned_under_a_baseline_policy`, `overdue_work_of_the_coordinator_itself_is_reassigned` |
+| Work that is overdue although its worker is alive moves to another peer, under a baseline policy and whichever peer holds it | `overdue_work_is_reassigned_under_a_baseline_policy`, `overdue_work_of_any_peer_is_reassigned` |
 | Peers agree on a victim; one at a time; it is silent for the agreed time | `peers_agree_on_a_fault_victim`, `fault_injection_is_one_at_a_time` |
 | Periodic agreed faults do not interrupt service | `periodic_agreed_faults_do_not_interrupt_service`; measured: `periodic` experiment |
-| Keep-alive traffic goes first (bids and calls for bids are load); a catching-up node sheds only new work; snapshots are staggered | `node::tests` (3 tests) |
+| Keep-alive traffic goes first (the shared log, `Alive`, catch-up; bids are load); a catching-up node sheds only new work; snapshots are staggered | `node::tests` (3 of its 10 tests) |
 | Timeouts do not depend on clocks agreeing | `util::tests::first_seen_...` for the mechanism; the effect only by measurement (skew study, `tools/skew.sh`). **No automated end-to-end test**: clocks cannot be skewed inside one process. |
 
 ### Transport, client, tools
@@ -128,7 +155,7 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 
 - `rm-ctl` beyond its option handling (exercised by `demo.sh` and the scripts).
 - The examples' output (they are run and read, not asserted).
-- The columns `coordinator_gap_ms`, `bid_age_ms`, `cpu_cores`, `rss_mb` and `queue_spread`: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.) `coordinator_gap_ms` was wrong in `periodic` runs until D69; the fix is checked only by 10 new runs that give plausible values (7-14 ms where an election happened, `results/check-d68`).
+- The columns `bid_age_ms`, `cpu_cores`, `rss_mb`, `queue_spread` and the shared-log counters (`proposals` to `catchup_snapshots`), and `coordinator_gap_ms` of the Raft build: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.) `coordinator_gap_ms` was wrong in `periodic` runs until D69; the fix is checked only by 10 new runs that give plausible values (7-14 ms where an election happened, `results/check-d68`).
 - `cargo clippy`: only style suggestions, left on purpose (D69).
 - `scripts/ssh-cluster.sh` on real machines: tried only against three stand-in machines on one host (`tools/try_ssh_cluster.sh`).
 - The overview PDF's numbers are computed from the result sets when it is built; its prose was checked by reading.

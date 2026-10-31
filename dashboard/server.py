@@ -49,11 +49,9 @@ def choose(data, key, default, values):
 
 def startup(data):
     out = {key: number(data, key, default, low, high, True) for key, default, low, high in [
-        ('workers', 2, 1, 8), ('election_min', 150, 50, 2000), ('election_max', 300, 75, 4000),
-        ('heartbeat', 50, 10, 500), ('bid_window', 20, 1, 500), ('suspect_ms', 400, 100, 5000)]}
-    if out['election_min'] >= out['election_max'] or out['heartbeat'] >= out['election_min']:
-        raise ValueError('Require heartbeat < election minimum < election maximum')
-    for key in ['fsync', 'pre_vote', 'check_quorum']:
+        ('workers', 2, 1, 8), ('bid_window', 20, 1, 500), ('suspect_ms', 400, 100, 5000)]}
+    # The shared log has no coordinator: no election timers, pre-vote or check-quorum (tag raft-final has them).
+    for key in ['fsync']:
         if not isinstance(data.get(key, True), bool):
             raise ValueError(f'{key} must be true or false')
         out[key] = data.get(key, True)
@@ -68,11 +66,11 @@ def workload(data):
 
 
 def validate_scenario(settings, scenario, fault_ms):
-    timed = ['imbalance', 'failure', 'recovery', 'periodic', 'transfer', 'prevote']
+    timed = ['imbalance', 'failure', 'recovery', 'periodic']
     if settings['requests'] and scenario in timed:
         raise ValueError('Use a timed run (request budget 0) for scheduled conditions; a request budget can end before the fault or outlast the slowdown')
     minimum = fault_ms / 1000 + (16 if scenario == 'periodic' else 6)
-    if scenario in ['failure', 'recovery', 'prevote', 'periodic'] and settings['duration'] < minimum:
+    if scenario in ['failure', 'recovery', 'periodic'] and settings['duration'] < minimum:
         raise ValueError(f'This scenario requires at least {minimum:g} measured seconds to observe a fault and recovery')
 
 
@@ -206,10 +204,9 @@ class Engine:
                     directory.mkdir()
                     args = [str(BIN / ('rm-node' + EXT)), '--id', str(i), '--cluster', cluster,
                             '--listen', addr, '--data', str(directory)]
-                    for key, flag in [('workers','workers'), ('election_min','election-min'), ('election_max','election-max'),
-                                      ('heartbeat','heartbeat'), ('bid_window','bid-window'), ('suspect_ms','suspect-ms')]:
+                    for key, flag in [('workers','workers'), ('bid_window','bid-window'), ('suspect_ms','suspect-ms')]:
                         args += ['--'+flag, str(settings[key])]
-                    for key, flag in [('fsync','no-fsync'), ('pre_vote','no-pre-vote'), ('check_quorum','no-check-quorum')]:
+                    for key, flag in [('fsync','no-fsync')]:
                         if not settings[key]:
                             args.append('--'+flag)
                     with (directory / 'console.log').open('w', encoding='utf-8') as out:
@@ -218,7 +215,7 @@ class Engine:
                     if any(p.poll() is not None for p in self.nodes):
                         raise ValueError('A Rust node exited during startup; inspect dashboard/runtime/clusters logs')
                     sample = self.bridge('sample')['nodes']
-                    if len(sample) == 3 and all(s and s['ready'] and s['leader'] for s in sample):
+                    if len(sample) == 3 and all(s and s['ready'] for s in sample):
                         self.samples, self.error = sample, None
                         self.note('cluster_started')
                         return {'ok': True}
@@ -283,7 +280,7 @@ class Engine:
     def control(self, data):
         if self.campaign and self.campaign['status'] == 'running':
             raise ValueError('Manual fault controls are locked during a controlled campaign')
-        action = choose(data,'action','silence',['silence','slow','burn','fault','transfer','chaos'])
+        action = choose(data,'action','silence',['silence','slow','burn','fault','chaos'])
         node = number(data,'node',1,1,3,True)
         ms = number(data,'ms',8000,0,20000,True)
         if action == 'silence':
@@ -294,8 +291,6 @@ class Engine:
             req = {'Burn': {'duration_ms': ms, 'threads': number(data,'threads',1,1,4,True)}}
         elif action == 'fault':
             req, node = {'Fault': {'victim': None, 'duration_ms': ms}}, None
-        elif action == 'transfer':
-            req, node = {'Transfer': {'to': node}}, None
         else:
             req = {'Chaos': {'duration_ms': ms, 'drop_permille': int(number(data,'drop',0,0,20)*10),
                              'dup_permille': int(number(data,'dup',0,0,20)*10)}}
@@ -352,12 +347,10 @@ class Engine:
         if params['requests']:
             args += ['--requests',str(params['requests'])]
         at = min(3, max(1, params['duration']/4))
-        if scenario in ['failure','recovery','prevote']:
-            args += ['--silence-at',str(at),'--silence-node','leader','--silence-ms',str(fault_ms)]
+        if scenario in ['failure','recovery']:
+            args += ['--silence-at',str(at),'--silence-node','worker','--silence-ms',str(fault_ms)]
         elif scenario == 'imbalance':
             args += ['--slow-at',str(at),'--slow-node','3','--slow-delay-ms',str(slow_ms),'--slow-ms',str(int(params['duration']*1000))]
-        elif scenario == 'transfer':
-            args += ['--transfer-at',str(at)]
         elif scenario == 'lossy':
             args += ['--chaos-drop',str(drop),'--chaos-dup',str(dup)]
         meta['command'] = args
@@ -433,7 +426,7 @@ class Engine:
             raise ValueError('Client-load levels must be distinct')
         repeats = number(data,'repeats',3,1,30,True)
         settings = workload(data)
-        scenario = choose(data,'scenario','normal',['normal','imbalance','failure','recovery','periodic','lossy','transfer','prevote','durability'])
+        scenario = choose(data,'scenario','normal',['normal','imbalance','failure','recovery','periodic','lossy','durability'])
         fault_ms = number(data,'fault_ms',8000,1000,20000,True)
         slow_ms = number(data,'slow_ms',60,1,500,True)
         drop, dup = number(data,'drop',5,0,20), number(data,'dup',5,0,20)
@@ -441,7 +434,7 @@ class Engine:
         if settings['seed'] + repeats - 1 > 2**31-1:
             raise ValueError('Starting seed plus repetitions exceeds the supported seed range')
         config = startup(data.get('engine',self.config))
-        variants = [True,False] if scenario in ['prevote','durability'] else [None]
+        variants = [True,False] if scenario in ['durability'] else [None]
         total = len(policies)*len(levels)*repeats*len(variants)
         if total > 720:
             raise ValueError('Limit the experiment to 720 runs')
@@ -454,7 +447,6 @@ class Engine:
                 for policy, users, repeat, variant in order:
                     if self.campaign_cancel.is_set(): break
                     engine = config.copy()
-                    if scenario=='prevote': engine['pre_vote']=variant
                     if scenario=='durability': engine['fsync']=variant
                     self.start(engine,internal=True)
                     if self.campaign_cancel.is_set(): break
@@ -495,7 +487,7 @@ class Engine:
                 counts = dict(canonical['completed_by_node'])
                 point = dict(t=time.time()*1000,total=sum(counts.values()),queue=sum(s['queue_len'] for s in valid),
                              cpu=sum(s['components'][1]/10000 for s in valid),counts=counts,
-                             elections=sum(s['elections_started'] for s in valid))
+                             collisions=sum(s.get('slots_lost',0) for s in valid))
                 with self.lock:
                     old = self.history[-1] if self.history else point
                     point['rate'] = max(0,(point['total']-old['total'])/max(.1,(point['t']-old['t'])/1000))

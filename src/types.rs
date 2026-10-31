@@ -3,16 +3,17 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::raft::RaftMsg;
+use crate::paxos::PaxosMsg;
 
 pub type NodeId = u8;
+/// A Raft term (used only by `src/raft`, kept for comparison).
 pub type Term = u64;
 pub type Index = u64;
 pub type ZoneId = u16;
 pub type ResourceId = u64;
 
 /// Identifies one client operation. It stays the same across client retries and
-/// coordinator changes, which is what makes retries idempotent.
+/// whichever peer answers, which is what makes retries idempotent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RequestId {
     pub client: u64,
@@ -329,7 +330,8 @@ pub struct Command {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CmdKind {
-    /// Appended by a new coordinator so entries from its term can commit.
+    /// Changes nothing. Fills a gap in the shared log, and serves as the barrier for a status
+    /// read: everything chosen before the read started is applied before it.
     Noop,
     /// AssignIfUnassigned: create attempt 1 unless the request already exists.
     Assign {
@@ -405,10 +407,9 @@ pub enum Frame {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PeerMsg {
-    Raft(RaftMsg),
+    /// The shared log: per-slot Paxos, `Alive`, catch-up.
+    Paxos(PaxosMsg),
     Bid(Bid),
-    /// A command sent to the current coordinator for ordering.
-    Forward(Command),
     Ping {
         seq: u64,
         sent_us: u64,
@@ -416,13 +417,6 @@ pub enum PeerMsg {
     Pong {
         seq: u64,
         sent_us: u64,
-    },
-    /// "A round for this request is open; bid if you can." Sent by the coordinator when it opens
-    /// a round for overdue work and has no bid of its own to announce the round with.
-    CallForBids {
-        request: RequestId,
-        attempt: u32,
-        round: u32,
     },
 }
 
@@ -493,16 +487,12 @@ pub enum AdminReq {
         delay_ms: u64,
         duration_ms: u64,
     },
-    /// Ask the cluster to agree on a victim now (`None` lets the coordinator pick).
+    /// Ask the cluster to agree on a victim now (`None` lets the peer asked pick one).
     Fault {
         victim: Option<NodeId>,
         duration_ms: Option<u64>,
     },
     SetConfig(SharedConfig),
-    /// Ask the coordinator to hand its role to `to`: a planned change, not a failure.
-    Transfer {
-        to: NodeId,
-    },
     /// Make this node's links to its peers lossy for a while: each outgoing peer message is
     /// dropped with probability `drop_permille` / 1000, and otherwise sent twice with
     /// probability `dup_permille` / 1000.
@@ -536,12 +526,13 @@ pub struct NetCounters {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct NodeStatus {
     pub id: NodeId,
-    pub role: String,
-    pub term: Term,
-    pub leader: Option<NodeId>,
-    pub commit: Index,
+    /// Every slot up to here is chosen and known to this node.
+    pub chosen_upto: Index,
+    /// Every slot up to here is applied.
     pub applied: Index,
-    pub last_index: Index,
+    /// Highest slot seen in any message.
+    pub max_slot_seen: Index,
+    /// Slots at or below this were compacted into the snapshot.
     pub base_index: Index,
     pub silent: bool,
     /// Locally caught up and allowed to bid.
@@ -555,8 +546,17 @@ pub struct NodeStatus {
     pub cost: u32,
     pub components: [u32; 6],
     pub sent: NetCounters,
-    pub elections_started: u64,
-    pub times_leader: u64,
+    /// Shared log: own proposals started (phase 1, retries included), own proposals whose slot
+    /// went to another value (collisions), rejections received, gaps filled.
+    pub proposals: u64,
+    pub slots_lost: u64,
+    pub paxos_rejects: u64,
+    pub gap_fills: u64,
+    /// Slots and snapshots received through catch-up.
+    pub catchup_slots: u64,
+    pub catchup_snapshots: u64,
+    /// The disk was lost; this node does not vote yet.
+    pub amnesic: bool,
     pub jobs_done: u64,
     pub jobs_stale: u64,
     pub jobs_conflict: u64,
@@ -564,7 +564,7 @@ pub struct NodeStatus {
     pub bid_retries: u64,
     pub recoveries: u64,
     pub last_recovery_ms: u64,
-    /// Log entries applied between rejoining and being caught up, for the latest recovery.
+    /// Slots applied between rejoining and being caught up, for the latest recovery.
     pub last_recovery_entries: u64,
     /// Client requests and bids dropped while this node was catching up.
     pub shed: u64,
@@ -582,10 +582,6 @@ pub struct NodeStatus {
     pub stale_completions: u64,
     pub rejected: u64,
     pub log_bytes: u64,
-    /// How often this node was without a coordinator, and how long the latest time lasted, on
-    /// its own clock (from giving up on the old one to hearing from the new one).
-    pub leader_losses: u64,
-    pub last_leaderless_ms: u64,
     /// Bid age: time from making a winning bid to starting the work, summed over `bid_age_n` jobs.
     pub bid_age_us: u64,
     pub bid_age_n: u64,

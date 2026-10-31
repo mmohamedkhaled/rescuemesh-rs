@@ -1,23 +1,21 @@
-//! Read-only audit of a stopped node's snapshot and retained log. This does not change files.
-//! The replay uses the production state machine; independent predicates check that a completion
-//! is accepted only for its current attempt and free resources at the recorded versions.
-use std::collections::BTreeSet;
+//! Read-only audit of a stopped node's shared-log directory (`<data>/paxos`): its snapshot and
+//! the chosen slots it retains. This does not change files. The replay uses the production
+//! state machine; independent predicates check that a completion is accepted only for its
+//! current attempt and free resources at the recorded versions, and that no slot is recorded
+//! with two different values.
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rescuemesh::raft::Entry;
+use rescuemesh::paxos::storage::{decode_records, decode_snapshot, Record};
+use rescuemesh::paxos::{Slot, Value};
 use rescuemesh::sm::StateMachine;
 use rescuemesh::types::*;
-use rescuemesh::util::fnv64;
-use serde::Deserialize;
 use serde_json::json;
 
-#[derive(Deserialize)]
-struct Snapshot {
+/// One command of a chosen slot, in apply order.
+struct Entry {
     index: Index,
-    term: Term,
-    base_index: Index,
-    base_term: Term,
-    data: Vec<u8>,
+    cmd: Command,
 }
 
 fn audit(directory: &Path) -> Result<serde_json::Value, String> {
@@ -26,38 +24,44 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
     let snapshot_path = directory.join("snapshot.bin");
     if snapshot_path.exists() {
         let bytes = std::fs::read(snapshot_path).map_err(|e| e.to_string())?;
-        let snap: Snapshot = bincode::deserialize(&bytes).map_err(|e| e.to_string())?;
-        if snap.base_index > snap.index || snap.base_term > snap.term {
+        let (index, base, data) = decode_snapshot(&bytes).map_err(|e| e.to_string())?;
+        if base > index {
             return Err("invalid snapshot boundary".into());
         }
-        sm = StateMachine::restore(&snap.data);
-        if sm.applied != snap.index {
+        sm = StateMachine::restore(&data);
+        if sm.applied != index {
             return Err("snapshot index disagrees with its state".into());
         }
-        snapshot_index = snap.index;
+        snapshot_index = index;
     }
     let bytes = std::fs::read(directory.join("log.bin")).map_err(|e| e.to_string())?;
-    let mut position = 0;
+    let (records, valid) = decode_records(&bytes);
+    if valid != bytes.len() {
+        return Err(format!("damaged record at {valid}"));
+    }
+    let mut chosen: BTreeMap<Slot, Value> = BTreeMap::new();
+    for r in records {
+        if let Record::Chosen { slot, value } = r {
+            if let Some(old) = chosen.get(&slot) {
+                if *old != value {
+                    return Err(format!("slot {slot} recorded as chosen with two values"));
+                }
+            }
+            chosen.insert(slot, value);
+        }
+    }
+    let mut ordered = Vec::new();
+    let mut next = snapshot_index + 1;
+    for (slot, value) in chosen.range(next..) {
+        if *slot != next {
+            return Err(format!("noncontiguous log at {} after {} (stopped before a gap was filled)", slot, next - 1));
+        }
+        ordered.extend(value.iter().map(|cmd| Entry { index: *slot, cmd: cmd.clone() }));
+        next += 1;
+    }
     let mut entries = 0u64;
     let (mut accepted, mut conflicts, mut stale, mut duplicates) = (0u64, 0u64, 0u64, 0u64);
-    while position < bytes.len() {
-        if bytes.len() - position < 8 {
-            return Err(format!("incomplete record header at {position}"));
-        }
-        let length = u32::from_le_bytes(bytes[position..position + 4].try_into().unwrap()) as usize;
-        let checksum = u32::from_le_bytes(bytes[position + 4..position + 8].try_into().unwrap());
-        let end = position + 8 + length;
-        if end > bytes.len() || fnv64(&bytes[position + 8..end]) as u32 != checksum {
-            return Err(format!("damaged record at {position}"));
-        }
-        let entry: Entry = bincode::deserialize(&bytes[position + 8..end]).map_err(|e| e.to_string())?;
-        position = end;
-        if entry.index <= snapshot_index {
-            continue;
-        }
-        if entry.index != sm.applied + 1 {
-            return Err(format!("noncontiguous log at {} after {}", entry.index, sm.applied));
-        }
+    for entry in ordered {
         let valid = if let CmdKind::Complete { request, attempt, plan } = &entry.cmd.kind {
             let current = sm.requests.get(request).map_or(false, |r| r.attempt == *attempt && r.done.is_none());
             let distinct = plan.items.iter().map(|i| i.resource).collect::<BTreeSet<_>>().len() == plan.items.len();
@@ -98,17 +102,17 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
             }
         }
     }
-    Ok(json!({"directory": directory, "snapshot_index": snapshot_index, "last_index": sm.applied,
+    Ok(json!({"directory": directory, "snapshot_index": snapshot_index, "last_index": next - 1,
         "retained_entries_replayed": entries, "accepted_completions_checked": accepted,
         "conflicts_rejected": conflicts, "stale_rejected": stale, "duplicates_ignored": duplicates,
         "resources": sm.resources.len(), "requests": sm.requests.len(), "state_hash": sm.hash(), "safe": true,
-        "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked"}))
+        "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked"}))
 }
 
 fn main() {
     let directories: Vec<String> = std::env::args().skip(1).collect();
     if directories.is_empty() {
-        eprintln!("usage: rm-audit-log STOPPED_NODE_RAFT_DIR [...]");
+        eprintln!("usage: rm-audit-log STOPPED_NODE_PAXOS_DIR [...]   (the paxos directory under a node's data)");
         std::process::exit(2);
     }
     let mut failed = false;
@@ -138,10 +142,19 @@ mod tests {
     }
 
     fn record(index: u64, kind: CmdKind, bytes: &mut Vec<u8>) {
-        let body = bincode::serialize(&Entry { term: 1, index, cmd: Command { origin: 1, seq: index, ts_ms: 100, kind } }).unwrap();
-        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&(fnv64(&body) as u32).to_le_bytes());
-        bytes.extend_from_slice(&body);
+        let value = vec![Command { origin: 1, seq: index, ts_ms: 100, kind }];
+        rescuemesh::paxos::storage::encode_record(&Record::Chosen { slot: index, value }, bytes);
+    }
+
+    #[test]
+    fn refuses_a_slot_recorded_with_two_values() {
+        let path = fixture("two-values");
+        let mut bytes = Vec::new();
+        record(1, CmdKind::Noop, &mut bytes);
+        record(1, CmdKind::Gc { before_ms: 5 }, &mut bytes);
+        std::fs::write(path.join("log.bin"), &bytes).unwrap();
+        assert!(audit(&path).unwrap_err().contains("two values"));
+        clean(&path);
     }
 
     fn clean(path: &Path) {

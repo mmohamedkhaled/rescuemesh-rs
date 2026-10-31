@@ -58,7 +58,17 @@ def finish(fig, name):
     print("wrote", path)
 
 
+def has(rows, metric):
+    """Results of the Raft build (tag raft-final) and of the shared log have different columns."""
+    if rows and metric in rows[0]:
+        return True
+    print(f"skipped {metric}: not in these results")
+    return False
+
+
 def lines(rows, metric, ylabel, title, name, logx=True):
+    if not has(rows, metric):
+        return
     fig, ax = plt.subplots(figsize=(6.4, 4))
     for label, rs in by_label(rows).items():
         ax.errorbar([r["users"] for r in rs], [r[metric] for r in rs], yerr=[r[metric + "_ci"] for r in rs],
@@ -74,6 +84,8 @@ def lines(rows, metric, ylabel, title, name, logx=True):
 
 
 def bars(rows, metric, ylabel, title, name):
+    if not has(rows, metric):
+        return
     fig, ax = plt.subplots(figsize=(5.6, 4))
     labels = [r["label"] for r in rows]
     ax.bar(labels, [r[metric] for r in rows], yerr=[r[metric + "_ci"] for r in rows], capsize=4,
@@ -112,9 +124,28 @@ rows = aggregate("failure")
 if rows:
     # Labels are u8, u32, u64: order them by load, not alphabetically.
     rows.sort(key=lambda r: r["users"])
-    bars(rows, "max_gap_ms", "longest gap without a completion (ms)", "Coordinator failure: service interruption", "failure_gap.png")
+    bars(rows, "max_gap_ms", "longest gap without a completion (ms)", "One peer silent: service interruption", "failure_gap.png")
     bars(rows, "recovery_ms", "rejoin to caught-up (ms)", "Recovery time of the returning node", "failure_recovery.png")
     bars(rows, "p99_during_fault_ms", "p99 latency during the failure (ms)", "Latency while one node is silent", "failure_p99.png")
+
+rows = aggregate("recovery")
+if rows:
+    bars(rows, "recovery_ms", "rejoin to caught-up (ms)", "Recovery after a 10 s silence", "recovery_time.png")
+    bars(rows, "recovery_entries", "slots (entries) caught up", "Recovery after a 10 s silence: backlog", "recovery_backlog.png")
+
+rows = aggregate("scale")
+if rows and has(rows, "slots_lost"):
+    # Shared log only: how often proposers collide on a slot, per request.
+    fig, ax = plt.subplots(figsize=(6.4, 4))
+    for label, rs in by_label(rows).items():
+        ax.plot([r["users"] for r in rs], [r["slots_lost"] / max(r["completed"], 1) for r in rs], marker="o", label=label, color=COLORS.get(label))
+    ax.set_xscale("log", base=2)
+    ax.set_xlabel("concurrent users")
+    ax.set_ylabel("slots lost to another proposer, per request")
+    ax.set_title("Shared log: collisions")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    finish(fig, "scale_collisions.png")
 
 rows = aggregate("periodic")
 if rows:
@@ -152,7 +183,7 @@ for tl in sorted(glob.glob(os.path.join(OUT, "failure", "*_r1", "timeline.csv"))
         pass
     ax.set_xlabel("seconds after warm-up")
     ax.set_ylabel("requests completed per second")
-    ax.set_title("Service during a coordinator failure (" + os.path.basename(os.path.dirname(tl)) + ")")
+    ax.set_title("Service while one peer is silent (" + os.path.basename(os.path.dirname(tl)) + ")")
     ax.legend(loc="lower right")
     ax.grid(alpha=0.3)
     finish(fig, "timeline_" + os.path.basename(os.path.dirname(tl)) + ".png")

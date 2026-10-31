@@ -87,7 +87,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(sorted(s['seed'] for s in observed),[1234,1234,1235,1235])
 
     def test_scheduled_conditions_cannot_finish_before_the_injection(self):
-        for scenario in ['imbalance','failure','recovery','periodic','transfer','prevote']:
+        for scenario in ['imbalance','failure','recovery','periodic']:
             with self.subTest(scenario=scenario), self.assertRaises(ValueError):
                 server.validate_scenario(server.workload({'requests':50}),scenario,1000)
         server.validate_scenario(server.workload({'requests':10000}),'normal',8000)
@@ -111,9 +111,11 @@ class DashboardTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 server.workload({'users':value})
 
-    def test_heartbeat_must_fit_the_election_window(self):
-        for data in [{'heartbeat':150},{'election_min':400,'election_max':300}]:
-            with self.assertRaises(ValueError): server.startup(data)
+    def test_engine_settings_have_no_coordinator_timers(self):
+        # The shared log has no coordinator; Raft's election timers and switches are gone.
+        settings=server.startup({'election_min':400,'heartbeat':150,'pre_vote':False})
+        self.assertEqual(sorted(settings),['bid_window','fsync','suspect_ms','workers'])
+        with self.assertRaises(ValueError): server.startup({'fsync':'yes'})
 
     def test_confidence_interval_uses_runs_not_request_count(self):
         mean, half=server.confidence([2,4,6,8])

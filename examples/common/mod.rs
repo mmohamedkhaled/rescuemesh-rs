@@ -18,7 +18,7 @@ pub struct LocalCloud {
 
 impl LocalCloud {
     /// Start three peers on free loopback ports with empty data directories, and wait until they
-    /// have elected a coordinator and are ready to take work.
+    /// have heard each other, are caught up, and are ready to take work.
     pub async fn start(name: &str) -> LocalCloud {
         let dir = std::env::temp_dir().join(format!("rescuemesh-example-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -37,7 +37,7 @@ impl LocalCloud {
             handles.push(node::start(cfg, listener).expect("node starts"));
         }
         let cloud = LocalCloud { addrs, handles, dir };
-        cloud.wait_until("all three peers to be ready", |st| st.len() == 3 && st.iter().all(|s| s.ready && s.leader.is_some())).await;
+        cloud.wait_until("all three peers to be ready", |st| st.len() == 3 && st.iter().all(|s| s.ready)).await;
         cloud
     }
 
@@ -113,5 +113,5 @@ pub fn role_line(s: &NodeStatus) -> String {
     } else {
         "catching up"
     };
-    format!("node {}  {:<9} term {}  coordinator {:?}  applied {:>4}  eligible {:?}  {state}", s.id, s.role, s.term, s.leader, s.applied, s.eligible)
+    format!("node {}  chosen {:>4}  applied {:>4}  eligible {:?}  {state}", s.id, s.chosen_upto, s.applied, s.eligible)
 }

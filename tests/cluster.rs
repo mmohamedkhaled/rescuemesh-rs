@@ -29,12 +29,14 @@ impl Cluster {
             let peers = (1..=3u8).filter(|p| *p != id).map(|p| (p, addrs[p as usize - 1].clone())).collect();
             let mut cfg = NodeConfig::new(id, peers, dir.join(format!("node{id}")));
             cfg.fsync = false;
-            cfg.snapshot_every = 300;
+            // A slot holds a batch of commands, so requests sent together make few slots: a small
+            // interval makes sure the tests take snapshots.
+            cfg.snapshot_every = 100;
             cfg.keep_tail = 50;
             handles.push(node::start(cfg, listener).unwrap());
         }
         let c = Cluster { addrs, handles, dir };
-        c.wait(|st| st.iter().filter(|s| s.ready && s.leader.is_some()).count() == 3, "all nodes ready").await;
+        c.wait(|st| st.iter().filter(|s| s.ready).count() == 3, "all nodes ready").await;
         c
     }
 
@@ -147,7 +149,6 @@ async fn serves_requests_and_replicas_agree() {
     let st = c.assert_consistent().await;
     let completed: u64 = st[0].completed_by_node.iter().map(|x| x.1).sum();
     assert_eq!(completed, 120, "each request completed exactly once");
-    assert!(st.iter().any(|s| s.base_index > 0), "a snapshot was taken and the log compacted");
 
     // Spreading is checked with users who wait for each answer, as real users do: every bid then
     // sees the queues the earlier requests left. (All 120 requests above were sent in one instant,
@@ -157,7 +158,7 @@ async fn serves_requests_and_replicas_agree() {
         let client = client.clone();
         users.push(tokio::spawn(async move {
             let mut workers = Vec::new();
-            for seq in 0..10 {
+            for seq in 0..40 {
                 match client.request(RequestId { client: 50 + u, seq }, incident(seq + u)).await.expect("request answered").result {
                     OpResult::Plan { worker, .. } => workers.push(worker),
                     other => panic!("unexpected result {other:?}"),
@@ -172,7 +173,14 @@ async fn serves_requests_and_replicas_agree() {
     }
     let share = |n: NodeId| workers.iter().filter(|w| **w == n).count();
     assert!((1..=3).filter(|n| share(*n) > 0).count() >= 2, "work was spread over more than one peer: {} / {} / {}", share(1), share(2), share(3));
-    c.assert_consistent().await;
+    let st = c.assert_consistent().await;
+    // Requests sent together share slots (a slot holds a batch), so the compaction is checked
+    // after the users who wait for each answer, which make more slots.
+    assert!(
+        st.iter().any(|s| s.base_index > 0),
+        "a snapshot was taken and the log compacted: (applied, base) {:?}",
+        st.iter().map(|s| (s.applied, s.base_index)).collect::<Vec<_>>()
+    );
     c.stop().await;
 }
 
@@ -204,50 +212,53 @@ async fn a_retried_request_returns_the_stored_result() {
     c.stop().await;
 }
 
+/// There is no coordinator, so no peer is special: whichever one goes silent, the other two
+/// keep serving, and the silent one comes back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn service_continues_while_the_coordinator_is_silent() {
+async fn service_continues_while_any_one_peer_is_silent() {
     let c = Cluster::start("failover").await;
     let client = c.client();
     c.set_config(|cfg| cfg.plan_effort = 20).await;
     c.seed(&client, 300).await;
-    let leader = c.statuses().await[0].leader.unwrap();
+    let mut total = 0;
+    for victim in 1..=3u8 {
+        // Requests are in flight when the peer stops responding.
+        let load = {
+            let client = client.clone();
+            tokio::spawn(async move { submit_many(&client, 7 + victim as u64 * 1_000, 300).await })
+        };
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        admin(&c.addrs[victim as usize - 1], AdminReq::Silence { duration_ms: 2_500 }).await.unwrap();
 
-    // Requests are in flight when the coordinator stops responding.
-    let load = {
-        let client = client.clone();
-        tokio::spawn(async move { submit_many(&client, 7, 300).await })
-    };
-    tokio::time::sleep(Duration::from_millis(60)).await;
-    admin(&c.addrs[leader as usize - 1], AdminReq::Silence { duration_ms: 2_500 }).await.unwrap();
+        let st = c.wait(|st| st.iter().any(|s| !s.silent && !s.eligible.contains(&victim)), "the silent peer to be marked ineligible").await;
+        assert!(st.iter().any(|s| s.id == victim && s.silent));
 
-    let st = c
-        .wait(|st| st.iter().any(|s| !s.silent && s.leader.map_or(false, |l| l != leader) && !s.eligible.contains(&leader)), "a new coordinator and the old one marked ineligible")
-        .await;
-    assert!(st.iter().any(|s| s.id == leader && s.silent));
+        let done = load.await.unwrap();
+        assert_eq!(done.len(), 300, "node {victim} silent: every request was answered despite the failure");
+        total += 300;
 
-    let done = load.await.unwrap();
-    assert_eq!(done.len(), 300, "every request was answered despite the failure");
+        // The silenced node comes back, catches up, and is let back in.
+        c.wait(|st| st.len() == 3 && st.iter().all(|s| !s.silent && s.ready && s.eligible.len() == 3), "the node to rejoin").await;
+        let st = c.assert_consistent().await;
+        let completed: u64 = st[0].completed_by_node.iter().map(|x| x.1).sum();
+        assert_eq!(completed, total, "node {victim} silent: no request completed twice, none lost");
+        let rejoined = st.iter().find(|s| s.id == victim).unwrap();
+        assert!(rejoined.recoveries >= 2, "startup plus one recovery after the silence");
 
-    // The silenced node comes back, catches up, and is let back in.
-    c.wait(|st| st.len() == 3 && st.iter().all(|s| !s.silent && s.ready && s.eligible.len() == 3), "the node to rejoin").await;
-    let st = c.assert_consistent().await;
-    let completed: u64 = st[0].completed_by_node.iter().map(|x| x.1).sum();
-    assert_eq!(completed, 300, "no request completed twice, none lost");
-    let rejoined = st.iter().find(|s| s.id == leader).unwrap();
-    assert!(rejoined.recoveries >= 2, "startup plus one recovery after the silence");
-
-    // And it takes work again. Not at once: its reliability measurement is low right
-    // after the silence, so its bids lose until answered pings bring the cost back down.
-    let mut elected = false;
-    for round in 0..40 {
-        let more = submit_many(&client, 100 + round, 30).await;
-        if more.iter().any(|d| d.2 == leader) {
-            elected = true;
-            break;
+        // And it takes work again. Not at once: its reliability measurement is low right
+        // after the silence, so its bids lose until answered pings bring the cost back down.
+        let mut elected = false;
+        for round in 0..40 {
+            let more = submit_many(&client, 100 + round + victim as u64 * 1_000, 30).await;
+            total += 30;
+            if more.iter().any(|d| d.2 == victim) {
+                elected = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(elected, "the recovered node {victim} is elected for new work");
     }
-    assert!(elected, "the recovered node is elected for new work");
     c.stop().await;
 }
 
@@ -422,16 +433,16 @@ async fn a_node_far_behind_is_restored_from_a_snapshot() {
     c.set_config(|cfg| cfg.plan_effort = 10).await;
     c.seed(&client, 300).await;
     let st = c.assert_consistent().await;
-    let leader = st[0].leader.unwrap();
-    let victim = (1..=3u8).find(|n| *n != leader).unwrap();
+    let (victim, other) = (3u8, 1u8);
     let behind_at = st[0].applied;
 
-    admin(&c.addrs[victim as usize - 1], AdminReq::Silence { duration_ms: 2_500 }).await.unwrap();
-    // Far more entries than a snapshot interval (300) plus the retained tail (50).
-    let done = submit_many(&client, 21, 400).await;
-    assert_eq!(done.len(), 400);
+    admin(&c.addrs[victim as usize - 1], AdminReq::Silence { duration_ms: 5_000 }).await.unwrap();
+    // Far more slots than a snapshot interval (100) plus the retained tail (50). Users who wait
+    // for each answer, so that commands are not all batched into a few slots.
+    let done = closed_loop(&client, 21, 8, 100).await;
+    assert_eq!(done, 800);
     let st = c.statuses().await;
-    let live = st.iter().find(|s| s.id == leader).unwrap();
+    let live = st.iter().find(|s| s.id == other).unwrap();
     assert!(live.base_index > behind_at, "the entries the victim is missing were compacted away ({} > {behind_at})", live.base_index);
 
     c.wait(|st| st.len() == 3 && st.iter().all(|s| !s.silent && s.ready && s.eligible.len() == 3), "the victim to rejoin").await;
@@ -442,29 +453,33 @@ async fn a_node_far_behind_is_restored_from_a_snapshot() {
     assert!(back.base_index > behind_at, "the victim's log now starts at the snapshot");
     assert!(back.recoveries >= 2);
     let completed: u64 = st[0].completed_by_node.iter().map(|x| x.1).sum();
-    assert_eq!(completed, 400);
+    assert_eq!(completed, 800);
     c.stop().await;
 }
 
-/// Wait for a settled cluster whose coordinator is not `not`; if it is, silence it briefly so
-/// that another peer takes over.
-async fn coordinator_other_than(c: &Cluster, not: NodeId) -> NodeId {
-    for _ in 0..5 {
-        let st = c
-            .wait(|st| st.len() == 3 && st.iter().all(|s| !s.silent && s.ready && s.eligible.len() == 3 && s.leader.is_some() && s.leader == st[0].leader), "a settled cluster")
-            .await;
-        let leader = st[0].leader.unwrap();
-        if leader != not {
-            return leader;
-        }
-        admin(&c.addrs[leader as usize - 1], AdminReq::Silence { duration_ms: 1_000 }).await.unwrap();
-        c.wait(|st| st.iter().any(|s| !s.silent && s.leader.map_or(false, |l| l != leader)), "another coordinator").await;
+/// `users` users who each wait for the answer before sending the next of `per_user` requests.
+/// Returns how many were answered.
+async fn closed_loop(client: &Client, base: u64, users: u64, per_user: u64) -> usize {
+    let mut tasks = Vec::new();
+    for u in 0..users {
+        let client = client.clone();
+        tasks.push(tokio::spawn(async move {
+            for seq in 0..per_user {
+                client.request(RequestId { client: base + u * 1_000, seq }, incident(seq + u)).await.expect("request answered");
+            }
+            per_user as usize
+        }));
     }
-    panic!("node {not} was elected coordinator every time");
+    let mut n = 0;
+    for t in tasks {
+        n += t.await.unwrap();
+    }
+    n
 }
 
 /// Work that stays assigned for too long is given to another peer although its worker is alive.
-/// The baseline policies exchange no bids, so only the coordinator knows that the work is overdue.
+/// The baseline policies exchange no bids; every peer that sees the work overdue proposes the
+/// reassignment to the computed winner, and a second copy is stale.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn overdue_work_is_reassigned_under_a_baseline_policy() {
     let c = Cluster::start("overdue-static").await;
@@ -476,9 +491,7 @@ async fn overdue_work_is_reassigned_under_a_baseline_policy() {
     })
     .await;
     c.seed(&client, 100).await;
-    // The static policy elects node 3 and, when node 3 is replaced, node 2. A coordinator that is
-    // node 2 would propose itself, so the case to test is a coordinator that is not the replacement.
-    coordinator_other_than(&c, 2).await;
+    // The static policy elects node 3 and, when node 3 is replaced, node 2.
     admin(&c.addrs[2], AdminReq::Slow { delay_ms: 4_000, duration_ms: 20_000 }).await.unwrap();
 
     let started = std::time::Instant::now();
@@ -494,11 +507,11 @@ async fn overdue_work_is_reassigned_under_a_baseline_policy() {
     c.stop().await;
 }
 
-/// The coordinator's own overdue work is offered to the others. It cannot bid for its own
-/// replacement, so the other peers must hear about the round some other way.
+/// Overdue work of any peer is offered to the others: every eligible peer except the stuck
+/// worker opens the round on its own clock, so nobody has to be told.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn overdue_work_of_the_coordinator_itself_is_reassigned() {
-    let c = Cluster::start("overdue-coordinator").await;
+async fn overdue_work_of_any_peer_is_reassigned() {
+    let c = Cluster::start("overdue-any").await;
     let client = c.client();
     c.set_config(|cfg| {
         cfg.plan_effort = 10;
@@ -510,23 +523,24 @@ async fn overdue_work_of_the_coordinator_itself_is_reassigned() {
     })
     .await;
     c.seed(&client, 100).await;
-    let leader = coordinator_other_than(&c, 0).await;
-    admin(&c.addrs[leader as usize - 1], AdminReq::Slow { delay_ms: 4_000, duration_ms: 30_000 }).await.unwrap();
-
-    // One request at a time. The first one the coordinator wins must come back from another peer
-    // as a second attempt, not after the coordinator's 4 s.
-    let mut moved = false;
-    for seq in 0..60 {
-        let started = std::time::Instant::now();
-        let reply = client.request(RequestId { client: 41, seq }, incident(seq)).await.unwrap();
-        let OpResult::Plan { worker, attempt, .. } = reply.result else { panic!("unexpected result") };
-        assert_ne!(worker, leader, "request {seq} waited {} ms for the slow coordinator", started.elapsed().as_millis());
-        if attempt > 1 {
-            moved = true;
-            break;
+    for slow in [1u8, 3] {
+        admin(&c.addrs[slow as usize - 1], AdminReq::Slow { delay_ms: 4_000, duration_ms: 30_000 }).await.unwrap();
+        // One request at a time. The first one the slow peer wins must come back from another
+        // peer as a second attempt, not after the slow peer's 4 s.
+        let mut moved = false;
+        for seq in 0..60 {
+            let started = std::time::Instant::now();
+            let reply = client.request(RequestId { client: 41 + slow as u64, seq }, incident(seq)).await.unwrap();
+            let OpResult::Plan { worker, attempt, .. } = reply.result else { panic!("unexpected result") };
+            assert_ne!(worker, slow, "request {seq} waited {} ms for slow node {slow}", started.elapsed().as_millis());
+            if attempt > 1 {
+                moved = true;
+                break;
+            }
         }
+        assert!(moved, "node {slow} did not win a single request in 60");
+        admin(&c.addrs[slow as usize - 1], AdminReq::Slow { delay_ms: 0, duration_ms: 0 }).await.unwrap();
     }
-    assert!(moved, "the coordinator did not win a single request in 60");
     c.stop().await;
 }
 
@@ -538,22 +552,22 @@ async fn without_a_majority_nothing_commits_and_service_resumes_afterwards() {
     let client = c.client();
     c.set_config(|cfg| cfg.plan_effort = 10).await;
     c.seed(&client, 50).await;
-    let st = c.assert_consistent().await;
-    let alone = st[0].leader.unwrap();
+    c.assert_consistent().await;
+    let alone = 1u8;
     for n in (1..=3u8).filter(|n| *n != alone) {
         admin(&c.addrs[n as usize - 1], AdminReq::Silence { duration_ms: 1_800 }).await.unwrap();
     }
-    let commit_before = c.statuses().await.iter().find(|s| s.id == alone).unwrap().commit;
+    let chosen_before = c.statuses().await.iter().find(|s| s.id == alone).unwrap().chosen_upto;
 
     let started = std::time::Instant::now();
     let waiting = {
         let client = client.clone();
         tokio::spawn(async move { submit_many(&client, 61, 1).await })
     };
-    // The peer that is left steps down (it cannot reach a majority) and commits nothing.
-    c.wait(|st| st.iter().any(|s| s.id == alone && s.role != "leader"), "the remaining peer to step down").await;
+    // The peer that is left keeps proposing, but no slot can be chosen without a second vote.
+    tokio::time::sleep(Duration::from_millis(800)).await;
     let st = c.statuses().await;
-    assert_eq!(st.iter().find(|s| s.id == alone).unwrap().commit, commit_before, "nothing committed without a majority");
+    assert_eq!(st.iter().find(|s| s.id == alone).unwrap().chosen_upto, chosen_before, "nothing chosen without a majority");
     assert!(!waiting.is_finished(), "and the request was not answered");
 
     let done = waiting.await.unwrap();
@@ -565,36 +579,75 @@ async fn without_a_majority_nothing_commits_and_service_resumes_afterwards() {
     c.stop().await;
 }
 
-/// A planned change of coordinator: no peer fails, nobody waits for a timeout, service continues.
+/// A peer returns from a silence: it is first not ready (catching up), then ready but not yet
+/// eligible, then eligible, and the replicas agree. The other two are never suspected.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_coordinator_role_can_be_handed_over_under_load() {
-    let c = Cluster::start("transfer").await;
+async fn a_returning_peer_is_not_ready_then_ready_then_eligible() {
+    let c = Cluster::start("rejoin").await;
     let client = c.client();
     c.set_config(|cfg| cfg.plan_effort = 10).await;
     c.seed(&client, 100).await;
-    let st = c.assert_consistent().await;
-    let old = st[0].leader.unwrap();
-    let to = old % 3 + 1;
-    let elections: u64 = st.iter().map(|s| s.elections_started).sum();
-    // A follower cannot hand over a role it does not hold.
-    assert!(matches!(admin(&c.addrs[to as usize - 1], AdminReq::Transfer { to: old }).await.unwrap(), AdminResp::Err(_)));
-
     let load = {
         let client = client.clone();
-        tokio::spawn(async move { submit_many(&client, 71, 200).await })
+        tokio::spawn(async move { closed_loop(&client, 90, 4, 60).await })
     };
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(matches!(admin(&c.addrs[old as usize - 1], AdminReq::Transfer { to }).await.unwrap(), AdminResp::Ok));
-    c.wait(|st| st.len() == 3 && st.iter().all(|s| s.leader == Some(to)), "every peer to follow the new coordinator").await;
-    assert_eq!(load.await.unwrap().len(), 200, "every request was answered");
-
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    admin(&c.addrs[1], AdminReq::Silence { duration_ms: 1_500 }).await.unwrap();
+    // 0 silent, 1 back but not ready, 2 ready but not eligible, 3 ready and eligible.
+    let mut stages = Vec::new();
+    let mut ineligible_seen = false;
+    let started = std::time::Instant::now();
+    loop {
+        let st = c.statuses().await;
+        assert!(started.elapsed() < Duration::from_secs(15), "node 2 did not return: {st:#?}");
+        let Some(n2) = st.iter().find(|s| s.id == 2) else { continue };
+        for s in st.iter().filter(|s| s.id != 2 && !s.silent) {
+            assert!(s.eligible.contains(&1) && s.eligible.contains(&3), "a healthy peer was suspected: {:?} by node {}", s.eligible, s.id);
+            ineligible_seen |= !s.eligible.contains(&2);
+        }
+        let stage = if n2.silent {
+            0
+        } else if !n2.ready {
+            1
+        } else if !n2.eligible.contains(&2) {
+            2
+        } else {
+            3
+        };
+        if stages.last() != Some(&stage) {
+            stages.push(stage);
+        }
+        if stage == 3 && stages.len() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(stages.first(), Some(&0));
+    assert!(stages.windows(2).all(|w| w[0] < w[1]), "the stages went back: {stages:?}");
+    assert!(ineligible_seen, "the others marked the silent peer ineligible");
+    assert_eq!(load.await.unwrap(), 240);
     let st = c.assert_consistent().await;
-    assert_eq!(st.iter().map(|s| s.elections_started).sum::<u64>(), elections + 1, "one election, started by the chosen peer");
-    assert!(st.iter().all(|s| s.eligible.len() == 3), "nobody was suspected: {:?}", st[0].eligible);
-    assert_eq!(st[0].completed_by_node.iter().map(|x| x.1).sum::<u64>(), 200);
-    // The peers that stayed followers were without a coordinator for less than the shortest election timeout (150 ms).
-    let third = st.iter().find(|s| s.id != old && s.id != to).unwrap();
-    assert!(third.leader_losses >= 1 && third.last_leaderless_ms < 150, "node {} was without a coordinator for {} ms", third.id, third.last_leaderless_ms);
+    assert_eq!(st[0].completed_by_node.iter().map(|x| x.1).sum::<u64>(), 240);
+    assert!(st.iter().find(|s| s.id == 2).unwrap().recoveries >= 2);
+    c.stop().await;
+}
+
+/// A status read issued after a completion was answered sees that completion, whichever peer
+/// answers it (linearizable read through a barrier in the log).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_status_read_after_a_completion_sees_it() {
+    let c = Cluster::start("read").await;
+    let client = c.client();
+    c.set_config(|cfg| cfg.plan_effort = 10).await;
+    c.seed(&client, 50).await;
+    for seq in 0..20u64 {
+        let id = RequestId { client: 95, seq };
+        client.request(id, incident(seq)).await.unwrap();
+        // Ask one peer only, in turn, so that each peer answers some reads.
+        let one = Client::connect(&c.addrs[(seq % 3) as usize..=(seq % 3) as usize], ClientConfig { timeout_ms: 400, max_timeout_ms: 1_000, deadline_ms: 10_000 });
+        let status = one.request(RequestId { client: 96, seq }, ClientOp::GetStatus(id)).await.unwrap();
+        assert!(matches!(status.result, OpResult::Status(RequestState::Completed { .. })), "read {seq} from node {}: {:?}", seq % 3 + 1, status.result);
+    }
     c.stop().await;
 }
 

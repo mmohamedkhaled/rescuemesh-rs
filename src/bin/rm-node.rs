@@ -15,12 +15,7 @@ rm-node --id N --cluster 1=host:port,2=host:port,3=host:port [options]
   --listen ADDR          bind address (default: 0.0.0.0 on this node's cluster port)
   --workers N            planner threads (default 2)
   --no-fsync             do not fsync the log (faster, loses the durability guarantee)
-  --election-min MS      election timeout range (default 150..300)
-  --election-max MS
-  --heartbeat MS         coordinator heartbeat period (default 50)
-  --no-pre-vote          disable the pre-vote phase
-  --no-check-quorum      disable coordinator step-down and vote stickiness
-  --snapshot-every N     entries between snapshots (default 20000)
+  --snapshot-every N     slots between snapshots (default 20000)
   --bid-window MS        wait for peers' bids (default 20)
   --assign-timeout MS    wait for an assignment to commit before re-bidding (default 250)
   --suspect-ms MS        silence before a peer is suspected (default 400)
@@ -61,11 +56,12 @@ async fn main() {
     let mut cfg = NodeConfig::new(id, peers, data.clone());
     cfg.fsync = !args.flag("no-fsync");
     cfg.workers = args.num("workers", cfg.workers);
-    cfg.election_min_ms = args.num("election-min", cfg.election_min_ms);
-    cfg.election_max_ms = args.num("election-max", cfg.election_max_ms);
-    cfg.heartbeat_ms = args.num("heartbeat", cfg.heartbeat_ms);
-    cfg.pre_vote = !args.flag("no-pre-vote");
-    cfg.check_quorum = !args.flag("no-check-quorum");
+    for gone in ["election-min", "election-max", "heartbeat", "no-pre-vote", "no-check-quorum"] {
+        if args.has(gone) {
+            eprintln!("--{gone} belongs to the Raft build (tag raft-final); this build has no coordinator");
+            std::process::exit(2);
+        }
+    }
     cfg.snapshot_every = args.num("snapshot-every", cfg.snapshot_every);
     cfg.bid_window_ms = args.num("bid-window", cfg.bid_window_ms);
     cfg.assign_timeout_ms = args.num("assign-timeout", cfg.assign_timeout_ms);

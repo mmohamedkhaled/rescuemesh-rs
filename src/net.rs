@@ -5,8 +5,8 @@
 //! per-class message accounting) is ours.
 //!
 //! Peer links are deliberately lossy: if a peer is unreachable, queued messages
-//! are dropped rather than buffered. Raft and the bidding protocol both tolerate
-//! loss and retry on their own timers, and delivering a backlog of stale
+//! are dropped rather than buffered. The shared log and the bidding protocol both
+//! tolerate loss and retry on their own timers, and delivering a backlog of stale
 //! messages after a reconnect would only cause confusion.
 
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
 use crate::node::Event;
-use crate::raft::RaftMsg;
+use crate::paxos::PaxosMsg;
 use crate::types::{ClientMsg, Frame, NetCounters, NodeId, NodeReply, PeerMsg};
 
 /// Largest frame accepted; a snapshot is the only large message.
@@ -102,15 +102,20 @@ impl NetStats {
     }
 }
 
+/// The counter classes keep their Raft-era names so results of both designs read the same way
+/// (design log D74): `vote` counts Paxos phase 1, `append` phase 2, learning and catch-up,
+/// `snapshot` snapshot transfers, `ping` also the `Alive` messages.
 fn classify(msg: &PeerMsg) -> MsgClass {
     match msg {
-        PeerMsg::Raft(m) => match m {
-            RaftMsg::PreVote { .. } | RaftMsg::PreVoteResp { .. } | RaftMsg::RequestVote { .. } | RaftMsg::RequestVoteResp { .. } | RaftMsg::TimeoutNow { .. } => MsgClass::Vote,
-            RaftMsg::Append { .. } | RaftMsg::AppendResp { .. } => MsgClass::Append,
-            RaftMsg::Snapshot { .. } | RaftMsg::SnapshotResp { .. } => MsgClass::Snapshot,
+        PeerMsg::Paxos(m) => match m {
+            PaxosMsg::Prepare { .. } | PaxosMsg::Promise { .. } | PaxosMsg::Reject { .. } => MsgClass::Vote,
+            PaxosMsg::Accept { .. } | PaxosMsg::Accepted { .. } | PaxosMsg::Chosen { .. } | PaxosMsg::Compacted { .. } | PaxosMsg::CatchUp { .. } | PaxosMsg::Slots { .. } => {
+                MsgClass::Append
+            }
+            PaxosMsg::Snapshot { .. } => MsgClass::Snapshot,
+            PaxosMsg::Alive { .. } => MsgClass::Ping,
         },
-        PeerMsg::Bid(_) | PeerMsg::CallForBids { .. } => MsgClass::Bid,
-        PeerMsg::Forward(_) => MsgClass::Forward,
+        PeerMsg::Bid(_) => MsgClass::Bid,
         PeerMsg::Ping { .. } | PeerMsg::Pong { .. } => MsgClass::Ping,
     }
 }

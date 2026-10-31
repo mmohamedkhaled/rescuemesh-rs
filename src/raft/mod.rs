@@ -1,6 +1,11 @@
 //! Raft, written for this project: leader election, log replication,
 //! persistence, snapshots, and linearizable reads.
 //!
+//! **Kept for comparison only.** `rm-node` no longer uses it: the cloud has no coordinator and
+//! orders commands with the shared log in `crate::paxos` (design log D73). This module, its
+//! tests and `examples/raft_in_memory.rs` and `examples/election_baselines.rs` stay as the
+//! historical comparison; the last build that ran on Raft is the tag `raft-final`.
+//!
 //! The core is a plain state machine with no I/O of its own. The caller feeds
 //! it ticks and messages and collects the results from [`Out`]. That keeps the
 //! protocol testable under a simulated network (see `tests.rs`).
