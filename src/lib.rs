@@ -13,6 +13,7 @@
 
 pub mod baseline;
 pub mod client;
+pub mod directory;
 pub mod loadmon;
 pub mod net;
 pub mod node;
