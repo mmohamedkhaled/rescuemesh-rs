@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rescuemesh::client::{admin, status, Client, ClientConfig};
+use rescuemesh::directory::msg::{Caps, ResourceItem, Role, Row};
+use rescuemesh::directory::net::{ClientHost, HostConfig};
 use rescuemesh::planner::ZONES;
 use rescuemesh::stats::{ci95, jain, summarize, Summary};
 use rescuemesh::types::*;
@@ -48,6 +50,12 @@ fault and load injection during a run (times are seconds after the warm-up):
   --slow-at S --slow-node N --slow-delay-ms X --slow-ms MS
   --chaos-drop PCT --chaos-dup PCT   every node drops / duplicates that share of its peer messages for the whole run
   --sample-ms MS       record every node's queue, CPU, memory and log size every MS ms (nodes_timeline.csv)
+directory mode (the nodes run with --resources directory):
+  --resource-clients N simulate N resource clients, each owning one resource, behind one listener;
+                       users get a directory row too, and no resources are offered to the cloud
+  --claims-listen ADDR where that listener binds (default 127.0.0.1:0)
+  --claims-advertise ADDR  the address the servers reach it at (default: the bound address)
+  --dir-heartbeat-ms MS    must match the nodes' (default 2000)
 ";
 
 #[derive(Clone)]
@@ -71,6 +79,16 @@ struct Params {
     /// Percent of peer messages dropped and duplicated by every node during the run.
     chaos: (f64, f64),
     sample_ms: u64,
+    dir: Option<DirLoad>,
+}
+
+/// Directory mode (design log D82): simulated clients in this process, behind one listener (D79).
+#[derive(Clone)]
+struct DirLoad {
+    resource_clients: usize,
+    listen: String,
+    advertise: Option<String>,
+    heartbeat_ms: u64,
 }
 
 struct Record {
@@ -168,6 +186,9 @@ struct RunSummary {
     gap_fills: u64,
     catchup_slots: u64,
     catchup_snapshots: u64,
+    /// Directory mode: what the resources and the workers did with claims, for the printed summary.
+    #[serde(skip)]
+    directory: Option<String>,
 }
 
 fn gen_incident(rng: &mut SplitMix64, user: u64) -> IncidentSpec {
@@ -303,18 +324,71 @@ fn top<F: Fn(&NodeStatus) -> u64>(st: &[Option<NodeStatus>], f: F) -> u64 {
     st.iter().flatten().map(f).max().unwrap_or(0)
 }
 
+/// Directory mode: start the listener, add every resource client and user over one heartbeat
+/// period (so their heartbeats are spread out), and wait until every server's copy holds them all.
+async fn start_directory(p: &Params, d: &DirLoad, run_nonce: u64) -> ClientHost {
+    let st = cluster_status(&p.nodes).await;
+    if st.iter().flatten().any(|s| s.resource_source != "directory") {
+        eprintln!("warning: some nodes plan from the cloud; start every node with --resources directory");
+    }
+    let cfg = st.iter().flatten().filter_map(|s| s.config.clone()).max_by_key(|c| c.version).unwrap_or_default();
+    let servers = Client::connect(&p.nodes, ClientConfig::default());
+    let hc = HostConfig { heartbeat_ms: d.heartbeat_ms, lease_ms: cfg.lease_ms, retain_ms: cfg.retain_ms, record_grants: false };
+    let host = ClientHost::start(&d.listen, d.advertise.as_deref(), servers, hc).await.unwrap_or_else(|e| {
+        eprintln!("cannot listen for claims on {}: {e}", d.listen);
+        std::process::exit(1)
+    });
+    let mut rng = SplitMix64::new(p.seed ^ 0xD1EC);
+    let mut rows = Vec::new();
+    // Users have the low IDs of the run (as in their requests); resource clients the upper half.
+    for i in 0..d.resource_clients {
+        let id = run_nonce | 0x8000_0000 | i as u64;
+        let spec = gen_resource(&mut rng, id);
+        let item = ResourceItem { item: 0, kind: spec.kind, quantity: spec.quantity, available: true };
+        rows.push(Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: spec.zone, caps: Caps::kind(spec.kind), addr: String::new(), resources: vec![item] });
+    }
+    for u in 0..p.users {
+        let zone = rng.below(ZONES as u64) as ZoneId;
+        rows.push(Row { id: run_nonce | u as u64, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new() });
+    }
+    const BATCHES: usize = 20;
+    for chunk in rows.chunks(rows.len().div_ceil(BATCHES).max(1)) {
+        for r in chunk {
+            host.add(r.clone());
+        }
+        tokio::time::sleep(Duration::from_millis(d.heartbeat_ms / BATCHES as u64)).await;
+    }
+    let want = rows.len() as u64;
+    for _ in 0..300 {
+        let st = cluster_status(&p.nodes).await;
+        let up: Vec<&NodeStatus> = st.iter().flatten().filter(|s| !s.silent).collect();
+        if !up.is_empty() && up.iter().all(|s| s.dir_settled && s.dir_rows >= want) {
+            return host;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eprintln!("the directory copies did not reach {want} rows");
+    std::process::exit(1);
+}
+
 async fn run_once(p: &Params) -> RunSummary {
     wait_for_cluster(&p.nodes).await;
-    let have = top(&cluster_status(&p.nodes).await, |s| s.resources);
-    if have < p.resources {
-        seed(&p.nodes, p.resources - have, p.seed ^ now_ms()).await;
-    }
+    let run_nonce = SplitMix64::from_time(p.seed).next_u64() & 0xFFFF_FFFF_0000_0000;
+    let host = match &p.dir {
+        Some(d) => Some(start_directory(p, d, run_nonce).await),
+        None => {
+            let have = top(&cluster_status(&p.nodes).await, |s| s.resources);
+            if have < p.resources {
+                seed(&p.nodes, p.resources - have, p.seed ^ now_ms()).await;
+            }
+            None
+        }
+    };
 
     let ccfg = ClientConfig { timeout_ms: p.timeout_ms, max_timeout_ms: p.timeout_ms * 4, deadline_ms: 60_000 };
     let clients: Vec<Client> = (0..p.transports.max(1)).map(|_| Client::connect(&p.nodes, ccfg.clone())).collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let run_nonce = SplitMix64::from_time(p.seed).next_u64() & 0xFFFF_FFFF_0000_0000;
     let stop = Arc::new(AtomicBool::new(false));
     let issued = Arc::new(AtomicU64::new(0));
     let t0 = Instant::now();
@@ -567,6 +641,29 @@ async fn run_once(p: &Params) -> RunSummary {
         catchup_snapshots: delta_sum(&|s| s.catchup_snapshots),
         ..RunSummary::default()
     };
+    if let Some(host) = host {
+        let (h, claims) = (host.claim_stats(), |f: &dyn Fn(&ClaimCounters) -> u64| delta_sum(&|s| f(&s.claims)));
+        s.directory = Some(format!(
+            "directory: {} clients; resources granted {} (repeated {}, taken over {}), refused {} held / {} superseded, released {}, expired {}; workers: {} rounds, {} held, {} failed, {} too late, {} replans, {} escalated, {} not accepted, {} late acceptances",
+            host.len(),
+            h.granted,
+            h.repeated,
+            h.taken_over,
+            h.refused_held,
+            h.refused_superseded,
+            h.released,
+            h.expired,
+            claims(&|c| c.rounds),
+            claims(&|c| c.held),
+            claims(&|c| c.failed),
+            claims(&|c| c.too_late),
+            claims(&|c| c.replans),
+            claims(&|c| c.escalations),
+            claims(&|c| c.not_accepted),
+            claims(&|c| c.late_acceptances)
+        ));
+        host.shutdown();
+    }
 
     if let Some((at_s, node, ms)) = fault {
         let (a, b) = (at_s * 1e3, at_s * 1e3 + ms as f64);
@@ -745,6 +842,9 @@ fn print_summary(s: &RunSummary) {
     if s.consistent == Some(false) {
         println!("    WARNING: replicas diverged");
     }
+    if let Some(d) = &s.directory {
+        println!("    {d}");
+    }
 }
 
 /// Whether `--silence-node`, `--burn-node` or `--slow-node` names something that exists.
@@ -774,6 +874,14 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
     let silence = args.get("silence-at").map(|at| (at.parse().expect("silence-at"), args.string("silence-node", "worker"), args.num("silence-ms", 10_000)));
     let burn = args.get("burn-at").map(|at| (at.parse().expect("burn-at"), args.num("burn-node", 1usize), args.num("burn-threads", 4u32), args.num("burn-ms", 20_000u64)));
     let slow = args.get("slow-at").map(|at| (at.parse().expect("slow-at"), args.num("slow-node", 1usize), args.num("slow-delay-ms", 50u64), args.num("slow-ms", 20_000u64)));
+    let dir = (args.num::<usize>("resource-clients", 0) > 0).then(|| DirLoad {
+        resource_clients: args.num("resource-clients", 0),
+        listen: args.string("claims-listen", "127.0.0.1:0"),
+        advertise: args.get("claims-advertise").map(|a| a.to_string()),
+        heartbeat_ms: args.num("dir-heartbeat-ms", 2_000),
+    });
+    // In directory mode resources come from resource clients, so users offer none to the cloud.
+    let offer_ratio = if dir.is_some() { 0.0 } else { args.num("offer-ratio", 0.05) };
     Params {
         nodes,
         users: args.num("users", 20),
@@ -781,7 +889,7 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
         requests: args.get("requests").map(|v| v.parse().expect("requests")),
         warmup_s: args.num("warmup", 2.0),
         think_ms: args.num("think-ms", 0.0),
-        offer_ratio: args.num("offer-ratio", 0.05),
+        offer_ratio,
         resources: args.num("resources", 4_000),
         transports: args.num("transports", 8),
         seed: args.num("seed", 1),
@@ -793,6 +901,7 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
         slow,
         chaos: (args.num::<f64>("chaos-drop", 0.0).clamp(0.0, 100.0), args.num::<f64>("chaos-dup", 0.0).clamp(0.0, 100.0)),
         sample_ms: args.num("sample-ms", 0),
+        dir,
     }
 }
 

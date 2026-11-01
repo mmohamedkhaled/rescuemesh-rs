@@ -2,7 +2,9 @@
 //! the chosen slots it retains. This does not change files. The replay uses the production
 //! state machine; independent predicates check that a completion is accepted only for its
 //! current attempt and free resources at the recorded versions, and that no slot is recorded
-//! with two different values.
+//! with two different values. A directory-mode completion (`CompleteClaimed`, design log D82) is
+//! checked for its current attempt and for naming each claimed resource once; its resources are
+//! held by their owners, not by the log, so there are no versions to check.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -62,7 +64,10 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
     let mut entries = 0u64;
     let (mut accepted, mut conflicts, mut stale, mut duplicates) = (0u64, 0u64, 0u64, 0u64);
     for entry in ordered {
-        let valid = if let CmdKind::Complete { request, attempt, plan } = &entry.cmd.kind {
+        let valid = if let CmdKind::CompleteClaimed { request, attempt, plan, claimed } = &entry.cmd.kind {
+            let current = sm.requests.get(request).map_or(false, |r| r.attempt == *attempt && r.done.is_none());
+            current && claimed.len() == plan.items.len() && claimed.iter().collect::<BTreeSet<_>>().len() == claimed.len()
+        } else if let CmdKind::Complete { request, attempt, plan } = &entry.cmd.kind {
             let current = sm.requests.get(request).map_or(false, |r| r.attempt == *attempt && r.done.is_none());
             let distinct = plan.items.iter().map(|i| i.resource).collect::<BTreeSet<_>>().len() == plan.items.len();
             current
@@ -75,7 +80,7 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
             true
         };
         let outcome = sm.apply(entry.index, &entry.cmd);
-        if let CmdKind::Complete { .. } = &entry.cmd.kind {
+        if let CmdKind::Complete { .. } | CmdKind::CompleteClaimed { .. } = &entry.cmd.kind {
             match outcome {
                 Outcome::Ok => {
                     if !valid {
@@ -181,6 +186,26 @@ mod tests {
         assert_eq!(result["accepted_completions_checked"], 1);
         assert_eq!(result["duplicates_ignored"], 1);
         assert_eq!(std::fs::read(path.join("log.bin")).unwrap(), bytes);
+        clean(&path);
+    }
+
+    #[test]
+    fn checks_directory_mode_completions_by_attempt() {
+        use rescuemesh::directory::msg::ResourceRef;
+        let path = fixture("claimed");
+        let request = RequestId { client: 42, seq: 1 };
+        let cfg = SharedConfig { version: 2, policy: Policy::StaticId, ..SharedConfig::default() };
+        let incident = IncidentSpec { reporter: 42, category: Category::Flooding, zone: 100, severity: 3, created_ms: 100, ttl_ms: 10000 };
+        let item = PlanItem { resource: 40, version: 3, kind: ResourceKind::Pump, zone: 100, eta: 1 };
+        let completion = CmdKind::CompleteClaimed { request, attempt: 1, plan: Plan { items: vec![item], ..Plan::default() }, claimed: vec![ResourceRef { owner: 40, item: 0 }] };
+        let mut bytes = Vec::new();
+        record(1, CmdKind::SetConfig(cfg), &mut bytes);
+        record(2, CmdKind::Assign { request, incident, worker: 3, selection: Selection::StaticId }, &mut bytes);
+        record(3, completion.clone(), &mut bytes);
+        record(4, completion, &mut bytes);
+        std::fs::write(path.join("log.bin"), &bytes).unwrap();
+        let result = audit(&path).unwrap();
+        assert_eq!((result["accepted_completions_checked"].as_u64(), result["duplicates_ignored"].as_u64()), (Some(1), Some(1)));
         clean(&path);
     }
 

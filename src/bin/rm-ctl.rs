@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use rescuemesh::client::{admin, status};
+use rescuemesh::client::{admin, dir_query_at, status};
+use rescuemesh::directory::msg::{Caps, Query};
 use rescuemesh::types::*;
 use rescuemesh::util::Args;
 
@@ -22,6 +23,9 @@ rm-ctl [--nodes a:p,b:p,c:p] <command>
   config [--policy metric|static|random] [--effort N] [--bucket F] [--lease-ms N]
          [--weights q,c,d,s,b,r] [--work-timeout MS] [--max-queue N]
          [--fault-period MS] [--fault-max MS] [--retain-ms MS]
+  dir status                     each node's directory copy and its workers' claims
+  dir query [--zone Z] [--kind K] [--node N]   who is online (in zone Z, providing kind K)
+  dir check                      verify that the directory copies hold the same rows (same hash)
 ";
 
 fn nodes(args: &Args) -> Vec<String> {
@@ -172,6 +176,7 @@ async fn main() {
             }
             send(&to, AdminReq::Fault { victim, duration_ms }).await
         }
+        Some("dir") => directory(&args, &addrs).await,
         Some("transfer") => {
             eprintln!("transfer belongs to the Raft build (tag raft-final): the shared log has no coordinator to hand over");
             std::process::exit(2);
@@ -190,6 +195,113 @@ async fn main() {
                 }
             }
             eprintln!("no node accepted the change");
+            std::process::exit(1);
+        }
+        _ => {
+            eprint!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
+async fn directory(args: &Args, addrs: &[String]) {
+    match args.positional.get(1).map(|s| s.as_str()) {
+        Some("status") => {
+            println!(
+                "{:<4} {:<9} {:>6} {:<8} {:>16} {:>7} {:>7} {:>7} {:>6} {:>6} {:>8}  {:>6} {:>5} {:>6} {:>7} {:>5} {:>5}",
+                "node", "source", "rows", "settled", "hash", "added", "changed", "expired", "left", "old", "restores", "rounds", "held", "failed", "refused", "late", "freed"
+            );
+            for (i, a) in addrs.iter().enumerate() {
+                let Some(s) = status(a).await else {
+                    println!("{:<4} unreachable ({a})", i + 1);
+                    continue;
+                };
+                let (d, c) = (&s.dir, &s.claims);
+                println!(
+                    "{:<4} {:<9} {:>6} {:<8} {:016x} {:>7} {:>7} {:>7} {:>6} {:>6} {:>8}  {:>6} {:>5} {:>6} {:>7} {:>5} {:>5}",
+                    s.id,
+                    s.resource_source,
+                    s.dir_rows,
+                    if s.silent {
+                        "SILENT"
+                    } else if s.dir_settled {
+                        "yes"
+                    } else {
+                        "no"
+                    },
+                    s.dir_hash,
+                    d.added,
+                    d.changed,
+                    d.expired,
+                    d.left,
+                    d.old,
+                    d.restores,
+                    c.rounds,
+                    c.held,
+                    c.failed,
+                    c.refused_held + c.refused_superseded + c.refused_unknown,
+                    c.late_acceptances,
+                    c.not_accepted
+                );
+            }
+        }
+        Some("query") => {
+            let zone = args.get("zone").map(|z| z.parse().expect("zone"));
+            let query = match args.get("kind") {
+                Some(k) => {
+                    let Some(kind) = ResourceKind::ALL.iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(k)) else {
+                        eprintln!("unknown kind {k}: one of {:?}", ResourceKind::ALL);
+                        std::process::exit(2)
+                    };
+                    Query::WithCaps { caps: Caps::kind(*kind), zone }
+                }
+                None => zone.map_or(Query::Online, Query::InZone),
+            };
+            // One node's copy, or every node's, to compare them.
+            let n: usize = args.num("node", 0);
+            let asked: Vec<(usize, &String)> = addrs.iter().enumerate().filter(|(i, _)| n == 0 || *i + 1 == n).collect();
+            let mut shown = false;
+            for (i, a) in asked {
+                match dir_query_at(a, query.clone()).await {
+                    Ok(rows) => {
+                        println!("node {}: {} rows", i + 1, rows.len());
+                        if !shown {
+                            shown = true;
+                            for r in rows.iter().take(args.num("limit", 20)) {
+                                let free: Vec<String> = r.resources.iter().map(|it| format!("{}:{:?}{}", it.item, it.kind, if it.available { "" } else { "(held)" })).collect();
+                                println!("  {:>20} {:?} zone {:>3} v{}.{} {} {}", r.id, r.role, r.zone, r.incarnation, r.version, r.addr, free.join(" "));
+                            }
+                        }
+                    }
+                    Err(e) => println!("node {}: {e}", i + 1),
+                }
+            }
+        }
+        Some("check") => {
+            // The copies agree once every update has reached all three; poll for a moment in which they do.
+            let mut last = Vec::new();
+            for _ in 0..50 {
+                last = Vec::new();
+                for a in addrs {
+                    if let Some(s) = status(a).await {
+                        if !s.silent {
+                            last.push(s);
+                        }
+                    }
+                }
+                if last.len() >= 2 && last.iter().all(|s| s.dir_settled && s.dir_hash == last[0].dir_hash) {
+                    for s in &last {
+                        println!("node {} rows {} hash {:016x}", s.id, s.dir_rows, s.dir_hash);
+                    }
+                    println!("CONSISTENT");
+                    std::process::exit(0);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            for s in &last {
+                println!("node {} rows {} hash {:016x} settled {}", s.id, s.dir_rows, s.dir_hash, s.dir_settled);
+            }
+            println!("DIVERGED (or still changing)");
             std::process::exit(1);
         }
         _ => {

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use rescuemesh::node::{self, NodeConfig};
+use rescuemesh::node::{self, NodeConfig, ResourceSource};
 use rescuemesh::types::NodeId;
 use rescuemesh::util::Args;
 
@@ -21,6 +21,12 @@ rm-node --id N --cluster 1=host:port,2=host:port,3=host:port [options]
   --suspect-ms MS        silence before a peer is suspected (default 400)
   --system-cpu           measure machine-wide CPU instead of this process
   --events FILE          JSON-lines event log (default <data>/events.jsonl)
+  --resources SOURCE     where workers find resources: cloud (offered through the log, the
+                         default) or directory (published by resource clients, claimed from them)
+  --dir-heartbeat-ms MS  how often clients re-send their directory row (default 2000)
+  --dir-expiry-ms MS     a row is deleted after this long without a word (default 6000)
+  --claim-margin-ms MS   directory mode: propose a plan only with this much of its leases left
+                         (default 500; at most half the lease)
 ";
 
 #[tokio::main]
@@ -67,6 +73,17 @@ async fn main() {
     cfg.assign_timeout_ms = args.num("assign-timeout", cfg.assign_timeout_ms);
     cfg.suspect_ms = args.num("suspect-ms", cfg.suspect_ms);
     cfg.system_cpu = args.flag("system-cpu");
+    cfg.resources = args.string("resources", "cloud").parse::<ResourceSource>().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    cfg.dir_heartbeat_ms = args.num("dir-heartbeat-ms", cfg.dir_heartbeat_ms);
+    cfg.dir_expiry_ms = args.num("dir-expiry-ms", cfg.dir_expiry_ms);
+    cfg.claim_margin_ms = args.num("claim-margin-ms", cfg.claim_margin_ms);
+    if cfg.dir_heartbeat_ms == 0 || cfg.dir_expiry_ms <= cfg.dir_heartbeat_ms {
+        eprintln!("--dir-expiry-ms must be longer than --dir-heartbeat-ms, and both above 0");
+        std::process::exit(2);
+    }
     cfg.event_log = Some(PathBuf::from(args.string("events", data.join("events.jsonl").to_str().unwrap())));
 
     let listener = match tokio::net::TcpListener::bind(&listen).await {
@@ -76,7 +93,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    eprintln!("node {id} listening on {listen}, data in {}", data.display());
+    eprintln!("node {id} listening on {listen}, data in {}, resources from the {}", data.display(), cfg.resources.as_str());
     let handle = node::start(cfg, listener).expect("node starts");
     handle.wait().await;
 }
