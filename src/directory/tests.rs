@@ -426,10 +426,16 @@ fn a_copy_that_missed_everything_restores_from_a_peer() {
     // The leave came along as well.
     assert_eq!(b.apply(&keyed(&user_row(11, 0), 1, 1), 7_000), Applied::Old);
     // A row that only the returning copy holds, newer than the peer's, is kept.
-    let mut c = Directory::new(cfg, 0);
+    let mut c = Directory::new(cfg.clone(), 0);
     c.apply(&keyed(&user_row(2, 2), 1, 99), 6_000);
     c.restore(&a.snapshot(6_000), 6_000);
     assert_eq!(c.get(2).map(|r| r.version), Some(99));
+    // A copy whose server was silent is behind from the moment it returns, before any table arrives.
+    let mut d = Directory::new(cfg.clone(), 0);
+    assert!(d.is_settled(30_000));
+    d.mark_behind(30_000);
+    assert!(!d.is_settled(30_000 + cfg.heartbeat_ms - 1));
+    assert!(d.is_settled(30_000 + cfg.heartbeat_ms));
 }
 
 #[test]

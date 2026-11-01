@@ -189,6 +189,20 @@ struct RunSummary {
     /// Directory mode: what the resources and the workers did with claims, for the printed summary.
     #[serde(skip)]
     directory: Option<String>,
+    /// Directory mode (design log D82): clients hosted, and the workers' claim counters over the window.
+    dir_clients: u64,
+    claim_rounds: u64,
+    claim_held: u64,
+    claim_failed: u64,
+    refused_stale: u64,
+    refused_contest: u64,
+    claim_replans: u64,
+    claim_escalations: u64,
+    claim_not_accepted: u64,
+    claim_too_late: u64,
+    late_acceptances: u64,
+    /// Mean time from a round's first claim to holding every item.
+    claim_ms: f64,
 }
 
 fn gen_incident(rng: &mut SplitMix64, user: u64) -> IncidentSpec {
@@ -643,8 +657,20 @@ async fn run_once(p: &Params) -> RunSummary {
     };
     if let Some(host) = host {
         let (h, claims) = (host.claim_stats(), |f: &dyn Fn(&ClaimCounters) -> u64| delta_sum(&|s| f(&s.claims)));
+        s.dir_clients = host.len() as u64;
+        s.claim_rounds = claims(&|c| c.rounds);
+        s.claim_held = claims(&|c| c.held);
+        s.claim_failed = claims(&|c| c.failed);
+        s.refused_stale = claims(&|c| c.refused_stale);
+        s.refused_contest = claims(&|c| c.refused_contest);
+        s.claim_replans = claims(&|c| c.replans);
+        s.claim_escalations = claims(&|c| c.escalations);
+        s.claim_not_accepted = claims(&|c| c.not_accepted);
+        s.claim_too_late = claims(&|c| c.too_late);
+        s.late_acceptances = claims(&|c| c.late_acceptances);
+        s.claim_ms = claims(&|c| c.claim_us) as f64 / 1e3 / s.claim_held.max(1) as f64;
         s.directory = Some(format!(
-            "directory: {} clients; resources granted {} (repeated {}, taken over {}), refused {} held / {} superseded, released {}, expired {}; workers: {} rounds, {} held, {} failed, {} too late, {} replans, {} escalated, {} not accepted, {} late acceptances",
+            "directory: {} clients; resources granted {} (repeated {}, taken over {}), refused {} held / {} superseded, released {}, expired {}; workers: {} rounds, {} held ({:.2} ms), {} failed ({} stale, {} contest), {} too late, {} replans, {} escalated, {} not accepted, {} late acceptances",
             host.len(),
             h.granted,
             h.repeated,
@@ -655,7 +681,10 @@ async fn run_once(p: &Params) -> RunSummary {
             h.expired,
             claims(&|c| c.rounds),
             claims(&|c| c.held),
+            s.claim_ms,
             claims(&|c| c.failed),
+            s.refused_stale,
+            s.refused_contest,
             claims(&|c| c.too_late),
             claims(&|c| c.replans),
             claims(&|c| c.escalations),
@@ -933,13 +962,14 @@ fn append_csv(path: &Path, header: &str, line: &str) {
 
 /// The columns both designs share keep their names and places; the Raft-only `elections`,
 /// `leader_changes` and `coordinator_gap_ms` are gone, and the shared log's counters are at the end.
-/// `vote_msgs` counts Paxos phase 1 and `append_msgs` phase 2, learning and catch-up (D74).
-const RUN_HEADER: &str = "label,policy,effort,users,run,seed,throughput,mean_ms,p50_ms,p95_ms,p99_ms,failed,share1,share2,share3,fairness,vote_msgs,append_msgs,bid_msgs,reassignments,conflicts,retried,duplicates,max_gap_ms,recovery_ms,consistent,bid_bytes,vote_bytes,append_bytes,fault_ms,p99_during_fault_ms,completed,slow_fsyncs,fsync_ms,recovery_entries,recovered,consistent_nodes,answered_late,unmet_plans,bid_age_ms,first_reassigned_done_ms,cpu_cores,rss_mb,queue_spread,chaos_dropped,chaos_duplicated,proposals,slots_lost,paxos_rejects,gap_fills,catchup_slots,catchup_snapshots";
+/// `vote_msgs` counts Paxos phase 1 and `append_msgs` phase 2, learning and catch-up (D74). The
+/// directory's claim counters come last (D82); they are 0 in cloud mode.
+const RUN_HEADER: &str = "label,policy,effort,users,run,seed,throughput,mean_ms,p50_ms,p95_ms,p99_ms,failed,share1,share2,share3,fairness,vote_msgs,append_msgs,bid_msgs,reassignments,conflicts,retried,duplicates,max_gap_ms,recovery_ms,consistent,bid_bytes,vote_bytes,append_bytes,fault_ms,p99_during_fault_ms,completed,slow_fsyncs,fsync_ms,recovery_entries,recovered,consistent_nodes,answered_late,unmet_plans,bid_age_ms,first_reassigned_done_ms,cpu_cores,rss_mb,queue_spread,chaos_dropped,chaos_duplicated,proposals,slots_lost,paxos_rejects,gap_fills,catchup_slots,catchup_snapshots,dir_clients,claim_rounds,claim_held,claim_failed,refused_stale,refused_contest,claim_replans,claim_escalations,claim_not_accepted,claim_too_late,late_acceptances,claim_ms";
 
 fn run_line(s: &RunSummary, run: usize) -> String {
     let sh: Vec<f64> = s.share_by_worker.values().copied().collect();
     format!(
-        "{},{},{},{},{},{},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{:.3},{},{},{:.2},{},{},{},{},{},{:.3},{:.1},{:.3},{:.1},{:.3},{},{},{},{},{},{},{},{}",
+        "{},{},{},{},{},{},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{:.3},{},{},{:.2},{},{},{},{},{},{:.3},{:.1},{:.3},{:.1},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3}",
         s.label,
         s.policy,
         s.plan_effort,
@@ -991,7 +1021,19 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.paxos_rejects,
         s.gap_fills,
         s.catchup_slots,
-        s.catchup_snapshots
+        s.catchup_snapshots,
+        s.dir_clients,
+        s.claim_rounds,
+        s.claim_held,
+        s.claim_failed,
+        s.refused_stale,
+        s.refused_contest,
+        s.claim_replans,
+        s.claim_escalations,
+        s.claim_not_accepted,
+        s.claim_too_late,
+        s.late_acceptances,
+        s.claim_ms
     )
 }
 

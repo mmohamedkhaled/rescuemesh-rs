@@ -18,7 +18,7 @@
 //! only used to find candidates, so a copy that is briefly behind costs at most a refused claim.
 //!
 //! `net` connects these cores to TCP; the node holds a `Directory` and answers from it (design log
-//! D77-D82).
+//! D77-D83).
 
 pub mod claim;
 pub mod msg;
@@ -320,10 +320,17 @@ impl Directory {
         taken
     }
 
-    /// False for one heartbeat period after the copy started or took in another table: until then it
-    /// may be missing clients.
+    /// False for one heartbeat period after the copy started, took in another table, or was marked
+    /// behind: until then it may be missing clients.
     pub fn is_settled(&self, now_ms: u64) -> bool {
         now_ms >= self.settled_ms
+    }
+
+    /// The copy may have missed updates (its server was silent): it counts as current only one
+    /// heartbeat period from now, when every online client has sent its row again. A peer's table,
+    /// if one arrives, fills it in sooner but does not shorten the wait (design log D83).
+    pub fn mark_behind(&mut self, now_ms: u64) {
+        self.settled_ms = self.settled_ms.max(now_ms + self.cfg.heartbeat_ms);
     }
 
     // ----- queries -----

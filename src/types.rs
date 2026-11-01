@@ -569,6 +569,10 @@ pub struct ClaimCounters {
     pub refused_held: u64,
     pub refused_superseded: u64,
     pub refused_unknown: u64,
+    /// The `refused_held` split by when the holder got the item: before this node read its copy of the
+    /// directory (the copy was stale: it still showed the item free), or after (two claimers at once).
+    pub refused_stale: u64,
+    pub refused_contest: u64,
     /// Rounds that held every item with less than the margin left: released, and planned again.
     pub too_late: u64,
     /// Plans the log accepted after this server's count of the lease had run out.

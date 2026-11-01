@@ -236,6 +236,8 @@ struct MyJob {
     /// Directory mode: plans made for this attempt, and resources refused to it (left out next time).
     plans: u32,
     skip: BTreeSet<ResourceRef>,
+    /// Directory mode: when the latest view was read from the directory, on this node's clock.
+    view_ms: u64,
 }
 
 /// Directory mode: one plan's claims, from the first claim until the log decides.
@@ -1307,7 +1309,7 @@ impl Node {
         let prev = self.my_jobs.remove(&request).filter(|j| j.attempt == attempt);
         let conflicts = prev.as_ref().map_or(0, |j| j.conflicts);
         let (plans, skip) = prev.map_or((0, BTreeSet::new()), |j| (j.plans, j.skip));
-        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip });
+        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0 });
         self.mon.queue.fetch_add(1, Ordering::Relaxed);
         let _ = self.job_tx.send(Job { request, attempt });
     }
@@ -1431,8 +1433,10 @@ impl Node {
         let skip = self.my_jobs.get(&request).map(|j| &j.skip);
         let free: Vec<_> = self.dir.free_resources().into_iter().filter(|f| !busy.contains(&f.item) && !skip.is_some_and(|s| s.contains(&f.item))).collect();
         let resources = free.iter().enumerate().map(|(i, f)| ResView { id: i as ResourceId, kind: f.kind, zone: f.zone, quantity: f.quantity, version: f.version }).collect();
+        let now = self.clock.ms();
         if let Some(job) = self.my_jobs.get_mut(&request) {
             job.refs = free.iter().map(|f| f.item).collect();
+            job.view_ms = now;
         }
         WorldView { now_ms: now_ms(), resources, hazard: self.sm.hazard.clone(), zone_load: self.sm.zone_load.clone() }
     }
@@ -1561,9 +1565,18 @@ impl Node {
             RoundState::Failed => {
                 self.claim_counters.failed += 1;
                 let refusals = c.round.refusals();
+                let read_ago = self.my_jobs.get(&request).map_or(0, |j| now.saturating_sub(j.view_ms));
                 for r in &refusals {
                     match r.reason {
-                        RefuseReason::Held => self.claim_counters.refused_held += 1,
+                        RefuseReason::Held => {
+                            self.claim_counters.refused_held += 1;
+                            // The holder had it before this node read the directory: the copy was behind.
+                            if r.held_for_ms > read_ago {
+                                self.claim_counters.refused_stale += 1;
+                            } else {
+                                self.claim_counters.refused_contest += 1;
+                            }
+                        }
                         RefuseReason::Superseded => self.claim_counters.refused_superseded += 1,
                         RefuseReason::NoSuchItem => self.claim_counters.refused_unknown += 1,
                     }
@@ -1664,8 +1677,10 @@ impl Node {
         for t in self.last_heard.values_mut() {
             *t = now;
         }
-        // The directory copy missed every update during the silence: take in the peers' tables
-        // (design log D77). Merging both is safe, since no key goes down.
+        // The directory copy missed every update during the silence. It answers no query and takes
+        // no work (directory mode) for one heartbeat; meanwhile it takes in the peers' tables
+        // (design log D77, D83). Merging both is safe, since no key goes down.
+        self.dir.mark_behind(now);
         for (peer, _) in &self.cfg.peers {
             self.net.send(*peer, PeerMsg::Dir(DirMsg::SnapshotReq));
         }
@@ -2322,6 +2337,7 @@ mod tests {
         let (mut node, _jobs, dir, request, pump) = claiming_node("refused").await;
         node.on_event(Event::Claim(ClaimMsg::Refused { item: pump, request, attempt: 1, plan: 1, reason: RefuseReason::Held, version: 3, held_for_ms: 40 }));
         assert_eq!((node.claim_counters.failed, node.claim_counters.refused_held, node.claim_counters.replans), (1, 1, 1));
+        assert_eq!(node.claim_counters.refused_stale, 1, "held for 40 ms, longer than since the directory was read");
         let input = node.job_input(request, 1).unwrap();
         assert_eq!(input.view.resources.iter().map(|r| r.kind).collect::<Vec<_>>(), vec![ResourceKind::Medic], "the pump is not offered again");
         let _ = std::fs::remove_dir_all(dir);
@@ -2346,6 +2362,30 @@ mod tests {
             assert_eq!(rx.try_recv().is_ok(), answers, "heartbeat {heartbeat_ms} ms");
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    /// Found by the recovery measurement (D83): a copy returning from a silence held only the rows
+    /// that had not expired, and counted as settled until a peer's table arrived.
+    #[tokio::test]
+    async fn a_copy_returning_from_a_silence_answers_no_query_for_a_heartbeat() {
+        use crate::directory::msg::Query;
+        let dir = std::env::temp_dir().join(format!("rm-node-behind-{}", now_us()));
+        let mut cfg = NodeConfig::new(1, Vec::new(), dir.clone());
+        cfg.fsync = false;
+        cfg.dir_heartbeat_ms = 50;
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let (job_tx, _jobs) = std::sync::mpsc::channel();
+        let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (mut node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(node.dir.is_settled(node.clock.ms()), "settled one heartbeat after starting");
+        node.begin_silence(0);
+        node.on_tick();
+        assert!(!node.is_silent());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        node.on_event(Event::Dir { msg: DirMsg::Query { qid: 1, query: Query::Online }, reply: tx });
+        assert!(rx.try_recv().is_err(), "no answer right after the silence");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

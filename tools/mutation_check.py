@@ -78,6 +78,7 @@ MUT = [
     ("src/node.rs", "        if claimed.is_empty() {\n            // Nothing to claim", "        if true {\n            // Nothing to claim", "the_planner_uses_only_resources_it_was_granted", ["--test", "directory"]),
     ("src/node.rs", "                if self.is_silent() || !self.dir.is_settled(now) {", "                if self.is_silent() {", "only_a_settled_copy_answers_queries", ["--lib"]),
     ("src/sm.rs", "            return Outcome::Stale;\n        }\n        // One owner and item per plan item", "        }\n        // One owner and item per plan item", "a_claimed_plan_is_accepted_for_the_current_attempt_only", ["--lib"]),
+    ("src/node.rs", "        self.dir.mark_behind(now);\n", "", "a_copy_returning_from_a_silence_answers_no_query", ["--lib"]),
     ("src/net.rs", "                    ClientMsg::Dir(msg) => {\n                        if silent.load(Ordering::Relaxed) {\n                            continue;\n                        }", "                    ClientMsg::Dir(msg) => {", "a_silenced_server_recovers_its_table", ["--test", "directory"]),
 ]
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
