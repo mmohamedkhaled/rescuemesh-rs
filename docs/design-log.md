@@ -27,7 +27,7 @@ earlier one says so in a line starting "Closed" or "Answered".
 | 15 | D69 | Open Phase 1 items closed without real machines: a test for D50, a measurement fix, real CPU load, election overhead |
 | 16 | D70-D72 | Local dashboard audit, measurement fixes, and the pre-vote ballot deadline correction |
 | 17 | D73-D76 | Raft replaced by a leaderless shared log (branch `shared-log`; Raft kept at tag `raft-final`): the decision, what changed around it, two bugs found, first measurements |
-| 18 | D77-D82 | The publish-subscribe directory and resource-decided claims (branch `pubsub-middleware`): a full copy on each server kept in step without the log, claims decided by the resource, directory mode |
+| 18 | D77-D83 | The publish-subscribe directory and resource-decided claims (branch `pubsub-middleware`): a full copy on each server kept in step without the log, claims decided by the resource, directory mode |
 
 ---
 
@@ -1395,6 +1395,9 @@ At 1,000 clients, 2 s gives 500 updates per second per server.
 **To do at stage D.** Measure convergence (update until all three servers hold it, with and without
 loss), heartbeat overhead (messages, bytes, CPU per server), and the time a stopped client stays
 visible. Then record the values and the numbers behind them here.
+**Answered (D83), on one laptop.** 0.49 messages and about 50 bytes per second per client per
+server; with 20% loss 88% of updates reach all three within one heartbeat. Both values are kept
+until the run on the physical PCs.
 
 ### D81. Found while building the cores (2026-10-31)
 - **Two kinds of remembered keys.** After a `Leave`, a server remembers the key and accepts only a
@@ -1481,3 +1484,38 @@ settled copy answers. On three local processes (no fsync) with 2,000 resource cl
 924 req/s, no failure, 8,243 claim rounds, 0 late acceptances, and the three copies counted the same
 2,016 rows added, 39,143 changed and 2,016 left. With node 2 silenced for 10 s its copy expired all
 1,016 rows and was restored from a peer on return; `rm-ctl dir check` then showed one hash.
+
+### D83. First measurements of the directory, and a returning copy that answered too early (2026-11-01)
+**What was run.** `tools/dir_measure.sh` in quick mode on one laptop (Apple M4, 10 cores, other
+programs running), all nodes and clients over loopback, fsync on, 5 runs per configuration. Full
+tables and method: `docs/directory-measurements.md`. No network delay is in any of these numbers.
+**Results.**
+- Query, first of three answers: under 0.2 ms for zone and capability queries at up to 5,000 clients;
+  "who is online" at 5,000 clients 0.68 ms at p50 (it returns every row).
+- Convergence: 0.38 ms without loss. With 20% of the client's messages lost per server, 49% of
+  updates at once, 39% at the next heartbeat (2 s), 12% later: what the rules predict (51%, 11.5%).
+- A server silenced for 20 s loses every row; on its return its hash matches its peers' after 11 ms
+  (it merges their tables), and it answers again one heartbeat (2,008 ms) later.
+- Heartbeats: 0.49 messages per second per client per server, 101 bytes each; at 5,000 clients
+  0.25 MB/s and about 1.2% of one core more per server.
+- Claims: a user claiming directly 0.07 ms at p50. Servers in incident service: 0.14-0.20 ms to hold
+  every item; 0.4-1.3% of requests planned again after a refusal; almost every refusal was two
+  claimers at once (11.0 of 11.2, 38.8 of 40.4 per run), not a stale copy.
+- Incident service, before (the shared-log build) and after (this build in cloud and in directory
+  mode): no difference within the confidence intervals at 16 and 64 users, no failed request. In
+  cloud mode the log rejects 52-226 plans per run for a resource taken first; in directory mode the
+  resource refuses at once instead (11-40 per run).
+**Late acceptances.** 5, all in one run that paused for 3.7 s with three disk syncs of 100 ms or
+more: plans claimed before the pause were accepted after their 1 s leases ended. The margin cannot
+cover a pause longer than the lease; the counter reports it.
+**A bug found by the recovery measurement.** A copy returning from a silence counted as settled
+until a peer's table arrived, a few milliseconds in which it held only unexpired rows and would
+have answered queries from them (two of five runs showed "settled" 4-5 ms after the silence). It is
+now marked behind for one heartbeat as soon as the silence ends (`Directory::mark_behind`), as the
+design says. `node::tests::a_copy_returning_from_a_silence_answers_no_query_for_a_heartbeat` fails
+without it, and the mutation check has the entry. The recovery numbers above are from after the fix.
+**Also added.** Refusals are split into "stale directory" (the holder had the resource before the
+server read its copy) and "two claimers at once"; `runs.csv` has the claim counters as its last
+columns; `rm-dirbench` runs each measurement.
+**Values.** Heartbeat 2 s, expiry 6 s, margin 500 ms, lease 1 s are kept. The margin and the lease
+must be set from the run on the physical PCs, where claims and log rounds include the network.

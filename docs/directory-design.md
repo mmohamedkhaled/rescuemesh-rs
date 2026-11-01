@@ -4,9 +4,9 @@ Phase 2 adds a directory: who is online, in which zone, what they can do or prov
 reach them. It also adds claims: a resource decides who may use it. Code: `src/directory/`.
 Status: the directory runs in the three servers, and a node started with `--resources directory`
 plans from it and claims from the resources (section 5, "Directory mode"). The default is still
-`--resources cloud`, the Phase 1 path. Not yet done: the measurements (heartbeat cost,
-convergence, query time, claim latency). Decisions: design log D77-D82. What changed in which file:
-`docs/directory-integration.md`.
+`--resources cloud`, the Phase 1 path. Measured in quick runs on one laptop:
+`docs/directory-measurements.md`; not yet on the physical PCs. Decisions: design log D77-D83. What
+changed in which file: `docs/directory-integration.md`.
 
 ## 1. Roles
 
@@ -291,8 +291,8 @@ On three real nodes (`cargo test --release --test directory`, six tests) and in 
 | Only a settled copy answers | `only_a_settled_copy_answers_queries` |
 | The log accepts a claimed plan for the current attempt only | `a_claimed_plan_is_accepted_for_the_current_attempt_only` |
 
-Eighteen rules were removed in turn (12 in the cores, 6 in the node, the log and the transport),
-and each one made a test fail: `tools/mutation_check.py`, design log D81 and D82.
+Nineteen rules were removed in turn (12 in the cores, 7 in the node, the log and the transport),
+and each one made a test fail: `tools/mutation_check.py`, design log D81-D83.
 
 ## 8. Course references
 

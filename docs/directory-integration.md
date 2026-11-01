@@ -4,7 +4,7 @@ The directory and the claims were first built as plain state machines in `src/di
 in new files only, while the shared log was being written on another branch. Once that branch was
 on `origin`, the branch `pubsub-middleware` was moved onto it (its commit `364d751`) and connected.
 This file lists every place that changed. The design is in `docs/directory-design.md`; the
-decisions are in the design log, D77-D82.
+decisions are in the design log, D77-D83.
 
 Before connecting, these parts of the shared-log branch were checked, because the design relies on
 them. None had changed from `main`: the silent switch in `net.rs`, the planner input (`job_input`,
@@ -41,13 +41,11 @@ Approved by the user on 2026-10-31 (design log D82):
 | `src/bin/rm-load.rs` | `--resource-clients N` (with `--claims-listen`, `--claims-advertise`, `--dir-heartbeat-ms`): N resource clients with one resource each and a row for every user, behind one listener; no resources are offered to the cloud in that mode; the run summary prints the claim counters |
 | `src/bin/rm-audit-log.rs` | `CompleteClaimed` is checked for its current attempt and for naming each resource once |
 | `tests/directory.rs` (new) | six end-to-end tests on three real nodes |
-| `tools/mutation_check.py` | 18 entries: 12 for the cores, 6 for the node, the log and the transport |
+| `tools/mutation_check.py` | 19 entries: 12 for the cores, 7 for the node, the log and the transport |
+| `src/bin/rm-dirbench.rs` (new), `tools/dir_measure.sh` (new) | The measurements of stage D (D83) |
 
 ## 3. Not done yet
 
-- The measurements of stage D: query time at 100, 1,000 and 5,000 clients; convergence with and
-  without loss; recovery after 20 s of silence; heartbeat cost per client and in total; claim
-  latency, refusals (stale directory against genuinely held) and replans; incident service before
-  and after. `rm-load` and `rm-ctl dir` give the raw counters, but no script runs them yet.
-- The claim counters are printed by `rm-load` but are not yet columns of `runs.csv`.
+- The measurements on the physical PCs. The quick runs on one laptop are in
+  `docs/directory-measurements.md` (D83); `tools/dir_measure.sh` repeats them anywhere.
 - The dashboard does not show the directory.

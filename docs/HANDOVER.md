@@ -1,10 +1,11 @@
 # Handover for the next Claude session
 
 **Update of 2026-11-01: the directory.** The branch `pubsub-middleware` (on top of `shared-log`) adds
-the Phase 2 discovery/presence service and claims decided by the resources: design log D77-D82,
+the Phase 2 discovery/presence service and claims decided by the resources: design log D77-D83,
 `docs/directory-design.md` (how it works, with examples), `docs/directory-integration.md` (what
-changed in which file). A node uses it to plan only with `--resources directory`. Its measurements
-are not done yet (`docs/known-issues.md`, item 13).
+changed in which file). A node uses it to plan only with `--resources directory`. Quick
+measurements on one laptop: `docs/directory-measurements.md` (D83); the physical PCs are still to do
+(`docs/known-issues.md`, item 13).
 
 **Update of 2026-10-31: there is no coordinator any more.** The instructor requires that the three
 peers have no coordinator or leader of any kind, so Raft was replaced by a leaderless shared log
@@ -248,7 +249,7 @@ What Phase 1 already gives Phase 2 (verified in the code):
   workload generator, the experiment and figure pipeline, the emulated machines.
 - `ClientOp::GetStatus` shows how a linearizable read is served (Raft read index).
 
-Since 2026-11-01 (D77-D82): the discovery/presence service and claiming are built. Heartbeats do
+Since 2026-11-01 (D77-D83): the discovery/presence service and claiming are built. Heartbeats do
 not go through the log: each peer keeps a full copy in memory, each row has one writer (its client),
 and the highest `(incarnation, version)` wins (D77). Queries are answered by any peer from its copy
 once settled. Claims are decided by the resource itself (D78). Not built: P2P exchange,

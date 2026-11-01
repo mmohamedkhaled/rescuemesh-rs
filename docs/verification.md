@@ -2,7 +2,7 @@
 
 Written 2026-10-12, updated 2026-10-20 (design log D47-D72) and on 2026-10-31 for the shared log that
 replaced Raft (branch `shared-log`, D73-D76), and on 2026-11-01 for the directory and resource
-claims (branch `pubsub-middleware`, D77-D82). Claims about Raft below describe the core kept for
+claims (branch `pubsub-middleware`, D77-D83). Claims about Raft below describe the core kept for
 comparison (tag `raft-final`); `rm-node` no longer uses it. This is the map from each claim the system makes to the test or measurement
 that supports it, with the commands to repeat the check. Where a claim has no automated check, it
 says so.
@@ -18,10 +18,10 @@ Chromium workflows pass. Physical-machine and Phase 2 coverage remain outside th
 ## 1. Commands
 
 ```bash
-cargo test --release                 # 149 library, 4 rm-audit-log, 1 rm-ctl, 7 rm-load, 14 + 6 end-to-end
+cargo test --release                 # 150 library, 4 rm-audit-log, 1 rm-ctl, 2 rm-dirbench, 7 rm-load, 14 + 6 end-to-end
 cargo test                           # the same in a debug build: overflow checks are on
 cargo fmt --check                    # style (rustfmt.toml)
-python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (65, about an hour and a half)
+python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (66, about an hour and a half)
 python tools/mutation_check.py paxos # only the shared-log core (12 mutations)
 python tools/mutation_check.py src/directory/   # only the directory and claim cores (12 mutations)
 cargo build --release --examples     # the eight examples; run each with: cargo run --release --example NAME
@@ -137,7 +137,7 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | Keep-alive traffic goes first (the shared log, `Alive`, catch-up; bids are load); a catching-up node sheds only new work; snapshots are staggered | `node::tests` (3 of its 10 tests) |
 | Timeouts do not depend on clocks agreeing | `util::tests::first_seen_...` for the mechanism; the effect only by measurement (skew study, `tools/skew.sh`). **No automated end-to-end test**: clocks cannot be skewed inside one process. |
 
-### The directory and resource claims (D77-D82)
+### The directory and resource claims (D77-D83)
 
 | Claim | Check |
 |---|---|
@@ -150,10 +150,10 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | Every resource in an accepted plan was granted to that request and attempt | `the_planner_uses_only_resources_it_was_granted` (80 incidents, 60 resources, so claims contend) |
 | A plan the log does not accept releases its leases at once; an accepted one keeps them, also when its command is in the log twice | `node::tests::a_plan_the_log_does_not_accept_releases_its_leases`, `an_accepted_plan_keeps_its_leases` |
 | A grant with less than the margin left is given back and the request planned again; a refused resource is left out of the next plan | `a_grant_with_too_little_time_left_is_given_back`, `a_refused_resource_is_left_out_of_the_next_plan` |
-| Only a settled copy answers queries | `only_a_settled_copy_answers_queries` |
+| Only a settled copy answers queries; a copy returning from a silence answers none for one heartbeat, even before a peer's table arrives (D83) | `only_a_settled_copy_answers_queries`, `a_copy_returning_from_a_silence_answers_no_query_for_a_heartbeat`, `directory::tests::a_copy_that_missed_everything_restores_from_a_peer` |
 | The log accepts a claimed plan only for the current attempt, once, and with each resource named once | `sm::tests::a_claimed_plan_is_accepted_for_the_current_attempt_only`; the audit tool: `rm-audit-log` `checks_directory_mode_completions_by_attempt` |
 | A silent server ignores directory traffic (D22) | the mutation of the switch in `net.rs` makes `a_silenced_server_recovers_its_table` fail |
-| Directory-mode service on real processes | Not automated. Two runs on three local processes (D82): 924 req/s with 2,000 resource clients, no failure; a 10 s silence of node 2 restored from a peer. Measurements: not done (known issues, item 13) |
+| Query time, convergence with and without loss, recovery after 20 s of silence, heartbeat cost, claim time, refusals and replans, incident service before and after | Measured in quick mode on one laptop: `bash tools/dir_measure.sh`, results in `docs/directory-measurements.md` (D83). Not yet on the physical PCs |
 
 ### Transport, client, tools
 

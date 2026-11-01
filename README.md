@@ -59,6 +59,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `rm-ctl`  | Inspect the cluster, inject faults and load, change shared configuration |
 | `rm-dashboard-bridge` | JSON interface used by the local dashboard for existing client and admin operations |
 | `rm-audit-log` | Read-only replay and completion-precondition audit of a stopped peer's retained log |
+| `rm-dirbench` | The directory's measurements: query time, convergence, recovery after a silence, heartbeat cost, direct claims |
 
 | Script | Purpose |
 |---|---|
@@ -75,6 +76,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `tools/overview/build.py` | Builds `docs/RescueMesh-Phase1-overview.pdf` (system, decisions, results, status, testing on six machines) from the results |
 | `tools/try_new.sh` | A quick look at the newer measurements on a local cluster |
 | `tools/compare.sh`, `tools/compare_summ.py` | Raft (tag `raft-final`) against the shared log: same machine, same harness; Markdown tables |
+| `tools/dir_measure.sh` | The directory's measurements in quick mode, and incident service before and after it (`docs/directory-measurements.md`) |
 | `tools/verify_run.py` | Recompute a run's reported numbers from its raw request log |
 | `tools/selfcheck.sh`, `tools/mutation_check.py` | Tests plus a measurement check on Linux; proof that each test fails without its fix |
 | `tools/summ.py`, `tools/study_summ.py`, `tools/events.py` | Summaries of results and of the nodes' event logs |
@@ -115,7 +117,7 @@ needs a cluster started beforehand, and each takes a few seconds.
  └──────────────┘
 ```
 
-The directory (design log D77-D82, `docs/directory-design.md`) says who is online, where, what they
+The directory (design log D77-D83, `docs/directory-design.md`) says who is online, where, what they
 can do or provide, and where to reach them. Each peer keeps a full copy in memory; the copies stay the
 same without the log, because only a client writes its own row and every peer keeps the highest
 version it has heard. A resource is used by claiming it from the resource itself, which grants one
@@ -408,7 +410,7 @@ How to read `runs.csv`:
 cargo test --release --lib           # protocol and component tests
 cargo test --release --test cluster  # three real nodes over loopback TCP
 cargo test --release --test directory  # the directory and claims on three real nodes
-python tools/mutation_check.py       # remove each fix in turn; its test must fail (65 mutations, about an hour and a half)
+python tools/mutation_check.py       # remove each fix in turn; its test must fail (66 mutations, about an hour and a half)
 ```
 
 - `paxos::tests` runs the shared log on a simulated network with virtual time: delay, loss, duplication,
@@ -456,7 +458,7 @@ python tools/mutation_check.py       # remove each fix in turn; its test must fa
   later Phase 2 work.
 - The directory copies can differ for up to one heartbeat (2 s); a lost `Leave` lingers until expiry
   (6 s); a resource must be online to be claimed; one `rm-load` process may host many simulated
-  clients behind one listener. The directory's measurements are not done yet. See `docs/known-issues.md`.
+  clients behind one listener. The directory is measured on one laptop only (`docs/directory-measurements.md`). See `docs/known-issues.md`.
 
 ## Credits
 

@@ -1,8 +1,8 @@
 # Known issues and open work
 
-Current as of 2026-11-01 (D82). This file says what is open now.
+Current as of 2026-11-01 (D83). This file says what is open now.
 
-**Since 2026-11-01 the cloud has a directory** (branch `pubsub-middleware`, design log D77-D82): a
+**Since 2026-11-01 the cloud has a directory** (branch `pubsub-middleware`, design log D77-D83): a
 full copy on each peer, kept in step without the log, and claims decided by the resources. A node
 uses it to plan only when started with `--resources directory`; the default is still the Phase 1
 path. Item 13 and the last part of section 3 are about it.
@@ -54,8 +54,8 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 | 9 | **Another job on the test host** | A mutation-testing job (`pmu-heavy2.service`) shares the WSL machine and restarts by itself. It loaded the host during the first three experiments of the campaign, which were therefore repeated (D64). Check the load average before measuring. |
 | 10 | **The machine crashed once** | Oct 12, 19:32, cause unknown (D58). |
 | 11 | **Parts of the survey's plan left out** | Delay to the client in the bid; Bully and ring in the running cloud; reordering on the running system. Each was judged not worth doing (D62), and the report must say so. |
-| 12 | **Phase 2** | The discovery/presence service and claiming are built (D77-D82, `docs/directory-design.md`). Not started: direct P2P exchange, dissemination, offline support, the visible reconciliation state. Requirements: `docs/HANDOVER.md`, section 7. |
-| 13 | **Directory not measured yet** | Query time at 100, 1,000 and 5,000 clients; convergence with and without loss; recovery after 20 s of silence; heartbeat cost; claim latency, refusals and replans; incident service before and after. The heartbeat (2 s), expiry (6 s), claim margin (500 ms) and lease (1,000 ms) are starting values, to be set from measurements on the machines of the final tests (D80, D82). Two local runs so far (D82): no failure, no late acceptance. |
+| 12 | **Phase 2** | The discovery/presence service and claiming are built (D77-D83, `docs/directory-design.md`). Not started: direct P2P exchange, dissemination, offline support, the visible reconciliation state. Requirements: `docs/HANDOVER.md`, section 7. |
+| 13 | **Directory measured on one laptop only** | Quick runs, loopback, no network delay (`docs/directory-measurements.md`, D83): every measurement of the project text is there, and incident service shows no cost. Still to do on the physical PCs: the same campaign (`tools/dir_measure.sh`), then set the claim margin (500 ms) and the lease (1,000 ms) from the claim time and the log's p99 there. One run of ten had 5 late acceptances during a 3.7 s disk pause. |
 
 ## 3. Limits accepted by decision (state them in the report)
 
@@ -90,7 +90,7 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
   so a stall delays requests rather than piling them up.
 - `p99_during_fault_ms` in results produced before 2026-10-12 is too low (D39).
 
-The directory and claims (D77-D82):
+The directory and claims (D77-D83):
 - The three directory copies can differ for up to one heartbeat (2 s). The table only finds
   candidates; a stale copy costs at most a refused claim.
 - A lost `Leave` leaves the row in place until it expires (6 s).
