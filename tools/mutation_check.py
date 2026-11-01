@@ -59,6 +59,26 @@ MUT = [
     ("src/node.rs", "nodes.iter().filter(|n| **n != me && key(**n) < mine).count()", "0", "rank_is_a_permutation", ["--lib"]),
     ("src/node.rs", "            applied: self.sm.applied,", "            applied: self.paxos.applied_index(),", "status_reports_the_index_its_state_hash_belongs_to", ["--lib"]),
     ("src/node.rs", "        for t in self.last_heard.values_mut() {\n            *t = now;\n        }", "", "a_returning_peer_does_not_suspect_peers_it_could_not_hear", ["--lib"]),
+    # The directory and resource claims (design log D77-D82): the cores.
+    ("src/directory/mod.rs", "            if key < have {", "            if key < have && false {", "copies_never_go_back", ["--lib"]),
+    ("src/directory/mod.rs", ">= expiry).map(|(id, _)| *id)", ">= expiry * 10).map(|(id, _)| *id)", "copies_never_go_back", ["--lib"]),
+    ("src/directory/mod.rs", "MarkKind::Left => key > m.mark.key,", "MarkKind::Left => true,", "an_update_older_than_a_leave", ["--lib"]),
+    ("src/directory/mod.rs", "self.publish(row, now_ms.saturating_sub(*age_ms))", "self.publish(row, now_ms)", "a_copy_that_missed_everything", ["--lib"]),
+    ("src/directory/msg.rs", "if self.zone >= ZONES {", "if false && self.zone >= ZONES {", "rows_from_clients_are_checked", ["--lib"]),
+    ("src/directory/claim.rs", "Some(h) if h.request != request => {", "Some(h) if false && h.request != request => {", "claims_never_give_one_item", ["--lib"]),
+    ("src/directory/claim.rs", "if attempt < seen.0 {", "if false && attempt < seen.0 {", "claims_never_give_one_item", ["--lib"]),
+    ("src/directory/claim.rs", "h.request == request && h.attempt == attempt && plan >= h.plan", "h.request == request && plan >= h.plan", "claims_never_give_one_item", ["--lib"]),
+    ("src/directory/claim.rs", "h.attempt == attempt && plan >= h.plan", "h.attempt == attempt", "claims_never_give_one_item", ["--lib"]),
+    ("src/directory/claim.rs", "lease_ms: h.until_ms.saturating_sub(now_ms), version: h.version", "lease_ms: self.lease_ms, version: h.version", "claims_never_give_one_item", ["--lib"]),
+    ("src/directory/claim.rs", "            out.push(self.release(it));", "            let _ = it;", "claims_never_give_one_item", ["--lib"]),
+    ("src/directory/claim.rs", "                _ => Next::Release,", "                _ => Next::Nothing,", "claims_never_give_one_item", ["--lib"]),
+    # The directory in the node, the log and the transport (design log D82).
+    ("src/node.rs", "        if !accepted {\n            self.claim_counters.not_accepted += 1;", "        if false && !accepted {\n            self.claim_counters.not_accepted += 1;", "a_plan_the_log_does_not_accept_releases_its_leases", ["--lib"]),
+    ("src/node.rs", "                if left >= margin {", "                if true || left >= margin {", "a_grant_with_too_little_time_left_is_given_back", ["--lib"]),
+    ("src/node.rs", "        if claimed.is_empty() {\n            // Nothing to claim", "        if true {\n            // Nothing to claim", "the_planner_uses_only_resources_it_was_granted", ["--test", "directory"]),
+    ("src/node.rs", "                if self.is_silent() || !self.dir.is_settled(now) {", "                if self.is_silent() {", "only_a_settled_copy_answers_queries", ["--lib"]),
+    ("src/sm.rs", "            return Outcome::Stale;\n        }\n        // One owner and item per plan item", "        }\n        // One owner and item per plan item", "a_claimed_plan_is_accepted_for_the_current_attempt_only", ["--lib"]),
+    ("src/net.rs", "                    ClientMsg::Dir(msg) => {\n                        if silent.load(Ordering::Relaxed) {\n                            continue;\n                        }", "                    ClientMsg::Dir(msg) => {", "a_silenced_server_recovers_its_table", ["--test", "directory"]),
 ]
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.
