@@ -1,6 +1,11 @@
 # Known issues and open work
 
-Current as of 2026-10-31 (D76). This file says what is open now.
+Current as of 2026-11-01 (D82). This file says what is open now.
+
+**Since 2026-11-01 the cloud has a directory** (branch `pubsub-middleware`, design log D77-D82): a
+full copy on each peer, kept in step without the log, and claims decided by the resources. A node
+uses it to plan only when started with `--resources directory`; the default is still the Phase 1
+path. Item 13 and the last part of section 3 are about it.
 
 **Since 2026-10-31 the cloud has no coordinator** (branch `shared-log`, design log D73-D76): Raft was
 replaced by a leaderless shared log at the instructor's request. Sections 1 and 4 report results of the
@@ -49,7 +54,8 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 | 9 | **Another job on the test host** | A mutation-testing job (`pmu-heavy2.service`) shares the WSL machine and restarts by itself. It loaded the host during the first three experiments of the campaign, which were therefore repeated (D64). Check the load average before measuring. |
 | 10 | **The machine crashed once** | Oct 12, 19:32, cause unknown (D58). |
 | 11 | **Parts of the survey's plan left out** | Delay to the client in the bid; Bully and ring in the running cloud; reordering on the running system. Each was judged not worth doing (D62), and the report must say so. |
-| 12 | **Phase 2** | Not started. Requirements and first design questions are in `docs/HANDOVER.md`, section 7. |
+| 12 | **Phase 2** | The discovery/presence service and claiming are built (D77-D82, `docs/directory-design.md`). Not started: direct P2P exchange, dissemination, offline support, the visible reconciliation state. Requirements: `docs/HANDOVER.md`, section 7. |
+| 13 | **Directory not measured yet** | Query time at 100, 1,000 and 5,000 clients; convergence with and without loss; recovery after 20 s of silence; heartbeat cost; claim latency, refusals and replans; incident service before and after. The heartbeat (2 s), expiry (6 s), claim margin (500 ms) and lease (1,000 ms) are starting values, to be set from measurements on the machines of the final tests (D80, D82). Two local runs so far (D82): no failure, no late acceptance. |
 
 ## 3. Limits accepted by decision (state them in the report)
 
@@ -83,6 +89,21 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 - Latency is measured with closed-loop users: during a stall a user waits instead of sending more,
   so a stall delays requests rather than piling them up.
 - `p99_during_fault_ms` in results produced before 2026-10-12 is too low (D39).
+
+The directory and claims (D77-D82):
+- The three directory copies can differ for up to one heartbeat (2 s). The table only finds
+  candidates; a stale copy costs at most a refused claim.
+- A lost `Leave` leaves the row in place until it expires (6 s).
+- A resource must be online to be claimed.
+- One `rm-load` process may host many simulated clients behind one listener and route claims by
+  client ID (the simulation shortcut, D79); their rows share `host:port`.
+- In directory mode a lease starts when the resource grants it, not when the log accepts the plan.
+  A plan accepted after its leases ended is counted (`late_acceptances`) and logged, not prevented.
+- In directory mode a plan item names its owner (`resource` is the owner's client ID); the item
+  number is in the `CompleteClaimed` log entry, not in the answer to the client.
+- The directory is in memory only: after a restart, heartbeats rebuild it within one heartbeat.
+- Directory messages from clients are checked for size and range but not authenticated: a client
+  can publish a row under another client's ID.
 
 ## 4. Results
 

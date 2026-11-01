@@ -89,6 +89,7 @@ needs a cluster started beforehand, and each takes a few seconds.
 | `quickstart` | Three peers in one process over loopback TCP: offer resources, report an incident, read the plan, retry the same request, query its status, see the work spread |
 | `failover` | The busiest peer goes silent under load: nothing has to be elected, its work is reassigned, every request is answered once, the peer returns and catches up |
 | `shared_log_in_memory` | Three shared-log cores in one loop with a made-up clock and network: a collision on a slot, a silent peer, catch-up, a gap filled |
+| `directory_in_memory` | Three directory copies and a few clients with a made-up clock and network: registration, a lost update repaired by the next heartbeat, reordering, queries, two claimers for one resource, expiry, a returning copy |
 | `worker_election` | No cluster: cost of a bid, the bucketed tie rule, the two baselines, and how replicas re-check a winner |
 | `conflicting_claims` | No cluster: the state machine alone. Two plans claim one resource, a late result from a replaced worker, a command applied twice, lease expiry by version |
 | `planner` | No cluster: one plan in detail, the effect of hazards, and planner effort against time |
@@ -104,10 +105,21 @@ needs a cluster started beforehand, and each takes a few seconds.
  │ middleware   │ ◀─────────────────── │ node: one event loop                 │
  │ retry, dedup │   first reply wins   │  ├─ bidding   (worker election, N1)  │
  └──────────────┘                      │  ├─ paxos     (shared log, N2)       │
-                                       │  ├─ sm        (replicated state)     │
+   │ own row, heartbeat, queries       │  ├─ sm        (replicated state)     │
+   └─────────────────────────────────▶ │  ├─ directory (a full copy, memory)  │
                                        │  └─ planner pool (OS threads)        │
-                                       └─────────────────────────────────────┘
+ resource clients (rm-load)            └─────────────────────────────────────┘
+ ┌──────────────┐  own row, heartbeat ──▶ all three peers         │
+ │ owner's row  │ ◀──── claim, release ─────────────────────────────┘ the worker peer
+ │ claim table  │ ───── granted, refused ──────────────────────────▶  (or a user client)
+ └──────────────┘
 ```
+
+The directory (design log D77-D82, `docs/directory-design.md`) says who is online, where, what they
+can do or provide, and where to reach them. Each peer keeps a full copy in memory; the copies stay the
+same without the log, because only a client writes its own row and every peer keeps the highest
+version it has heard. A resource is used by claiming it from the resource itself, which grants one
+request at a time.
 
 Source layout, with the Phase 1 role (A to F) that owns each part. Who holds which role is in the team's
 work-distribution document, which is not part of this repository:
@@ -123,6 +135,7 @@ work-distribution document, which is not part of this repository:
 | `src/node.rs` | all | The event loop that connects the parts; keep-alive traffic is handled before load |
 | `src/baseline.rs` | B | Bully and ring elections from the survey, in simulation, for comparison only; not used by the node |
 | `src/raft/` | B, C | Raft, the earlier design: kept for comparison only; not used by the node |
+| `src/directory/` | Phase 2 | The directory copy, a client's own row, claims decided by the resource (no I/O), and their TCP links (`net.rs`) |
 
 ### Request path
 
@@ -138,6 +151,17 @@ work-distribution document, which is not part of this repository:
 5. It proposes `CompleteIfCurrent(request, attempt, plan)`. The plan is accepted only if the attempt is
    still current and every resource it claims is unchanged since the snapshot. Accepting it leases the resources.
 6. Peers that hold a waiting client connection reply. The client uses the first reply and counts the rest.
+
+**Directory mode** (`rm-node --resources directory`; the default is `cloud`, the steps above). Steps 4
+and 5 become:
+
+4. The winner plans from its copy of the directory: every resource whose owner shows it free, minus
+   those it is claiming or holds and those refused to this request.
+5. It claims each resource of the plan from its owner. Once every claim is granted, with at least
+   500 ms of the leases left, it proposes `CompleteClaimed(request, attempt, plan, claimed)`. The log
+   checks only that the attempt is current. If the log does not accept this attempt's plan, the
+   worker releases the leases at once. After a refusal it releases the rest and plans again without
+   that resource.
 
 ### Failure path
 
@@ -176,6 +200,15 @@ They are defined in `src/types.rs` (`Frame`, `PeerMsg`, `ClientMsg`, `NodeReply`
 | `Paxos(CatchUp / Slots / Snapshot)` | Ask for chosen slots from a position; up to 512 slots per batch, two batches beyond the acknowledged position; or the snapshot |
 | `Bid` | One peer's cost for one attempt at one request; the first bid also announces the round |
 | `Ping` / `Pong` | Round-trip time and reliability measurements for the bid |
+| `Dir(SnapshotReq / SnapshotReply)` | A peer returning from a silence asks both others for their directory tables; rows carry ages, not timestamps |
+
+| Directory and claim message | From, to | Purpose |
+|---|---|---|
+| `Dir(Update(Publish(row)))` | client to all three peers | Its own row after a change (version + 1), or as a heartbeat (same version) |
+| `Dir(Update(Leave))` | client to all three peers | Going offline; a higher version than its last row |
+| `Dir(Query) / Dir(QueryResult)` | client to all three, first answer used | Who is online, in zone Z, with capability C (in zone Z) |
+| `Claim(Claim / Release)` | worker peer or user client to the resource's listener | Claim one resource for `(request, attempt, plan)`, or release it |
+| `Claim(Granted / Refused)` | resource back to the claimer | Time left on the lease and the owner's row version; or why not (held, superseded, no such item) |
 
 Message counters keep their earlier names so results of both designs read the same way: `vote` counts
 Paxos phase 1, `append` phase 2, `Chosen` and catch-up, `snapshot` snapshot transfers, `ping` also `Alive` (D74).
@@ -198,6 +231,13 @@ Paxos phase 1, `append` phase 2, `Chosen` and catch-up, `snapshot` snapshot tran
 | Catch-up window | 2 batches of up to 512 slots beyond the acknowledged position | — |
 | Snapshot | every 20,000 slots, plus a tenth per node ID so peers do not all snapshot at once | `--snapshot-every` |
 | Request records kept for duplicate detection | 60 s | shared config `retain_ms` |
+| Directory heartbeat (a client re-sends its row) | 2 s | `--dir-heartbeat-ms` (nodes and `rm-load`) |
+| Directory row deleted without a word from its client | 6 s, on each peer's own clock | `--dir-expiry-ms` |
+| A deleted row's key remembered | 30 s | — |
+| A copy answers queries and takes work after starting or restoring | one heartbeat | — |
+| Claim re-sent, then given up | every 200 ms, 5 sends | — |
+| Claimed plan proposed only with this much lease left | 500 ms (at most half the lease) | `--claim-margin-ms` |
+| Plan again after a refused claim | a random 10-60 ms; at most 3 more plans, then escalate | — |
 
 **Duplicates and retries.** Peer links are lossy by design (messages to an unreachable peer are dropped,
 not queued). Everything that must survive loss is retried by its originator, and every replicated command
@@ -208,6 +248,7 @@ is conditional, so applying it twice is harmless:
 | `Assign` | request has no record yet; evidence shows the named worker won, and was produced under the policy, configuration version and bucket width in force |
 | `Reassign` | `old_attempt` is current, request not completed, new worker differs and won |
 | `Complete` | attempt is current, request not completed, every claimed resource version matches and is unleased |
+| `CompleteClaimed` | attempt is current, request not completed, one owner and item per plan item and none twice (the owners hold the leases) |
 | `ExpireLeases` | per resource: version unchanged since the expiry was proposed |
 | `OfferResource` | request ID not seen before |
 | `MarkEligible` / `MarkIneligible` | idempotent set operations |
@@ -229,6 +270,7 @@ same log position. Change it with `rm-ctl config ...`.
 | | Raft (the earlier design, kept for comparison): election, pre-vote, check-quorum, replication, read index |
 | | Worker election: cost function, bidding rounds, tie rule, baselines |
 | | Replicated state machine, leases, idempotent commands |
+| | Directory: per-row versions and incarnations, heartbeats, expiry, restore by merge, queries, subscriptions; claims decided by the resource, all-or-nothing claim rounds |
 | | Planner: Dijkstra, Hungarian matching, scenario voting |
 | | Client middleware, workload generator, statistics, PRNG, argument parsing |
 
@@ -282,7 +324,14 @@ rm-ctl chaos --drop 5 --dup 5 --ms 20000    # every node drops 5% of its peer me
 rm-ctl config --fault-period 30000          # do that automatically every 30 s
 rm-ctl config --policy static               # metric | static | random
 rm-ctl config --effort 600                  # make each plan more expensive
+rm-ctl dir status                           # each node's directory copy (rows, hash, settled) and its workers' claims
+rm-ctl dir query --kind pump --zone 35      # who provides a pump in zone 35, from every node's copy
+rm-ctl dir check                            # the three copies hold the same rows (same hash)
 ```
+
+A directory-mode run: start the nodes with `--resources directory`, then
+`rm-load run --users 16 --resource-clients 2000` (resource clients and users behind one listener; on
+several machines add `--claims-listen 0.0.0.0:7100 --claims-advertise <this host>:7100`).
 
 Each node writes a JSON-lines event log to `<data>/events.jsonl`: gap fills, a lost disk,
 suspicions, silence, recovery (with time, entries replayed and requests dropped meanwhile), reassignments,
@@ -358,7 +407,8 @@ How to read `runs.csv`:
 ```bash
 cargo test --release --lib           # protocol and component tests
 cargo test --release --test cluster  # three real nodes over loopback TCP
-python tools/mutation_check.py       # remove each fix in turn; its test must fail (47 mutations, about an hour)
+cargo test --release --test directory  # the directory and claims on three real nodes
+python tools/mutation_check.py       # remove each fix in turn; its test must fail (65 mutations, about an hour and a half)
 ```
 
 - `paxos::tests` runs the shared log on a simulated network with virtual time: delay, loss, duplication,
@@ -374,6 +424,10 @@ python tools/mutation_check.py       # remove each fix in turn; its test must fa
   load-aware selection avoiding a slow peer, overdue work moving to another peer (under a baseline policy,
   and of any peer), loss of a majority, a returning peer going from not ready to ready to eligible, a status
   read that sees an earlier completion, and peer links that lose and duplicate a tenth of the messages.
+- `directory::tests` runs three directory copies and many clients on a simulated network (delay up to
+  200 ms, 10% loss, 5% duplication, a silent copy, restarts) over 200 seeds, and claims with several
+  claimers over another 200; `tests/directory.rs` runs registration, queries, a silenced copy, expiry, a
+  zone move, two claimers, and plans that use only granted resources on three real nodes.
 - `docs/verification.md` lists every claim with the test or measurement behind it, and what has none.
 
 ## Limitations
@@ -397,8 +451,12 @@ python tools/mutation_check.py       # remove each fix in turn; its test must fa
 - The control channel has no authentication: anyone who can reach a node's port can silence it or change
   the shared configuration. Peer messages are not authenticated either.
 - Latency is measured with closed-loop users, so a stall delays the next request instead of piling requests up.
-- Leases here are the cloud's reservations of resources for plans. Client-side claiming, discovery,
-  P2P exchange and offline reconciliation are Phase 2.
+- In cloud mode, leases are the cloud's reservations of resources for plans. In directory mode the
+  resources hold their own leases; P2P exchange, client subscriptions and offline reconciliation are
+  later Phase 2 work.
+- The directory copies can differ for up to one heartbeat (2 s); a lost `Leave` lingers until expiry
+  (6 s); a resource must be online to be claimed; one `rm-load` process may host many simulated
+  clients behind one listener. The directory's measurements are not done yet. See `docs/known-issues.md`.
 
 ## Credits
 

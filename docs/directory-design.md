@@ -2,8 +2,11 @@
 
 Phase 2 adds a directory: who is online, in which zone, what they can do or provide, and where to
 reach them. It also adds claims: a resource decides who may use it. Code: `src/directory/`.
-Status: the core state machines and their tests are done (stage B). They are not yet connected
-to the servers or to the client middleware; see `docs/directory-integration.md`.
+Status: the directory runs in the three servers, and a node started with `--resources directory`
+plans from it and claims from the resources (section 5, "Directory mode"). The default is still
+`--resources cloud`, the Phase 1 path. Not yet done: the measurements (heartbeat cost,
+convergence, query time, claim latency). Decisions: design log D77-D82. What changed in which file:
+`docs/directory-integration.md`.
 
 ## 1. Roles
 
@@ -196,6 +199,55 @@ one, the test finds two different requests counting on one item at the same time
 **Simulation shortcut.** One `rm-load` process may host many resource clients behind one
 listener and route claims by client ID. Their rows then share `host:port` and differ in the ID.
 
+### Directory mode: from a plan to the log
+
+A node started with `--resources directory` works an assigned request in this order:
+
+1. **Plan** from its own copy: every resource shown free, minus those this node is claiming or holds,
+   minus those refused to this request.
+2. **Claim** every resource in the plan from its owner.
+3. **Propose** `CompleteClaimed` to the shared log, only when every claim is granted and at least
+   500 ms of the leases is left on the node's own count (`--claim-margin-ms`, at most half the lease).
+4. **The log checks** only the request: known, not completed, this attempt current. It checks no
+   resource and keeps no lease, because the resources hold their own.
+5. **Keep or release.** The node keeps the leases only if the log accepted this plan. It releases
+   them at once if the attempt was replaced, the request is gone, or another attempt's plan was
+   accepted.
+6. **A refusal, or too little time left:** release, wait 10-60 ms, plan again without the refused
+   resource. After three more plans, commit a plan that claims nothing and escalates.
+
+| Log's answer to `CompleteClaimed` | Means | The node |
+|---|---|---|
+| Ok | this attempt's plan is accepted | keeps the leases |
+| Duplicate, the log's attempt is this one | its own plan, in the log twice after a retry | keeps them |
+| Duplicate, another attempt | another attempt's plan was accepted | releases |
+| Stale | this attempt was replaced | releases |
+| Rejected | the request is no longer known | releases |
+
+A finished request cannot be reassigned, so the log's attempt for it names the plan it accepted.
+
+**Example.** Request R, attempt 1, on server 2. The directory shows a pump (owner 40, item 0) and an
+ambulance (owner 41, item 2).
+
+| Time | What happens | Result |
+|---|---|---|
+| 0 ms | Server 2 claims both | |
+| 8 ms | Both grant, 1,000 ms each | held until 1,000 ms; 992 ms left, more than 500 |
+| 8 ms | Server 2 proposes `CompleteClaimed { R, 1, plan, [(40,0), (41,2)] }` | |
+| 20 ms | The log: R known, not done, attempt 1 current | Ok; server 2 keeps both |
+| about 1,000 ms | Each lease ends on its owner's clock | both free again |
+
+The same start, but before the proposal is applied the log reassigns R to server 3 as attempt 2.
+Server 3 claims the pump: attempt 2 is higher, so it takes over. Server 2's proposal is Stale, and
+server 2 releases both. The pump's release has no effect (its holder is now attempt 2); the
+ambulance is free at once.
+
+**Why at least 500 ms.** The lease starts when the owner grants it, not when the log accepts the
+plan. If the log took longer than what is left, the plan would be accepted for resources already
+free again. If that happens anyway, the node counts a late acceptance. The 500 ms is a starting
+value: the right one is set from measurements on the machines of the final tests, together with
+the lease length (`rm-ctl config --lease-ms`).
+
 ## 6. Limits
 
 - The three tables can differ for up to one heartbeat period (2 s by default).
@@ -203,6 +255,9 @@ listener and route claims by client ID. Their rows then share `host:port` and di
 - A resource must be online to be claimed.
 - Clock *rates* must agree. Lease times are durations on each side's own clock; their offsets do not matter.
 - The simulation shortcut above.
+- In directory mode a plan item names its owner (`resource` is the owner's client ID). The item
+  number is in the `CompleteClaimed` entry of the log, not in the answer to the client.
+- A late acceptance (the log accepts a plan after its leases ended) is counted, not prevented.
 
 ## 7. Tests
 
@@ -221,8 +276,23 @@ duplication. They also include a silent server, and clients that restart, stop o
 | A plan ends with all of its resources or none | same test |
 | Restart, duplicate registration, leave, zone move, restore, expiry, input checks, subscriptions | one focused test each |
 
-Each rule was removed in turn: 12 rule removals, and each one made a test fail (see
-`docs/design-log-directory.md`, entry 5).
+On three real nodes (`cargo test --release --test directory`, six tests) and in the node:
+
+| Claim | Test |
+|---|---|
+| Many clients register; every copy answers zone and capability queries the same | `many_clients_register_and_every_copy_answers_queries_the_same` (500 clients, six queries) |
+| A silenced server recovers its table | `a_silenced_server_recovers_its_table` |
+| A stopped client expires; a leaving one is gone at once | `a_stopped_client_expires_and_a_leaving_one_is_gone_at_once` |
+| A client moves zone | `a_client_moves_zone` |
+| Two claimers for one resource: one granted, one refused | `two_claimers_for_one_resource_one_is_granted`, and over TCP without servers `two_claimers_for_one_resource_over_tcp` |
+| The planner uses only resources it was granted | `the_planner_uses_only_resources_it_was_granted` |
+| A plan not accepted by the log releases its leases; an accepted one keeps them | `a_plan_the_log_does_not_accept_releases_its_leases`, `an_accepted_plan_keeps_its_leases` |
+| A grant with too little time left is given back | `a_grant_with_too_little_time_left_is_given_back` |
+| Only a settled copy answers | `only_a_settled_copy_answers_queries` |
+| The log accepts a claimed plan for the current attempt only | `a_claimed_plan_is_accepted_for_the_current_attempt_only` |
+
+Eighteen rules were removed in turn (12 in the cores, 6 in the node, the log and the transport),
+and each one made a test fail: `tools/mutation_check.py`, design log D81 and D82.
 
 ## 8. Course references
 

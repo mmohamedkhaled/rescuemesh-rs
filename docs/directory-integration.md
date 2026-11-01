@@ -1,72 +1,53 @@
-# Connecting the directory to the servers and clients (stage C)
+# How the directory is connected to the servers and clients
 
-Stage B built `src/directory/` as plain state machines with no I/O, in new files only, so it does
-not conflict with the shared-log rewrite. This file lists every place stage C will touch.
+The directory and the claims were first built as plain state machines in `src/directory/` (no I/O),
+in new files only, while the shared log was being written on another branch. Once that branch was
+on `origin`, the branch `pubsub-middleware` was moved onto it (its commit `364d751`) and connected.
+This file lists every place that changed. The design is in `docs/directory-design.md`; the
+decisions are in the design log, D77-D82.
 
-**Stage C starts only when `shared-log` is on `origin`.** The branch `pubsub-middleware` is then rebased
-onto it. The file and function names below are those on `main` at `09c328a`. The shared-log
-branch rewrites most of `src/node.rs`, `PeerMsg` in `src/types.rs`, the message classes in
-`src/net.rs`, `rm-ctl`, `rm-load`, the dashboard, the scripts and `tests/cluster.rs`. So every
-row below must be checked against that branch first, and the "on shared-log" column filled in.
+Before connecting, these parts of the shared-log branch were checked, because the design relies on
+them. None had changed from `main`: the silent switch in `net.rs`, the planner input (`job_input`,
+`planner.rs`), the `Complete` command, its check in `sm.rs` and the node's handling of its outcome,
+and the client middleware.
 
-## 1. Decision needed first: what `Complete` carries and checks in directory mode
+## 1. What `Complete` carries and checks in directory mode
 
-Today `CmdKind::Complete { request, attempt, plan }` is accepted only if every `PlanItem` names a
-resource in `sm.resources` with the same version and no lease (`StateMachine::complete`, D16).
-In directory mode the resources are not in replicated state, and the resource itself has already
-decided. Stage C step 1 is a short proposal to the user, covering:
+Approved by the user on 2026-10-31 (design log D82):
 
-- how a `PlanItem` names a directory resource (`ResourceRef { owner, item }`; today `resource: ResourceId`);
-- whether the log checks anything about resources in directory mode, or only that the attempt is current;
-- what the worker does with each outcome: `Ok` keep the leases; `Stale` or another attempt's plan accepted: release at once; `Duplicate` of its own accepted plan: keep.
+1. `Complete` is unchanged, and so is the cloud mode, which stays the default. `OfferResource` stays.
+2. A new command, `CompleteClaimed { request, attempt, plan, claimed }`. `claimed[i]` is the owner
+   and item number of `plan.items[i]`.
+3. The log checks the request (known, not completed, attempt current) and its input (one `claimed`
+   entry per plan item, none twice). No resource is checked, and no lease is kept.
+4. The worker proposes only after every claim is granted, and only with at least
+   `--claim-margin-ms` (500 ms) of the leases left. It is a setting so that it can be set from
+   measurements on the machines of the final tests.
+5. Counters for late acceptances and for plans given back for lack of time show whether the value
+   fits.
 
-Nothing in `sm.rs` or in the existing `Complete` check changes before the user approves (prompt section 9).
+## 2. What changed, by file
 
-## 2. Integration points
+| File | Change |
+|---|---|
+| `src/types.rs` | `CmdKind::CompleteClaimed`; `Frame::Claim`, `ClientMsg::Dir`, `NodeReply::Dir`, `PeerMsg::Dir` (all new variants last, so older encodings still read); `NetCounters::dir_in`, `dir_out`, `claim`; `ClaimCounters`; `NodeStatus::dir_rows`, `dir_hash`, `dir_settled`, `dir`, `resource_source`, `claims` |
+| `src/sm.rs` | `complete_claimed`, next to the unchanged `complete` |
+| `src/net.rs` | `ClientMsg::Dir` is dropped while silent, like client requests (D22); new message classes `DirIn`, `DirOut`, `Claim`; claim frames are not accepted on a server's listener |
+| `src/node.rs` | `ResourceSource` and the config fields `resources`, `dir_heartbeat_ms`, `dir_expiry_ms`, `claim_margin_ms`; the node holds a `Directory` (updates applied, queries answered when settled, expiry every 250 ms, duplicate registrations and invalid rows in the event log); a returning node asks both peers for their tables (`end_silence`); in directory mode `can_serve` also needs a settled copy, `job_input` builds the view from the directory, `on_job_done` claims instead of submitting; `settle_claims` on every applied `Complete`, `CompleteClaimed`, `Reassign` and snapshot; claim answers are urgent in `route`; status fields |
+| `src/directory/net.rs` (new) | `ClaimNet` (a server's links to resource listeners), `ClientHost` (one listener and heartbeat loop for many simulated clients), `DirectClaim` (a user client claiming directly) |
+| `src/client.rs` | `dir_send` (a row to every peer), `dir_query` (every peer, first answer), `dir_query_at` (one node's copy) |
+| `src/bin/rm-node.rs` | `--resources cloud\|directory` (default `cloud`), `--dir-heartbeat-ms`, `--dir-expiry-ms`, `--claim-margin-ms` |
+| `src/bin/rm-ctl.rs` | `dir status`, `dir query [--zone] [--kind] [--node]`, `dir check` |
+| `src/bin/rm-load.rs` | `--resource-clients N` (with `--claims-listen`, `--claims-advertise`, `--dir-heartbeat-ms`): N resource clients with one resource each and a row for every user, behind one listener; no resources are offered to the cloud in that mode; the run summary prints the claim counters |
+| `src/bin/rm-audit-log.rs` | `CompleteClaimed` is checked for its current attempt and for naming each resource once |
+| `tests/directory.rs` (new) | six end-to-end tests on three real nodes |
+| `tools/mutation_check.py` | 18 entries: 12 for the cores, 6 for the node, the log and the transport |
 
-| Area | On `main` | Change | On shared-log |
-|---|---|---|---|
-| Wire format | `src/types.rs`: `Frame`, `ClientMsg`, `NodeReply`, `PeerMsg` | Carry `directory::msg::DirMsg` (client to server, server to client, `SnapshotReq`/`SnapshotReply` between servers) and `ClaimMsg` (to and from resource clients). Probably `Frame::Dir(DirMsg)` and `Frame::Claim(ClaimMsg)` plus a peer variant for snapshots. | to check |
-| Silent switch | `src/net.rs`: `connection()` drops `Frame::Peer` and `ClientMsg::Request` while silent | The new frames must be dropped the same way, so a silent server ignores directory traffic (D22). | to check |
-| Message accounting | `src/net.rs`: `MsgClass`, `NetStats`, `classify`; `types::NetCounters` | A class for directory updates and one for queries, to measure heartbeat overhead (messages and bytes per second). | to check |
-| Event loop state | `src/node.rs`: the node struct, `on_event` | Hold a `Directory`; apply updates; answer queries from the local copy; write `take_notices()` to the event log. | to check |
-| Timers | `src/node.rs`: `on_tick` | Call `Directory::expire` every 250 ms; drive the worker's `ClaimRound::tick`; call `ClaimTable::expire` only in clients. | to check |
-| Returning server | `src/node.rs`: `end_silence`, `begin_silence` | On return, send `SnapshotReq` to a peer and `restore` the reply; answer queries only when `is_settled`. | to check |
-| Status | `src/node.rs`: `status`; `types::NodeStatus` | Directory size, hash, `DirStats`, settled or not. | to check |
-| Planner input | `src/node.rs`: `job_input` builds `sm.view(...)`; `src/planner.rs`: `WorldView`, `ResView` | In directory mode, build `ResView`s from `Directory::free_resources()`. `ResView.id` is a `ResourceId` (`u64`); map `ResourceRef` to it, or widen `ResView`. | to check |
-| Claims before `Complete` | `src/node.rs`: `on_job_done` submits `Complete` | In directory mode: start a `ClaimRound` for the plan's items; on `Held`, submit `Complete`; on `Failed`, plan again without the refused items (small random backoff, at most 3 plans, as in D50); count refusals and replans. | to check |
-| Outcome of `Complete` | `src/node.rs`: `on_apply`, the `CmdKind::Complete` arm | Release the round's leases when the plan is not accepted; keep closed rounds for about 200 ms so a late grant is released (as the claim test does). | to check |
-| Outgoing claim links | none: servers only talk to servers and answer clients | A link from a server to a resource client's address (connect, send `ClaimMsg`, read the answer), lossy like the peer links (D20). | to check |
-| Client middleware | `src/client.rs`: `Client` | Register and heartbeat (`Owner::poll` on a timer, sent to all three), `leave` on shutdown; queries with multicast and the first reply; direct claims with `ClaimRound`. A resource client needs a listener that answers claims with `ClaimTable::handle`. | to check |
-| Load generator | `src/bin/rm-load.rs`: users are tasks sharing one `Client` | Users and resource clients; one listener for many resource clients, routing by `ResourceRef.owner` (the simulation shortcut). | to check |
-| Node flags | `src/bin/rm-node.rs`, `NodeConfig` | `--dir-heartbeat-ms` (2000), `--dir-expiry-ms` (6000), `--resources cloud\|directory` (default `cloud` until the user approves). | to check |
-| Control | `src/bin/rm-ctl.rs` | `dir status`, `dir query`, `dir check` (the same hash on all three servers). | to check |
-| Shared configuration | `types::SharedConfig::lease_ms` | Resource clients take the lease length from it. They need a way to learn it, for example in query answers. | to check |
-| End-to-end tests | `tests/cluster.rs` | New `tests/directory.rs` (prompt section 6). | to check |
-| Mutation check | `tools/mutation_check.py` | Add the entries in section 3, plus "release when the plan is not accepted" once it exists in `node.rs`. | to check |
-| Documents | `docs/design-log.md`, `README.md`, `docs/known-issues.md`, `docs/verification.md`, `docs/HANDOVER.md` | Merge `docs/design-log-directory.md` with numbers after the teammate's entries; README diagram, protocol and timer tables; known issues; test-per-claim table. | to check |
+## 3. Not done yet
 
-## 3. Mutation entries for `tools/mutation_check.py`
-
-All 12 were run on 2026-10-31 with a copy of the tool's procedure; each test failed as it should.
-They are in the tool's format `(file, original, mutated, test filter, cargo args)`:
-
-```python
-    # The directory and claims (design log, directory entries).
-    ("src/directory/mod.rs", "            if key < have {", "            if key < have && false {", "copies_never_go_back", ["--lib"]),
-    ("src/directory/mod.rs", ">= expiry).map(|(id, _)| *id)", ">= expiry * 10).map(|(id, _)| *id)", "copies_never_go_back", ["--lib"]),
-    ("src/directory/mod.rs", "MarkKind::Left => key > m.mark.key,", "MarkKind::Left => true,", "an_update_older_than_a_leave", ["--lib"]),
-    ("src/directory/mod.rs", "self.publish(row, now_ms.saturating_sub(*age_ms))", "self.publish(row, now_ms)", "a_copy_that_missed_everything", ["--lib"]),
-    ("src/directory/msg.rs", "if self.zone >= ZONES {", "if false && self.zone >= ZONES {", "rows_from_clients_are_checked", ["--lib"]),
-    ("src/directory/claim.rs", "Some(h) if h.request != request => {", "Some(h) if false && h.request != request => {", "claims_never_give_one_item", ["--lib"]),
-    ("src/directory/claim.rs", "if attempt < seen.0 {", "if false && attempt < seen.0 {", "claims_never_give_one_item", ["--lib"]),
-    ("src/directory/claim.rs", "h.request == request && h.attempt == attempt && plan >= h.plan", "h.request == request && plan >= h.plan", "claims_never_give_one_item", ["--lib"]),
-    ("src/directory/claim.rs", "h.attempt == attempt && plan >= h.plan", "h.attempt == attempt", "claims_never_give_one_item", ["--lib"]),
-    ("src/directory/claim.rs", "lease_ms: h.until_ms.saturating_sub(now_ms), version: h.version", "lease_ms: self.lease_ms, version: h.version", "claims_never_give_one_item", ["--lib"]),
-    ("src/directory/claim.rs", "            out.push(self.release(it));", "            let _ = it;", "claims_never_give_one_item", ["--lib"]),
-    ("src/directory/claim.rs", "                _ => Next::Release,", "                _ => Next::Nothing,", "claims_never_give_one_item", ["--lib"]),
-```
-
-The prompt's list maps onto them as follows: "higher version wins" is entry 1; "claim
-exclusivity" entry 6; "expiry" entry 2; "the attempt rule" entries 7 and 8. "Release when the plan
-is not accepted" needs the node code from stage C.
+- The measurements of stage D: query time at 100, 1,000 and 5,000 clients; convergence with and
+  without loss; recovery after 20 s of silence; heartbeat cost per client and in total; claim
+  latency, refusals (stale directory against genuinely held) and replans; incident service before
+  and after. `rm-load` and `rm-ctl dir` give the raw counters, but no script runs them yet.
+- The claim counters are printed by `rm-load` but are not yet columns of `runs.csv`.
+- The dashboard does not show the directory.
