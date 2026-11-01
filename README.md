@@ -283,18 +283,26 @@ the two system calls that read CPU time.
 
 The full procedure (network, clocks, choosing the planner effort, the demo, the experiments, Windows
 lab machines, troubleshooting) is `docs/physical-testing.md`, also section 9 of the overview PDF. In short, from
-one client machine with SSH access to the three cloud machines:
+one client machine with password-less SSH to the other five:
 
 ```bash
 export CLOUD_HOSTS=you@10.0.0.1,you@10.0.0.2,you@10.0.0.3   # node 1, 2, 3 in order
+export CLIENT_HOSTS=you@10.0.0.4,you@10.0.0.5,you@10.0.0.6  # the load machines
 export NODES=10.0.0.1:7001,10.0.0.2:7001,10.0.0.3:7001
 export CLUSTER=scripts/ssh-cluster.sh MANAGED=1
 scripts/ssh-cluster.sh deploy && scripts/ssh-cluster.sh clocks && scripts/ssh-cluster.sh start
 scripts/demo.sh                      # or: RUNS=30 scripts/experiments.sh full imbalance
+scripts/ssh-cluster.sh load r1 --users 200 --duration 60   # rm-load on the three client machines at once
+scripts/ssh-cluster.sh fetch results/physical               # their results, one folder per machine
 ```
 
+`deploy` copies the working tree, without the files git ignores, and builds on all six machines. It works from
+any machine that has the repository, such as a laptop when the lab machines cannot clone it.
 `ssh-cluster.sh` has the same commands as `cluster.sh` and `sim6.sh`, so the demo and experiment scripts
-run unchanged. It has been tried against stand-in machines on one host, not yet on real ones.
+run unchanged. For directory mode, set `NODE_FLAGS="--system-cpu --resources directory"` before `start`:
+`load` then hosts `DIR_CLIENTS` (default 700) resource clients on each client machine and gives the servers that
+machine's LAN address. `demo.sh` and `experiments.sh` run cloud mode only. The script has been tried against
+stand-in machines on one host, not yet on real ones.
 
 By hand instead, on each of the three cloud machines (same `--cluster` string everywhere):
 
