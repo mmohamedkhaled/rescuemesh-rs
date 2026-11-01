@@ -16,16 +16,20 @@
 //!
 //! Using a resource is a separate step: the claimer asks the resource itself (`claim`). The table is
 //! only used to find candidates, so a copy that is briefly behind costs at most a refused claim.
+//!
+//! `net` connects these cores to TCP; the node holds a `Directory` and answers from it (design log
+//! D77-D82).
 
 pub mod claim;
 pub mod msg;
+pub mod net;
 pub mod owner;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, VecDeque};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::types::{ResourceKind, ZoneId};
 use crate::util::fnv64;
@@ -122,7 +126,7 @@ pub enum Notice {
     DuplicateRegistration { id: ClientId, kept: u64, other: u64 },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirStats {
     pub added: u64,
     pub changed: u64,

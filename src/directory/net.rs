@@ -1,0 +1,559 @@
+//! The directory and claims over TCP. The cores (`Directory`, `Owner`, `ClaimTable`, `ClaimRound`)
+//! do no I/O; this module connects them to the network:
+//!
+//! - `ClaimNet`: a server's links to resource clients, for its workers' claims;
+//! - `ClientHost`: one listener and one heartbeat loop for many simulated clients (the simulation
+//!   shortcut, design log D79). Their rows go to all three servers, and a claim for one of their
+//!   resources is answered from that client's own claim table;
+//! - `DirectClaim`: a user client claiming resources itself, with no server in between.
+//!
+//! Links are lossy, like the peer links (design log D20): what cannot be sent now is dropped, and the
+//! claimer's own timer sends it again.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncWriteExt, BufWriter};
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TrySendError;
+
+use super::claim::{ClaimRound, ClaimStats, ClaimTable, RoundConfig, RoundState};
+use super::msg::*;
+use super::owner::Owner;
+use crate::client::Client;
+use crate::net::{encode, read_frame, write_frame, MsgClass, NetStats};
+use crate::types::{Frame, RequestId};
+use crate::util::{now_ms, Clock};
+
+const LINK_QUEUE: usize = 4_096;
+/// A link with nothing to send for this long is closed; the next claim opens it again.
+const LINK_IDLE_MS: u64 = 30_000;
+const RECONNECT_MS: u64 = 200;
+/// Most resource listeners one server keeps links to at a time.
+const MAX_LINKS: usize = 4_096;
+
+// ---------------------------------------------------------------------------
+// A server's links to resources
+// ---------------------------------------------------------------------------
+
+/// Called with every answer a resource sends back.
+pub type OnAnswer = Arc<dyn Fn(ClaimMsg) + Send + Sync>;
+
+/// A server's links to resource listeners, one per address, opened on first use.
+pub struct ClaimNet {
+    links: HashMap<String, mpsc::Sender<ClaimMsg>>,
+    on_answer: OnAnswer,
+    silent: Arc<AtomicBool>,
+    stats: Arc<NetStats>,
+}
+
+impl ClaimNet {
+    pub fn new(on_answer: OnAnswer, silent: Arc<AtomicBool>, stats: Arc<NetStats>) -> Self {
+        ClaimNet { links: HashMap::new(), on_answer, silent, stats }
+    }
+
+    /// Best-effort send. Dropped while this server is silent, when the queue is full, or when the
+    /// resource cannot be reached.
+    pub fn send(&mut self, addr: &str, mut msg: ClaimMsg) {
+        if self.silent.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(tx) = self.links.get(addr) {
+            match tx.try_send(msg) {
+                Ok(()) | Err(TrySendError::Full(_)) => return,
+                // The link closed itself after being idle: open it again.
+                Err(TrySendError::Closed(m)) => {
+                    msg = m;
+                    self.links.remove(addr);
+                }
+            }
+        }
+        if self.links.len() >= MAX_LINKS {
+            self.links.retain(|_, tx| !tx.is_closed());
+            if self.links.len() >= MAX_LINKS {
+                return;
+            }
+        }
+        let (tx, rx) = mpsc::channel(LINK_QUEUE);
+        let _ = tx.try_send(msg);
+        tokio::spawn(claim_link(addr.to_string(), rx, self.on_answer.clone(), self.silent.clone(), self.stats.clone()));
+        self.links.insert(addr.to_string(), tx);
+    }
+}
+
+async fn write_claim(w: &mut BufWriter<OwnedWriteHalf>, msg: ClaimMsg, stats: &NetStats) -> bool {
+    let bytes = encode(&Frame::Claim(msg));
+    stats.add(MsgClass::Claim, bytes.len() + 4);
+    write_frame(w, &bytes).await.is_ok()
+}
+
+async fn claim_link(addr: String, mut rx: mpsc::Receiver<ClaimMsg>, on_answer: OnAnswer, silent: Arc<AtomicBool>, stats: Arc<NetStats>) {
+    let mut last_used = Instant::now();
+    loop {
+        if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(&addr)).await {
+            let _ = stream.set_nodelay(true);
+            let (mut rd, wr) = stream.into_split();
+            let (on, quiet) = (on_answer.clone(), silent.clone());
+            let reader = tokio::spawn(async move {
+                while let Ok(bytes) = read_frame(&mut rd).await {
+                    // A silent server hears nothing, answers included.
+                    if let Ok(Frame::Claim(m)) = bincode::deserialize::<Frame>(&bytes) {
+                        if !quiet.load(Ordering::Relaxed) {
+                            on(m);
+                        }
+                    }
+                }
+            });
+            let mut w = BufWriter::new(wr);
+            'conn: loop {
+                let first = match tokio::time::timeout(Duration::from_millis(LINK_IDLE_MS), rx.recv()).await {
+                    Ok(Some(m)) => m,
+                    // Idle, or the server is shutting down.
+                    Err(_) | Ok(None) => {
+                        reader.abort();
+                        return;
+                    }
+                };
+                last_used = Instant::now();
+                if !write_claim(&mut w, first, &stats).await {
+                    break;
+                }
+                while let Ok(more) = rx.try_recv() {
+                    if !write_claim(&mut w, more, &stats).await {
+                        break 'conn;
+                    }
+                }
+                if w.flush().await.is_err() || reader.is_finished() {
+                    break;
+                }
+            }
+            reader.abort();
+        }
+        // The link is down: drop the backlog rather than deliver it late.
+        while rx.try_recv().is_ok() {}
+        if rx.is_closed() || last_used.elapsed() >= Duration::from_millis(LINK_IDLE_MS) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(RECONNECT_MS)).await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Many simulated clients behind one listener
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct HostConfig {
+    pub heartbeat_ms: u64,
+    /// From the shared configuration (`SharedConfig::lease_ms`).
+    pub lease_ms: u64,
+    pub retain_ms: u64,
+    /// Remember every grant made, for tests and audits.
+    pub record_grants: bool,
+}
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        HostConfig { heartbeat_ms: 2_000, lease_ms: 1_000, retain_ms: 60_000, record_grants: false }
+    }
+}
+
+struct Hosted {
+    owner: Owner,
+    table: ClaimTable,
+    /// No heartbeats and no answers, as if the process had died.
+    stopped: bool,
+}
+
+struct HostState {
+    clients: BTreeMap<ClientId, Hosted>,
+    clock: Clock,
+    cfg: HostConfig,
+    /// Every `(resource, request, attempt)` that was granted, if `record_grants` is set.
+    granted: BTreeSet<(ResourceRef, RequestId, u32)>,
+}
+
+impl HostState {
+    /// Answer one claim or release. Returns the answer and the owner's new row, if it changed.
+    fn handle(&mut self, msg: &ClaimMsg) -> (Option<ClaimMsg>, Option<Update>) {
+        let now = self.clock.ms();
+        let item = msg.item();
+        let Some(h) = self.clients.get_mut(&item.owner) else {
+            // Nobody here by that ID: say so, so the claimer need not wait for its retries.
+            let refused = match msg {
+                &ClaimMsg::Claim { item, request, attempt, plan, .. } => {
+                    Some(ClaimMsg::Refused { item, request, attempt, plan, reason: RefuseReason::NoSuchItem, version: 0, held_for_ms: 0 })
+                }
+                _ => None,
+            };
+            return (refused, None);
+        };
+        // A stopped client is a dead process: it answers nothing.
+        if h.stopped {
+            return (None, None);
+        }
+        let answer = h.table.handle(&mut h.owner, msg, now);
+        if let (true, Some(ClaimMsg::Granted { item, request, attempt, .. })) = (self.cfg.record_grants, &answer) {
+            self.granted.insert((*item, *request, *attempt));
+        }
+        (answer, h.owner.poll(now))
+    }
+
+    /// Leases that ran out, and every row that is due: changed, or a heartbeat.
+    fn due(&mut self) -> Vec<Update> {
+        let now = self.clock.ms();
+        let mut out = Vec::new();
+        for h in self.clients.values_mut().filter(|h| !h.stopped) {
+            h.table.expire(&mut h.owner, now);
+            out.extend(h.owner.poll(now));
+        }
+        out
+    }
+}
+
+/// One listener and one heartbeat loop for many clients in one process. Each client has its own row,
+/// version and claim table; they share only the address. Claims are routed by `ResourceRef::owner`.
+pub struct ClientHost {
+    state: Arc<Mutex<HostState>>,
+    addr: String,
+    servers: Client,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl ClientHost {
+    /// Listen on `listen`. Rows carry `advertise` as the address claims go to, or the address bound
+    /// if it is `None`. Rows are sent to the servers `servers` is connected to.
+    pub async fn start(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig) -> io::Result<ClientHost> {
+        let listener = TcpListener::bind(listen).await?;
+        let addr = advertise.map_or(listener.local_addr()?.to_string(), |a| a.to_string());
+        if addr.len() > MAX_ADDR {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "address too long for a row"));
+        }
+        let tick = Duration::from_millis((cfg.heartbeat_ms / 10).clamp(10, 100));
+        let state = Arc::new(Mutex::new(HostState { clients: BTreeMap::new(), clock: Clock::new(), cfg, granted: BTreeSet::new() }));
+        let mut tasks = Vec::new();
+        let (st, srv) = (state.clone(), servers.clone());
+        tasks.push(tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                };
+                let _ = stream.set_nodelay(true);
+                tokio::spawn(serve_claims(stream, st.clone(), srv.clone()));
+            }
+        }));
+        let (st, srv) = (state.clone(), servers.clone());
+        tasks.push(tokio::spawn(async move {
+            let mut every = tokio::time::interval(tick);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                every.tick().await;
+                let due = st.lock().unwrap().due();
+                for u in &due {
+                    srv.dir_send(u);
+                }
+            }
+        }));
+        Ok(ClientHost { state, addr, servers, tasks })
+    }
+
+    /// The address in every hosted row.
+    pub fn addr(&self) -> &str {
+        &self.addr
+    }
+
+    /// Start a client: version 1 of a new incarnation (the wall clock in ms, so a client added again
+    /// later has a higher one). Its row goes to the servers at once.
+    pub fn add(&self, mut row: Row) -> ClientId {
+        row.addr = self.addr.clone();
+        let id = row.id;
+        let update = {
+            let mut st = self.state.lock().unwrap();
+            let (hb, lease, retain) = (st.cfg.heartbeat_ms, st.cfg.lease_ms, st.cfg.retain_ms);
+            let incarnation = now_ms().max(st.clients.get(&id).map_or(0, |h| h.owner.row().incarnation + 1));
+            let mut owner = Owner::new(row, incarnation, hb);
+            let now = st.clock.ms();
+            let first = owner.poll(now);
+            st.clients.insert(id, Hosted { owner, table: ClaimTable::new(lease, retain), stopped: false });
+            first
+        };
+        if let Some(u) = update {
+            self.servers.dir_send(&u);
+        }
+        id
+    }
+
+    /// Change a client's row (zone, capabilities, resources); the new version goes out at once.
+    pub fn change(&self, id: ClientId, f: impl FnOnce(&mut Row)) {
+        let update = {
+            let mut st = self.state.lock().unwrap();
+            let now = st.clock.ms();
+            st.clients.get_mut(&id).filter(|h| !h.stopped).and_then(|h| {
+                h.owner.change(f);
+                h.owner.poll(now)
+            })
+        };
+        if let Some(u) = update {
+            self.servers.dir_send(&u);
+        }
+    }
+
+    /// The client says it is going offline, and is removed from this host.
+    pub fn leave(&self, id: ClientId) {
+        let update = self.state.lock().unwrap().clients.remove(&id).filter(|h| !h.stopped).map(|mut h| h.owner.leave());
+        if let Some(u) = update {
+            self.servers.dir_send(&u);
+        }
+    }
+
+    /// The client stops without a word: no more heartbeats, no more answers. The servers expire it.
+    pub fn stop(&self, id: ClientId) {
+        if let Some(h) = self.state.lock().unwrap().clients.get_mut(&id) {
+            h.stopped = true;
+        }
+    }
+
+    pub fn row(&self, id: ClientId) -> Option<Row> {
+        self.state.lock().unwrap().clients.get(&id).map(|h| h.owner.row().clone())
+    }
+
+    pub fn len(&self) -> usize {
+        self.state.lock().unwrap().clients.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Who holds a resource now, on its owner's clock.
+    pub fn holder(&self, item: ResourceRef) -> Option<(RequestId, u32)> {
+        let mut st = self.state.lock().unwrap();
+        let now = st.clock.ms();
+        let h = st.clients.get_mut(&item.owner)?;
+        h.table.expire(&mut h.owner, now);
+        h.table.holder(item.item)
+    }
+
+    /// Every grant made so far (only with `record_grants`).
+    pub fn granted(&self) -> BTreeSet<(ResourceRef, RequestId, u32)> {
+        self.state.lock().unwrap().granted.clone()
+    }
+
+    /// The claim tables' counters, summed over all hosted clients.
+    pub fn claim_stats(&self) -> ClaimStats {
+        let st = self.state.lock().unwrap();
+        let mut s = ClaimStats::default();
+        for h in st.clients.values() {
+            let t = &h.table.stats;
+            s.granted += t.granted;
+            s.repeated += t.repeated;
+            s.taken_over += t.taken_over;
+            s.refused_held += t.refused_held;
+            s.refused_superseded += t.refused_superseded;
+            s.refused_unknown += t.refused_unknown;
+            s.released += t.released;
+            s.ignored_releases += t.ignored_releases;
+            s.expired += t.expired;
+        }
+        s
+    }
+
+    /// A new lease length (`SharedConfig::lease_ms`) for grants from now on.
+    pub fn set_lease_ms(&self, lease_ms: u64) {
+        let mut st = self.state.lock().unwrap();
+        st.cfg.lease_ms = lease_ms;
+        for h in st.clients.values_mut() {
+            h.table.set_lease_ms(lease_ms);
+        }
+    }
+
+    /// Every hosted client leaves, then the listener closes.
+    pub fn shutdown(self) {
+        let ids: Vec<ClientId> = self.state.lock().unwrap().clients.keys().copied().collect();
+        for id in ids {
+            self.leave(id);
+        }
+        for t in &self.tasks {
+            t.abort();
+        }
+    }
+}
+
+impl Drop for ClientHost {
+    fn drop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+    }
+}
+
+/// One connection from a claimer: each claim gets its answer on the same connection.
+async fn serve_claims(stream: TcpStream, state: Arc<Mutex<HostState>>, servers: Client) {
+    let (mut rd, wr) = stream.into_split();
+    let mut w = BufWriter::new(wr);
+    while let Ok(bytes) = read_frame(&mut rd).await {
+        let Ok(Frame::Claim(msg)) = bincode::deserialize::<Frame>(&bytes) else { continue };
+        let (answer, update) = state.lock().unwrap().handle(&msg);
+        // The owner's row changed (a grant, takeover or release): the servers hear it now, not at
+        // the next heartbeat.
+        if let Some(u) = update {
+            servers.dir_send(&u);
+        }
+        if let Some(a) = answer {
+            if write_frame(&mut w, &encode(&Frame::Claim(a))).await.is_err() || w.flush().await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A user client claiming directly
+// ---------------------------------------------------------------------------
+
+/// A user client claiming resources itself, straight from their owners: the "client to resource"
+/// path. The same messages and rules as a server's claims, with `Claimer::Client`.
+pub struct DirectClaim {
+    pub round: ClaimRound,
+    addrs: HashMap<ResourceRef, String>,
+    conns: HashMap<String, BufWriter<OwnedWriteHalf>>,
+    answers_tx: mpsc::UnboundedSender<ClaimMsg>,
+    answers: mpsc::UnboundedReceiver<ClaimMsg>,
+    clock: Clock,
+    cfg: RoundConfig,
+}
+
+impl DirectClaim {
+    /// Claim every item (each with its owner's address from the directory) and wait until all are
+    /// granted or the round has failed. `round.state()` says which.
+    pub async fn run(claimer: ClientId, request: RequestId, attempt: u32, items: &[(ResourceRef, String)], cfg: RoundConfig) -> DirectClaim {
+        let clock = Clock::new();
+        let refs: Vec<ResourceRef> = items.iter().map(|(r, _)| *r).collect();
+        let (round, sends) = ClaimRound::start(request, attempt, 1, Claimer::Client(claimer), &refs, cfg.clone(), clock.ms());
+        let (answers_tx, answers) = mpsc::unbounded_channel();
+        let addrs = items.iter().cloned().collect();
+        let mut c = DirectClaim { round, addrs, conns: HashMap::new(), answers_tx, answers, clock, cfg };
+        c.send_all(sends).await;
+        let step = Duration::from_millis((c.cfg.retry_ms / 4).max(5));
+        while c.round.state() == RoundState::Claiming {
+            let out = tokio::select! {
+                Some(m) = c.answers.recv() => c.round.on_answer(&m),
+                _ = tokio::time::sleep(step) => c.round.tick(c.clock.ms()),
+            };
+            c.send_all(out).await;
+        }
+        c
+    }
+
+    /// Release everything this claim may hold.
+    pub async fn release(&mut self) {
+        let out = self.round.release_all();
+        self.send_all(out).await;
+    }
+
+    /// Whether every item is held now, on this client's own count of the leases.
+    pub fn holds_all(&self) -> bool {
+        let now = self.clock.ms();
+        self.round.state() == RoundState::Held && self.round.items().all(|it| self.round.holds(*it, now))
+    }
+
+    async fn send_all(&mut self, msgs: Vec<ClaimMsg>) {
+        for m in msgs {
+            let Some(addr) = self.addrs.get(&m.item()).cloned() else { continue };
+            if !self.conns.contains_key(&addr) {
+                let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(&addr)).await else { continue };
+                let _ = stream.set_nodelay(true);
+                let (mut rd, wr) = stream.into_split();
+                let tx = self.answers_tx.clone();
+                tokio::spawn(async move {
+                    while let Ok(bytes) = read_frame(&mut rd).await {
+                        if let Ok(Frame::Claim(m)) = bincode::deserialize::<Frame>(&bytes) {
+                            let _ = tx.send(m);
+                        }
+                    }
+                });
+                self.conns.insert(addr.clone(), BufWriter::new(wr));
+            }
+            let w = self.conns.get_mut(&addr).unwrap();
+            if write_frame(w, &encode(&Frame::Claim(m))).await.is_err() || w.flush().await.is_err() {
+                // Lost; the round sends it again.
+                self.conns.remove(&addr);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::ClientConfig;
+    use crate::types::ResourceKind;
+
+    fn resource(id: ClientId, kind: ResourceKind) -> Row {
+        let item = ResourceItem { item: 0, kind, quantity: 1, available: true };
+        Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: 3, caps: Caps::kind(kind), addr: String::new(), resources: vec![item] }
+    }
+
+    /// Two user clients claim one pump directly over TCP: one is granted, the other refused, and
+    /// after a release the second gets it.
+    #[tokio::test]
+    async fn two_claimers_for_one_resource_over_tcp() {
+        let servers = Client::connect(&[], ClientConfig::default());
+        let cfg = HostConfig { lease_ms: 5_000, record_grants: true, ..HostConfig::default() };
+        let host = ClientHost::start("127.0.0.1:0", None, servers, cfg).await.unwrap();
+        host.add(resource(40, ResourceKind::Pump));
+        let pump = ResourceRef { owner: 40, item: 0 };
+        let items = vec![(pump, host.addr().to_string())];
+        let (r1, r2) = (RequestId { client: 1, seq: 1 }, RequestId { client: 2, seq: 1 });
+
+        let mut first = DirectClaim::run(1, r1, 1, &items, RoundConfig::default()).await;
+        assert_eq!(first.round.state(), RoundState::Held);
+        assert!(first.holds_all());
+        let second = DirectClaim::run(2, r2, 1, &items, RoundConfig::default()).await;
+        assert_eq!(second.round.state(), RoundState::Failed);
+        assert_eq!(second.round.refusals()[0].reason, RefuseReason::Held);
+        assert_eq!(host.holder(pump), Some((r1, 1)));
+        assert!(!host.row(40).unwrap().resources[0].available, "the row shows the pump taken");
+
+        first.release().await;
+        for _ in 0..100 {
+            if host.holder(pump).is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(host.holder(pump), None, "released by the holder");
+        let third = DirectClaim::run(2, r2, 1, &items, RoundConfig::default()).await;
+        assert_eq!(third.round.state(), RoundState::Held);
+        assert_eq!(host.granted(), [(pump, r1, 1), (pump, r2, 1)].into_iter().collect());
+        let s = host.claim_stats();
+        assert_eq!((s.granted, s.refused_held, s.released), (2, 1, 1));
+    }
+
+    /// A claim for an owner the listener does not host is refused at once. A stopped client answers
+    /// nothing, so the claim is sent `tries` times and then given up.
+    #[tokio::test]
+    async fn unknown_and_stopped_owners() {
+        let servers = Client::connect(&[], ClientConfig::default());
+        let host = ClientHost::start("127.0.0.1:0", None, servers, HostConfig::default()).await.unwrap();
+        let cfg = RoundConfig { retry_ms: 20, tries: 3 };
+        let request = RequestId { client: 1, seq: 1 };
+        let ghost = ResourceRef { owner: 99, item: 0 };
+        let c = DirectClaim::run(1, request, 1, &[(ghost, host.addr().to_string())], cfg.clone()).await;
+        assert_eq!(c.round.refusals()[0].reason, RefuseReason::NoSuchItem);
+
+        host.add(resource(41, ResourceKind::Medic));
+        host.stop(41);
+        let started = Instant::now();
+        let c = DirectClaim::run(1, request, 1, &[(ResourceRef { owner: 41, item: 0 }, host.addr().to_string())], cfg).await;
+        assert_eq!(c.round.state(), RoundState::Failed);
+        assert!(c.round.refusals().is_empty(), "no answer, so no refusal either");
+        assert!(started.elapsed() >= Duration::from_millis(40), "given up only after its tries");
+    }
+}

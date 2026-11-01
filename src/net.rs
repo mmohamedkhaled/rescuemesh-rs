@@ -71,13 +71,16 @@ pub enum MsgClass {
     Ping = 5,
     ClientIn = 6,
     ClientOut = 7,
+    DirIn = 8,
+    DirOut = 9,
+    Claim = 10,
 }
 
 /// Counts of messages and bytes sent, by class. Election overhead is read from here.
 #[derive(Default)]
 pub struct NetStats {
-    counts: [AtomicU64; 8],
-    bytes: [AtomicU64; 8],
+    counts: [AtomicU64; 11],
+    bytes: [AtomicU64; 11],
 }
 
 impl NetStats {
@@ -98,6 +101,9 @@ impl NetStats {
             ping: self.get(MsgClass::Ping),
             client_in: self.get(MsgClass::ClientIn),
             client_out: self.get(MsgClass::ClientOut),
+            dir_in: self.get(MsgClass::DirIn),
+            dir_out: self.get(MsgClass::DirOut),
+            claim: self.get(MsgClass::Claim),
         }
     }
 }
@@ -117,6 +123,7 @@ fn classify(msg: &PeerMsg) -> MsgClass {
         },
         PeerMsg::Bid(_) => MsgClass::Bid,
         PeerMsg::Ping { .. } | PeerMsg::Pong { .. } => MsgClass::Ping,
+        PeerMsg::Dir(_) => MsgClass::DirOut,
     }
 }
 
@@ -285,9 +292,19 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
                         stats.add(MsgClass::ClientIn, bytes.len() + 4);
                         Event::Client { id, op, reply: tx.clone() }
                     }
+                    // Directory traffic goes through the same switch, so a silent server's copy
+                    // misses updates as it would after a real failure (design log D77).
+                    ClientMsg::Dir(msg) => {
+                        if silent.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        stats.add(MsgClass::DirIn, bytes.len() + 4);
+                        Event::Dir { msg, reply: tx.clone() }
+                    }
                 }
             }
-            Frame::Reply(_) => continue,
+            // Claims go to resource clients' listeners, not to servers.
+            Frame::Reply(_) | Frame::Claim(_) => continue,
         };
         if events.send(ev).is_err() {
             break;

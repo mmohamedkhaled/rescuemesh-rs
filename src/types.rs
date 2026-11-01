@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::directory::msg::{ClaimMsg, DirMsg, ResourceRef};
+use crate::directory::DirStats;
 use crate::paxos::PaxosMsg;
 
 pub type NodeId = u8;
@@ -378,6 +380,15 @@ pub enum CmdKind {
     Gc {
         before_ms: u64,
     },
+    /// Directory mode (design log D82): accept a plan if the attempt is current. Every resource in it
+    /// was claimed from its owner, which granted it, before this was proposed; `claimed[i]` names
+    /// `plan.items[i]`. The log checks no resource and keeps no lease: the owners hold them.
+    CompleteClaimed {
+        request: RequestId,
+        attempt: u32,
+        plan: Plan,
+        claimed: Vec<ResourceRef>,
+    },
 }
 
 /// Result of applying one command to the state machine.
@@ -400,9 +411,14 @@ pub enum Outcome {
 /// Everything that travels on a TCP connection is one of these.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Frame {
-    Peer { from: NodeId, msg: PeerMsg },
+    Peer {
+        from: NodeId,
+        msg: PeerMsg,
+    },
     Client(ClientMsg),
     Reply(NodeReply),
+    /// To and from a resource client's own listener: claims and their answers (design log D78).
+    Claim(ClaimMsg),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -418,6 +434,8 @@ pub enum PeerMsg {
         seq: u64,
         sent_us: u64,
     },
+    /// The directory between servers: a returning server asks a peer for its table.
+    Dir(DirMsg),
 }
 
 /// BID(requestId, attempt, nodeId, cost, sampleVersion, nonce) from the survey,
@@ -440,14 +458,25 @@ pub enum ClientOp {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ClientMsg {
-    Request { id: RequestId, op: ClientOp },
+    Request {
+        id: RequestId,
+        op: ClientOp,
+    },
     Admin(AdminReq),
+    /// A client's own row (publish, heartbeat, leave) or a directory query.
+    Dir(DirMsg),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum NodeReply {
-    Response { id: RequestId, node: NodeId, result: OpResult },
+    Response {
+        id: RequestId,
+        node: NodeId,
+        result: OpResult,
+    },
     Admin(AdminResp),
+    /// The answer to a directory query, from this server's copy.
+    Dir(DirMsg),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -521,6 +550,38 @@ pub struct NetCounters {
     pub ping: (u64, u64),
     pub client_in: (u64, u64),
     pub client_out: (u64, u64),
+    /// Directory messages from clients (rows, heartbeats, leaves, queries), counted as received.
+    pub dir_in: (u64, u64),
+    /// Directory messages sent: query answers to clients, tables to and from peers.
+    pub dir_out: (u64, u64),
+    /// Claims and releases sent to resources.
+    pub claim: (u64, u64),
+}
+
+/// What a server's directory-mode worker did with claims (design log D82).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ClaimCounters {
+    /// Claim rounds started (one per plan that needs resources), and how they ended.
+    pub rounds: u64,
+    pub held: u64,
+    pub failed: u64,
+    /// Refused items, by reason.
+    pub refused_held: u64,
+    pub refused_superseded: u64,
+    pub refused_unknown: u64,
+    /// Rounds that held every item with less than the margin left: released, and planned again.
+    pub too_late: u64,
+    /// Plans the log accepted after this server's count of the lease had run out.
+    pub late_acceptances: u64,
+    /// Plans the log did not accept (stale, rejected, or another attempt's plan was accepted).
+    pub not_accepted: u64,
+    /// Plans made again after a failed or too-late round, and requests given up on (escalated).
+    pub replans: u64,
+    pub escalations: u64,
+    /// Release messages sent.
+    pub releases: u64,
+    /// Time from starting a round to holding every item, summed over `held` rounds.
+    pub claim_us: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -594,6 +655,15 @@ pub struct NodeStatus {
     /// Peer messages dropped and duplicated on purpose (`AdminReq::Chaos`).
     pub chaos_dropped: u64,
     pub chaos_duplicated: u64,
+    /// The directory copy (design log D77): live rows, the fingerprint of their keys, and whether
+    /// one heartbeat period has passed since the copy started or took in a peer's table.
+    pub dir_rows: u64,
+    pub dir_hash: u64,
+    pub dir_settled: bool,
+    pub dir: DirStats,
+    /// Where this node plans from: "cloud" (resources in the log) or "directory".
+    pub resource_source: String,
+    pub claims: ClaimCounters,
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::directory::msg::ResourceRef;
 use crate::planner::{ResView, WorldView, ZONES};
 use crate::select;
 use crate::types::*;
@@ -116,6 +117,7 @@ impl StateMachine {
             CmdKind::Assign { request, incident, worker, selection } => self.assign(*request, incident, *worker, selection, ts),
             CmdKind::Reassign { request, old_attempt, worker, selection } => self.reassign(*request, *old_attempt, *worker, selection, ts),
             CmdKind::Complete { request, attempt, plan } => self.complete(*request, *attempt, plan, ts),
+            CmdKind::CompleteClaimed { request, attempt, plan, claimed } => self.complete_claimed(*request, *attempt, plan, claimed, ts),
             CmdKind::ExpireLeases { items } => {
                 for (id, version) in items {
                     if let Some(r) = self.resources.get_mut(id) {
@@ -249,6 +251,33 @@ impl StateMachine {
             let r = self.resources.get_mut(&it.resource).unwrap();
             r.lease = Some(Lease { request, expires_ms });
             r.version += 1;
+        }
+        if let Some(inc) = self.incidents.get_mut(&request) {
+            inc.status = IncidentStatus::Planned;
+        }
+        let rec = self.requests.get_mut(&request).unwrap();
+        rec.done = Some(Done { plan: plan.clone(), done_ms: ts });
+        let worker = rec.worker;
+        self.open.remove(&request);
+        *self.stats.completed.entry(worker).or_default() += 1;
+        Outcome::Ok
+    }
+
+    /// Directory mode (design log D82). The owners have already granted every resource, so only the
+    /// request is checked: known, not completed, and this attempt current. No lease is kept here.
+    fn complete_claimed(&mut self, request: RequestId, attempt: u32, plan: &Plan, claimed: &[ResourceRef], ts: u64) -> Outcome {
+        let Some(rec) = self.requests.get(&request) else { return Outcome::Rejected };
+        if rec.done.is_some() {
+            return Outcome::Duplicate;
+        }
+        if rec.attempt != attempt {
+            self.stats.stale_completions += 1;
+            return Outcome::Stale;
+        }
+        // One owner and item per plan item, and no item twice.
+        let distinct = claimed.iter().collect::<BTreeSet<_>>().len() == claimed.len();
+        if claimed.len() != plan.items.len() || !distinct {
+            return Outcome::Rejected;
         }
         if let Some(inc) = self.incidents.get_mut(&request) {
             inc.status = IncidentStatus::Planned;
@@ -417,6 +446,34 @@ mod tests {
         sm.apply(1, &cmd(100, assign(3, R1)));
         let re = CmdKind::Reassign { request: R1, old_attempt: 1, worker: 3, selection: Selection::StaticId };
         assert_eq!(sm.apply(2, &cmd(120, re)), Outcome::Rejected);
+    }
+
+    /// Directory mode: the owners have granted the resources, so the log checks only the attempt. Two
+    /// different plans for one request are not both accepted, and the log keeps no lease.
+    #[test]
+    fn a_claimed_plan_is_accepted_for_the_current_attempt_only() {
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, assign(3, R1)));
+        let pump = ResourceRef { owner: 40, item: 0 };
+        let item = PlanItem { resource: 40, version: 7, kind: ResourceKind::Pump, zone: 3, eta: 1 };
+        let plan = Plan { items: vec![item], ..Plan::default() };
+        let claimed = |attempt, claimed: Vec<ResourceRef>| CmdKind::CompleteClaimed { request: R1, attempt, plan: plan.clone(), claimed };
+        // Input checks: one owner and item per plan item, none twice.
+        assert_eq!(sm.apply(2, &cmd(110, claimed(1, vec![]))), Outcome::Rejected);
+        assert_eq!(sm.apply(3, &cmd(110, claimed(1, vec![pump, pump]))), Outcome::Rejected);
+        // The request moves to node 2; the old attempt's plan is stale, the new one is accepted once.
+        sm.apply(4, &cmd(120, CmdKind::MarkIneligible { node: 3 }));
+        sm.apply(5, &cmd(121, CmdKind::Reassign { request: R1, old_attempt: 1, worker: 2, selection: Selection::StaticId }));
+        assert_eq!(sm.apply(6, &cmd(130, claimed(1, vec![pump]))), Outcome::Stale);
+        assert_eq!(sm.apply(7, &cmd(140, claimed(2, vec![pump]))), Outcome::Ok);
+        assert_eq!(sm.apply(8, &cmd(150, claimed(2, vec![pump]))), Outcome::Duplicate);
+        // A finished request cannot be reassigned, so its attempt names the plan that was accepted.
+        let again = CmdKind::Reassign { request: R1, old_attempt: 2, worker: 1, selection: Selection::StaticId };
+        assert_eq!(sm.apply(9, &cmd(160, again)), Outcome::Stale);
+        assert_eq!(sm.requests[&R1].attempt, 2);
+        assert_eq!(sm.requests[&R1].done.as_ref().map(|d| d.plan.items.len()), Some(1));
+        assert!(sm.open.is_empty() && sm.resources.is_empty(), "nothing is leased in the log");
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Planned);
     }
 
     #[test]

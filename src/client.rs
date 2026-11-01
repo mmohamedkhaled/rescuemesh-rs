@@ -11,6 +11,9 @@
 //!
 //! Parallelization model: one `Client` owns one TCP connection per cloud peer
 //! and may be shared by any number of concurrent tasks (simulated users).
+//!
+//! The directory (design log D77) uses the same links: a client's own row goes to every peer
+//! (`dir_send`), and a query goes to every peer and takes the first answer (`dir_query`).
 
 use std::collections::HashMap;
 use std::io;
@@ -22,6 +25,7 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::directory::msg::{DirMsg, Query, Row, Update};
 use crate::net::{encode, read_frame, write_frame};
 use crate::types::*;
 
@@ -59,10 +63,24 @@ pub enum ClientError {
 /// Callers waiting for each request. Usually one; two tasks that ask for the same request both wait.
 type Pending = Mutex<HashMap<RequestId, Vec<oneshot::Sender<(NodeId, OpResult)>>>>;
 
+/// Directory queries waiting for their first answer, by query ID.
+type Queries = Mutex<HashMap<u64, oneshot::Sender<(NodeId, Vec<Row>)>>>;
+
+/// The answer to a directory query, from the first server that answered.
+#[derive(Debug)]
+pub struct DirAnswer {
+    pub rows: Vec<Row>,
+    pub server: NodeId,
+    pub latency_us: u64,
+    pub retries: u32,
+}
+
 struct Inner {
     links: Vec<mpsc::UnboundedSender<Vec<u8>>>,
     pending: Pending,
     duplicates: AtomicU64,
+    queries: Queries,
+    next_qid: AtomicU64,
     cfg: ClientConfig,
 }
 
@@ -81,7 +99,8 @@ impl Client {
             links.push(tx);
             rxs.push(rx);
         }
-        let inner = Arc::new(Inner { links, pending: Mutex::new(HashMap::new()), duplicates: AtomicU64::new(0), cfg });
+        let inner =
+            Arc::new(Inner { links, pending: Mutex::new(HashMap::new()), duplicates: AtomicU64::new(0), queries: Mutex::new(HashMap::new()), next_qid: AtomicU64::new(1), cfg });
         for (addr, rx) in addrs.iter().zip(rxs) {
             tokio::spawn(link(addr.clone(), rx, inner.clone()));
         }
@@ -131,6 +150,56 @@ impl Client {
     }
 }
 
+impl Client {
+    /// Send a client's own row (or its leave) to every peer. No answer: the heartbeat repairs a loss.
+    pub fn dir_send(&self, update: &Update) {
+        let bytes = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Update(update.clone()))));
+        for l in &self.inner.links {
+            let _ = l.send(bytes.clone());
+        }
+    }
+
+    /// Ask every peer; the first answer is used. A peer answers from its own copy, and only when that
+    /// copy is settled, so one that has just returned from a silence stays quiet and another answers.
+    pub async fn dir_query(&self, query: Query) -> Result<DirAnswer, ClientError> {
+        let qid = self.inner.next_qid.fetch_add(1, Ordering::Relaxed);
+        let bytes = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Query { qid, query })));
+        let (tx, mut rx) = oneshot::channel();
+        self.inner.queries.lock().unwrap().insert(qid, tx);
+        let _forget = ForgetQuery { inner: &self.inner, qid };
+        let started = Instant::now();
+        let mut timeout = self.inner.cfg.timeout_ms;
+        let mut retries = 0;
+        loop {
+            for l in &self.inner.links {
+                let _ = l.send(bytes.clone());
+            }
+            match tokio::time::timeout(Duration::from_millis(timeout), &mut rx).await {
+                Ok(Ok((server, rows))) => return Ok(DirAnswer { rows, server, latency_us: started.elapsed().as_micros() as u64, retries }),
+                Ok(Err(_)) | Err(_) => {
+                    if started.elapsed().as_millis() as u64 >= self.inner.cfg.deadline_ms {
+                        return Err(ClientError::Timeout { retries });
+                    }
+                    retries += 1;
+                    let jitter = crate::util::mix(qid ^ retries as u64) % (timeout / 4 + 1);
+                    timeout = (timeout * 2).min(self.inner.cfg.max_timeout_ms) + jitter;
+                }
+            }
+        }
+    }
+}
+
+struct ForgetQuery<'a> {
+    inner: &'a Inner,
+    qid: u64,
+}
+
+impl Drop for ForgetQuery<'_> {
+    fn drop(&mut self) {
+        self.inner.queries.lock().unwrap().remove(&self.qid);
+    }
+}
+
 struct Forget<'a> {
     inner: &'a Inner,
     id: RequestId,
@@ -158,19 +227,30 @@ async fn link(addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8>>, inner: Arc
             let reader_inner = inner.clone();
             let reader = tokio::spawn(async move {
                 while let Ok(bytes) = read_frame(&mut rd).await {
-                    if let Ok(Frame::Reply(NodeReply::Response { id, node, result })) = bincode::deserialize::<Frame>(&bytes) {
-                        let waiting = reader_inner.pending.lock().unwrap().remove(&id);
-                        match waiting {
-                            Some(txs) => {
-                                for tx in txs {
-                                    let _ = tx.send((node, result.clone()));
+                    match bincode::deserialize::<Frame>(&bytes) {
+                        Ok(Frame::Reply(NodeReply::Response { id, node, result })) => {
+                            let waiting = reader_inner.pending.lock().unwrap().remove(&id);
+                            match waiting {
+                                Some(txs) => {
+                                    for tx in txs {
+                                        let _ = tx.send((node, result.clone()));
+                                    }
+                                }
+                                // Another peer already answered this request.
+                                None => {
+                                    reader_inner.duplicates.fetch_add(1, Ordering::Relaxed);
                                 }
                             }
-                            // Another peer already answered this request.
+                        }
+                        Ok(Frame::Reply(NodeReply::Dir(DirMsg::QueryResult { qid, server, rows }))) => match reader_inner.queries.lock().unwrap().remove(&qid) {
+                            Some(tx) => {
+                                let _ = tx.send((server, rows));
+                            }
                             None => {
                                 reader_inner.duplicates.fetch_add(1, Ordering::Relaxed);
                             }
-                        }
+                        },
+                        _ => {}
                     }
                 }
                 let _ = closed_tx.send(());
@@ -223,6 +303,27 @@ pub async fn admin(addr: &str, req: AdminReq) -> io::Result<AdminResp> {
     match tokio::time::timeout(Duration::from_secs(5), fut).await {
         Ok(r) => r,
         Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "admin request timed out")),
+    }
+}
+
+/// Ask one node's directory copy, and nobody else's. For comparing the copies (`rm-ctl dir`); a node
+/// whose copy is not settled does not answer, which shows here as a timeout.
+pub async fn dir_query_at(addr: &str, query: Query) -> io::Result<Vec<Row>> {
+    let fut = async {
+        let mut stream = TcpStream::connect(addr).await?;
+        let _ = stream.set_nodelay(true);
+        write_frame(&mut stream, &encode(&Frame::Client(ClientMsg::Dir(DirMsg::Query { qid: 1, query })))).await?;
+        stream.flush().await?;
+        loop {
+            let bytes = read_frame(&mut stream).await?;
+            if let Ok(Frame::Reply(NodeReply::Dir(DirMsg::QueryResult { rows, .. }))) = bincode::deserialize::<Frame>(&bytes) {
+                return Ok(rows);
+            }
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(2), fut).await {
+        Ok(r) => r,
+        Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "no answer (the copy is not settled, or the node is silent)")),
     }
 }
 
