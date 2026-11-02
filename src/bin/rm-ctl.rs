@@ -1,6 +1,7 @@
 //! Control tool for a running cluster: inspect state, inject faults and load,
 //! and change the shared configuration.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use rescuemesh::client::{admin, dir_query_at, status};
@@ -13,7 +14,10 @@ rm-ctl [--nodes a:p,b:p,c:p] <command>
 
   status                         one line per node
   watch [--interval MS]          repeat status
-  check                          verify that caught-up nodes hold identical state
+  check                          verify that caught-up nodes hold identical state, and in directory
+                                 mode that their records of which plan was taken agree
+  direct                         directory mode without the log: candidates, suspicions, late bids,
+                                 Take messages, outcomes known, and the log's backlog, per node
   json                           full status of every node as JSON
   silence --node N --ms D        node N ignores all traffic for D ms
   burn --node N --threads T --ms D   artificial CPU load on node N
@@ -146,7 +150,10 @@ async fn main() {
                         println!("node {} applied {} hash {:016x}", s.id, s.applied, s.state_hash);
                     }
                     println!("{}", if same { "CONSISTENT" } else { "DIVERGED" });
-                    std::process::exit(if same { 0 } else { 1 });
+                    // Directory mode: each server's own record of the plan the client took (design
+                    // log D90). Requests not yet confirmed everywhere may differ; confirmed ones may not.
+                    let outcomes_agree = if st.iter().any(|s| s.resource_source == "directory") { check_outcomes(&addrs).await } else { true };
+                    std::process::exit(if same && outcomes_agree { 0 } else { 1 });
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
@@ -177,6 +184,7 @@ async fn main() {
             send(&to, AdminReq::Fault { victim, duration_ms }).await
         }
         Some("dir") => directory(&args, &addrs).await,
+        Some("direct") => print_direct(&addrs).await,
         Some("transfer") => {
             eprintln!("transfer belongs to the Raft build (tag raft-final): the shared log has no coordinator to hand over");
             std::process::exit(2);
@@ -308,6 +316,76 @@ async fn directory(args: &Args, addrs: &[String]) {
             eprint!("{USAGE}");
             std::process::exit(2);
         }
+    }
+}
+
+/// Compare the servers' records of which plan the client took, on the requests they have in common.
+async fn check_outcomes(addrs: &[String]) -> bool {
+    let mut held: Vec<(usize, BTreeMap<RequestId, ConfirmedRow>)> = Vec::new();
+    for (i, a) in addrs.iter().enumerate() {
+        if let Ok(AdminResp::Confirmed(rows)) = admin(a, AdminReq::Confirmed).await {
+            held.push((i + 1, rows.into_iter().map(|r| (r.request, r)).collect()));
+        }
+    }
+    let mut differ = 0;
+    let all: BTreeSet<RequestId> = held.iter().flat_map(|(_, m)| m.keys().copied()).collect();
+    let mut everywhere = 0;
+    for id in &all {
+        let rows: Vec<&ConfirmedRow> = held.iter().filter_map(|(_, m)| m.get(id)).collect();
+        if rows.len() == held.len() {
+            everywhere += 1;
+        }
+        if rows.iter().any(|r| (r.worker, r.attempt, r.plan_hash) != (rows[0].worker, rows[0].attempt, rows[0].plan_hash)) {
+            differ += 1;
+            if differ <= 10 {
+                println!("  {id}: {:?}", rows.iter().map(|r| (r.worker, r.attempt, format!("{:016x}", r.plan_hash))).collect::<Vec<_>>());
+            }
+        }
+    }
+    let counts: Vec<String> = held.iter().map(|(n, m)| format!("node {n} {}", m.len())).collect();
+    println!("outcomes known: {}; on every node {everywhere}; recorded differently {differ}", counts.join(", "));
+    println!("{}", if differ == 0 { "OUTCOMES AGREE" } else { "OUTCOMES DIFFER" });
+    differ == 0
+}
+
+/// A list of node IDs as `1,2,3`, or `-` if empty (one field for awk).
+fn ids(v: &[NodeId]) -> String {
+    if v.is_empty() {
+        "-".into()
+    } else {
+        v.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",")
+    }
+}
+
+async fn print_direct(addrs: &[String]) {
+    println!(
+        "{:<4} {:<10} {:<10} {:<6} {:>9} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>7} {:>7} {:>6} {:>8} {:>7}",
+        "node", "working", "suspects", "record", "confirmed", "late", "stops", "known", "rebids", "wrong", "cancel", "takes", "nottkn", "confl", "backlog", "lag_ms"
+    );
+    for (i, a) in addrs.iter().enumerate() {
+        let Some(s) = status(a).await else {
+            println!("{:<4} unreachable ({a})", i + 1);
+            continue;
+        };
+        println!(
+            "{:<4} {:<10} {:<10} {:<6} {:>9} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>7} {:>7} {:>6} {:>8} {:>7}",
+            s.id,
+            ids(&s.working),
+            ids(&s.suspected),
+            s.record,
+            s.confirmed,
+            s.late_bids,
+            s.late_bid_stops,
+            s.already_taken_replies,
+            s.rebids_after_suspicion,
+            s.wrong_suspicions,
+            s.jobs_cancelled,
+            s.takes,
+            s.not_taken_in,
+            s.accept_conflicts,
+            s.log_backlog,
+            s.log_lag_ms
+        );
     }
 }
 

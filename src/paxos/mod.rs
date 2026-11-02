@@ -48,6 +48,8 @@ pub struct Ballot {
     pub node: NodeId,
 }
 
+/// `Alive.ready`: the sender is caught up and not silent (its `active`). Directory mode counts a peer
+/// as a candidate for work only once it says so (design log D88).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PaxosMsg {
     Prepare { slot: Slot, ballot: Ballot },
@@ -57,7 +59,7 @@ pub enum PaxosMsg {
     Reject { slot: Slot, ballot: Ballot, highest: Ballot },
     Chosen { slot: Slot, ballot: Ballot, value: Option<Value> },
     Compacted { slot: Slot, snapshot: Slot },
-    Alive { chosen_upto: Slot, applied: Slot, max_slot: Slot, max_round: u64 },
+    Alive { chosen_upto: Slot, applied: Slot, max_slot: Slot, max_round: u64, ready: bool },
     CatchUp { from: Slot },
     Slots { first: Slot, values: Vec<Value> },
     Snapshot { index: Slot, data: Vec<u8> },
@@ -550,6 +552,11 @@ impl Paxos {
         self.queue.len()
     }
 
+    /// The proposer's timestamp of the oldest command still waiting for a proposal of its own.
+    pub fn oldest_queued_ts(&self) -> Option<u64> {
+        self.queue.iter().map(|c| c.ts_ms).min()
+    }
+
     /// An inactive node (not caught up, or silent) votes and learns but starts no proposals of
     /// its own and fills no gaps. Proposals already in flight continue.
     pub fn set_active(&mut self, active: bool) {
@@ -782,7 +789,7 @@ impl Paxos {
         }
         if now >= self.next_alive {
             self.next_alive = now + self.cfg.alive_ms;
-            let msg = PaxosMsg::Alive { chosen_upto: self.chosen_upto, applied: self.applied, max_slot: self.max_slot, max_round: self.max_round };
+            let msg = PaxosMsg::Alive { chosen_upto: self.chosen_upto, applied: self.applied, max_slot: self.max_slot, max_round: self.max_round, ready: self.active };
             for i in 0..self.cfg.peers.len() {
                 let p = self.cfg.peers[i];
                 self.send(p, msg.clone(), out);

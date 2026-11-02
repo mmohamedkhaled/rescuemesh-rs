@@ -25,7 +25,7 @@ fn boot(disk: &MemStorage, id: NodeId) -> Paxos {
     let mut node = Paxos::new(PaxosConfig::new(id, peers_of(id)), Box::new(disk.clone()), 1, 9).0;
     let mut out = Out::default();
     let other = peers_of(id)[0];
-    node.handle(other, PaxosMsg::Alive { chosen_upto: 0, applied: 0, max_slot: 0, max_round: 0 }, 1, &mut out);
+    node.handle(other, PaxosMsg::Alive { chosen_upto: 0, applied: 0, max_slot: 0, max_round: 0, ready: true }, 1, &mut out);
     node.flush(&mut out);
     node
 }

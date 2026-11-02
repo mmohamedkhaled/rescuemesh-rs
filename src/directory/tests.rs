@@ -528,7 +528,7 @@ fn claim(request: RequestId, attempt: u32, plan: u32, item: u32) -> ClaimMsg {
 }
 
 fn release(request: RequestId, attempt: u32, plan: u32, item: u32) -> ClaimMsg {
-    ClaimMsg::Release { item: ResourceRef { owner: 7, item }, request, attempt, plan }
+    ClaimMsg::Release { item: ResourceRef { owner: 7, item }, request, attempt, plan, claimer: Claimer::Server(1) }
 }
 
 #[test]
@@ -557,19 +557,45 @@ fn a_repeated_claim_gets_the_same_grant_with_what_is_left_of_it() {
     assert_eq!(table.stats.repeated, 1);
 }
 
+/// Design log D89: the client may already have taken the older attempt's plan, so its lease stands. The
+/// newer attempt is refused (and plans without the item); the older one can claim nothing more.
 #[test]
-fn a_higher_attempt_takes_over_and_a_lower_one_is_refused() {
+fn a_higher_attempt_does_not_take_over_and_a_lower_one_is_refused() {
     let (mut owner, mut table) = pump_owner();
     table.handle(&mut owner, &claim(R1, 1, 1, 1), 100);
-    let takeover = table.handle(&mut owner, &claim(R1, 2, 1, 1), 200);
-    assert!(matches!(takeover, Some(ClaimMsg::Granted { lease_ms: 1_000, .. })));
-    assert_eq!(table.holder(1), Some((R1, 2)));
-    // The superseded attempt can neither claim again nor release the newer attempt's lease.
-    assert!(matches!(table.handle(&mut owner, &claim(R1, 1, 1, 1), 300), Some(ClaimMsg::Refused { reason: RefuseReason::Superseded, .. })));
-    assert!(matches!(table.handle(&mut owner, &claim(R1, 1, 1, 2), 300), Some(ClaimMsg::Refused { reason: RefuseReason::Superseded, .. })), "nor claim another item");
-    table.handle(&mut owner, &release(R1, 1, 1, 1), 300);
-    assert_eq!(table.holder(1), Some((R1, 2)));
-    assert_eq!(table.stats.taken_over, 1);
+    let newer = table.handle(&mut owner, &claim(R1, 2, 1, 1), 200);
+    assert!(matches!(newer, Some(ClaimMsg::Refused { reason: RefuseReason::Held, held_for_ms: 100, .. })), "{newer:?}");
+    assert_eq!(table.holder(1), Some((R1, 1)), "the older attempt keeps its lease");
+    assert_eq!((table.stats.refused_same_request, table.stats.refused_held), (1, 0));
+    // The newer attempt can claim a free item; from then on the older one can claim nothing more.
+    assert!(matches!(table.handle(&mut owner, &claim(R1, 2, 1, 2), 250), Some(ClaimMsg::Granted { .. })));
+    assert!(matches!(table.handle(&mut owner, &claim(R1, 1, 1, 2), 300), Some(ClaimMsg::Refused { reason: RefuseReason::Superseded, .. })));
+    // Neither attempt's release touches the other's item, and the older lease runs to its end.
+    table.handle(&mut owner, &release(R1, 2, 1, 1), 300);
+    assert_eq!(table.holder(1), Some((R1, 1)));
+    assert_eq!(table.expire(&mut owner, 1_099), 0);
+    assert_eq!(table.expire(&mut owner, 1_100), 1);
+    assert_eq!(table.holder(1), None);
+}
+
+/// Design log D93: without the log, two servers can plan the same attempt (a late bid after a plan was
+/// sent). Their claims must not share a grant: the second is refused, and only the holder's release
+/// ends the hold.
+#[test]
+fn two_servers_on_one_attempt_do_not_share_a_grant() {
+    let (mut owner, mut table) = pump_owner();
+    let by = |node, plan| ClaimMsg::Claim { item: ResourceRef { owner: 7, item: 1 }, request: R1, attempt: 1, plan, claimer: Claimer::Server(node) };
+    assert!(matches!(table.handle(&mut owner, &by(2, 1), 100), Some(ClaimMsg::Granted { .. })));
+    let second = table.handle(&mut owner, &by(3, 1), 110);
+    assert!(matches!(second, Some(ClaimMsg::Refused { reason: RefuseReason::Held, held_for_ms: 10, .. })), "{second:?}");
+    // Server 3's release (it lost) does not end server 2's hold; server 2's own retry is the same grant.
+    let release = |node, plan| ClaimMsg::Release { item: ResourceRef { owner: 7, item: 1 }, request: R1, attempt: 1, plan, claimer: Claimer::Server(node) };
+    table.handle(&mut owner, &release(3, 1), 120);
+    assert_eq!(table.holder(1), Some((R1, 1)));
+    assert!(matches!(table.handle(&mut owner, &by(2, 1), 130), Some(ClaimMsg::Granted { lease_ms: 970, .. })));
+    table.handle(&mut owner, &release(2, 1), 140);
+    assert_eq!(table.holder(1), None);
+    assert_eq!((table.stats.refused_same_request, table.stats.ignored_releases), (1, 1));
 }
 
 #[test]
@@ -616,7 +642,7 @@ fn a_round_holds_everything_or_releases_what_it_got() {
     assert!(!round.holds(items[0], 150));
     assert_eq!(round.refusals().len(), 1);
     // A grant that arrives late is released at once.
-    assert_eq!(round.on_answer(&granted(items[2])), vec![ClaimMsg::Release { item: items[2], request: R1, attempt: 1, plan: 1 }]);
+    assert_eq!(round.on_answer(&granted(items[2])), vec![ClaimMsg::Release { item: items[2], request: R1, attempt: 1, plan: 1, claimer: Claimer::Server(1) }]);
     // An answer for another plan is not this round's.
     let (mut other, _) = ClaimRound::start(R1, 1, 2, Claimer::Server(1), &items[..1], RoundConfig::default(), 200);
     other.on_answer(&granted(items[0]));
@@ -870,17 +896,13 @@ impl ClaimSim {
         }
     }
 
-    /// Two different requests never count on one item at the same time. A claimer whose attempt has
-    /// been superseded is left out: the shared log will not accept its plan.
+    /// No two claims count on one item at the same time: not two requests, and not two attempts of one
+    /// request either (design log D89: the client may take an older attempt's plan, so a superseded
+    /// attempt's grant must stay its own until it ends).
     fn check_beliefs(&self) {
         for item in &self.items {
-            let holders: BTreeSet<RequestId> = self
-                .claimers
-                .iter()
-                .filter(|c| self.attempt.get(&c.request) == Some(&c.attempt))
-                .filter(|c| c.rounds.iter().any(|(r, _)| r.attempt == c.attempt && r.holds(*item, self.now)))
-                .map(|c| c.request)
-                .collect();
+            let holders: BTreeSet<(RequestId, u32)> =
+                self.claimers.iter().flat_map(|c| c.rounds.iter().filter(|(r, _)| r.holds(*item, self.now)).map(|(r, _)| (r.request, r.attempt))).collect();
             assert!(holders.len() <= 1, "{item:?} is counted on by {holders:?} at {} ms", self.now);
         }
     }
@@ -901,13 +923,12 @@ impl ClaimSim {
 }
 
 /// What may happen to the holder of an item in one message: a free item is taken; a holder releases,
-/// or its lease has run out; a newer attempt of the same request takes over.
+/// or its lease has run out. Nothing takes an item over while its lease is in force (design log D89).
 fn check_holder_change(before: Option<(RequestId, u32)>, until: Option<u64>, after: Option<(RequestId, u32)>, msg: &ClaimMsg, now: u64) {
     let lapsed = until.is_some_and(|u| u <= now);
     match (before, after) {
         (Some((r1, a1)), Some((r2, a2))) if (r1, a1) != (r2, a2) => {
-            assert!(lapsed || r1 == r2, "the item went from {r1} to {r2} while {r1}'s lease was in force");
-            assert!(lapsed || a2 > a1, "the attempt holding the item went down from {a1} to {a2}");
+            assert!(lapsed, "the item went from ({r1}, {a1}) to ({r2}, {a2}) while the lease was in force");
         }
         (Some((r1, a1)), None) if !lapsed => match msg {
             ClaimMsg::Release { request, attempt, .. } => assert_eq!((*request, *attempt), (r1, a1), "a release that did not name the holder ended its lease"),
@@ -958,7 +979,7 @@ fn claims_never_give_one_item_to_two_requests_and_rounds_end_with_all_or_none() 
         failed += sim.failed_rounds;
         for (_, table) in sim.owners.values() {
             let s = &table.stats;
-            totals.taken_over += s.taken_over;
+            totals.refused_same_request += s.refused_same_request;
             totals.refused_superseded += s.refused_superseded;
             totals.refused_held += s.refused_held;
             totals.repeated += s.repeated;
@@ -968,7 +989,7 @@ fn claims_never_give_one_item_to_two_requests_and_rounds_end_with_all_or_none() 
     }
     assert!(held > 10_000 && failed > 10_000, "{held} held, {failed} failed");
     assert!(
-        totals.taken_over > 0 && totals.refused_superseded > 0 && totals.refused_held > 0 && totals.repeated > 0 && totals.expired > 0 && totals.ignored_releases > 0,
+        totals.refused_same_request > 0 && totals.refused_superseded > 0 && totals.refused_held > 0 && totals.repeated > 0 && totals.expired > 0 && totals.ignored_releases > 0,
         "{totals:?}"
     );
 }

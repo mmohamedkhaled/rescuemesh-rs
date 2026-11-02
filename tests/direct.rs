@@ -1,0 +1,353 @@
+//! End-to-end tests of directory mode without the shared log in the request path (design log D84-D92):
+//! three real nodes, resource clients behind one listener, and the client middleware choosing the plan,
+//! all over TCP on loopback. The directory runs at a tenth of its default timers.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rescuemesh::client::{admin, status, Client, ClientConfig};
+use rescuemesh::directory::msg::{Caps, Claimer, ClientId, ResourceItem, ResourceRef, Role, Row};
+use rescuemesh::directory::net::{ClientHost, HoldEvent, HostConfig};
+use rescuemesh::node::{self, NodeConfig, NodeHandle, ResourceSource};
+use rescuemesh::types::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const HEARTBEAT_MS: u64 = 200;
+const EXPIRY_MS: u64 = 600;
+
+/// Every request, with the plan the client took: `(worker, attempt, plan)`.
+type Taken = BTreeMap<RequestId, (NodeId, u32, Plan)>;
+
+struct Cluster {
+    addrs: Vec<String>,
+    handles: Vec<NodeHandle>,
+    dir: PathBuf,
+}
+
+impl Cluster {
+    async fn start(name: &str, tune: impl Fn(&mut NodeConfig)) -> Cluster {
+        // `RM_TEST_DIR` keeps the nodes' data and event logs somewhere that outlives the test run.
+        let base = std::env::var("RM_TEST_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let dir = base.join(format!("rescuemesh-direct-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut listeners = Vec::new();
+        for _ in 0..3 {
+            listeners.push(TcpListener::bind("127.0.0.1:0").await.unwrap());
+        }
+        let addrs: Vec<String> = listeners.iter().map(|l| l.local_addr().unwrap().to_string()).collect();
+        let mut handles = Vec::new();
+        for (i, listener) in listeners.into_iter().enumerate() {
+            let id = i as NodeId + 1;
+            let peers = (1..=3u8).filter(|p| *p != id).map(|p| (p, addrs[p as usize - 1].clone())).collect();
+            let mut cfg = NodeConfig::new(id, peers, dir.join(format!("node{id}")));
+            cfg.fsync = false;
+            cfg.resources = ResourceSource::Directory;
+            cfg.dir_heartbeat_ms = HEARTBEAT_MS;
+            cfg.dir_expiry_ms = EXPIRY_MS;
+            cfg.event_log = Some(dir.join(format!("node{id}/events.jsonl")));
+            tune(&mut cfg);
+            handles.push(node::start(cfg, listener).unwrap());
+        }
+        let c = Cluster { addrs, handles, dir };
+        c.wait(|st| st.iter().filter(|s| s.ready && s.dir_settled && s.working.len() == 3).count() == 3, "all nodes ready, each counting all three").await;
+        c
+    }
+
+    async fn statuses(&self) -> Vec<NodeStatus> {
+        let mut v = Vec::new();
+        for a in &self.addrs {
+            if let Some(s) = status(a).await {
+                v.push(s);
+            }
+        }
+        v
+    }
+
+    async fn wait(&self, cond: impl Fn(&[NodeStatus]) -> bool, what: &str) -> Vec<NodeStatus> {
+        for _ in 0..300 {
+            let st = self.statuses().await;
+            if cond(&st) {
+                return st;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("timed out waiting for: {what}\n{:#?}", self.statuses().await);
+    }
+
+    fn client(&self, addrs: &[String]) -> Client {
+        Client::connect(addrs, ClientConfig { timeout_ms: 400, max_timeout_ms: 1_000, deadline_ms: 20_000 })
+    }
+
+    /// Resource clients with one item each, every kind, spread over the zones; every copy holds them.
+    async fn resources(&self, n: u64) -> ClientHost {
+        let cfg = HostConfig { heartbeat_ms: HEARTBEAT_MS, lease_ms: SharedConfig::default().lease_ms, retain_ms: 60_000, record_grants: true };
+        let host = ClientHost::start("127.0.0.1:0", None, self.client(&self.addrs), cfg).await.unwrap();
+        for i in 0..n {
+            host.add(resource(1_000 + i, ResourceKind::ALL[(i % 10) as usize], (i * 7 % 256) as ZoneId));
+        }
+        self.wait(|st| st.len() == 3 && st.iter().all(|s| s.dir_settled && s.dir_rows == n && s.dir_hash == st[0].dir_hash), "every copy to hold the resources").await;
+        host
+    }
+
+    /// Wait until the log has recorded every outcome on every node: all caught up to the same slot,
+    /// nothing of their own waiting for the log, `n` requests recorded as taken and none open.
+    async fn recorded(&self, n: u64) -> Vec<NodeStatus> {
+        let st = self
+            .wait(
+                |st| {
+                    st.len() == 3
+                        && st.iter().all(|s| !s.silent && s.ready && s.applied == st[0].applied && s.log_backlog == 0 && s.requests_open == 0)
+                        && st[0].completed_by_node.iter().map(|x| x.1).sum::<u64>() == n
+                },
+                "the log to record every outcome",
+            )
+            .await;
+        assert!(st.iter().all(|s| s.state_hash == st[0].state_hash), "replicas diverged: {st:#?}");
+        st
+    }
+
+    /// Every server's own record of every request is the plan the client took (none is missing: a server
+    /// that missed the client's `Take` learned it from a peer or from the log).
+    async fn check_outcomes(&self, taken: &Taken) {
+        for (i, a) in self.addrs.iter().enumerate() {
+            let Ok(AdminResp::Confirmed(rows)) = admin(a, AdminReq::Confirmed).await else { panic!("node {} gave no records", i + 1) };
+            let rows: BTreeMap<RequestId, ConfirmedRow> = rows.into_iter().map(|r| (r.request, r)).collect();
+            for (id, (worker, attempt, plan)) in taken {
+                let r = rows.get(id).unwrap_or_else(|| panic!("node {} does not know the outcome of {id}", i + 1));
+                assert_eq!((r.worker, r.attempt, r.plan_hash), (*worker, *attempt, plan_hash(plan)), "node {} records another plan for {id}", i + 1);
+            }
+        }
+    }
+
+    async fn stop(self) {
+        for h in self.handles {
+            h.shutdown().await;
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn plan_hash(plan: &Plan) -> u64 {
+    rescuemesh::util::fnv64(&bincode::serialize(plan).unwrap())
+}
+
+fn resource(id: ClientId, kind: ResourceKind, zone: ZoneId) -> Row {
+    let item = ResourceItem { item: 0, kind, quantity: 2, available: true };
+    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item] }
+}
+
+fn incident(seq: u64) -> ClientOp {
+    ClientOp::SubmitIncident(IncidentSpec {
+        reporter: 1,
+        category: Category::ALL[(seq % 7) as usize],
+        zone: (seq * 13 % 256) as ZoneId,
+        severity: 1 + (seq % 5) as u8,
+        created_ms: rescuemesh::util::now_ms(),
+        ttl_ms: 60_000,
+    })
+}
+
+/// `users` simulated users, each sending one request after another until `run` has passed.
+async fn load(client: &Client, users: u64, run: Duration, tag: u64) -> Taken {
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut tasks = Vec::new();
+    for u in 0..users {
+        let (client, stop) = (client.clone(), stop.clone());
+        tasks.push(tokio::spawn(async move {
+            let mut out = Vec::new();
+            let mut seq = 0;
+            while !stop.load(Ordering::Relaxed) {
+                seq += 1;
+                let id = RequestId { client: tag << 16 | u, seq };
+                match client.request(id, incident(seq + u)).await.expect("every request is answered").result {
+                    OpResult::Plan { plan, worker, attempt } => out.push((id, (worker, attempt, plan))),
+                    other => panic!("unexpected result {other:?}"),
+                }
+            }
+            out
+        }));
+    }
+    tokio::time::sleep(run).await;
+    stop.store(true, Ordering::Relaxed);
+    let mut taken = Taken::new();
+    for t in tasks {
+        taken.extend(t.await.unwrap());
+    }
+    taken
+}
+
+/// No plan the client took lost a resource early: every item it names was granted to that request,
+/// attempt and server by its owner, and that hold was not ended by a release (the taken worker keeps
+/// its leases and lets them run out, design log D86, D89, D93). An owner holds an item for one claim at
+/// a time, so no resource was granted to two requests at overlapping times.
+fn check_resources(host: &ClientHost, taken: &Taken) -> usize {
+    let log = host.hold_log();
+    let mut used = 0;
+    for (id, (worker, attempt, plan)) in taken {
+        for it in &plan.items {
+            let item = ResourceRef { owner: it.resource, item: 0 };
+            let ours = |e: &HoldEvent| e.item == item && e.request == *id && e.attempt == *attempt && e.claimer == Claimer::Server(*worker);
+            let Some(grant) = log.iter().rposition(|e| ours(e) && e.granted) else { panic!("{id} attempt {attempt} uses {item:?}, never granted to node {worker}") };
+            assert!(!log[grant..].iter().any(|e| ours(e) && !e.granted), "{id} attempt {attempt}: {item:?} was released although the client took the plan");
+            used += 1;
+        }
+    }
+    used
+}
+
+fn total(st: &[NodeStatus], f: impl Fn(&NodeStatus) -> u64) -> u64 {
+    st.iter().map(f).sum()
+}
+
+/// A relay to `to` that holds every chunk for `delay_ms`, both ways: the client's messages reach that
+/// server late, as when it is busy or its network is slow.
+async fn late_link(to: String, delay_ms: u64) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((inbound, _)) = listener.accept().await {
+            let to = to.clone();
+            tokio::spawn(async move {
+                let Ok(outbound) = TcpStream::connect(&to).await else { return };
+                let (ri, wi) = inbound.into_split();
+                let (ro, wo) = outbound.into_split();
+                tokio::spawn(relay(ri, wo, delay_ms));
+                tokio::spawn(relay(ro, wi, delay_ms));
+            });
+        }
+    });
+    addr
+}
+
+async fn relay(mut rd: tokio::net::tcp::OwnedReadHalf, mut wr: tokio::net::tcp::OwnedWriteHalf, delay_ms: u64) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Instant, Vec<u8>)>();
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 64 * 1024];
+        while let Ok(n) = rd.read(&mut buf).await {
+            if n == 0 || tx.send((Instant::now(), buf[..n].to_vec())).is_err() {
+                return;
+            }
+        }
+    });
+    while let Some((at, chunk)) = rx.recv().await {
+        tokio::time::sleep_until((at + Duration::from_millis(delay_ms)).into()).await;
+        if wr.write_all(&chunk).await.is_err() {
+            return;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_request_ends_with_exactly_one_taken_plan() {
+    let c = Cluster::start("one-plan", |_| {}).await;
+    let host = c.resources(80).await;
+    let client = c.client(&c.addrs);
+    let mut tasks = Vec::new();
+    for seq in 0..120 {
+        let client = client.clone();
+        tasks.push(tokio::spawn(async move {
+            let id = RequestId { client: 5_151, seq };
+            match client.request(id, incident(seq)).await.expect("answered").result {
+                OpResult::Plan { plan, worker, attempt } => (id, (worker, attempt, plan)),
+                other => panic!("unexpected result {other:?}"),
+            }
+        }));
+    }
+    let mut taken = Taken::new();
+    for t in tasks {
+        let (id, outcome) = t.await.unwrap();
+        taken.insert(id, outcome);
+    }
+    let st = c.recorded(120).await;
+    c.check_outcomes(&taken).await;
+    assert!(check_resources(&host, &taken) >= 60, "the plans used resources");
+    assert_eq!(total(&st, |s| s.accept_conflicts), 0, "the log never recorded two plans for one request");
+    assert!(total(&st, |s| s.takes) >= 360, "every server got the Take of every request");
+    assert_eq!(client.take_unacked(), 0);
+    assert!(st.iter().all(|s| s.confirmed == 120));
+    host.shutdown();
+    c.stop().await;
+}
+
+/// A server goes silent under load and returns: every request still ends with one taken plan, no taken
+/// plan loses a resource, and the returning server catches up and agrees with the others (the
+/// state of the log, its directory copy, and its records of the outcomes).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_silenced_under_load_and_its_return() {
+    let c = Cluster::start("silenced", |_| {}).await;
+    let host = c.resources(150).await;
+    let client = c.client(&c.addrs);
+    let silence = {
+        let addr = c.addrs[1].clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            admin(&addr, AdminReq::Silence { duration_ms: 1_500 }).await.unwrap();
+        })
+    };
+    let taken = load(&client, 16, Duration::from_millis(3_500), 1).await;
+    silence.await.unwrap();
+    let st = c.recorded(taken.len() as u64).await;
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
+    // The other two suspected node 2 and bid its open requests again without it.
+    let others = |f: &dyn Fn(&NodeStatus) -> u64| st.iter().filter(|s| s.id != 2).map(f).sum::<u64>();
+    assert!(others(&|s| s.rebids_after_suspicion) > 0, "{st:#?}");
+    let n2 = st.iter().find(|s| s.id == 2).unwrap();
+    assert!(n2.recoveries >= 1 && n2.working.len() == 3, "node 2 is back and counts all three");
+    assert!(st.iter().all(|s| s.working.len() == 3 && s.suspected.is_empty()), "everyone counts node 2 again");
+    c.wait(|st| st.len() == 3 && st.iter().all(|s| s.dir_settled && s.dir_hash == st[0].dir_hash), "the directory copies to agree").await;
+    assert_eq!(total(&st, |s| s.accept_conflicts), 0);
+    host.shutdown();
+    c.stop().await;
+}
+
+/// The requests reach node 3 about 40 ms after the others (a busy server, or a slow network): nodes 1
+/// and 2 decide without its bid, which then arrives late. When node 3's bid is the cheapest, the server
+/// that started planning stops. Node 1 is also slowed (`rm-ctl slow`: 20 ms more per plan), so its bids
+/// cost more. (A slowed planner alone does not make bids late: bids are sent by the event loop.) Every
+/// request still ends with one taken plan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn late_bids_from_a_server_the_requests_reach_late() {
+    let c = Cluster::start("late", |_| {}).await;
+    let host = c.resources(150).await;
+    admin(&c.addrs[0], AdminReq::Slow { delay_ms: 20, duration_ms: 10_000 }).await.unwrap();
+    let addrs = vec![c.addrs[0].clone(), c.addrs[1].clone(), late_link(c.addrs[2].clone(), 40).await];
+    let client = c.client(&addrs);
+    let taken = load(&client, 6, Duration::from_millis(3_000), 2).await;
+    let st = c.recorded(taken.len() as u64).await;
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
+    let late = |f: &dyn Fn(&NodeStatus) -> u64| st.iter().filter(|s| s.id != 3).map(f).sum::<u64>();
+    assert!(late(&|s| s.late_bids) > 10, "node 3's bids arrive after nodes 1 and 2 decided: {st:#?}");
+    assert!(late(&|s| s.late_bid_stops) > 0, "and a cheaper one stops the plan in progress: {st:#?}");
+    assert!(st.iter().any(|s| s.id == 3 && s.jobs_done > 0), "node 3 takes work it bid cheapest for");
+    host.shutdown();
+    c.stop().await;
+}
+
+/// A returning server is a candidate again only once it says it is ready, and in the meantime the
+/// others neither wait for its bids nor give it work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_returning_server_is_counted_once_ready() {
+    let c = Cluster::start("return", |_| {}).await;
+    let host = c.resources(60).await;
+    admin(&c.addrs[2], AdminReq::Silence { duration_ms: 1_000 }).await.unwrap();
+    c.wait(|st| st.iter().filter(|s| s.id != 3).all(|s| s.suspected == vec![3] && s.working.len() == 2), "nodes 1 and 2 to suspect node 3").await;
+    let client = c.client(&c.addrs);
+    let taken = load(&client, 4, Duration::from_millis(500), 3).await;
+    assert!(taken.values().all(|(w, _, _)| *w != 3), "no work for a silent server");
+    let st = c.wait(|st| st.len() == 3 && st.iter().all(|s| s.working.len() == 3), "node 3 to be counted again").await;
+    assert!(st.iter().all(|s| s.suspected.is_empty()));
+    let more = load(&client, 4, Duration::from_millis(1_500), 4).await;
+    let all: Taken = taken.into_iter().chain(more).collect();
+    c.recorded(all.len() as u64).await;
+    c.check_outcomes(&all).await;
+    let workers: BTreeSet<NodeId> = all.values().map(|(w, _, _)| *w).collect();
+    assert!(workers.contains(&3), "node 3 works again: {workers:?}");
+    host.shutdown();
+    c.stop().await;
+}

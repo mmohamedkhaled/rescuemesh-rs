@@ -153,7 +153,7 @@ pub struct HostConfig {
     /// From the shared configuration (`SharedConfig::lease_ms`).
     pub lease_ms: u64,
     pub retain_ms: u64,
-    /// Remember every grant made, for tests and audits.
+    /// Remember every grant made, and every release that ended a hold, for tests and audits.
     pub record_grants: bool,
 }
 
@@ -176,6 +176,20 @@ struct HostState {
     cfg: HostConfig,
     /// Every `(resource, request, attempt)` that was granted, if `record_grants` is set.
     granted: BTreeSet<(ResourceRef, RequestId, u32)>,
+    /// Every hold that began and every hold a release ended, in order, if `record_grants` is set.
+    holds: Vec<HoldEvent>,
+}
+
+/// A hold beginning at an owner (a new grant, not a repeated one) or ended by its holder's release.
+/// Recorded with `HostConfig::record_grants`, for tests and audits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoldEvent {
+    pub item: ResourceRef,
+    pub request: RequestId,
+    pub attempt: u32,
+    pub claimer: Claimer,
+    /// `true`: the hold began; `false`: a release ended it.
+    pub granted: bool,
 }
 
 impl HostState {
@@ -197,9 +211,24 @@ impl HostState {
         if h.stopped {
             return (None, None);
         }
+        // A lease that has run out ends before the claim is looked at, so that `before` is the holder now.
+        h.table.expire(&mut h.owner, now);
+        let before = h.table.holder_of(item.item);
         let answer = h.table.handle(&mut h.owner, msg, now);
-        if let (true, Some(ClaimMsg::Granted { item, request, attempt, .. })) = (self.cfg.record_grants, &answer) {
-            self.granted.insert((*item, *request, *attempt));
+        if self.cfg.record_grants {
+            let event = |request, attempt, claimer, granted| HoldEvent { item, request, attempt, claimer, granted };
+            match (msg, &answer) {
+                (&ClaimMsg::Claim { request, attempt, claimer, .. }, Some(ClaimMsg::Granted { .. })) => {
+                    self.granted.insert((item, request, attempt));
+                    if before != Some((request, attempt, claimer)) {
+                        self.holds.push(event(request, attempt, claimer, true));
+                    }
+                }
+                (&ClaimMsg::Release { request, attempt, claimer, .. }, _) if before == Some((request, attempt, claimer)) && h.table.holder(item.item).is_none() => {
+                    self.holds.push(event(request, attempt, claimer, false));
+                }
+                _ => {}
+            }
         }
         (answer, h.owner.poll(now))
     }
@@ -235,7 +264,7 @@ impl ClientHost {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "address too long for a row"));
         }
         let tick = Duration::from_millis((cfg.heartbeat_ms / 10).clamp(10, 100));
-        let state = Arc::new(Mutex::new(HostState { clients: BTreeMap::new(), clock: Clock::new(), cfg, granted: BTreeSet::new() }));
+        let state = Arc::new(Mutex::new(HostState { clients: BTreeMap::new(), clock: Clock::new(), cfg, granted: BTreeSet::new(), holds: Vec::new() }));
         let mut tasks = Vec::new();
         let (st, srv) = (state.clone(), servers.clone());
         tasks.push(tokio::spawn(async move {
@@ -345,6 +374,13 @@ impl ClientHost {
         self.state.lock().unwrap().granted.clone()
     }
 
+    /// Every hold that began, and every hold a release ended, in order (only with `record_grants`). The
+    /// holds of a plan the client took are never ended by a release: its server keeps the leases and
+    /// lets them run out (design log D86).
+    pub fn hold_log(&self) -> Vec<HoldEvent> {
+        self.state.lock().unwrap().holds.clone()
+    }
+
     /// The claim tables' counters, summed over all hosted clients.
     pub fn claim_stats(&self) -> ClaimStats {
         let st = self.state.lock().unwrap();
@@ -353,7 +389,7 @@ impl ClientHost {
             let t = &h.table.stats;
             s.granted += t.granted;
             s.repeated += t.repeated;
-            s.taken_over += t.taken_over;
+            s.refused_same_request += t.refused_same_request;
             s.refused_held += t.refused_held;
             s.refused_superseded += t.refused_superseded;
             s.refused_unknown += t.refused_unknown;

@@ -223,7 +223,7 @@ pub enum Claimer {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RefuseReason {
-    /// Another request holds it.
+    /// Another request holds it, or an older attempt of this request does (design log D89).
     Held,
     /// This request has a newer attempt, so this one has been superseded.
     Superseded,
@@ -243,11 +243,14 @@ pub enum ClaimMsg {
         plan: u32,
         claimer: Claimer,
     },
+    /// Counts only if it names the holder: request, attempt and claimer (design log D93), and a plan not
+    /// older than the holder's.
     Release {
         item: ResourceRef,
         request: RequestId,
         attempt: u32,
         plan: u32,
+        claimer: Claimer,
     },
     /// `lease_ms` is how much of the lease is left when the resource answers, on its own clock.
     /// `version` is the owner's row version that first showed this grant; a repeated claim gets the same one.

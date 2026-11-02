@@ -203,6 +203,25 @@ struct RunSummary {
     late_acceptances: u64,
     /// Mean time from a round's first claim to holding every item.
     claim_ms: f64,
+    /// Directory mode without the log in the request path (design log D84-D92), summed over the nodes
+    /// for the measured window: bids that came after the decision and the plans they stopped, bids
+    /// answered with `AlreadyTaken`, requests bid again on a suspicion, suspicions that proved wrong,
+    /// plans stopped while running, and `Taken` records naming a different plan (should be 0).
+    late_bids: u64,
+    late_bid_stops: u64,
+    already_taken: u64,
+    rebids_suspicion: u64,
+    wrong_suspicions: u64,
+    jobs_cancelled: u64,
+    accept_conflicts: u64,
+    /// The client middleware: later plans answered with `NotTaken`, `Take` messages sent again, and
+    /// servers that had not acknowledged a `Take` by its request's deadline.
+    not_taken: u64,
+    take_resends: u64,
+    take_unacked: u64,
+    /// How long the oldest command of a node had waited for the shared log, the most seen in any
+    /// sample (needs --sample-ms) or at the end of the run.
+    log_lag_ms: u64,
 }
 
 fn gen_incident(rng: &mut SplitMix64, user: u64) -> IncidentSpec {
@@ -544,6 +563,8 @@ async fn run_once(p: &Params) -> RunSummary {
         fault = t.await.ok();
     }
     let duplicates: u64 = clients.iter().map(|c| c.duplicates()).sum();
+    let client_count = |f: &dyn Fn(&Client) -> u64| clients.iter().map(f).sum::<u64>();
+    let (not_taken, take_resends, take_unacked) = (client_count(&|c| c.not_taken()), client_count(&|c| c.take_resends()), client_count(&|c| c.take_unacked()));
     let before = baseline.await.unwrap_or_default();
     let after = cluster_status(&p.nodes).await;
     if p.chaos.0 > 0.0 || p.chaos.1 > 0.0 {
@@ -653,6 +674,17 @@ async fn run_once(p: &Params) -> RunSummary {
         gap_fills: delta_sum(&|s| s.gap_fills),
         catchup_slots: delta_sum(&|s| s.catchup_slots),
         catchup_snapshots: delta_sum(&|s| s.catchup_snapshots),
+        late_bids: delta_sum(&|s| s.late_bids),
+        late_bid_stops: delta_sum(&|s| s.late_bid_stops),
+        already_taken: delta_sum(&|s| s.already_taken_replies),
+        rebids_suspicion: delta_sum(&|s| s.rebids_after_suspicion),
+        wrong_suspicions: delta_sum(&|s| s.wrong_suspicions),
+        jobs_cancelled: delta_sum(&|s| s.jobs_cancelled),
+        accept_conflicts: delta_sum(&|s| s.accept_conflicts),
+        not_taken,
+        take_resends,
+        take_unacked,
+        log_lag_ms: samples.iter().map(|(_, s)| s.log_lag_ms).chain(after.iter().flatten().map(|s| s.log_lag_ms)).max().unwrap_or(0),
         ..RunSummary::default()
     };
     if let Some(host) = host {
@@ -670,12 +702,12 @@ async fn run_once(p: &Params) -> RunSummary {
         s.late_acceptances = claims(&|c| c.late_acceptances);
         s.claim_ms = claims(&|c| c.claim_us) as f64 / 1e3 / s.claim_held.max(1) as f64;
         s.directory = Some(format!(
-            "directory: {} clients; resources granted {} (repeated {}, taken over {}), refused {} held / {} superseded, released {}, expired {}; workers: {} rounds, {} held ({:.2} ms), {} failed ({} stale, {} contest), {} too late, {} replans, {} escalated, {} not accepted, {} late acceptances",
+            "directory: {} clients; resources granted {} (repeated {}), refused {} held / {} same request / {} superseded, released {}, expired {}; workers: {} rounds, {} held ({:.2} ms), {} failed ({} stale, {} contest), {} too late, {} replans, {} escalated, {} not accepted, {} late acceptances",
             host.len(),
             h.granted,
             h.repeated,
-            h.taken_over,
             h.refused_held,
+            h.refused_same_request,
             h.refused_superseded,
             h.released,
             h.expired,
@@ -874,6 +906,22 @@ fn print_summary(s: &RunSummary) {
     if let Some(d) = &s.directory {
         println!("    {d}");
     }
+    if s.late_bids + s.not_taken + s.rebids_suspicion + s.take_resends > 0 || s.dir_clients > 0 {
+        println!(
+            "    direct: late bids {} (stopped {}), already taken {}, rebids on suspicion {} (wrong suspicions {}), cancelled {}; client: not taken {}, Take re-sent {}, unacknowledged {}; log lag up to {} ms, conflicts {}",
+            s.late_bids,
+            s.late_bid_stops,
+            s.already_taken,
+            s.rebids_suspicion,
+            s.wrong_suspicions,
+            s.jobs_cancelled,
+            s.not_taken,
+            s.take_resends,
+            s.take_unacked,
+            s.log_lag_ms,
+            s.accept_conflicts
+        );
+    }
 }
 
 /// Whether `--silence-node`, `--burn-node` or `--slow-node` names something that exists.
@@ -964,12 +1012,12 @@ fn append_csv(path: &Path, header: &str, line: &str) {
 /// `leader_changes` and `coordinator_gap_ms` are gone, and the shared log's counters are at the end.
 /// `vote_msgs` counts Paxos phase 1 and `append_msgs` phase 2, learning and catch-up (D74). The
 /// directory's claim counters come last (D82); they are 0 in cloud mode.
-const RUN_HEADER: &str = "label,policy,effort,users,run,seed,throughput,mean_ms,p50_ms,p95_ms,p99_ms,failed,share1,share2,share3,fairness,vote_msgs,append_msgs,bid_msgs,reassignments,conflicts,retried,duplicates,max_gap_ms,recovery_ms,consistent,bid_bytes,vote_bytes,append_bytes,fault_ms,p99_during_fault_ms,completed,slow_fsyncs,fsync_ms,recovery_entries,recovered,consistent_nodes,answered_late,unmet_plans,bid_age_ms,first_reassigned_done_ms,cpu_cores,rss_mb,queue_spread,chaos_dropped,chaos_duplicated,proposals,slots_lost,paxos_rejects,gap_fills,catchup_slots,catchup_snapshots,dir_clients,claim_rounds,claim_held,claim_failed,refused_stale,refused_contest,claim_replans,claim_escalations,claim_not_accepted,claim_too_late,late_acceptances,claim_ms";
+const RUN_HEADER: &str = "label,policy,effort,users,run,seed,throughput,mean_ms,p50_ms,p95_ms,p99_ms,failed,share1,share2,share3,fairness,vote_msgs,append_msgs,bid_msgs,reassignments,conflicts,retried,duplicates,max_gap_ms,recovery_ms,consistent,bid_bytes,vote_bytes,append_bytes,fault_ms,p99_during_fault_ms,completed,slow_fsyncs,fsync_ms,recovery_entries,recovered,consistent_nodes,answered_late,unmet_plans,bid_age_ms,first_reassigned_done_ms,cpu_cores,rss_mb,queue_spread,chaos_dropped,chaos_duplicated,proposals,slots_lost,paxos_rejects,gap_fills,catchup_slots,catchup_snapshots,dir_clients,claim_rounds,claim_held,claim_failed,refused_stale,refused_contest,claim_replans,claim_escalations,claim_not_accepted,claim_too_late,late_acceptances,claim_ms,late_bids,late_bid_stops,already_taken,rebids_suspicion,wrong_suspicions,jobs_cancelled,accept_conflicts,not_taken,take_resends,take_unacked,log_lag_ms";
 
 fn run_line(s: &RunSummary, run: usize) -> String {
     let sh: Vec<f64> = s.share_by_worker.values().copied().collect();
     format!(
-        "{},{},{},{},{},{},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{:.3},{},{},{:.2},{},{},{},{},{},{:.3},{:.1},{:.3},{:.1},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3}",
+        "{},{},{},{},{},{},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{:.3},{},{},{:.2},{},{},{},{},{},{:.3},{:.1},{:.3},{:.1},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{},{},{},{},{},{},{},{},{},{},{}",
         s.label,
         s.policy,
         s.plan_effort,
@@ -1033,7 +1081,18 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.claim_not_accepted,
         s.claim_too_late,
         s.late_acceptances,
-        s.claim_ms
+        s.claim_ms,
+        s.late_bids,
+        s.late_bid_stops,
+        s.already_taken,
+        s.rebids_suspicion,
+        s.wrong_suspicions,
+        s.jobs_cancelled,
+        s.accept_conflicts,
+        s.not_taken,
+        s.take_resends,
+        s.take_unacked,
+        s.log_lag_ms
     )
 }
 

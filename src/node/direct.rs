@@ -1,0 +1,1179 @@
+//! Directory mode without the shared log in the request path (design log D84-D92).
+//!
+//! The instructor's model (2026-11-01): every server that gets a request bids its cost; the lowest cost
+//! is then known to all, and the server that knows it is the cheapest starts planning at once, with no
+//! further round to confirm the assignment. Here:
+//!
+//! - Bidding is as before (same cost, same 20 ms window, same winner rule), but the candidates are this
+//!   server's own list of working servers, and the winner starts planning when it decides (D84).
+//! - A bid that arrives after the decision is not ignored: the winner is computed again over every bid.
+//!   A server that was planning and is no longer the winner stops, unless its plan is already out (D85).
+//! - The planning server claims its resources (the owners decide, D78) and sends its plan straight to
+//!   the client. The client middleware takes the first plan that arrives and tells every server
+//!   (`Take`); a later plan gets `NotTaken` (D86). A server that already knows the outcome answers a
+//!   bid with `AlreadyTaken` (D87).
+//! - Each server acts on its own suspicion: it re-bids the requests of a server it suspects, leaving
+//!   that server out (D88). A wrong suspicion costs duplicate work only, because the client takes one
+//!   plan.
+//! - The shared log only records what happened (`Started`, `Taken`), for a returning server (D90).
+//!
+//! Cloud mode keeps the path through the log in `node.rs`, unchanged.
+
+use super::*;
+
+/// A suspected peer heard from again within this long was suspected wrongly (counted, D88).
+const WRONG_SUSPICION_MS: u64 = 2_000;
+
+/// What this server knows about one request it has not seen confirmed.
+pub(super) struct DReq {
+    /// The incident, from the client's multicast. A server without it does not bid.
+    pub(super) spec: Option<IncidentSpec>,
+    pub(super) attempts: BTreeMap<u32, DRound>,
+    /// When this server first heard of the request, on its own clock.
+    pub(super) first_ms: u64,
+}
+
+impl DReq {
+    fn new(now: u64) -> Self {
+        DReq { spec: None, attempts: BTreeMap::new(), first_ms: now }
+    }
+}
+
+/// One attempt's bidding round. It stays open after the decision, until the request is confirmed.
+pub(super) struct DRound {
+    /// The server this attempt leaves out (the previous worker).
+    pub(super) exclude: Option<NodeId>,
+    pub(super) bids: BTreeMap<NodeId, BidEntry>,
+    /// This server has taken part: it sent its bid (or could not bid) and started its window.
+    pub(super) open: bool,
+    pub(super) deadline: u64,
+    /// When this server decided (or last changed its mind), on its own clock, and whom it believes won.
+    pub(super) decided_at: Option<u64>,
+    pub(super) winner: Option<NodeId>,
+    /// When this server made its bid (for the bid-age measurement).
+    pub(super) bid_at: Option<Instant>,
+}
+
+impl DRound {
+    fn new(exclude: Option<NodeId>) -> Self {
+        DRound { exclude, bids: BTreeMap::new(), open: false, deadline: 0, decided_at: None, winner: None, bid_at: None }
+    }
+}
+
+/// The plan the client took for a request.
+pub(super) struct Confirmed {
+    pub(super) worker: NodeId,
+    pub(super) attempt: u32,
+    pub(super) plan: Plan,
+    pub(super) at_ms: u64,
+}
+
+/// How this server learned the outcome of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+    /// The client's `Take`.
+    Client,
+    /// The client's answer to this server's own late plan.
+    NotTaken,
+    /// A peer's answer to this server's bid.
+    Peer,
+    /// A `Taken` record applied from the shared log.
+    Log,
+}
+
+/// The winner over every bid except the excluded server's, by the usual rule (`winner_metric`). Adding a
+/// bid can only leave the winner as it was or make the new bidder the winner: the minimum of a larger
+/// set is the old minimum or the new element (D85).
+pub(super) fn late_winner(bids: &BTreeMap<NodeId, BidEntry>, exclude: Option<NodeId>, bucket: u32) -> Option<NodeId> {
+    let valid: Vec<BidEntry> = bids.values().filter(|b| Some(b.node) != exclude).cloned().collect();
+    select::winner_metric(&valid, bucket)
+}
+
+impl Node {
+    /// Directory mode: the request path without the log.
+    pub(super) fn direct(&self) -> bool {
+        self.cfg.resources == ResourceSource::Directory
+    }
+
+    /// This server's own list of working servers: itself if it can take work, and every peer it does
+    /// not suspect that has said it is ready.
+    pub(super) fn working(&self) -> BTreeSet<NodeId> {
+        let mut w: BTreeSet<NodeId> = self.cfg.peers.iter().map(|p| p.0).filter(|p| self.peer_ready.get(p) == Some(&true) && !self.suspected.contains_key(p)).collect();
+        if self.can_serve() {
+            w.insert(self.id());
+        }
+        w
+    }
+
+    pub(super) fn working_list(&self) -> Vec<NodeId> {
+        if self.direct() {
+            self.working().into_iter().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn suspected_list(&self) -> Vec<NodeId> {
+        let mut v: Vec<NodeId> = self.suspected.keys().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    pub(super) fn confirmed_count(&self) -> u64 {
+        self.confirmed.len() as u64
+    }
+
+    /// This server's records of confirmed requests, for `rm-ctl check`.
+    pub(super) fn confirmed_rows(&self) -> Vec<ConfirmedRow> {
+        let mut rows: Vec<ConfirmedRow> =
+            self.confirmed.iter().map(|(request, c)| ConfirmedRow { request: *request, worker: c.worker, attempt: c.attempt, plan_hash: plan_hash(&c.plan) }).collect();
+        rows.sort_by_key(|r| r.request);
+        rows
+    }
+
+    /// Send to a peer. The directory-mode code sends through here so that the tests can read what left.
+    pub(super) fn peer_send(&mut self, to: NodeId, msg: PeerMsg) {
+        #[cfg(test)]
+        self.outbox.push((to, msg.clone()));
+        self.net.send(to, msg);
+    }
+
+    /// The plan the client took, from this server's own record first, then from the log.
+    pub(super) fn d_outcome(&self, request: RequestId) -> Option<(NodeId, u32, Plan)> {
+        if let Some(c) = self.confirmed.get(&request) {
+            return Some((c.worker, c.attempt, c.plan.clone()));
+        }
+        let rec = self.sm.requests.get(&request)?;
+        rec.done.as_ref().map(|d| (rec.worker, rec.attempt, d.plan.clone()))
+    }
+
+    /// The incident behind a request: from the client's multicast in directory mode, from the log in cloud mode.
+    pub(super) fn incident_spec(&self, request: RequestId) -> Option<IncidentSpec> {
+        if self.direct() {
+            return self.dreqs.get(&request).and_then(|d| d.spec.clone());
+        }
+        self.sm.incidents.get(&request).map(|i| i.spec.clone())
+    }
+
+    // -----------------------------------------------------------------------
+    // Requests and bids (D84, D85)
+    // -----------------------------------------------------------------------
+
+    /// A client's request. A retry of a request whose outcome is known gets the plan the client took;
+    /// a retry of one whose plan this server has sent gets that plan again; otherwise this server waits
+    /// with the client and takes part in the bidding.
+    pub(super) fn d_submit(&mut self, id: RequestId, spec: IncidentSpec, reply: ReplyTx) {
+        if let Some((worker, attempt, plan)) = self.d_outcome(id) {
+            self.send_reply(&reply, id, OpResult::Plan { plan, worker, attempt });
+            return;
+        }
+        if let Some((plan, attempt)) = self.my_jobs.get(&id).and_then(|j| j.sent.as_ref().map(|(p, _)| (p.clone(), j.attempt))) {
+            self.send_reply(&reply, id, OpResult::Plan { plan, worker: self.id(), attempt });
+        }
+        self.add_waiter(id, reply, Some(spec.clone()));
+        let now = self.clock.ms();
+        let d = self.dreqs.entry(id).or_insert_with(|| DReq::new(now));
+        if d.spec.is_some() {
+            // A retry: the bidding is under way already.
+            return;
+        }
+        d.spec = Some(spec);
+        // Bids that arrived before the request were kept: take part in the newest attempt they name.
+        let (attempt, exclude) = d.attempts.iter().next_back().map_or((1, None), |(a, r)| (*a, r.exclude));
+        self.d_open(id, attempt, exclude);
+    }
+
+    /// Take part in an attempt's round: send this server's bid if it can bid, start the window, and
+    /// decide at once if every candidate's bid is in (or the policy needs no bids).
+    pub(super) fn d_open(&mut self, request: RequestId, attempt: u32, exclude: Option<NodeId>) {
+        if self.is_silent() || self.d_outcome(request).is_some() {
+            return;
+        }
+        let Some(d) = self.dreqs.get(&request) else { return };
+        if d.spec.is_none() {
+            return;
+        }
+        let exclude = d.attempts.get(&attempt).map_or(exclude, |r| r.exclude);
+        if d.attempts.get(&attempt).is_some_and(|r| r.open) {
+            return;
+        }
+        let policy = self.sm.config.policy;
+        let bid = (policy == Policy::Metric && self.can_bid(exclude)).then(|| self.make_bid());
+        let (now, me, window) = (self.clock.ms(), self.id(), self.cfg.bid_window_ms);
+        let d = self.dreqs.get_mut(&request).unwrap();
+        let r = d.attempts.entry(attempt).or_insert_with(|| DRound::new(exclude));
+        r.open = true;
+        r.deadline = now + window;
+        self.counters.bid_rounds += 1;
+        if let Some(entry) = bid {
+            r.bid_at = Some(Instant::now());
+            r.bids.insert(me, entry.clone());
+            let msg = Bid { request, attempt, round: 0, entry, exclude };
+            let peers: Vec<NodeId> = self.cfg.peers.iter().map(|p| p.0).collect();
+            for peer in peers {
+                self.peer_send(peer, PeerMsg::Bid(msg.clone()));
+            }
+        }
+        self.d_try_decide(request, attempt, policy != Policy::Metric);
+    }
+
+    /// A peer's bid. A request whose outcome is known is answered with `AlreadyTaken` (D87). Otherwise
+    /// the bid joins its attempt's round: before the decision it may complete the round; after it, the
+    /// winner is computed again (a late bid, D85). A bid that arrives before the client's request is kept.
+    pub(super) fn d_on_bid(&mut self, from: NodeId, bid: Bid) {
+        // Only a server that is caught up bids.
+        self.peer_ready.insert(from, true);
+        if let Some((worker, attempt, plan)) = self.d_outcome(bid.request) {
+            self.peer_send(from, PeerMsg::AlreadyTaken { request: bid.request, worker, attempt, plan });
+            self.counters.already_taken_replies += 1;
+            return;
+        }
+        if self.sm.config.policy != Policy::Metric || self.is_silent() {
+            return;
+        }
+        let now = self.clock.ms();
+        let (request, attempt) = (bid.request, bid.attempt);
+        let d = self.dreqs.entry(request).or_insert_with(|| DReq::new(now));
+        let newest = d.attempts.keys().next_back().map_or(true, |a| attempt >= *a);
+        let has_spec = d.spec.is_some();
+        let r = d.attempts.entry(attempt).or_insert_with(|| DRound::new(bid.exclude));
+        if Some(bid.entry.node) == r.exclude {
+            // The server being replaced may not bid for its own replacement.
+            return;
+        }
+        r.bids.insert(bid.entry.node, bid.entry);
+        let (open, decided) = (r.open, r.decided_at.is_some());
+        if decided {
+            self.counters.late_bids += 1;
+            self.d_late_bid(request, attempt);
+        } else if open {
+            self.d_try_decide(request, attempt, false);
+        } else if has_spec && newest {
+            self.d_open(request, attempt, bid.exclude);
+        }
+    }
+
+    /// The bids that count: not the excluded server's, and not a suspected server's.
+    fn d_counted(&self, request: RequestId, attempt: u32) -> BTreeMap<NodeId, BidEntry> {
+        let Some(r) = self.dreqs.get(&request).and_then(|d| d.attempts.get(&attempt)) else { return BTreeMap::new() };
+        r.bids.iter().filter(|(n, _)| !self.suspected.contains_key(n)).map(|(n, b)| (*n, b.clone())).collect()
+    }
+
+    /// Decide a round once every candidate's bid is in, or when `force`d (the window has closed, or the
+    /// policy needs no bids). The winner starts planning at once: no log entry is waited for (D84).
+    pub(super) fn d_try_decide(&mut self, request: RequestId, attempt: u32, force: bool) {
+        let me = self.id();
+        let policy = self.sm.config.policy;
+        let bucket = self.sm.config.bucket_micros;
+        let working = self.working();
+        let counted = self.d_counted(request, attempt);
+        let now = self.clock.ms();
+        let Some(r) = self.dreqs.get_mut(&request).and_then(|d| d.attempts.get_mut(&attempt)) else { return };
+        if !r.open || r.decided_at.is_some() {
+            return;
+        }
+        let cands: Vec<NodeId> = working.iter().copied().filter(|n| Some(*n) != r.exclude).collect();
+        let winner = match policy {
+            Policy::Metric => {
+                let complete = cands.iter().all(|n| r.bids.contains_key(n));
+                if !(complete || force) {
+                    return;
+                }
+                late_winner(&counted, r.exclude, bucket)
+            }
+            // The baselines exchange no bids: the winner computed from this server's own list starts.
+            Policy::StaticId => select::winner_static(&cands),
+            Policy::Random => select::winner_random(&cands, request, attempt),
+        };
+        r.decided_at = Some(now);
+        r.winner = winner;
+        let bid_at = r.bid_at;
+        if winner == Some(me) && self.can_serve() {
+            self.d_start(request, attempt, bid_at);
+        }
+    }
+
+    /// A bid for a round this server has decided already: the winner is computed again over every bid
+    /// now known. If this server believed it had won and no longer does, it stops, unless its plan has
+    /// been sent to the client already (then the client decides) (D85).
+    pub(super) fn d_late_bid(&mut self, request: RequestId, attempt: u32) {
+        let me = self.id();
+        let bucket = self.sm.config.bucket_micros;
+        let counted = self.d_counted(request, attempt);
+        let now = self.clock.ms();
+        let Some(r) = self.dreqs.get_mut(&request).and_then(|d| d.attempts.get_mut(&attempt)) else { return };
+        let new = late_winner(&counted, r.exclude, bucket);
+        if new == r.winner {
+            return;
+        }
+        let old = r.winner;
+        r.winner = new;
+        // The new winner has only just started: its time for overdue work counts from now.
+        r.decided_at = Some(now);
+        if old == Some(me) && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_none()) {
+            self.counters.late_bid_stops += 1;
+            self.log.write("late_bid_stop", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "winner": new }));
+            self.d_stop(request, "late_bid");
+        }
+    }
+
+    /// This server won `attempt`: plan it now. One job per request: an unsent plan of another attempt is
+    /// replaced; a plan already sent stays (the client decides), and this attempt is not started.
+    pub(super) fn d_start(&mut self, request: RequestId, attempt: u32, bid_at: Option<Instant>) {
+        if let Some(job) = self.my_jobs.get(&request) {
+            if job.attempt == attempt || job.sent.is_some() {
+                return;
+            }
+            self.d_stop(request, "replaced");
+        }
+        self.enqueue(request, attempt, bid_at);
+        if self.cfg.record == RecordMode::Background {
+            if let Some(incident) = self.incident_spec(request) {
+                self.submit(CmdKind::Started { request, attempt, worker: self.id(), incident });
+            }
+        }
+    }
+
+    /// Stop working on `request`: a queued job is skipped when its turn comes, a running one is cancelled
+    /// (D91), and the claims of its plan are released.
+    pub(super) fn d_stop(&mut self, request: RequestId, why: &str) {
+        if let Some(job) = self.my_jobs.remove(&request) {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        self.replans.retain(|(_, r, _)| *r != request);
+        if self.claiming.contains_key(&request) {
+            self.log.write("claims_released", serde_json::json!({ "request": request.to_string(), "why": why }));
+            let now = self.clock.ms();
+            self.close_round(request, now);
+        }
+    }
+
+    /// Decide every round whose window has closed.
+    pub(super) fn d_scan(&mut self, now: u64) {
+        let due: Vec<(RequestId, u32)> =
+            self.dreqs.iter().flat_map(|(id, d)| d.attempts.iter().filter(|(_, r)| r.open && r.decided_at.is_none() && now >= r.deadline).map(move |(a, _)| (*id, *a))).collect();
+        for (id, attempt) in due {
+            self.d_try_decide(id, attempt, true);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // The plan goes to the client, which takes one (D86, D87)
+    // -----------------------------------------------------------------------
+
+    /// The plan is ready and every resource in it is held: it goes straight to the client's waiting
+    /// connections. Only the planning server sends a plan; every server keeps its waiters until the
+    /// request is confirmed.
+    pub(super) fn d_send_plan(&mut self, request: RequestId, attempt: u32, plan: Plan, claimed: Vec<ResourceRef>) {
+        let me = self.id();
+        let Some(job) = self.my_jobs.get_mut(&request).filter(|j| j.attempt == attempt) else { return };
+        job.sent = Some((plan.clone(), claimed));
+        let result = OpResult::Plan { plan, worker: me, attempt };
+        if let Some(w) = self.waiters.get(&request) {
+            for r in &w.replies {
+                self.send_reply(r, request, result.clone());
+            }
+        }
+    }
+
+    /// This server learns which plan the client took. It records it and stops waiting; the taken worker
+    /// keeps the leases its plan holds (they run out at the owners), every other server stops planning
+    /// the request and releases its claims (D86). The outcome goes into the log in the background (D90).
+    pub(super) fn d_confirm(&mut self, request: RequestId, worker: NodeId, attempt: u32, plan: Plan, source: Source) {
+        let now = self.clock.ms();
+        if let Some(c) = self.confirmed.get(&request) {
+            if (c.worker, c.attempt) != (worker, attempt) || c.plan != plan {
+                // The client is the only decider, so this would be a bug.
+                self.log.write(
+                    "outcome_conflict",
+                    serde_json::json!({ "request": request.to_string(), "have": [c.worker, c.attempt], "got": [worker, attempt], "source": format!("{source:?}") }),
+                );
+            }
+            return;
+        }
+        self.confirmed.insert(request, Confirmed { worker, attempt, plan: plan.clone(), at_ms: now });
+        self.waiters.remove(&request);
+        self.dreqs.remove(&request);
+        let me = self.id();
+        let taken_here = worker == me && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_some());
+        if taken_here {
+            let job = self.my_jobs.remove(&request).unwrap();
+            let claimed = job.sent.map(|(_, c)| c).unwrap_or_default();
+            self.d_keep_claims(request, attempt, now);
+            if self.cfg.record == RecordMode::Background && source != Source::Log {
+                self.submit(CmdKind::Taken { request, attempt, worker, plan, claimed });
+            }
+            return;
+        }
+        if self.my_jobs.contains_key(&request) || self.claiming.contains_key(&request) {
+            self.claim_counters.not_accepted += 1;
+        }
+        self.d_stop(request, "taken_elsewhere");
+        // The taken worker records the outcome; the others only if it has not been applied after a while.
+        if self.cfg.record == RecordMode::Background && source != Source::Log {
+            let due = now + RANK_DELAY_MS * (1 + rank(request, me, &self.sm.nodes) as u64);
+            self.delayed.push((due, request, Delayed::Taken { worker, attempt, plan }));
+        }
+    }
+
+    /// The taken worker keeps the leases of its plan's claims: the round is kept until they end, so that
+    /// a repeated grant is left alone. A `Take` after this server's count of the lease has run out is
+    /// counted as a late acceptance.
+    fn d_keep_claims(&mut self, request: RequestId, attempt: u32, now: u64) {
+        let Some(c) = self.claiming.get(&request) else { return };
+        if c.round.attempt != attempt {
+            self.close_round(request, now);
+            return;
+        }
+        let c = self.claiming.remove(&request).unwrap();
+        let until = c.round.held_until().unwrap_or(0);
+        if now >= until {
+            self.claim_counters.late_acceptances += 1;
+            self.log.write("late_take", serde_json::json!({ "request": request.to_string(), "late_ms": now - until }));
+        }
+        self.closed_rounds.push((until.max(now) + self.sm.config.lease_ms, c.round));
+    }
+
+    // -----------------------------------------------------------------------
+    // Failure without agreement (D88)
+    // -----------------------------------------------------------------------
+
+    /// The periodic jobs of directory mode: suspicion, overdue work, and forgetting old records.
+    pub(super) fn d_duties(&mut self, now: u64) {
+        // A peer this node has heard nothing from (not even `Alive`) for `suspect_ms` is suspected, on
+        // this node's own judgement: nothing is agreed. A suspicion can be wrong; it ends when the peer
+        // is heard from again.
+        let peers: Vec<NodeId> = self.cfg.peers.iter().map(|p| p.0).collect();
+        for p in peers {
+            if self.suspected.contains_key(&p) {
+                continue;
+            }
+            let quiet = now.saturating_sub(self.last_heard.get(&p).copied().unwrap_or(self.rejoined_at));
+            if quiet > self.cfg.suspect_ms {
+                self.d_suspect(p, now, quiet);
+            }
+        }
+        self.d_overdue(now);
+        let ttl = WAITER_TTL_MS;
+        self.dreqs.retain(|_, d| now.saturating_sub(d.first_ms) < ttl);
+        // A plan that was sent and never confirmed (the client stopped, D92) is forgotten with its
+        // request, and so is its claim round: otherwise its resources would look busy to the planner.
+        let forgotten: Vec<RequestId> = self.my_jobs.iter().filter(|(id, j)| j.sent.is_some() && !self.dreqs.contains_key(id)).map(|(id, _)| *id).collect();
+        for request in forgotten {
+            self.d_stop(request, "never_confirmed");
+        }
+        let retain = self.sm.config.retain_ms;
+        self.confirmed.retain(|_, c| now.saturating_sub(c.at_ms) < retain);
+    }
+
+    /// Suspect `peer`: it is no longer a candidate, the requests it is believed to be working on are bid
+    /// again without it, and the suspicion is written to the log as a record (`MarkIneligible`, which
+    /// nobody waits for; it keeps `rm-ctl status` and the fault-injection rule working).
+    pub(super) fn d_suspect(&mut self, peer: NodeId, now: u64, quiet: u64) {
+        self.suspected.insert(peer, now);
+        // When it returns it counts again only once it says it is ready.
+        self.peer_ready.insert(peer, false);
+        self.log.write("suspect", serde_json::json!({ "peer": peer, "quiet_ms": quiet }));
+        if self.sm.is_eligible(peer) {
+            self.submit(CmdKind::MarkIneligible { node: peer });
+        }
+        self.d_rebid_worker(peer);
+    }
+
+    /// Bid again, as attempt + 1 leaving `x` out, every unconfirmed request whose newest attempt this
+    /// server believes `x` won.
+    pub(super) fn d_rebid_worker(&mut self, x: NodeId) {
+        let targets: Vec<(RequestId, u32)> = self
+            .dreqs
+            .iter()
+            .filter(|(_, d)| d.spec.is_some())
+            .filter_map(|(id, d)| {
+                let (a, r) = d.attempts.iter().next_back()?;
+                (r.decided_at.is_some() && r.winner == Some(x)).then_some((*id, *a))
+            })
+            .collect();
+        for (request, attempt) in targets {
+            if self.d_outcome(request).is_some() {
+                continue;
+            }
+            self.counters.rebids_after_suspicion += 1;
+            self.d_open(request, attempt + 1, Some(x));
+        }
+    }
+
+    /// A message from `peer`: if it was suspected, the suspicion ends (wrong if it was recent).
+    pub(super) fn d_heard(&mut self, peer: NodeId, now: u64) {
+        let Some(since) = self.suspected.remove(&peer) else { return };
+        let after = now.saturating_sub(since);
+        let wrong = after < WRONG_SUSPICION_MS;
+        if wrong {
+            self.counters.wrong_suspicions += 1;
+        }
+        self.log.write("unsuspect", serde_json::json!({ "peer": peer, "after_ms": after, "wrong": wrong }));
+    }
+
+    /// Work that another server won and that is not confirmed after `work_timeout_ms` (on this server's
+    /// clock, from its decision) is bid again without that server. A round nobody could win (no bids at
+    /// all) is opened again after `assign_timeout_ms`.
+    fn d_overdue(&mut self, now: u64) {
+        let (timeout, nobody, me) = (self.sm.config.work_timeout_ms, self.cfg.assign_timeout_ms, self.id());
+        let targets: Vec<(RequestId, u32, Option<NodeId>)> = self
+            .dreqs
+            .iter()
+            .filter(|(_, d)| d.spec.is_some())
+            .filter_map(|(id, d)| {
+                let (a, r) = d.attempts.iter().next_back()?;
+                let age = now.saturating_sub(r.decided_at?);
+                match r.winner {
+                    Some(w) if w != me && age >= timeout => Some((*id, *a, Some(w))),
+                    None if age >= nobody => Some((*id, *a, r.exclude)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (request, attempt, exclude) in targets {
+            if self.d_outcome(request).is_none() {
+                self.d_open(request, attempt + 1, exclude);
+            }
+        }
+    }
+}
+
+/// A fingerprint of a plan, to compare copies held by different servers.
+pub(super) fn plan_hash(plan: &Plan) -> u64 {
+    crate::util::fnv64(&bincode::serialize(plan).expect("a plan serializes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::directory::claim::ClaimTable;
+    use crate::directory::msg::{Caps, Claimer, ResourceItem, Role, Row, Update};
+    use crate::directory::owner::Owner;
+    use crate::select::COST_ONE;
+    use tokio::sync::mpsc::UnboundedReceiver;
+
+    const R: RequestId = RequestId { client: 7, seq: 1 };
+    const PUMP: ResourceRef = ResourceRef { owner: 40, item: 0 };
+
+    fn incident() -> IncidentSpec {
+        IncidentSpec { reporter: 1, category: Category::Flooding, zone: 3, severity: 2, created_ms: 0, ttl_ms: 60_000 }
+    }
+
+    fn pump_row() -> Row {
+        let item = ResourceItem { item: 0, kind: ResourceKind::Pump, quantity: 1, available: true };
+        Row { id: 40, incarnation: 1, version: 1, role: Role::Resource, zone: 3, caps: Caps::kind(ResourceKind::Pump), addr: "127.0.0.1:1".into(), resources: vec![item] }
+    }
+
+    /// A ready directory-mode node with two peers it cannot reach (but has heard are ready), a settled
+    /// copy holding one pump (owner 40), and no planner pool: jobs land on the returned channel.
+    fn direct_node(name: &str, id: NodeId) -> (Node, std::sync::mpsc::Receiver<Job>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rm-direct-{name}-{id}-{}", now_us()));
+        let peers: Vec<(NodeId, String)> = (1..=3u8).filter(|p| *p != id).map(|p| (p, "127.0.0.1:1".to_string())).collect();
+        let mut cfg = NodeConfig::new(id, peers.clone(), dir.clone());
+        cfg.fsync = false;
+        cfg.resources = ResourceSource::Directory;
+        cfg.dir_heartbeat_ms = 0;
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let (job_tx, jobs) = std::sync::mpsc::channel();
+        let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (mut node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
+        node.ready = true;
+        for (p, _) in &peers {
+            node.peer_ready.insert(*p, true);
+        }
+        let now = node.clock.ms();
+        node.dir.apply(&Update::Publish(pump_row()), now);
+        (node, jobs, dir)
+    }
+
+    fn submit(node: &mut Node, id: RequestId) -> UnboundedReceiver<NodeReply> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        node.on_event(Event::Client { id, op: ClientOp::SubmitIncident(incident()), reply: tx });
+        rx
+    }
+
+    fn bid(from: NodeId, attempt: u32, cost: u32, exclude: Option<NodeId>) -> Event {
+        Event::Peer(from, PeerMsg::Bid(Bid { request: R, attempt, round: 0, entry: BidEntry { node: from, cost, sample_version: 0, nonce: 0 }, exclude }))
+    }
+
+    /// The bids this node sent for `(R, attempt)`, as `(to, exclude)`.
+    fn bids_sent(node: &Node, attempt: u32) -> Vec<(NodeId, Option<NodeId>)> {
+        node.outbox.iter().filter_map(|(to, m)| if let PeerMsg::Bid(b) = m { (b.request == R && b.attempt == attempt).then_some((*to, b.exclude)) } else { None }).collect()
+    }
+
+    fn round(node: &Node, attempt: u32) -> &DRound {
+        &node.dreqs[&R].attempts[&attempt]
+    }
+
+    fn take(request: RequestId, worker: NodeId, attempt: u32, plan: Plan) -> (Event, UnboundedReceiver<NodeReply>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (Event::Take { request, worker, attempt, plan, reply: tx }, rx)
+    }
+
+    /// This node wins R alone (the window closed), plans it with the pump and claims it. The claim's
+    /// answer is up to the test. Returns the reply channel of the client's request.
+    fn win_and_claim(node: &mut Node, jobs: &std::sync::mpsc::Receiver<Job>) -> UnboundedReceiver<NodeReply> {
+        let rx = submit(node, R);
+        node.d_try_decide(R, 1, true);
+        assert_eq!(round(node, 1).winner, Some(node.id()));
+        let job = jobs.try_recv().expect("the winner starts at once");
+        let input = node.job_input(job.request, job.attempt).expect("still this node's");
+        let pump = input.view.resources.iter().find(|r| r.kind == ResourceKind::Pump).expect("the pump is in the view");
+        let item = PlanItem { resource: pump.id, version: pump.version, kind: ResourceKind::Pump, zone: 3, eta: 1 };
+        node.on_job_done(R, job.attempt, Plan { items: vec![item], ..Plan::default() }, 1);
+        assert_eq!(node.claim_counters.rounds, 1, "the plan's resource is claimed");
+        rx
+    }
+
+    fn granted(attempt: u32, lease_ms: u64) -> Event {
+        Event::Claim(ClaimMsg::Granted { item: PUMP, request: R, attempt, plan: 1, lease_ms, version: 2 })
+    }
+
+    fn plan_reply(rx: &mut UnboundedReceiver<NodeReply>) -> Option<(NodeId, u32, Plan)> {
+        while let Ok(m) = rx.try_recv() {
+            if let NodeReply::Response { result: OpResult::Plan { plan, worker, attempt }, .. } = m {
+                return Some((worker, attempt, plan));
+            }
+        }
+        None
+    }
+
+    fn logged(node: &Node, f: impl Fn(&CmdKind) -> bool) -> usize {
+        node.pending.values().filter(|p| f(&p.cmd.kind)).count()
+    }
+
+    // ----- D84: the winner starts at once -----
+
+    #[tokio::test]
+    async fn the_winner_starts_planning_without_any_log_entry() {
+        let (mut node, jobs, dir) = direct_node("starts", 1);
+        let _rx = submit(&mut node, R);
+        assert_eq!(bids_sent(&node, 1), vec![(2, None), (3, None)], "node 1 bids to both peers");
+        assert!(jobs.try_recv().is_err(), "it waits for the others' bids");
+        node.on_event(bid(2, 1, COST_ONE, None));
+        node.on_event(bid(3, 1, COST_ONE, None));
+        let job = jobs.try_recv().expect("every bid is in and node 1 is the cheapest: it starts");
+        assert_eq!((job.request, job.attempt), (R, 1));
+        assert_eq!(node.paxos.applied_index(), 0, "nothing was applied from the log");
+        assert_eq!(logged(&node, |k| matches!(k, CmdKind::Assign { .. } | CmdKind::Reassign { .. } | CmdKind::CompleteClaimed { .. })), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn bids_that_arrive_before_the_request_are_kept() {
+        let (mut node, jobs, dir) = direct_node("early", 1);
+        node.on_event(bid(2, 1, COST_ONE, None));
+        node.on_event(bid(3, 1, COST_ONE, None));
+        assert!(!round(&node, 1).open && bids_sent(&node, 1).is_empty(), "no bid without the incident");
+        let _rx = submit(&mut node, R);
+        assert!(round(&node, 1).decided_at.is_some(), "the early bids complete the round at once");
+        assert!(jobs.try_recv().is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_baseline_policy_starts_the_winner_from_its_own_list() {
+        let (mut n3, jobs3, d3) = direct_node("static", 3);
+        n3.sm.config.policy = Policy::StaticId;
+        let _rx = submit(&mut n3, R);
+        assert!(jobs3.try_recv().is_ok(), "the highest ID on node 3's list is node 3");
+        assert!(bids_sent(&n3, 1).is_empty(), "the baselines send no bids");
+        let (mut n1, jobs1, d1) = direct_node("static", 1);
+        n1.sm.config.policy = Policy::StaticId;
+        n1.suspected.insert(3, n1.clock.ms());
+        let _rx = submit(&mut n1, R);
+        assert_eq!(round(&n1, 1).winner, Some(2), "node 1 suspects node 3, so node 2 heads its list");
+        assert!(jobs1.try_recv().is_err());
+        let _ = std::fs::remove_dir_all(d1);
+        let _ = std::fs::remove_dir_all(d3);
+    }
+
+    // ----- D85: late bids -----
+
+    #[tokio::test]
+    async fn a_cheaper_late_bid_stops_a_queued_job() {
+        let (mut node, jobs, dir) = direct_node("late-queued", 1);
+        let _rx = submit(&mut node, R);
+        node.d_try_decide(R, 1, true);
+        let job = jobs.try_recv().expect("node 1 decided alone and started");
+        node.on_event(bid(2, 1, 0, None));
+        assert_eq!((node.counters.late_bids, node.counters.late_bid_stops), (1, 1));
+        assert_eq!(round(&node, 1).winner, Some(2));
+        assert!(job.cancel.load(Ordering::Relaxed), "the job is marked stopped");
+        assert!(node.job_input(R, 1).is_none(), "and is skipped when its turn comes");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_cheaper_late_bid_stops_a_running_job() {
+        let (mut node, jobs, dir) = direct_node("late-running", 1);
+        let _rx = submit(&mut node, R);
+        node.d_try_decide(R, 1, true);
+        let job = jobs.try_recv().unwrap();
+        let input = node.job_input(R, 1).expect("the planner has started");
+        node.on_event(bid(2, 1, 0, None));
+        // The planner thread sees the flag at its next scenario and returns early.
+        let world = planner::World::new();
+        assert!(planner::plan_until(&world, &input.view, R, &input.spec, 100_000, &job.cancel).is_none());
+        node.on_event(Event::JobDone { request: R, attempt: 1, plan: Plan::default(), service_us: 5, cancelled: true });
+        assert_eq!((node.counters.late_bid_stops, node.counters.jobs_cancelled, node.claim_counters.rounds), (1, 1, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_late_bid_does_not_stop_a_plan_already_sent() {
+        let (mut node, jobs, dir) = direct_node("late-sent", 1);
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        assert!(plan_reply(&mut rx).is_some(), "the plan went to the client");
+        node.on_event(bid(2, 1, 0, None));
+        assert_eq!((node.counters.late_bids, node.counters.late_bid_stops, node.claim_counters.releases), (1, 0, 0), "the client decides now");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The property of D85 on the winner rule itself: a server that decided another server won can
+    /// never become the winner through bids that arrive later.
+    #[test]
+    fn a_server_that_decided_another_won_never_wins_through_a_late_bid() {
+        let mut rng = SplitMix64::new(85);
+        let mut checked = 0;
+        for _ in 0..2_000 {
+            let nodes = 2 + rng.below(4) as NodeId;
+            let all: Vec<BidEntry> = (1..=nodes).map(|n| BidEntry { node: n, cost: rng.below(4) as u32 * 30_000, sample_version: 0, nonce: rng.below(3) }).collect();
+            let me = 1 + rng.below(nodes as u64) as NodeId;
+            // This server's own bid is in, and some of the others'.
+            let mut known: BTreeMap<NodeId, BidEntry> = all.iter().filter(|b| b.node == me || rng.below(2) == 0).map(|b| (b.node, b.clone())).collect();
+            let mut winner = late_winner(&known, None, 50_000);
+            if winner == Some(me) {
+                continue;
+            }
+            checked += 1;
+            let late: Vec<BidEntry> = all.iter().filter(|b| !known.contains_key(&b.node)).cloned().collect();
+            for b in &late {
+                known.insert(b.node, b.clone());
+                let now = late_winner(&known, None, 50_000);
+                assert!(now == winner || now == Some(b.node), "a late bid from {} moved the win from {winner:?} to {now:?}", b.node);
+                assert_ne!(now, Some(me));
+                winner = now;
+            }
+        }
+        assert!(checked > 500, "{checked}");
+    }
+
+    // ----- D86, D87: the client takes one plan -----
+
+    #[tokio::test]
+    async fn on_take_the_taken_worker_keeps_its_claims() {
+        let (mut node, jobs, dir) = direct_node("taken", 3);
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        let (worker, attempt, plan) = plan_reply(&mut rx).expect("every resource held: the plan goes to the client");
+        assert_eq!((worker, attempt, plan.items[0].resource), (3, 1, 40), "the plan names the owner");
+        let (ev, mut ack) = take(R, 3, 1, plan);
+        node.on_event(ev);
+        assert!(matches!(ack.try_recv(), Ok(NodeReply::TakeAck { request }) if request == R));
+        assert_eq!((node.claim_counters.releases, node.claim_counters.not_accepted, node.claim_counters.late_acceptances), (0, 0, 0));
+        assert!(node.my_jobs.is_empty() && node.claiming.is_empty() && node.confirmed.contains_key(&R));
+        assert!(node.closed_rounds.iter().any(|(_, r)| r.request == R && r.holds(PUMP, node.clock.ms())), "the lease is kept until it ends");
+        // A repeated grant for the taken round is not given back either.
+        node.on_event(granted(1, 900));
+        assert_eq!(node.claim_counters.releases, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn on_take_every_other_server_releases_its_own() {
+        let (mut node, jobs, dir) = direct_node("not-taken", 3);
+        let _rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        let (ev, _ack) = take(R, 1, 1, Plan::default());
+        node.on_event(ev);
+        assert_eq!((node.claim_counters.releases, node.claim_counters.not_accepted), (1, 1), "node 1's plan was taken: the pump is given back");
+        assert!(node.my_jobs.is_empty() && node.claiming.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn not_taken_releases_the_claims_and_records_the_outcome() {
+        let (mut node, jobs, dir) = direct_node("not-taken-msg", 3);
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        assert!(plan_reply(&mut rx).is_some());
+        let other = Plan { priority: 9, ..Plan::default() };
+        node.on_event(Event::NotTaken { request: R, worker: 2, attempt: 1, plan: other.clone() });
+        assert_eq!((node.claim_counters.releases, node.counters.not_taken_in), (1, 1));
+        assert_eq!((node.confirmed[&R].worker, node.confirmed[&R].plan.clone()), (2, other));
+        // A retry of the request now gets the plan the client took.
+        let mut again = submit(&mut node, R);
+        assert_eq!(plan_reply(&mut again).map(|(w, _, _)| w), Some(2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn already_taken_stops_a_rebidding_server_before_it_plans() {
+        // Node 1 knows the outcome: the client took node 3's plan.
+        let (mut n1, _j1, d1) = direct_node("already-1", 1);
+        let (ev, _ack) = take(R, 3, 1, Plan::default());
+        n1.on_event(ev);
+        // Node 2 missed the `Take`, believes node 3 is working on R, and suspects node 3.
+        let (mut n2, jobs2, d2) = direct_node("already-2", 2);
+        let _rx = submit(&mut n2, R);
+        n2.on_event(bid(3, 1, 0, None));
+        n2.on_event(Event::Peer(
+            1,
+            PeerMsg::Bid(Bid { request: R, attempt: 1, round: 0, entry: BidEntry { node: 1, cost: COST_ONE, sample_version: 0, nonce: 0 }, exclude: None }),
+        ));
+        assert_eq!(round(&n2, 1).winner, Some(3));
+        let now = n2.clock.ms();
+        n2.d_suspect(3, now, 500);
+        let rebid: Vec<PeerMsg> = n2.outbox.iter().filter(|(to, m)| *to == 1 && matches!(m, PeerMsg::Bid(b) if b.attempt == 2)).map(|(_, m)| m.clone()).collect();
+        assert_eq!(rebid.len(), 1, "node 2 re-bids R as attempt 2");
+        n1.on_event(Event::Peer(2, rebid[0].clone()));
+        assert_eq!(n1.counters.already_taken_replies, 1);
+        let answer = n1.outbox.iter().find(|(to, m)| *to == 2 && matches!(m, PeerMsg::AlreadyTaken { .. })).map(|(_, m)| m.clone()).expect("node 1 answers");
+        n2.on_event(Event::Peer(1, answer));
+        assert!(n2.confirmed.contains_key(&R) && !n2.dreqs.contains_key(&R));
+        n2.d_scan(n2.clock.ms() + 1_000);
+        assert!(jobs2.try_recv().is_err(), "node 2 never plans attempt 2");
+        let _ = std::fs::remove_dir_all(d1);
+        let _ = std::fs::remove_dir_all(d2);
+    }
+
+    /// D82's margin rule, unchanged: a grant with less than the margin left could be taken by the client
+    /// after the lease has ended, so it is given back and the request planned again; nothing is sent.
+    #[tokio::test]
+    async fn a_grant_with_too_little_time_left_is_given_back() {
+        let (mut node, jobs, dir) = direct_node("too-late", 3);
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 300));
+        assert!(plan_reply(&mut rx).is_none(), "300 ms left is less than the 500 ms margin");
+        assert_eq!((node.claim_counters.too_late, node.claim_counters.releases, node.claim_counters.replans), (1, 1, 1));
+        assert_eq!(node.replans.len(), 1, "planned again after a short wait");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// D82: a refused item is left out of the next plan of that attempt. D89: a refusal because a newer
+    /// attempt of the request has been seen stops this attempt instead.
+    #[tokio::test]
+    async fn a_refused_resource_is_left_out_of_the_next_plan() {
+        for (reason, replanned) in [(RefuseReason::Held, true), (RefuseReason::Superseded, false)] {
+            let (mut node, jobs, dir) = direct_node("refused", 3);
+            let _rx = win_and_claim(&mut node, &jobs);
+            node.on_event(Event::Claim(ClaimMsg::Refused { item: PUMP, request: R, attempt: 1, plan: 1, reason, version: 3, held_for_ms: 40 }));
+            assert_eq!(node.claim_counters.failed, 1);
+            if replanned {
+                assert_eq!((node.claim_counters.refused_held, node.claim_counters.replans, node.claim_counters.refused_stale), (1, 1, 1));
+                let input = node.job_input(R, 1).unwrap();
+                assert!(input.view.resources.is_empty(), "the pump is not offered again");
+            } else {
+                assert_eq!((node.claim_counters.refused_superseded, node.claim_counters.replans, node.claim_counters.escalations), (1, 0, 0));
+                assert!(node.my_jobs.is_empty() && node.replans.is_empty(), "a superseded attempt stops");
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// D92: a client that never sends `Take` leaves the plan unconfirmed. After the request is forgotten
+    /// (120 s), the job and its claim round go too, so its resources do not look busy for ever.
+    #[tokio::test]
+    async fn a_plan_never_confirmed_is_forgotten_with_its_claims() {
+        let (mut node, jobs, dir) = direct_node("forgotten", 3);
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        assert!(plan_reply(&mut rx).is_some());
+        node.d_duties(node.clock.ms());
+        assert!(node.claiming.contains_key(&R), "kept while the request is remembered");
+        node.dreqs.get_mut(&R).unwrap().first_ms = 0;
+        node.d_duties(node.clock.ms() + WAITER_TTL_MS);
+        assert!(node.my_jobs.is_empty() && node.claiming.is_empty() && !node.dreqs.contains_key(&R));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_client_retry_gets_the_plan_already_sent() {
+        let (mut node, jobs, dir) = direct_node("retry", 3);
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        let first = plan_reply(&mut rx).unwrap();
+        let rounds = node.counters.bid_rounds;
+        let mut again = submit(&mut node, R);
+        assert_eq!(plan_reply(&mut again), Some(first), "the same plan, at once");
+        assert_eq!((node.counters.bid_rounds, node.claim_counters.rounds), (rounds, 1), "nothing is bid or planned again");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_take_after_the_lease_counts_a_late_acceptance() {
+        let (mut node, jobs, dir) = direct_node("late-take", 3);
+        node.cfg.claim_margin_ms = 10;
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 40));
+        let (_, _, plan) = plan_reply(&mut rx).expect("40 ms left is above the 10 ms margin");
+        std::thread::sleep(Duration::from_millis(60));
+        let (ev, _ack) = take(R, 3, 1, plan);
+        node.on_event(ev);
+        assert_eq!((node.claim_counters.late_acceptances, node.claim_counters.releases), (1, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The D79 race (design log D89): the client took attempt 1's plan, which holds the pump; attempt 2
+    /// (a wrong suspicion elsewhere) claims the same pump from a copy that still shows it free. The owner
+    /// refuses it, and attempt 1 keeps the pump until its lease ends, whatever attempt 2 does next.
+    #[tokio::test]
+    async fn a_taken_plan_keeps_its_leases_when_a_later_attempt_claims() {
+        let mut owner = Owner::new(pump_row(), 1, 2_000);
+        let mut table = ClaimTable::new(1_000, 60_000);
+        let claim = |attempt, node| ClaimMsg::Claim { item: PUMP, request: R, attempt, plan: 1, claimer: Claimer::Server(node) };
+        // Node 3: attempt 1, granted, plan sent and taken.
+        let (mut n3, jobs3, d3) = direct_node("race-3", 3);
+        let mut rx = win_and_claim(&mut n3, &jobs3);
+        let answer = table.handle(&mut owner, &claim(1, 3), 100).unwrap();
+        n3.on_event(Event::Claim(answer));
+        let (_, _, plan) = plan_reply(&mut rx).unwrap();
+        // Node 2: attempt 2 without node 3, planned with the same pump.
+        let (mut n2, jobs2, d2) = direct_node("race-2", 2);
+        let _rx2 = submit(&mut n2, R);
+        n2.on_event(bid(3, 1, 0, None));
+        n2.d_try_decide(R, 1, true);
+        n2.d_suspect(3, n2.clock.ms(), 500);
+        n2.d_try_decide(R, 2, true);
+        let job = jobs2.try_recv().expect("node 2 won attempt 2");
+        assert_eq!(job.attempt, 2);
+        let input = n2.job_input(R, 2).unwrap();
+        let pump = input.view.resources.iter().find(|r| r.kind == ResourceKind::Pump).unwrap();
+        let item = PlanItem { resource: pump.id, version: pump.version, kind: ResourceKind::Pump, zone: 3, eta: 1 };
+        n2.on_job_done(R, 2, Plan { items: vec![item], ..Plan::default() }, 1);
+        let refused = table.handle(&mut owner, &claim(2, 2), 200).unwrap();
+        assert!(matches!(refused, ClaimMsg::Refused { reason: RefuseReason::Held, .. }), "{refused:?}");
+        n2.on_event(Event::Claim(refused));
+        assert_eq!(n2.claim_counters.replans, 1, "node 2 plans again without the pump");
+        // The client's `Take` names node 3's plan: node 3 keeps, node 2 stops and releases what it holds.
+        for n in [&mut n3, &mut n2] {
+            let (ev, _ack) = take(R, 3, 1, plan.clone());
+            n.on_event(ev);
+        }
+        assert_eq!(n3.claim_counters.releases, 0);
+        assert!(n2.my_jobs.is_empty() && n2.claiming.is_empty());
+        let release = ClaimMsg::Release { item: PUMP, request: R, attempt: 2, plan: 1, claimer: Claimer::Server(2) };
+        table.handle(&mut owner, &release, 300);
+        assert_eq!(table.holder(0), Some((R, 1)), "attempt 1 holds the pump");
+        assert_eq!(table.lease_until(0), Some(1_100), "until its own lease ends");
+        let _ = std::fs::remove_dir_all(d2);
+        let _ = std::fs::remove_dir_all(d3);
+    }
+
+    // ----- D88: failure without agreement -----
+
+    /// Node 1 believes node 2 won R1 and R2, node 3 won R3, and node 2 won R4, whose outcome it knows.
+    fn four_requests(node: &mut Node) -> [RequestId; 4] {
+        let ids = [1, 2, 3, 4].map(|seq| RequestId { client: 9, seq });
+        for (i, id) in ids.iter().enumerate() {
+            let (tx, _) = mpsc::unbounded_channel();
+            node.on_event(Event::Client { id: *id, op: ClientOp::SubmitIncident(incident()), reply: tx });
+            let winner: NodeId = if i == 2 { 3 } else { 2 };
+            let b = Bid { request: *id, attempt: 1, round: 0, entry: BidEntry { node: winner, cost: 0, sample_version: 0, nonce: 0 }, exclude: None };
+            node.on_event(Event::Peer(winner, PeerMsg::Bid(b)));
+            node.d_try_decide(*id, 1, true);
+            assert_eq!(node.dreqs[id].attempts[&1].winner, Some(winner));
+        }
+        let (ev, _ack) = take(ids[3], 2, 1, Plan::default());
+        node.on_event(ev);
+        ids
+    }
+
+    #[tokio::test]
+    async fn suspecting_a_server_rebids_exactly_its_unconfirmed_requests_leaving_it_out() {
+        let (mut node, _jobs, dir) = direct_node("suspect", 1);
+        let ids = four_requests(&mut node);
+        node.outbox.clear();
+        // Node 2 has been quiet for longer than the suspicion timeout; node 3 has not.
+        node.cfg.suspect_ms = 5;
+        node.last_heard.insert(2, 0);
+        node.last_heard.insert(3, u64::MAX / 2);
+        std::thread::sleep(Duration::from_millis(10));
+        let now = node.clock.ms();
+        node.d_duties(now);
+        assert_eq!(node.suspected_list(), vec![2]);
+        assert_eq!(node.counters.rebids_after_suspicion, 2);
+        for id in &ids[..2] {
+            assert_eq!(node.dreqs[id].attempts[&2].exclude, Some(2), "{id}: attempt 2 leaves node 2 out");
+            let sent: Vec<Option<NodeId>> = node.outbox.iter().filter_map(|(_, m)| if let PeerMsg::Bid(b) = m { (b.request == *id).then_some(b.exclude) } else { None }).collect();
+            assert!(!sent.is_empty() && sent.iter().all(|e| *e == Some(2)), "{id}: the bids carry the server left out: {sent:?}");
+        }
+        assert!(!node.dreqs[&ids[2]].attempts.contains_key(&2), "node 3's request stays with node 3");
+        assert!(!node.dreqs.contains_key(&ids[3]), "a confirmed request is never bid again");
+        assert_eq!(logged(&node, |k| matches!(k, CmdKind::MarkIneligible { node: 2 })), 1, "the suspicion is recorded in the log");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_request_is_never_rebid() {
+        let (mut node, _jobs, dir) = direct_node("confirmed", 1);
+        let ids = four_requests(&mut node);
+        node.sm.config.work_timeout_ms = 0;
+        node.d_suspect(2, node.clock.ms(), 500);
+        node.d_overdue(node.clock.ms() + 10_000);
+        assert!(!node.dreqs.contains_key(&ids[3]));
+        // A late bid for it is answered, not joined.
+        let b = Bid { request: ids[3], attempt: 2, round: 0, entry: BidEntry { node: 3, cost: 0, sample_version: 0, nonce: 0 }, exclude: Some(2) };
+        node.on_event(Event::Peer(3, PeerMsg::Bid(b)));
+        assert!(!node.dreqs.contains_key(&ids[3]) && node.counters.already_taken_replies == 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_has_not_suspected_yet_joins_a_rebid() {
+        let (mut node, _jobs, dir) = direct_node("join", 3);
+        let _rx = submit(&mut node, R);
+        node.on_event(bid(2, 1, 0, None));
+        node.d_try_decide(R, 1, true);
+        node.outbox.clear();
+        // Node 1 suspects node 2 and re-bids; node 3 still hears node 2 but joins.
+        node.on_event(bid(1, 2, COST_ONE, Some(2)));
+        assert_eq!(round(&node, 2).exclude, Some(2));
+        assert_eq!(bids_sent(&node, 2), vec![(1, Some(2)), (2, Some(2))]);
+        // Node 2 may not bid for its own replacement.
+        node.on_event(bid(2, 2, 0, Some(2)));
+        assert!(!round(&node, 2).bids.contains_key(&2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_suspicion_is_counted_and_the_suspect_keeps_planning() {
+        // Node 2 won R and plans it; node 1 suspects node 2 wrongly and re-bids without it.
+        let (mut n2, jobs, d2) = direct_node("wrong-2", 2);
+        let _rx = submit(&mut n2, R);
+        n2.d_try_decide(R, 1, true);
+        let job = jobs.try_recv().unwrap();
+        n2.on_event(bid(1, 2, 0, Some(2)));
+        assert!(n2.my_jobs.get(&R).is_some_and(|j| j.attempt == 1) && !job.cancel.load(Ordering::Relaxed), "node 2 keeps planning attempt 1");
+        assert!(bids_sent(&n2, 2).is_empty(), "and does not bid on its own replacement");
+        let (mut n1, _j1, d1) = direct_node("wrong-1", 1);
+        n1.d_suspect(2, n1.clock.ms(), 450);
+        n1.on_event(Event::Peer(2, PeerMsg::Ping { seq: 1, sent_us: 0 }));
+        assert!(n1.suspected.is_empty());
+        assert_eq!(n1.counters.wrong_suspicions, 1);
+        let _ = std::fs::remove_dir_all(d1);
+        let _ = std::fs::remove_dir_all(d2);
+    }
+
+    #[tokio::test]
+    async fn overdue_work_is_rebid_without_its_worker() {
+        let (mut node, _jobs, dir) = direct_node("overdue", 1);
+        let _rx = submit(&mut node, R);
+        node.on_event(bid(2, 1, 0, None));
+        node.d_try_decide(R, 1, true);
+        node.sm.config.work_timeout_ms = 100;
+        node.d_duties(node.clock.ms());
+        assert!(!node.dreqs[&R].attempts.contains_key(&2), "not overdue yet");
+        std::thread::sleep(Duration::from_millis(110));
+        node.d_duties(node.clock.ms());
+        assert_eq!(round(&node, 2).exclude, Some(2), "attempt 2 without node 2");
+        assert!(node.suspected.is_empty(), "overdue, not suspected");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // ----- D90: the log records -----
+
+    #[tokio::test]
+    async fn the_winner_records_started_and_the_taken_worker_taken() {
+        for record in [RecordMode::Background, RecordMode::Off] {
+            let (mut node, jobs, dir) = direct_node("record", 3);
+            node.cfg.record = record;
+            let mut rx = win_and_claim(&mut node, &jobs);
+            node.on_event(granted(1, 1_000));
+            let (_, _, plan) = plan_reply(&mut rx).unwrap();
+            let (ev, _ack) = take(R, 3, 1, plan);
+            node.on_event(ev);
+            let on = record == RecordMode::Background;
+            assert_eq!(logged(&node, |k| matches!(k, CmdKind::Started { worker: 3, attempt: 1, .. })), on as usize, "{record:?}");
+            assert_eq!(logged(&node, |k| matches!(k, CmdKind::Taken { worker: 3, claimed, .. } if claimed == &vec![PUMP])), on as usize, "{record:?}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn another_server_records_taken_only_if_it_is_not_applied() {
+        for applied_first in [false, true] {
+            let (mut node, _jobs, dir) = direct_node("record-other", 1);
+            let (ev, _ack) = take(R, 3, 1, Plan::default());
+            let before = node.clock.ms();
+            node.on_event(ev);
+            assert_eq!(logged(&node, |k| matches!(k, CmdKind::Taken { .. })), 0, "not at once: the taken worker records it");
+            let due = node.delayed.iter().find(|d| d.1 == R).map(|d| d.0).expect("a turn is scheduled");
+            assert!(due >= before + RANK_DELAY_MS);
+            if applied_first {
+                let cmd = Command { origin: 3, seq: 1, ts_ms: 1, kind: CmdKind::Taken { request: R, attempt: 1, worker: 3, plan: Plan::default(), claimed: vec![PUMP] } };
+                node.on_apply(Apply::Entry(crate::paxos::Entry { index: 1, cmd }));
+            }
+            node.run_delayed(due);
+            assert_eq!(logged(&node, |k| matches!(k, CmdKind::Taken { claimed, .. } if claimed.is_empty())), !applied_first as usize);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// Review focus: a server that missed the `Take`, the `NotTaken` and every `AlreadyTaken` learns the
+    /// outcome from the log, and stops exactly as on a `Take`.
+    #[tokio::test]
+    async fn a_taken_record_from_the_log_stops_a_server_that_missed_the_take() {
+        let (mut node, jobs, dir) = direct_node("from-log", 3);
+        let _rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        let cmd = Command { origin: 1, seq: 1, ts_ms: 1, kind: CmdKind::Taken { request: R, attempt: 1, worker: 1, plan: Plan::default(), claimed: vec![] } };
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 1, cmd }));
+        assert_eq!((node.claim_counters.releases, node.confirmed[&R].worker), (1, 1));
+        assert!(node.my_jobs.is_empty() && node.delayed.is_empty(), "nothing to record: it came from the log");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review focus: installing a snapshot must not release the claims of a plan the client may take.
+    #[tokio::test]
+    async fn installing_a_snapshot_keeps_a_directory_mode_plan_and_its_claims() {
+        let (mut node, jobs, dir) = direct_node("snapshot", 3);
+        let _rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        let data = Arc::new(StateMachine::new(&[1, 2, 3]).snapshot());
+        node.on_apply(Apply::Snapshot(50, data));
+        assert!(node.claiming.contains_key(&R) && node.my_jobs.contains_key(&R));
+        assert_eq!(node.claim_counters.releases, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn in_directory_mode_the_log_waits_behind_load() {
+        let urgent = |ev: Event, direct: bool| {
+            let (mut high, mut low) = (Vec::new(), std::collections::VecDeque::new());
+            route(ev, &mut high, &mut low, direct);
+            !high.is_empty()
+        };
+        let ballot = crate::paxos::Ballot { round: 1, node: 2 };
+        let phases = || {
+            vec![
+                PaxosMsg::Prepare { slot: 1, ballot },
+                PaxosMsg::Promise { slot: 1, ballot, accepted: None },
+                PaxosMsg::Accept { slot: 1, ballot, value: vec![] },
+                PaxosMsg::Accepted { slot: 1, ballot },
+                PaxosMsg::Reject { slot: 1, ballot, highest: ballot },
+                PaxosMsg::Chosen { slot: 1, ballot, value: None },
+            ]
+        };
+        for m in phases() {
+            assert!(!urgent(Event::Peer(2, PeerMsg::Paxos(m.clone())), true), "{m:?} waits in directory mode");
+            assert!(urgent(Event::Peer(2, PeerMsg::Paxos(m)), false), "and not in cloud mode");
+        }
+        let keep = [
+            PaxosMsg::Alive { chosen_upto: 1, applied: 1, max_slot: 1, max_round: 1, ready: true },
+            PaxosMsg::CatchUp { from: 1 },
+            PaxosMsg::Slots { first: 1, values: vec![] },
+            PaxosMsg::Snapshot { index: 1, data: vec![] },
+            PaxosMsg::Compacted { slot: 1, snapshot: 1 },
+        ];
+        for m in keep {
+            assert!(urgent(Event::Peer(2, PeerMsg::Paxos(m.clone())), true), "{m:?} stays urgent");
+        }
+        let (tx, _rx) = mpsc::unbounded_channel();
+        assert!(!urgent(Event::Take { request: R, worker: 1, attempt: 1, plan: Plan::default(), reply: tx }, true));
+        assert!(!urgent(Event::Peer(2, PeerMsg::AlreadyTaken { request: R, worker: 1, attempt: 1, plan: Plan::default() }), true));
+    }
+}

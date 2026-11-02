@@ -12,6 +12,12 @@ and any peer may propose. The course requires that no peer act as a coordinator 
 kind (design log D73). The earlier design, with a Raft coordinator, is kept at the git tag
 `raft-final` and compared with this one in `docs/raft-vs-shared-log.md`.
 
+**In directory mode the worker is chosen without the log** (branch `direct-bidding`, design log
+D84-D94): the cheapest bidder starts planning at once, sends its plan straight to the client, and the
+client's middleware takes the first plan that arrives and tells every server. The shared log only
+records what happened, for a server that returns from a failure. The build with the log in the
+request path is kept at the tag `log-in-path`; the comparison is in `docs/direct-bidding-measurements.md`.
+
 ## Quick start
 
 For the interactive local website, run `python dashboard/launcher.py` (or double-click
@@ -34,6 +40,7 @@ target/release/rm-ctl status
 target/release/rm-load run --users 16 --duration 10
 scripts/demo.sh                 # the Phase 1 demonstration scenarios
 scripts/cluster.sh stop
+scripts/demo-direct.sh          # the six scenarios in directory mode, without the log in the request path
 ```
 
 Requires Rust 1.75 or newer. The figures script additionally needs Python 3 with matplotlib.
@@ -67,6 +74,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `scripts/sim6.sh` | The same on six emulated machines (network namespaces) |
 | `scripts/ssh-cluster.sh` | The same on three real cloud machines, over SSH; also deploys, compares clocks, collects event logs |
 | `scripts/demo.sh` | Normal operation, load imbalance, server failure, server recovery, agreed fault |
+| `scripts/demo-direct.sh` | The six demonstration scenarios in directory mode: normal operation, load imbalance, server failure, server recovery, peer discovery, scale and stress |
 | `scripts/experiments.sh` | The measurement campaigns (`quick` or `full`) |
 | `scripts/plot.py` | Figures from the experiment results |
 | `tools/campaign.sh`, `tools/study.sh` | The full campaign and the parameter studies on the emulated machines |
@@ -77,6 +85,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `tools/try_new.sh` | A quick look at the newer measurements on a local cluster |
 | `tools/compare.sh`, `tools/compare_summ.py` | Raft (tag `raft-final`) against the shared log: same machine, same harness; Markdown tables |
 | `tools/dir_measure.sh` | The directory's measurements in quick mode, and incident service before and after it (`docs/directory-measurements.md`) |
+| `tools/direct_compare.sh`, `tools/direct_summ.py` | The log in the request path (tag `log-in-path`) against recording in the background against no recording, alternating run by run; Markdown tables (`docs/direct-bidding-measurements.md`) |
 | `tools/verify_run.py` | Recompute a run's reported numbers from its raw request log |
 | `tools/selfcheck.sh`, `tools/mutation_check.py` | Tests plus a measurement check on Linux; proof that each test fails without its fix |
 | `tools/summ.py`, `tools/study_summ.py`, `tools/events.py` | Summaries of results and of the nodes' event logs |
@@ -154,16 +163,29 @@ work-distribution document, which is not part of this repository:
    still current and every resource it claims is unchanged since the snapshot. Accepting it leases the resources.
 6. Peers that hold a waiting client connection reply. The client uses the first reply and counts the rest.
 
-**Directory mode** (`rm-node --resources directory`; the default is `cloud`, the steps above). Steps 4
-and 5 become:
+**Directory mode** (`rm-node --resources directory`; the default is `cloud`, the steps above). Nothing
+in the request path waits for the shared log (design log D84-D92):
 
+1. The client middleware multicasts the request, as above.
+2. **Bidding.** Each server that received it bids, as above, but the candidates are its own list of
+   working servers: itself, and each peer it does not suspect that has said it is ready (a flag in
+   `Alive`). A bid also names the server the attempt leaves out. A server decides when it holds every
+   candidate's bid, or after the 20 ms window.
+3. **The winner starts planning at once.** No `Assign`: the server that decides it is the cheapest
+   enqueues the plan. The others keep listening: a bid that arrives after the decision makes each
+   compute the winner again, and a planning server that is no longer the winner stops (its queued
+   or running plan is cancelled and its claims released), unless its plan is already out.
 4. The winner plans from its copy of the directory: every resource whose owner shows it free, minus
    those it is claiming or holds and those refused to this request.
 5. It claims each resource of the plan from its owner. Once every claim is granted, with at least
-   500 ms of the leases left, it proposes `CompleteClaimed(request, attempt, plan, claimed)`. The log
-   checks only that the attempt is current. If the log does not accept this attempt's plan, the
-   worker releases the leases at once. After a refusal it releases the rest and plans again without
-   that resource.
+   500 ms of the leases left, it sends the plan **straight to the client**. After a refusal it releases
+   the rest and plans again without that resource.
+6. **The client takes the first plan that arrives**, and before handing it to the application sends
+   `Take` to all three servers (re-sent until each acknowledges). The taken worker keeps its leases;
+   every other server stops and releases. A later plan is answered with `NotTaken`. A server that
+   already knows the outcome answers a bid for it with `AlreadyTaken`.
+7. The log records `Started` and `Taken` in the background (`rm-node --record background`, the
+   default; `--record off` records neither), so that a returning server can catch up.
 
 ### Failure path
 
@@ -187,6 +209,20 @@ and 5 become:
 - Under overload a node handles the shared log, `Alive`, pings and disk reports before client requests and
   bids, so a busy node is slow for clients but does not look dead to its peers.
 
+**Directory mode** (D88): nothing is agreed. A server that has not heard from a peer for 400 ms suspects
+it on its own, stops counting it as a candidate, and bids again, as attempt + 1 leaving it out, every
+request it believes that peer was working on and whose outcome it does not know. A peer that has not
+suspected it yet joins (the bid names the server left out). If the suspected server was alive after
+all, it keeps planning; the client takes whichever plan arrives first, so a wrong suspicion costs
+duplicate work only. Work another server won that is not confirmed within 5 s (on this server's
+clock) is bid again without it. A returning server catches up from the log, which tells it every
+outcome it missed, and is a candidate again once it says it is ready. `MarkIneligible` and
+`MarkEligible` are still written to the log, as records. Owners never let a later attempt, or another
+server on the same attempt, take or share an item a claim holds (D89, D93), so a plan the client took
+keeps its resources until its leases end.
+- In directory mode only `Alive` and catch-up stay ahead of the load; the Paxos phases wait behind
+  bids, client requests and finished plans, because nothing in the request path waits for them.
+
 ## Protocols and message formats
 
 All messages are `bincode`-encoded Rust enums in a `[u32 length][payload]` frame over TCP.
@@ -198,9 +234,10 @@ They are defined in `src/types.rs` (`Frame`, `PeerMsg`, `ClientMsg`, `NodeReply`
 | `Paxos(Prepare / Promise / Reject)` | Phase 1 for one slot and ballot `(round, node)`; a promise carries the value accepted so far, if any |
 | `Paxos(Accept / Accepted)` | Phase 2: the value (a batch of up to 512 commands) for one slot |
 | `Paxos(Chosen / Compacted)` | A slot is decided (the value is left out for peers that accepted it); a slot already in a snapshot |
-| `Paxos(Alive)` | Every 50 ms to each peer: `chosen_upto`, `applied`, highest slot and round seen. Liveness, catch-up, readiness |
+| `Paxos(Alive)` | Every 50 ms to each peer: `chosen_upto`, `applied`, highest slot and round seen, and whether the sender is ready. Liveness, catch-up, readiness |
 | `Paxos(CatchUp / Slots / Snapshot)` | Ask for chosen slots from a position; up to 512 slots per batch, two batches beyond the acknowledged position; or the snapshot |
-| `Bid` | One peer's cost for one attempt at one request; the first bid also announces the round |
+| `Bid` | One peer's cost for one attempt at one request; the first bid also announces the round. Directory mode: it also names the server the attempt leaves out |
+| `AlreadyTaken` | Directory mode: the answer to a bid for a request whose outcome this server knows (the plan the client took) |
 | `Ping` / `Pong` | Round-trip time and reliability measurements for the bid |
 | `Dir(SnapshotReq / SnapshotReply)` | A peer returning from a silence asks both others for their directory tables; rows carry ages, not timestamps |
 
@@ -209,8 +246,10 @@ They are defined in `src/types.rs` (`Frame`, `PeerMsg`, `ClientMsg`, `NodeReply`
 | `Dir(Update(Publish(row)))` | client to all three peers | Its own row after a change (version + 1), or as a heartbeat (same version) |
 | `Dir(Update(Leave))` | client to all three peers | Going offline; a higher version than its last row |
 | `Dir(Query) / Dir(QueryResult)` | client to all three, first answer used | Who is online, in zone Z, with capability C (in zone Z) |
-| `Claim(Claim / Release)` | worker peer or user client to the resource's listener | Claim one resource for `(request, attempt, plan)`, or release it |
-| `Claim(Granted / Refused)` | resource back to the claimer | Time left on the lease and the owner's row version; or why not (held, superseded, no such item) |
+| `Claim(Claim / Release)` | worker peer or user client to the resource's listener | Claim one resource for `(request, attempt, plan, claimer)`, or release it; a release counts only if it names the holder, claimer included (D93) |
+| `Claim(Granted / Refused)` | resource back to the claimer | Time left on the lease and the owner's row version; or why not (held by another claim, also of the same request; superseded; no such item) |
+| `Take` / `TakeAck` | client to all three peers, and back | Directory mode: the plan the client took, sent before the application gets it and re-sent until acknowledged (in cloud mode acknowledged and ignored) |
+| `NotTaken` | client to the peer whose plan came later | The plan that was taken instead; that peer releases its claims |
 
 Message counters keep their earlier names so results of both designs read the same way: `vote` counts
 Paxos phase 1, `append` phase 2, `Chosen` and catch-up, `snapshot` snapshot transfers, `ping` also `Alive` (D74).
@@ -225,10 +264,14 @@ Paxos phase 1, `append` phase 2, `Chosen` and catch-up, `snapshot` snapshot tran
 | Status read and resource offer turn | rank from a hash of the request ID: 0, 100 or 200 ms | — |
 | Lost disk: vote again | caught up from both peers, then 2 s | — |
 | Bid window | 20 ms | `--bid-window` |
-| Assignment not committed, bid again | 250 ms | `--assign-timeout` |
+| Assignment not committed, bid again | 250 ms (directory mode: a round nobody could bid in is opened again) | `--assign-timeout` |
 | Unapplied command re-sent | every 150 ms, 40 times | — |
 | Work not completed, reassign | 5 s, on each peer's own clock | shared config `work_timeout_ms` |
 | Client re-send | 1 s, doubling to 4 s, 60 s deadline | `rm-load --timeout-ms` |
+| Directory mode: `Take` re-sent to a peer that has not acknowledged | as the client re-send, until the request's deadline | `rm-load --timeout-ms` |
+| Directory mode: another peer records `Taken` if it is not applied | 100 ms times (1 + its rank from the request ID) | — |
+| Directory mode: a suspected peer heard again counts as a wrong suspicion | within 2 s of the suspicion | — |
+| Directory mode: own records of outcomes kept | 60 s; requests never confirmed, 120 s | shared config `retain_ms` |
 | Resource lease | 1 s on the clock of the worker holding it; others expire it after 2 s | shared config `lease_ms` |
 | Catch-up window | 2 batches of up to 512 slots beyond the acknowledged position | — |
 | Snapshot | every 20,000 slots, plus a tenth per node ID so peers do not all snapshot at once | `--snapshot-every` |
@@ -250,7 +293,9 @@ is conditional, so applying it twice is harmless:
 | `Assign` | request has no record yet; evidence shows the named worker won, and was produced under the policy, configuration version and bucket width in force |
 | `Reassign` | `old_attempt` is current, request not completed, new worker differs and won |
 | `Complete` | attempt is current, request not completed, every claimed resource version matches and is unleased |
-| `CompleteClaimed` | attempt is current, request not completed, one owner and item per plan item and none twice (the owners hold the leases) |
+| `CompleteClaimed` | attempt is current, request not completed, one owner and item per plan item and none twice (the owners hold the leases). Proposed only by the build before D84 |
+| `Started` | none: a record; a copy of the open record is a duplicate, anything else is counted (D90) |
+| `Taken` | none: a record; a copy (equal plan, worker and attempt) is a duplicate, a different one is `Conflict` and changes nothing |
 | `ExpireLeases` | per resource: version unchanged since the expiry was proposed |
 | `OfferResource` | request ID not seen before |
 | `MarkEligible` / `MarkIneligible` | idempotent set operations |
@@ -337,7 +382,10 @@ rm-ctl config --effort 600                  # make each plan more expensive
 rm-ctl dir status                           # each node's directory copy (rows, hash, settled) and its workers' claims
 rm-ctl dir query --kind pump --zone 35      # who provides a pump in zone 35, from every node's copy
 rm-ctl dir check                            # the three copies hold the same rows (same hash)
+rm-ctl direct                               # directory mode: candidates, suspicions, late bids, Take, outcomes known, log backlog
 ```
+
+In directory mode `rm-ctl check` also compares the servers' records of which plan each client took.
 
 A directory-mode run: start the nodes with `--resources directory`, then
 `rm-load run --users 16 --resource-clients 2000` (resource clients and users behind one listener; on
@@ -418,7 +466,8 @@ How to read `runs.csv`:
 cargo test --release --lib           # protocol and component tests
 cargo test --release --test cluster  # three real nodes over loopback TCP
 cargo test --release --test directory  # the directory and claims on three real nodes
-python tools/mutation_check.py       # remove each fix in turn; its test must fail (66 mutations, about an hour and a half)
+cargo test --release --test direct     # directory mode without the log in the request path, on three real nodes
+python tools/mutation_check.py       # remove each fix in turn; its test must fail (94 mutations, one to two hours)
 ```
 
 - `paxos::tests` runs the shared log on a simulated network with virtual time: delay, loss, duplication,
@@ -438,6 +487,10 @@ python tools/mutation_check.py       # remove each fix in turn; its test must fa
   200 ms, 10% loss, 5% duplication, a silent copy, restarts) over 200 seeds, and claims with several
   claimers over another 200; `tests/directory.rs` runs registration, queries, a silenced copy, expiry, a
   zone move, two claimers, and plans that use only granted resources on three real nodes.
+- `node::direct::tests` and `tests/direct.rs` cover directory mode without the log in the request path:
+  the winner starts at once, late bids stop a plan, the client takes one plan, a server that knows the
+  outcome answers a re-bid, re-bids on suspicion leave the suspect out, a returning server catches up,
+  and no plan the client took loses a resource (D84-D93).
 - `docs/verification.md` lists every claim with the test or measurement behind it, and what has none.
 
 ## Limitations
@@ -451,6 +504,10 @@ python tools/mutation_check.py       # remove each fix in turn; its test must fa
 - A peer that lost its disk does not vote until it has caught up from both others and waited 2 s; it can still
   have forgotten a vote given just before the loss (the same class of limit as `--no-fsync`).
 - A worker that is replaced may still finish its plan. The result is rejected, so the cost is wasted CPU, not inconsistency.
+- Directory mode: duplicate planning can happen (a late bid after a plan was sent, a wrong suspicion);
+  the servers' lists of working servers can differ for a short time; a client that crashes before
+  sending `Take` leaves its request open until it retries with the same ID (D92); the consistency
+  check covers confirmed requests only.
 - "Communication delay" in the bid is round-trip time between peers, not to the originating client.
 - A snapshot is sent as one message.
 - With `--no-fsync`, an operating-system crash can lose promises and accepted values a peer had already

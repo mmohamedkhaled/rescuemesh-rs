@@ -121,7 +121,7 @@ fn classify(msg: &PeerMsg) -> MsgClass {
             PaxosMsg::Snapshot { .. } => MsgClass::Snapshot,
             PaxosMsg::Alive { .. } => MsgClass::Ping,
         },
-        PeerMsg::Bid(_) => MsgClass::Bid,
+        PeerMsg::Bid(_) | PeerMsg::AlreadyTaken { .. } => MsgClass::Bid,
         PeerMsg::Ping { .. } | PeerMsg::Pong { .. } => MsgClass::Ping,
         PeerMsg::Dir(_) => MsgClass::DirOut,
     }
@@ -300,6 +300,22 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
                         }
                         stats.add(MsgClass::DirIn, bytes.len() + 4);
                         Event::Dir { msg, reply: tx.clone() }
+                    }
+                    // The client's choice of plan (design log D84-). A silent server misses it, as it
+                    // would after a real failure; the client re-sends until each server acknowledges.
+                    ClientMsg::Take { request, worker, attempt, plan } => {
+                        if silent.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        stats.add(MsgClass::ClientIn, bytes.len() + 4);
+                        Event::Take { request, worker, attempt, plan, reply: tx.clone() }
+                    }
+                    ClientMsg::NotTaken { request, worker, attempt, plan } => {
+                        if silent.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        stats.add(MsgClass::ClientIn, bytes.len() + 4);
+                        Event::NotTaken { request, worker, attempt, plan }
                     }
                 }
             }

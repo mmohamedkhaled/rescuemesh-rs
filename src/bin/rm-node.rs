@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use rescuemesh::node::{self, NodeConfig, ResourceSource};
+use rescuemesh::node::{self, NodeConfig, RecordMode, ResourceSource};
 use rescuemesh::types::NodeId;
 use rescuemesh::util::Args;
 
@@ -17,7 +17,8 @@ rm-node --id N --cluster 1=host:port,2=host:port,3=host:port [options]
   --no-fsync             do not fsync the log (faster, loses the durability guarantee)
   --snapshot-every N     slots between snapshots (default 20000)
   --bid-window MS        wait for peers' bids (default 20)
-  --assign-timeout MS    wait for an assignment to commit before re-bidding (default 250)
+  --assign-timeout MS    wait for an assignment to commit before re-bidding (default 250; cloud
+                         mode only: in directory mode the winner starts at once)
   --suspect-ms MS        silence before a peer is suspected (default 400)
   --system-cpu           measure machine-wide CPU instead of this process
   --events FILE          JSON-lines event log (default <data>/events.jsonl)
@@ -27,6 +28,8 @@ rm-node --id N --cluster 1=host:port,2=host:port,3=host:port [options]
   --dir-expiry-ms MS     a row is deleted after this long without a word (default 6000)
   --claim-margin-ms MS   directory mode: propose a plan only with this much of its leases left
                          (default 500; at most half the lease)
+  --record MODE          directory mode: background (the default) records Started and Taken in the
+                         shared log, which nobody waits for; off records neither (for measurement)
 ";
 
 #[tokio::main]
@@ -80,6 +83,10 @@ async fn main() {
     cfg.dir_heartbeat_ms = args.num("dir-heartbeat-ms", cfg.dir_heartbeat_ms);
     cfg.dir_expiry_ms = args.num("dir-expiry-ms", cfg.dir_expiry_ms);
     cfg.claim_margin_ms = args.num("claim-margin-ms", cfg.claim_margin_ms);
+    cfg.record = args.string("record", "background").parse::<RecordMode>().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
     if cfg.dir_heartbeat_ms == 0 || cfg.dir_expiry_ms <= cfg.dir_heartbeat_ms {
         eprintln!("--dir-expiry-ms must be longer than --dir-heartbeat-ms, and both above 0");
         std::process::exit(2);
@@ -93,7 +100,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    eprintln!("node {id} listening on {listen}, data in {}, resources from the {}", data.display(), cfg.resources.as_str());
+    eprintln!("node {id} listening on {listen}, data in {}, resources from the {}, record {}", data.display(), cfg.resources.as_str(), cfg.record.as_str());
     let handle = node::start(cfg, listener).expect("node starts");
     handle.wait().await;
 }

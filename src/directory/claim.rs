@@ -5,12 +5,14 @@
 //!
 //! - free: the claim is granted for `lease_ms`, on the owner's own clock;
 //! - held by the same request and attempt: the same grant again (a retry, or the next plan of that attempt);
-//! - held by an older attempt of the same request: the new attempt takes over;
 //! - an attempt lower than one already seen for that request: refused, it has been superseded;
-//! - held by a different request: refused. Claims never wait.
+//! - held by a different request, by an older attempt of the same request, or by another claimer of the
+//!   same attempt: refused. Claims never wait. (Until design log D89 a newer attempt took the item
+//!   over, and until D93 two claimers of one attempt shared it; but the client may already have taken
+//!   the holder's plan, so its lease stands.)
 //!
-//! A release counts only if it names the holder. Every grant, takeover, release and expiry changes the
-//! owner's row (availability, version + 1), so the directory shows it within one heartbeat.
+//! A release counts only if it names the holder, claimer included. Every grant, release and expiry
+//! changes the owner's row (availability, version + 1), so the directory shows it within one heartbeat.
 //!
 //! `ClaimTable` is the owner's side, `ClaimRound` the claimer's: claim every item a plan needs; if any
 //! is refused, release the others. Both are plain state machines with no I/O; time is an argument.
@@ -26,6 +28,8 @@ use crate::types::RequestId;
 struct Holder {
     request: RequestId,
     attempt: u32,
+    /// Who claimed it. Without the log two servers can plan one attempt (design log D93).
+    claimer: Claimer,
     /// The latest plan of that attempt that claimed the item.
     plan: u32,
     since_ms: u64,
@@ -39,7 +43,10 @@ pub struct ClaimStats {
     pub granted: u64,
     /// Claims answered with a grant the requester already had.
     pub repeated: u64,
-    pub taken_over: u64,
+    /// Claims refused because another claim of the same request holds the item: an older attempt
+    /// (design log D89; before, the newer attempt took it over), or the same attempt from another
+    /// claimer (D93; before, they shared the grant).
+    pub refused_same_request: u64,
     pub refused_held: u64,
     pub refused_superseded: u64,
     pub refused_unknown: u64,
@@ -77,6 +84,11 @@ impl ClaimTable {
         self.holders.get(&item).map(|h| (h.request, h.attempt))
     }
 
+    /// The `(request, attempt, claimer)` holding `item`, if any.
+    pub fn holder_of(&self, item: u32) -> Option<(RequestId, u32, Claimer)> {
+        self.holders.get(&item).map(|h| (h.request, h.attempt, h.claimer))
+    }
+
     /// When the lease on `item` runs out, on this owner's clock, if it is held.
     pub fn lease_until(&self, item: u32) -> Option<u64> {
         self.holders.get(&item).map(|h| h.until_ms)
@@ -90,16 +102,17 @@ impl ClaimTable {
     /// Handle one message sent to `owner`; the answer to send back, if any. Releases have none.
     pub fn handle(&mut self, owner: &mut Owner, msg: &ClaimMsg, now_ms: u64) -> Option<ClaimMsg> {
         match msg {
-            ClaimMsg::Claim { item, request, attempt, plan, .. } => Some(self.claim(owner, *item, *request, *attempt, *plan, now_ms)),
-            ClaimMsg::Release { item, request, attempt, plan } => {
-                self.release(owner, *item, *request, *attempt, *plan, now_ms);
+            ClaimMsg::Claim { item, request, attempt, plan, claimer } => Some(self.claim(owner, *item, *request, *attempt, *plan, *claimer, now_ms)),
+            ClaimMsg::Release { item, request, attempt, plan, claimer } => {
+                self.release(owner, *item, *request, *attempt, *plan, *claimer, now_ms);
                 None
             }
             ClaimMsg::Granted { .. } | ClaimMsg::Refused { .. } => None,
         }
     }
 
-    fn claim(&mut self, owner: &mut Owner, item: ResourceRef, request: RequestId, attempt: u32, plan: u32, now_ms: u64) -> ClaimMsg {
+    #[allow(clippy::too_many_arguments)]
+    fn claim(&mut self, owner: &mut Owner, item: ResourceRef, request: RequestId, attempt: u32, plan: u32, claimer: Claimer, now_ms: u64) -> ClaimMsg {
         // A lease that has just run out must not refuse anyone.
         self.expire(owner, now_ms);
         let refuse = |reason, version, held_for_ms| ClaimMsg::Refused { item, request, attempt, plan, reason, version, held_for_ms };
@@ -115,33 +128,38 @@ impl ClaimTable {
         }
         *seen = (attempt, now_ms);
         match self.holders.get_mut(&item.item) {
-            Some(h) if h.request == request && h.attempt == attempt => {
+            Some(h) if h.request == request && h.attempt == attempt && h.claimer == claimer => {
                 // The same grant, with what is left of it.
                 h.plan = h.plan.max(plan);
                 self.stats.repeated += 1;
                 return ClaimMsg::Granted { item, request, attempt, plan, lease_ms: h.until_ms.saturating_sub(now_ms), version: h.version };
             }
-            Some(h) if h.request != request => {
+            // Another claim of this request holds it: an older attempt (a higher one would have been
+            // refused above as superseded), or this attempt planned by another server. It is neither
+            // taken over (design log D89) nor shared (D93): the client may already have taken the
+            // holder's plan, which counts on the item until its lease ends.
+            Some(h) if h.request == request => {
+                self.stats.refused_same_request += 1;
+                return refuse(RefuseReason::Held, owner.row().version, now_ms.saturating_sub(h.since_ms));
+            }
+            Some(h) => {
                 self.stats.refused_held += 1;
                 return refuse(RefuseReason::Held, owner.row().version, now_ms.saturating_sub(h.since_ms));
             }
-            // Free, or held by an older attempt of this request, which this one supersedes.
-            _ => {}
+            None => {}
         }
-        if self.holders.contains_key(&item.item) {
-            self.stats.taken_over += 1;
-        } else {
-            self.stats.granted += 1;
-        }
+        self.stats.granted += 1;
         let version = owner.set_available(item.item, false);
         let until_ms = now_ms + self.lease_ms;
-        self.holders.insert(item.item, Holder { request, attempt, plan, since_ms: now_ms, until_ms, version });
+        self.holders.insert(item.item, Holder { request, attempt, claimer, plan, since_ms: now_ms, until_ms, version });
         ClaimMsg::Granted { item, request, attempt, plan, lease_ms: self.lease_ms, version }
     }
 
-    fn release(&mut self, owner: &mut Owner, item: ResourceRef, request: RequestId, attempt: u32, plan: u32, now_ms: u64) {
+    #[allow(clippy::too_many_arguments)]
+    fn release(&mut self, owner: &mut Owner, item: ResourceRef, request: RequestId, attempt: u32, plan: u32, claimer: Claimer, now_ms: u64) {
         self.expire(owner, now_ms);
-        let named = item.owner == owner.id() && self.holders.get(&item.item).is_some_and(|h| h.request == request && h.attempt == attempt && plan >= h.plan);
+        let named =
+            item.owner == owner.id() && self.holders.get(&item.item).is_some_and(|h| h.request == request && h.attempt == attempt && h.claimer == claimer && plan >= h.plan);
         if !named {
             self.stats.ignored_releases += 1;
             return;
@@ -256,7 +274,7 @@ impl ClaimRound {
     }
 
     fn release(&self, item: ResourceRef) -> ClaimMsg {
-        ClaimMsg::Release { item, request: self.request, attempt: self.attempt, plan: self.plan }
+        ClaimMsg::Release { item, request: self.request, attempt: self.attempt, plan: self.plan, claimer: self.claimer }
     }
 
     pub fn state(&self) -> RoundState {

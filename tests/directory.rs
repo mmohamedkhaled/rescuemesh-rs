@@ -301,13 +301,13 @@ async fn the_planner_uses_only_resources_it_was_granted() {
         }
     }
     assert!(used >= 40, "plans used {used} resources; the directory path did not plan");
-    let st = c.statuses().await;
+    // The log records each outcome in the background (design log D90): nobody waited for it above.
+    let completed = |s: &NodeStatus| s.completed_by_node.iter().map(|x| x.1).sum::<u64>();
+    let st = c.wait(|st| st.len() == 3 && st.iter().all(|s| s.requests_open == 0 && completed(s) == 80), "the log to record every outcome").await;
     let sum = |f: &dyn Fn(&ClaimCounters) -> u64| st.iter().map(|s| f(&s.claims)).sum::<u64>();
     assert!(sum(&|c| c.held) >= 20, "{:?}", st.iter().map(|s| &s.claims).collect::<Vec<_>>());
-    assert_eq!(sum(&|c| c.late_acceptances), 0, "a healthy cluster accepts plans in time");
-    assert_eq!(st[0].requests_open, 0);
-    let completed: u64 = st[0].completed_by_node.iter().map(|x| x.1).sum();
-    assert_eq!(completed, 80, "each request completed once");
+    assert_eq!(sum(&|c| c.late_acceptances), 0, "a healthy cluster has every plan taken in time");
+    assert!(st.iter().all(|s| s.accept_conflicts == 0), "each request completed once");
     host.shutdown();
     c.stop().await;
 }

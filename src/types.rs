@@ -389,6 +389,25 @@ pub enum CmdKind {
         plan: Plan,
         claimed: Vec<ResourceRef>,
     },
+    /// Directory mode (design log D84-): a record, written in the background, that `worker` started
+    /// planning `attempt`. Nobody waits for it, and it is never refused because of order: two for one
+    /// attempt (a late bid) are both recorded.
+    Started {
+        request: RequestId,
+        attempt: u32,
+        worker: NodeId,
+        incident: IncidentSpec,
+    },
+    /// Directory mode: the client took this plan. Proposed by the taken worker when the client's `Take`
+    /// arrives (with `claimed`, as `CompleteClaimed` has it), or by another server that holds the
+    /// outcome if it has not been applied after a while (with `claimed` empty).
+    Taken {
+        request: RequestId,
+        attempt: u32,
+        worker: NodeId,
+        plan: Plan,
+        claimed: Vec<ResourceRef>,
+    },
 }
 
 /// Result of applying one command to the state machine.
@@ -436,6 +455,14 @@ pub enum PeerMsg {
     },
     /// The directory between servers: a returning server asks a peer for its table.
     Dir(DirMsg),
+    /// Directory mode: the answer to a bid for a request whose outcome this server already knows. The
+    /// bidder treats it like the client's `Take`.
+    AlreadyTaken {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
 }
 
 /// BID(requestId, attempt, nodeId, cost, sampleVersion, nonce) from the survey,
@@ -446,6 +473,9 @@ pub struct Bid {
     pub attempt: u32,
     pub round: u32,
     pub entry: BidEntry,
+    /// Directory mode: the server this attempt leaves out (the previous worker), so that a server that
+    /// has not suspected it yet can join the round. No log record names the previous worker any more.
+    pub exclude: Option<NodeId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -465,6 +495,21 @@ pub enum ClientMsg {
     Admin(AdminReq),
     /// A client's own row (publish, heartbeat, leave) or a directory query.
     Dir(DirMsg),
+    /// The client middleware took this plan for `request` (the first to arrive). Sent to every server
+    /// before the plan is handed to the application, and again until each acknowledges.
+    Take {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
+    /// The answer to a plan that arrived after another was taken: it names the plan that was taken.
+    NotTaken {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -477,6 +522,10 @@ pub enum NodeReply {
     Admin(AdminResp),
     /// The answer to a directory query, from this server's copy.
     Dir(DirMsg),
+    /// A server has the client's `Take` for this request.
+    TakeAck {
+        request: RequestId,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -530,6 +579,8 @@ pub enum AdminReq {
         dup_permille: u32,
         duration_ms: u64,
     },
+    /// Directory mode: this server's own records of confirmed requests, for `rm-ctl check`.
+    Confirmed,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -537,6 +588,17 @@ pub enum AdminResp {
     Status(Box<NodeStatus>),
     Ok,
     Err(String),
+    Confirmed(Vec<ConfirmedRow>),
+}
+
+/// One request a server knows the outcome of: which plan the client took. `plan_hash` stands for the
+/// plan itself, so that copies on different servers can be compared.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfirmedRow {
+    pub request: RequestId,
+    pub worker: NodeId,
+    pub attempt: u32,
+    pub plan_hash: u64,
 }
 
 /// Per-class message counters: `(messages, bytes)`.
@@ -668,6 +730,33 @@ pub struct NodeStatus {
     /// Where this node plans from: "cloud" (resources in the log) or "directory".
     pub resource_source: String,
     pub claims: ClaimCounters,
+    // Directory mode without the log in the request path (design log D84-).
+    /// Bids for an attempt that arrived after this server had decided it, and the plans they stopped.
+    pub late_bids: u64,
+    pub late_bid_stops: u64,
+    /// Bids answered with `AlreadyTaken`.
+    pub already_taken_replies: u64,
+    /// Requests bid again because their worker was suspected, and suspicions that proved wrong (the
+    /// peer was heard from again within 2 s).
+    pub rebids_after_suspicion: u64,
+    pub wrong_suspicions: u64,
+    /// Plans stopped while the planner was running them.
+    pub jobs_cancelled: u64,
+    /// `Taken` records that named a different plan than the one already recorded (should stay 0).
+    pub accept_conflicts: u64,
+    /// `Take` and `NotTaken` messages received from clients.
+    pub takes: u64,
+    pub not_taken_in: u64,
+    /// Requests this server knows the outcome of (its own records).
+    pub confirmed: u64,
+    /// This node's commands waiting for the log, and how long the oldest has waited.
+    pub log_backlog: u64,
+    pub log_lag_ms: u64,
+    /// Peers this server suspects now, and the servers it counts as candidates.
+    pub suspected: Vec<NodeId>,
+    pub working: Vec<NodeId>,
+    /// "background" or "off" (`rm-node --record`).
+    pub record: String,
 }
 
 #[cfg(test)]

@@ -1519,3 +1519,286 @@ server read its copy) and "two claimers at once"; `runs.csv` has the claim count
 columns; `rm-dirbench` runs each measurement.
 **Values.** Heartbeat 2 s, expiry 6 s, margin 500 ms, lease 1 s are kept. The margin and the lease
 must be set from the run on the physical PCs, where claims and log rounds include the network.
+
+## 19. Choosing the worker without the log (2026-11-01)
+
+In a meeting on 2026-11-01 the instructor said that choosing the worker needs no coordination step:
+every server announces its cost by bidding, the lowest cost is then known to all, and **the server
+that knows it is the cheapest starts planning right away**, with no further round to confirm the
+assignment. When a server is detected as crashed, the others re-bid its requests. A shared log is
+still wanted, so that a server returning from a failure can catch up. Until then the log sat between
+winning the bid and starting to plan (`Assign`, D73), and between finishing and answering
+(`CompleteClaimed`, D82). The work is on the branch `direct-bidding`; the tag `log-in-path` keeps the
+build before it, for comparison. It applies in directory mode (`--resources directory`); cloud mode
+keeps the path of section 17 (D92). How it works, in one place: `src/node/direct.rs`.
+
+### D84. The cheapest bidder starts planning at once (2026-11-01)
+**Decision.** Bidding is unchanged (the cost, the 20 ms window, the winner rule of D4), with two
+differences. The candidates are this server's own list of working servers (D88), not the log's
+eligible set; and the server that decides it has won enqueues the plan at once. In directory mode
+`Assign`, `Reassign` and `CompleteClaimed` are no longer proposed. A bid also carries the server the
+attempt leaves out, because no log record names the previous worker any more; a server that has not
+suspected it yet can then join (D88). A server bids only if it holds the incident, that is, if it
+received the client's multicast: it needs a waiting connection to send its plan to anyway. Bids that
+arrive before the multicast are kept and used when it arrives. `Policy::StaticId` and
+`Policy::Random` work the same way: the winner computed from the server's own list starts at once.
+**Why.** The instructor's model; the log round before planning was the step he objected to.
+**Alternative.** Keep `Assign` (the tag `log-in-path`): a winner is certain, but every request pays
+two Paxos rounds (two disk syncs each, D76) before its plan starts.
+**How it was checked.** `node::direct::tests`: the winner starts without any log entry being
+applied; early bids are kept; the baselines start the winner of the server's own list. End to end:
+`tests/direct.rs::every_request_ends_with_exactly_one_taken_plan`. Measured: D94.
+
+### D85. A late bid is not ignored: a cheaper one stops the plan in progress (2026-11-01)
+**Decision.** After deciding, a server keeps the round open until the request is confirmed. A bid
+for the same attempt that arrives after the decision makes it compute the winner again over every bid
+it now knows, with the same rule. If it was planning and the new winner is another server, it stops
+(D91) and releases its claims. Adding bids can only move the win to the new bidder (the minimum of a
+larger set is the old minimum or the new element), so a server that decided another server won can
+never become the winner through a late bid. **Builder's call:** a plan already sent to the client is
+not stopped; the client decides (D86). Bids that arrive from a suspected server are not counted.
+**Why.** Bids go over TCP, so one is lost only when a link is down; the real case is a late bid (a
+busy server, a slow network, or the request reaching the servers at different times).
+**Alternatives.** (a) Wait for every bid unless that server is suspected: fewer duplicates, but
+requests wait up to 400 ms while a server is failing. (b) Let both plan and keep whichever finishes
+first: late bids mostly come from busy servers, and duplicate work makes them busier.
+**How it was checked.** `a_cheaper_late_bid_stops_a_queued_job`, `..._a_running_job`,
+`a_late_bid_does_not_stop_a_plan_already_sent`, and the property test
+`a_server_that_decided_another_won_never_wins_through_a_late_bid` (2,000 random bid sets). End to
+end, `late_bids_from_a_server_the_requests_reach_late`: a relay delays the client's messages to node 3
+by 40 ms, so nodes 1 and 2 decide without its bid; late bids arrive and some stop a plan. Counter
+`late_bid_stops` (and `late_bids`).
+
+### D86. The client middleware chooses the plan (2026-11-01)
+**Decision.** The planning server, once its claims are granted with at least the claim margin left
+(D82), sends its plan straight to the client (`OpResult::Plan { plan, worker, attempt }`). Only the
+planning server sends a plan; every server keeps its waiting connections until the request is
+confirmed. The client middleware takes **the first plan that arrives**, even if it is not the
+cheapest bidder's. Before handing it to the application it sends `Take { request, worker, attempt,
+plan }` to all three servers, and re-sends to each until it acknowledges (`TakeAck`), with the
+request's backoff, until the request's deadline. A later plan from another server or attempt is
+answered with `NotTaken`, naming the plan taken; a later copy of the taken plan is a duplicate, as
+before. On `Take`, the taken worker keeps its claims (they run out at the owners); every other server
+stops planning the request, releases its claims and forgets its round; every server acknowledges. On
+`NotTaken` the server releases and records the outcome. A retry of a confirmed request gets the
+stored plan; a retry of a request whose plan this server has sent but not seen confirmed gets that
+plan again. In cloud mode every server answers with the plan the log accepted, so the copies are
+duplicates; servers acknowledge `Take` and change nothing.
+**Why.** Without the log, two servers can believe they won (a late bid after a plan was sent, a wrong
+suspicion), so someone must choose one plan. The client that asked is one decider per request, and
+not a coordinator: each client decides only about its own request.
+**Alternatives.** (a) Paxos (the log): the step the instructor objected to. (b) The servers converge
+on the lowest bid's plan: an answer can change after it was sent. (c) A plan is final after a fixed
+wait: wrong exactly when a server is slowed, which the demonstration does on purpose. (d) Each server
+takes "the first plan" it sees: every server sees its own plan first, so this needs consensus again.
+Chosen: the requesting client. Precedent: the Contract Net Protocol (R. G. Smith, IEEE Transactions on
+Computers, 1980), where the task's announcer awards the contract; here the award comes after planning,
+so planning still starts at once. **First or cheapest plan:** the first to arrive (speed over cost).
+**Builder's calls.** `Take` is sent before the plan is handed over and re-sent from a background task;
+a server that has not acknowledged by the request's deadline is given up on (`take_unacked`); the
+taken record is kept until that deadline to answer later plans; `NotTaken` is not acknowledged.
+**How it was checked.** `client::tests`: the first plan is returned and `Take` sent before (re-sends
+are 5 s apart, and it reaches both servers at once); re-sent until acknowledged; stopped at the
+deadline; a later plan gets `NotTaken`. `node::direct::tests`: on `Take` the taken worker keeps its
+claims and every other server releases its own; `NotTaken` releases; a retry gets the plan already
+sent; a `Take` after the lease counts a late acceptance. End to end: every request ends with exactly
+one taken plan, and every server's record of it is that plan.
+
+### D87. A server that knows the outcome answers a re-bid (2026-11-01)
+**Decision.** A server that has the request confirmed and receives a bid for it (any attempt) answers
+the bidder with `AlreadyTaken { request, worker, attempt, plan }`; the bidder treats it like `Take`.
+The client's `NotTaken` is then needed only if every server missed the `Take`. Counter
+`already_taken_replies`.
+**Alternative.** Ignore the bid: the re-bidder plans for nothing and locks resources for a while.
+**How it was checked.** `already_taken_stops_a_rebidding_server_before_it_plans` (two nodes in one
+test, the messages carried by hand); `a_confirmed_request_is_never_rebid`.
+
+### D88. Failure detection and re-bidding without agreement (2026-11-01)
+**Decision.** Suspicion is unchanged: a peer silent for `suspect_ms` (400 ms) is suspected; any
+message from it counts; `Alive` every 50 ms. But each server acts on its own suspicion and nothing is
+agreed. Its own list of working servers is itself, if it can take work, and every peer it does not
+suspect that has said it is ready. A peer says so with a flag added to `Alive` (the Paxos core's
+`active`: caught up and not silent); a bid from it says so too. On suspecting server X, a server
+re-bids every unconfirmed request whose newest attempt it believes X won, as attempt + 1 leaving X
+out. A peer that has not suspected X yet joins (the bid names X). If X was alive after all, it keeps
+planning its attempt and the client takes whichever plan arrives first. Overdue work: a request this
+server believes another server won and that is not confirmed after `work_timeout_ms` (5 s, on this
+server's clock from its decision) is bid again without that server. A round in which nobody could
+bid is opened again after `assign_timeout_ms` (250 ms), the only use of that flag in directory mode.
+`MarkIneligible` and `MarkEligible` are still written to the log, as records nobody waits for, so
+that `rm-ctl status` and the fault-injection rule ("only when every server is eligible") keep
+working. A suspicion ends when the peer is heard from; within 2 s of the suspicion it counts as wrong
+(builder's call). A returning server's own suspicions from before its silence are dropped.
+**Why.** The instructor's model. The client's single choice (D86) means a wrong suspicion can only
+cause duplicate work, never two taken plans.
+**Alternative.** Agreement through the log (`MarkIneligible` applied, then everyone re-bids): what
+the build before did; it puts the log back into the failure path.
+**How it was checked.** `suspecting_a_server_rebids_exactly_its_unconfirmed_requests_leaving_it_out`,
+`a_server_that_has_not_suspected_yet_joins_a_rebid`,
+`a_wrong_suspicion_is_counted_and_the_suspect_keeps_planning`, `overdue_work_is_rebid_without_its_worker`.
+End to end: `a_server_silenced_under_load_and_its_return` (the other two re-bid its requests; every
+request ends with one plan; on its return it is counted again), `a_returning_server_is_counted_once_ready`
+(no work for it while silent; counted again once ready). Counters `rebids_after_suspicion`,
+`wrong_suspicions`. In the demonstration (scenario 4) node 2 came back ready 116 ms after its silence
+and node 1 counted it again about 170 ms later, at its first `Alive`.
+
+### D89. The owner's attempt rule checked: a newer attempt no longer takes over (2026-11-01)
+D79 justified the attempt rule with "an attempt only goes up when the log reassigns the request, so a
+lower attempt's plan cannot be accepted anyway". That is no longer true: an attempt now goes up on
+one server's own suspicion, and the lower attempt's plan can still be the one the client takes. The
+check found one rule unsafe. An owner let a claim from a newer attempt of the same request **take
+over** an item an older attempt held (D78). Example: the client takes server A's plan for R (attempt
+1, holding pump X); server B suspected A wrongly and re-bid R as attempt 2; B's copy of the
+directory was a moment stale, so B claimed X and the owner handed X to B; B then got the client's
+`Take` and released X. X was free while A's taken plan still counted on it, and another request could
+be granted it.
+**Decision (approved by the user on 2026-11-01).** A newer attempt does not take over: its claim is
+refused `Held` (counted as `refused_same_request`), and it plans without the item. The rest of D79
+stays: once an owner has seen a higher attempt it refuses every claim with a lower attempt on all its
+items, so a lower attempt that has not finished is refused and stops (a `Superseded` refusal now
+stops the attempt instead of planning again); a plan the client already took keeps the leases it was
+granted, which run out at the owner.
+**Alternatives.** Keep the takeover and let a losing server keep items whose owner appears in the
+taken plan (it misses a late-bid stop that happens before the `Take` arrives); or keep it and record
+the race as a limit (the end-to-end check "no resource granted to two requests at overlapping times"
+could then fail).
+**Cost.** After a real crash, the re-bid cannot use the dead worker's held items until their lease
+ends (1 s by default).
+**How it was checked.** `directory::tests::a_higher_attempt_does_not_take_over_and_a_lower_one_is_refused`;
+the randomized claim test now checks that no two claims (not only no two requests) count on one item
+at once, over 200 seeds; `node::direct::tests::a_taken_plan_keeps_its_leases_when_a_later_attempt_claims`
+plays the race with two nodes and a real claim table.
+
+### D90. The shared log only records (option A) (2026-11-01)
+**Decision.** The log stays (`src/paxos/`, `src/sm.rs`), but nothing in the request path waits for
+it. Two commands are added at the end of `CmdKind`: `Started { request, attempt, worker, incident }`,
+proposed by a server when it starts planning, and `Taken { request, attempt, worker, plan, claimed }`,
+proposed by the taken worker when the client's `Take` arrives. Another server that holds the outcome
+proposes `Taken` (without `claimed`) only if it has not been applied after its turn (100 ms times one
+plus its rank, the mechanism of status reads), so normally there is one proposal per fact. The state
+machine records facts and never refuses one because of order: two `Started` for one attempt (a late
+bid) are both counted; a `Started` creates the incident and the open request, or raises the attempt;
+a `Taken` completes it, also before its `Started`; a second `Taken` equal to the first (ignoring
+`claimed`) is a duplicate, and a different one is `Conflict`, changes nothing, and is counted
+(`accept_conflicts`, an `accept_conflict` event). Both reuse the existing request records, so data
+written before stays readable. Everything else stays in the log as before (`SetConfig`,
+`FaultInject`, `Gc`, `MarkIneligible`/`MarkEligible`, cloud mode).
+What the log is for: a returning server catches up from it and learns every outcome it missed
+(applying `Taken` stops its own plan exactly as a `Take` would); retries and status reads answer from
+the server's own record first, then from the log; `rm-ctl check` compares the state at one applied
+index as before and, in directory mode, the servers' records of which plan was taken (requests not
+yet confirmed everywhere may differ). Each server forgets its records `retain_ms` (60 s) after the
+outcome, as `Gc` does in the log.
+**Priority.** In directory mode only `Alive` and catch-up (`CatchUp`, `Slots`, `Snapshot`,
+`Compacted`) stay urgent in the event loop; `Prepare`, `Promise`, `Accept`, `Accepted`, `Reject` and
+`Chosen` wait behind bids, client traffic and finished plans. Cloud mode keeps D29's order. Installing
+a snapshot in directory mode no longer touches claims or rounds (it used to settle them against the
+log).
+**A switch for the measurement.** `rm-node --record background|off` (default `background`); `off`
+proposes neither command.
+**Alternatives.** Option A, Paxos with nobody waiting (chosen for now); option B, each server keeps
+its own list of facts and a returning server copies what it missed from a peer, without Paxos. The
+user decides between them from the measurement (D94); option B is not built.
+**How it was checked.** `sm::tests`: `started_records_every_fact_and_never_refuses_one`,
+`a_repeated_taken_is_a_duplicate_and_a_different_one_a_conflict`, `a_taken_before_its_started_is_recorded`,
+and both randomized state-machine tests now draw `Started` and `Taken` too. `node::direct::tests`:
+`the_winner_records_started_and_the_taken_worker_taken` (and nothing with `--record off`),
+`another_server_records_taken_only_if_it_is_not_applied`,
+`a_taken_record_from_the_log_stops_a_server_that_missed_the_take`,
+`installing_a_snapshot_keeps_a_directory_mode_plan_and_its_claims`, `in_directory_mode_the_log_waits_behind_load`.
+`rm-audit-log` counts the new records and refuses a log with two different taken plans for one request.
+End to end, every test of `tests/direct.rs` waits until the log has recorded every outcome on every
+node and then checks the state hashes and the outcome records.
+**Measured (D94).** Against no recording at all, A's p99 is within 10% at 8-128 users and 1 ms higher
+at one user; it costs 3-12% more CPU, about one Paxos message per request, and a record log up to
+0.5-0.7 s behind.
+
+### D91. Stopping a plan (2026-11-01)
+**Decision.** A job still in the queue is skipped when its turn comes: the "still mine?" check
+(`job_input`) refuses a job that was stopped, replaced, or whose outcome is known (`jobs_stale`). A
+running job has a cancellation flag shared with its planner thread, read once per travel-time
+scenario in `planner::plan_until` (the planner's algorithm is unchanged); a cancelled job returns
+early and is discarded (`jobs_cancelled`). The artificial slowdown (`rm-ctl slow`) is cut short the
+same way. Either way the claims of the plan are released.
+**Alternative.** Let a running plan finish and discard the result: simpler, but a busy server keeps
+working for nothing.
+**How it was checked.** `planner::tests::the_planner_returns_early_when_cancelled` (effort 100,000
+returns in under 50 ms); `a_cheaper_late_bid_stops_a_running_job`.
+
+### D92. Directory mode only; a client that crashes before `Take` is not handled (2026-11-01)
+**Decision.** The new flow applies with `--resources directory`. Without the log, nothing in cloud
+mode would stop two different requests on two servers from taking the same resource, because cloud
+resources have no owner; in directory mode the owner grants the first claim (D78). Cloud mode keeps
+the log path of section 17 in the same binary.
+**Resources, alternatives.** The owner decides (chosen); a server that owns each resource (stuck
+while that server is down); Paxos for the pool (keeps the log in the path).
+**Not handled.** A client that crashes before sending `Take`: the request stays open until the client
+retries with the same request ID (then a server that knows the outcome, or whose plan is out,
+answers). The planning server keeps its claims until their leases run out. A real rescue system would
+need a fallback (for example the servers making a plan final themselves after a long timeout); it is
+not built (`docs/known-issues.md`).
+
+### D93. Found while building (2026-11-01)
+- **Two servers on one attempt shared a grant (fixed; the claim protocol changed).** The owner named a
+  hold by `(request, attempt)`. Without the log two servers can plan the same attempt (a late bid
+  after a plan was sent), and the owner answered the second server's claim as "the same grant again".
+  The loser's release (after the client took the other plan, or after a refusal elsewhere in its
+  round) would then end the winner's hold. Found while reading the owners' log of claims for the
+  failing check below: that run had not hit it, but nothing prevented it. The owner now records who claimed (`Claimer`), refuses another
+  claimer of the same attempt like a newer attempt (D89), and a `Release` names its claimer and counts
+  only for the holder. Test that fails without it:
+  `directory::tests::two_servers_on_one_attempt_do_not_share_a_grant`.
+- **The end-to-end check was first wrong.** It recorded every release by `(item, request, attempt)`,
+  so a plan that failed and released an item, followed by a later plan of the same attempt that held
+  it and was taken, looked like a taken plan losing its item. The owners' log of the claims showed the
+  real order (server 2's plan 1 granted and released; server 3's plan 1 the same; server 3's plan 2
+  granted and never released). The record now keeps each hold with its claimer, in order
+  (`ClientHost::hold_log`), and the check looks at the taken worker's last grant.
+- **A snapshot would have released a plan the client may take.** Installing a snapshot used to settle
+  every claim round against the log; in directory mode the log decides nothing, so this would have
+  released the claims of a plan in flight. Now skipped in directory mode (Review Focus of the plan;
+  test above).
+- **The log behind the load.** On one laptop at about 380 req/s with no fault, the oldest record
+  waited up to about 2 s: all three servers now propose a steady stream of records, and with the Paxos
+  phases behind the load in the event loop, proposals collide and retry (87 of 409 proposals lost
+  their slot in a 6 s smoke run). Nobody waits for these records; D94 measures the cost. `log_lag_ms`
+  counts commands still queued in the proposer as well, so it is not cut off when a node stops
+  re-sending one after 40 tries (6 s).
+- **The four node tests of D82** drove directory mode through `Assign` and `CompleteClaimed` in the
+  log. Two became `Take` tests (`on_take_...`); the margin and refusal tests were moved to the new
+  flow (`a_grant_with_too_little_time_left_is_given_back`, `a_refused_resource_is_left_out_of_the_next_plan`,
+  which also covers a `Superseded` refusal). `settle_claims`, which released claims the log had not
+  accepted, is gone: nothing reaches it any more.
+- **The mutation check** has 94 entries: the rules of D84-D93 were added (the late-bid stop, `Take`
+  sent before the plan is returned, `NotTaken`, the acknowledgement, `AlreadyTaken`, keeping and
+  releasing on `Take`, the re-bid's server left out and its own bid ignored, early bids kept, a wrong
+  suspicion counted, overdue work, the cancellation flag, the snapshot rule, the priority rule, the
+  records, no takeover and no sharing at the owner), and
+  the entries whose code changed were moved. All 94 are caught (2026-11-02, on an LF copy of the tree
+  on the Linux disk; the originals are written with `\n`).
+- **A plan never confirmed held its claim round for ever.** When a client never sends `Take` (D92),
+  the job is forgotten with its request after 120 s, but its claim round stayed, and its resources
+  looked busy to this server's planner from then on. Now the round goes too
+  (`a_plan_never_confirmed_is_forgotten_with_its_claims`).
+
+### D94. Measured: the log in the path, recording in the background, no recording (2026-11-02)
+**What was run.** `tools/direct_compare.sh` on one laptop (i7-12700H, WSL2, three nodes and every
+client on one machine, fsync on, no network delay): Today (tag `log-in-path`), A (`--record
+background`) and Off (`--record off`), directory mode with 2,000 resource clients, 1, 8, 32, 64 and
+128 users, 10 s per run, 5 runs per build and level, the builds alternating run by run. 75 runs, no
+failed request; `verify_run.py` recomputed every run from its raw requests (0 disagreements). Tables
+and method: `docs/direct-bidding-measurements.md`.
+**Removing the waits (Today against A).** At light load about 8 times faster: one user, p50 62 ms
+against 8.1 ms and 15 against 122 req/s; eight users, 38 against 491 req/s and p99 420 against 80 ms.
+The gap closes with load (Today batches more per slot) and is gone past saturation (128 users: p99
+666 against 656 ms), where the planners limit both.
+**Recording in the background (A against Off).** A's p99 is within 10% of Off's at 8, 32, 64 and 128
+users (ratio 0.98-1.00) and 10% above it at one user (10.8 against 9.8 ms); throughput is within the
+confidence intervals everywhere. The price is elsewhere: 3-12% more CPU, more disk syncs, about one
+Paxos message per request, collisions between the three proposers (75-123 lost slots per run), and
+a record log that runs up to 0.5-0.7 s behind. By the rule set beforehand the cost is negligible
+except at one user, where it is about 1 ms.
+**Limits.** One shared CPU and disk (which makes A look worse than on separate machines), no network
+delay (so no late bid happened: the new counters stayed at 0 on this healthy cluster), 5 runs per
+point. The lab PCs are still to do. The user chooses between option A (built) and option B (each
+server's own list of facts, no Paxos) from this.

@@ -9,6 +9,13 @@
 //!   - several peers may answer the same request; the first answer is used and
 //!     the rest are counted and dropped.
 //!
+//! The client chooses the plan (design log D86). In directory mode the server that won the bidding
+//! sends its plan straight here, and a late bid or a wrong suspicion can make a second server send
+//! another. The first plan to arrive is the one taken: before it is handed to the application, `Take`
+//! goes to every server, and is re-sent to each until it acknowledges or the request's deadline passes.
+//! A later plan with another worker or attempt is answered with `NotTaken`, naming the plan taken; a
+//! later copy of the taken plan (every server sends it in cloud mode) is just a duplicate.
+//!
 //! Parallelization model: one `Client` owns one TCP connection per cloud peer
 //! and may be shared by any number of concurrent tasks (simulated users).
 //!
@@ -60,8 +67,23 @@ pub enum ClientError {
     Timeout { retries: u32 },
 }
 
-/// Callers waiting for each request. Usually one; two tasks that ask for the same request both wait.
-type Pending = Mutex<HashMap<RequestId, Vec<oneshot::Sender<(NodeId, OpResult)>>>>;
+/// Callers waiting for one request, and when the first of them asked. Usually one caller; two tasks that
+/// ask for the same request both wait.
+struct Waiting {
+    started: Instant,
+    txs: Vec<oneshot::Sender<(NodeId, OpResult)>>,
+}
+
+type Pending = Mutex<HashMap<RequestId, Waiting>>;
+
+/// The plan taken for a request, kept until the request's deadline to answer later plans.
+struct Taken {
+    worker: NodeId,
+    attempt: u32,
+    plan: Plan,
+    /// Which servers have acknowledged the `Take`, by link.
+    acked: Vec<bool>,
+}
 
 /// Directory queries waiting for their first answer, by query ID.
 type Queries = Mutex<HashMap<u64, oneshot::Sender<(NodeId, Vec<Row>)>>>;
@@ -82,6 +104,12 @@ struct Inner {
     queries: Queries,
     next_qid: AtomicU64,
     cfg: ClientConfig,
+    taken: Mutex<HashMap<RequestId, Taken>>,
+    /// Later plans answered with `NotTaken`, `Take` messages sent again, and servers that had not
+    /// acknowledged a `Take` by the request's deadline.
+    not_taken: AtomicU64,
+    take_resends: AtomicU64,
+    take_unacked: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -99,10 +127,20 @@ impl Client {
             links.push(tx);
             rxs.push(rx);
         }
-        let inner =
-            Arc::new(Inner { links, pending: Mutex::new(HashMap::new()), duplicates: AtomicU64::new(0), queries: Mutex::new(HashMap::new()), next_qid: AtomicU64::new(1), cfg });
-        for (addr, rx) in addrs.iter().zip(rxs) {
-            tokio::spawn(link(addr.clone(), rx, inner.clone()));
+        let inner = Arc::new(Inner {
+            links,
+            pending: Mutex::new(HashMap::new()),
+            duplicates: AtomicU64::new(0),
+            queries: Mutex::new(HashMap::new()),
+            next_qid: AtomicU64::new(1),
+            cfg,
+            taken: Mutex::new(HashMap::new()),
+            not_taken: AtomicU64::new(0),
+            take_resends: AtomicU64::new(0),
+            take_unacked: AtomicU64::new(0),
+        });
+        for (i, (addr, rx)) in addrs.iter().zip(rxs).enumerate() {
+            tokio::spawn(link(i, addr.clone(), rx, inner.clone()));
         }
         Client { inner }
     }
@@ -117,6 +155,21 @@ impl Client {
         self.inner.duplicates.load(Ordering::Relaxed)
     }
 
+    /// Later plans answered with `NotTaken` (another server's plan, or another attempt's).
+    pub fn not_taken(&self) -> u64 {
+        self.inner.not_taken.load(Ordering::Relaxed)
+    }
+
+    /// `Take` messages sent again because a server had not acknowledged.
+    pub fn take_resends(&self) -> u64 {
+        self.inner.take_resends.load(Ordering::Relaxed)
+    }
+
+    /// Servers that had not acknowledged a `Take` by its request's deadline.
+    pub fn take_unacked(&self) -> u64 {
+        self.inner.take_unacked.load(Ordering::Relaxed)
+    }
+
     /// Perform one operation, retrying until an answer arrives or the deadline passes.
     pub async fn request(&self, id: RequestId, op: ClientOp) -> Result<Reply, ClientError> {
         let bytes = encode(&Frame::Client(ClientMsg::Request { id, op }));
@@ -124,8 +177,8 @@ impl Client {
         // before the channel, so the receiver is dropped first and the guard can tell it is gone.
         let _forget = Forget { inner: &self.inner, id };
         let (tx, mut rx) = oneshot::channel();
-        self.inner.pending.lock().unwrap().entry(id).or_default().push(tx);
         let started = Instant::now();
+        self.inner.pending.lock().unwrap().entry(id).or_insert_with(|| Waiting { started, txs: Vec::new() }).txs.push(tx);
         let mut timeout = self.inner.cfg.timeout_ms;
         let mut retries = 0;
         loop {
@@ -210,15 +263,91 @@ impl Drop for Forget<'_> {
         // Remove this caller only: another task may be waiting for the same request.
         let mut pending = self.inner.pending.lock().unwrap();
         if let Some(waiting) = pending.get_mut(&self.id) {
-            waiting.retain(|tx| !tx.is_closed());
-            if waiting.is_empty() {
+            waiting.txs.retain(|tx| !tx.is_closed());
+            if waiting.txs.is_empty() {
                 pending.remove(&self.id);
             }
         }
     }
 }
 
-async fn link(addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8>>, inner: Arc<Inner>) {
+impl Inner {
+    /// An answer to request `id` from the server on link `from`. The first answer goes to the callers;
+    /// if it is a plan, it is taken: `Take` goes to every server before the callers get it.
+    fn on_response(self: &Arc<Self>, from: usize, id: RequestId, node: NodeId, result: OpResult) {
+        let first = {
+            let mut pending = self.pending.lock().unwrap();
+            let waiting = pending.remove(&id);
+            if let (Some(w), OpResult::Plan { plan, worker, attempt }) = (&waiting, &result) {
+                // Recorded while the request is still marked as waiting, so that a second plan read on
+                // another link at the same moment finds it taken.
+                let rec = Taken { worker: *worker, attempt: *attempt, plan: plan.clone(), acked: vec![false; self.links.len()] };
+                self.taken.lock().unwrap().insert(id, rec);
+                let deadline = w.started + Duration::from_millis(self.cfg.deadline_ms);
+                let take = encode(&Frame::Client(ClientMsg::Take { request: id, worker: *worker, attempt: *attempt, plan: plan.clone() }));
+                for l in &self.links {
+                    let _ = l.send(take.clone());
+                }
+                tokio::spawn(resend_takes(self.clone(), id, take, deadline));
+            }
+            waiting
+        };
+        if let Some(w) = first {
+            for tx in w.txs {
+                let _ = tx.send((node, result.clone()));
+            }
+            return;
+        }
+        // Another server already answered. A plan from another worker or attempt is told which plan
+        // was taken; a copy of the taken plan is a duplicate.
+        let other = match &result {
+            OpResult::Plan { worker, attempt, .. } => {
+                self.taken.lock().unwrap().get(&id).filter(|t| (t.worker, t.attempt) != (*worker, *attempt)).map(|t| (t.worker, t.attempt, t.plan.clone()))
+            }
+            _ => None,
+        };
+        match other {
+            Some((worker, attempt, plan)) => {
+                self.not_taken.fetch_add(1, Ordering::Relaxed);
+                let _ = self.links[from].send(encode(&Frame::Client(ClientMsg::NotTaken { request: id, worker, attempt, plan })));
+            }
+            None => {
+                self.duplicates.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// Send `Take` again to every server that has not acknowledged it, with the request's backoff, until
+/// all have or the request's deadline passes; then keep the record until that deadline, to answer
+/// later plans with `NotTaken`.
+async fn resend_takes(inner: Arc<Inner>, id: RequestId, take: Vec<u8>, deadline: Instant) {
+    let mut timeout = inner.cfg.timeout_ms;
+    loop {
+        let now = Instant::now();
+        tokio::time::sleep(Duration::from_millis(timeout).min(deadline.saturating_duration_since(now))).await;
+        let unacked: Vec<usize> = match inner.taken.lock().unwrap().get(&id) {
+            Some(t) => t.acked.iter().enumerate().filter(|(_, a)| !**a).map(|(i, _)| i).collect(),
+            None => return,
+        };
+        if unacked.is_empty() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            inner.take_unacked.fetch_add(unacked.len() as u64, Ordering::Relaxed);
+            break;
+        }
+        for i in unacked {
+            inner.take_resends.fetch_add(1, Ordering::Relaxed);
+            let _ = inner.links[i].send(take.clone());
+        }
+        timeout = (timeout * 2).min(inner.cfg.max_timeout_ms);
+    }
+    tokio::time::sleep_until(deadline.into()).await;
+    inner.taken.lock().unwrap().remove(&id);
+}
+
+async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8>>, inner: Arc<Inner>) {
     loop {
         if let Ok(stream) = TcpStream::connect(&addr).await {
             let _ = stream.set_nodelay(true);
@@ -228,18 +357,10 @@ async fn link(addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8>>, inner: Arc
             let reader = tokio::spawn(async move {
                 while let Ok(bytes) = read_frame(&mut rd).await {
                     match bincode::deserialize::<Frame>(&bytes) {
-                        Ok(Frame::Reply(NodeReply::Response { id, node, result })) => {
-                            let waiting = reader_inner.pending.lock().unwrap().remove(&id);
-                            match waiting {
-                                Some(txs) => {
-                                    for tx in txs {
-                                        let _ = tx.send((node, result.clone()));
-                                    }
-                                }
-                                // Another peer already answered this request.
-                                None => {
-                                    reader_inner.duplicates.fetch_add(1, Ordering::Relaxed);
-                                }
+                        Ok(Frame::Reply(NodeReply::Response { id, node, result })) => reader_inner.on_response(index, id, node, result),
+                        Ok(Frame::Reply(NodeReply::TakeAck { request })) => {
+                            if let Some(t) = reader_inner.taken.lock().unwrap().get_mut(&request) {
+                                t.acked[index] = true;
                             }
                         }
                         Ok(Frame::Reply(NodeReply::Dir(DirMsg::QueryResult { qid, server, rows }))) => match reader_inner.queries.lock().unwrap().remove(&qid) {
@@ -359,6 +480,123 @@ mod tests {
             other => panic!("expected a timeout, got {other:?}"),
         }
         assert_eq!(client.pending(), 0);
+    }
+
+    /// What a stand-in server saw: every client message, with when it arrived.
+    type Seen = Arc<Mutex<Vec<(Instant, ClientMsg)>>>;
+
+    /// A stand-in server. It answers each request with a plan from `worker` (attempt 1) after `delay_ms`,
+    /// acknowledges a `Take` from the `ack_from`-th one on (0: never), and records what it gets.
+    async fn stand_in(worker: NodeId, delay_ms: u64, ack_from: usize) -> (String, Seen) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let (mut rd, mut wr) = stream.into_split();
+                    let mut takes = 0;
+                    while let Ok(bytes) = read_frame(&mut rd).await {
+                        let Ok(Frame::Client(msg)) = bincode::deserialize::<Frame>(&bytes) else { continue };
+                        log.lock().unwrap().push((Instant::now(), msg.clone()));
+                        let answer = match msg {
+                            ClientMsg::Request { id, .. } => {
+                                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                                Some(NodeReply::Response {
+                                    id,
+                                    node: worker,
+                                    result: OpResult::Plan { plan: Plan { priority: worker as u32, ..Plan::default() }, worker, attempt: 1 },
+                                })
+                            }
+                            ClientMsg::Take { request, .. } => {
+                                takes += 1;
+                                (ack_from > 0 && takes >= ack_from).then_some(NodeReply::TakeAck { request })
+                            }
+                            _ => None,
+                        };
+                        if let Some(a) = answer {
+                            if write_frame(&mut wr, &encode(&Frame::Reply(a))).await.is_err() || wr.flush().await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        (addr, seen)
+    }
+
+    fn takes(seen: &Seen) -> Vec<Instant> {
+        seen.lock().unwrap().iter().filter(|(_, m)| matches!(m, ClientMsg::Take { .. })).map(|(t, _)| *t).collect()
+    }
+
+    fn incident() -> ClientOp {
+        ClientOp::SubmitIncident(IncidentSpec { reporter: 1, category: Category::Medical, zone: 0, severity: 1, created_ms: 0, ttl_ms: 1 })
+    }
+
+    /// Design log D86: the first plan is returned, and `Take` has gone to every server before that.
+    #[tokio::test]
+    async fn the_first_plan_is_returned_and_take_sent_before_it() {
+        let (a, seen_a) = stand_in(1, 0, 1).await;
+        let (b, seen_b) = stand_in(1, 0, 1).await;
+        // Re-sends are 5 s apart, so a `Take` that arrives at once was sent with the plan.
+        let client = Client::connect(&[a, b], ClientConfig { timeout_ms: 5_000, max_timeout_ms: 5_000, deadline_ms: 20_000 });
+        let id = RequestId { client: 1, seq: 9 };
+        let reply = client.request(id, incident()).await.unwrap();
+        assert!(matches!(reply.result, OpResult::Plan { worker: 1, attempt: 1, .. }));
+        assert!(client.inner.taken.lock().unwrap().contains_key(&id), "the plan was taken before the caller got it");
+        let returned = Instant::now();
+        while takes(&seen_a).is_empty() || takes(&seen_b).is_empty() {
+            assert!(returned.elapsed() < Duration::from_millis(500), "no Take reached both servers");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!((client.take_resends(), client.not_taken()), (0, 0));
+        assert_eq!(client.duplicates(), 1, "the second server's copy of the same plan");
+    }
+
+    #[tokio::test]
+    async fn take_is_resent_until_acknowledged() {
+        let (a, seen) = stand_in(2, 0, 2).await;
+        let client = Client::connect(&[a], ClientConfig { timeout_ms: 40, max_timeout_ms: 80, deadline_ms: 5_000 });
+        client.request(RequestId { client: 1, seq: 10 }, incident()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let n = takes(&seen).len();
+        assert_eq!(n, 2, "sent, then sent again once, then acknowledged");
+        assert_eq!(client.take_resends(), 1);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(takes(&seen).len(), n, "nothing more after the acknowledgement");
+    }
+
+    #[tokio::test]
+    async fn take_stops_at_the_deadline() {
+        let (a, seen) = stand_in(2, 0, 0).await;
+        let client = Client::connect(&[a], ClientConfig { timeout_ms: 20, max_timeout_ms: 40, deadline_ms: 300 });
+        client.request(RequestId { client: 1, seq: 11 }, incident()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(client.take_unacked(), 1, "one server never acknowledged");
+        let n = takes(&seen).len();
+        assert!((3..=12).contains(&n), "{n} Takes in 300 ms at 20 ms doubling to 40 ms");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(takes(&seen).len(), n, "none after the deadline");
+        assert!(client.inner.taken.lock().unwrap().is_empty(), "the record is dropped at the deadline");
+    }
+
+    #[tokio::test]
+    async fn a_later_plan_gets_not_taken() {
+        let (a, _seen_a) = stand_in(1, 0, 1).await;
+        let (b, seen_b) = stand_in(2, 100, 1).await;
+        let client = Client::connect(&[a, b], ClientConfig { timeout_ms: 5_000, max_timeout_ms: 5_000, deadline_ms: 20_000 });
+        let id = RequestId { client: 1, seq: 12 };
+        let reply = client.request(id, incident()).await.unwrap();
+        assert!(matches!(reply.result, OpResult::Plan { worker: 1, .. }), "the first plan wins, cheapest or not");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let told: Vec<ClientMsg> = seen_b.lock().unwrap().iter().filter(|(_, m)| matches!(m, ClientMsg::NotTaken { .. })).map(|(_, m)| m.clone()).collect();
+        assert_eq!(told.len(), 1, "server 2's late plan is answered");
+        assert!(matches!(&told[0], ClientMsg::NotTaken { request, worker: 1, attempt: 1, plan } if *request == id && plan.priority == 1), "{told:?}");
+        assert_eq!((client.not_taken(), client.duplicates()), (1, 0));
     }
 
     #[tokio::test]

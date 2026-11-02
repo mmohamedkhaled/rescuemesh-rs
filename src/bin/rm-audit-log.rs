@@ -4,7 +4,10 @@
 //! current attempt and free resources at the recorded versions, and that no slot is recorded
 //! with two different values. A directory-mode completion (`CompleteClaimed`, design log D82) is
 //! checked for its current attempt and for naming each claimed resource once; its resources are
-//! held by their owners, not by the log, so there are no versions to check.
+//! held by their owners, not by the log, so there are no versions to check. Since design log D90 the
+//! log only records directory-mode outcomes (`Started`, `Taken`): two plans recorded as taken for one
+//! request would mean two deciders, and make the replay unsafe; two servers starting one attempt (a late
+//! bid) is counted, not refused.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -63,6 +66,8 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
     }
     let mut entries = 0u64;
     let (mut accepted, mut conflicts, mut stale, mut duplicates) = (0u64, 0u64, 0u64, 0u64);
+    let (mut taken, mut taken_copies) = (0u64, 0u64);
+    let mut starts: BTreeMap<(RequestId, u32), BTreeSet<NodeId>> = BTreeMap::new();
     for entry in ordered {
         let valid = if let CmdKind::CompleteClaimed { request, attempt, plan, claimed } = &entry.cmd.kind {
             let current = sm.requests.get(request).map_or(false, |r| r.attempt == *attempt && r.done.is_none());
@@ -94,6 +99,15 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
                 _ => {}
             }
         }
+        match (&entry.cmd.kind, outcome) {
+            (CmdKind::Started { request, attempt, worker, .. }, _) => {
+                starts.entry((*request, *attempt)).or_default().insert(*worker);
+            }
+            (CmdKind::Taken { .. }, Outcome::Ok) => taken += 1,
+            (CmdKind::Taken { .. }, Outcome::Duplicate) => taken_copies += 1,
+            (CmdKind::Taken { request, .. }, _) => return Err(format!("two different plans recorded as taken for {request} at {}", entry.index)),
+            _ => {}
+        }
         entries += 1;
     }
     // Every lease whose request is still retained must be backed by its accepted plan.
@@ -110,6 +124,8 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
     Ok(json!({"directory": directory, "snapshot_index": snapshot_index, "last_index": next - 1,
         "retained_entries_replayed": entries, "accepted_completions_checked": accepted,
         "conflicts_rejected": conflicts, "stale_rejected": stale, "duplicates_ignored": duplicates,
+        "started_records": starts.values().map(|w| w.len()).sum::<usize>(), "attempts_started_twice": starts.values().filter(|w| w.len() > 1).count(),
+        "taken_records": taken, "taken_copies": taken_copies,
         "resources": sm.resources.len(), "requests": sm.requests.len(), "state_hash": sm.hash(), "safe": true,
         "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked"}))
 }
@@ -206,6 +222,31 @@ mod tests {
         std::fs::write(path.join("log.bin"), &bytes).unwrap();
         let result = audit(&path).unwrap();
         assert_eq!((result["accepted_completions_checked"].as_u64(), result["duplicates_ignored"].as_u64()), (Some(1), Some(1)));
+        clean(&path);
+    }
+
+    /// Design log D90: a late bid can leave two starts of one attempt (counted), and the outcome can be
+    /// recorded twice (a copy); two different plans taken for one request make the log unsafe.
+    #[test]
+    fn counts_directory_mode_records_and_refuses_two_taken_plans() {
+        use rescuemesh::directory::msg::ResourceRef;
+        let path = fixture("taken");
+        let request = RequestId { client: 42, seq: 1 };
+        let incident = IncidentSpec { reporter: 42, category: Category::Flooding, zone: 100, severity: 3, created_ms: 100, ttl_ms: 10000 };
+        let started = |worker| CmdKind::Started { request, attempt: 1, worker, incident: incident.clone() };
+        let taken = |worker, claimed| CmdKind::Taken { request, attempt: 1, worker, plan: Plan::default(), claimed };
+        let mut bytes = Vec::new();
+        record(1, started(2), &mut bytes);
+        record(2, started(3), &mut bytes);
+        record(3, taken(3, vec![ResourceRef { owner: 40, item: 0 }]), &mut bytes);
+        record(4, taken(3, vec![]), &mut bytes);
+        std::fs::write(path.join("log.bin"), &bytes).unwrap();
+        let result = audit(&path).unwrap();
+        let n = |k: &str| result[k].as_u64();
+        assert_eq!((n("started_records"), n("attempts_started_twice"), n("taken_records"), n("taken_copies")), (Some(2), Some(1), Some(1), Some(1)));
+        record(5, taken(2, vec![]), &mut bytes);
+        std::fs::write(path.join("log.bin"), &bytes).unwrap();
+        assert!(audit(&path).unwrap_err().contains("two different plans"));
         clean(&path);
     }
 

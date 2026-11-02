@@ -1,6 +1,11 @@
 # Known issues and open work
 
-Current as of 2026-11-01 (D83). This file says what is open now.
+Current as of 2026-11-02 (D94). This file says what is open now.
+
+**Since 2026-11-01, in directory mode the worker is chosen without the log** (branch `direct-bidding`,
+design log D84-D94): the cheapest bidder starts at once, the client's middleware takes the first plan,
+and the shared log only records outcomes in the background. Item 14 and the end of section 3 are about
+it; the measurement is in `docs/direct-bidding-measurements.md`.
 
 **Since 2026-11-01 the cloud has a directory** (branch `pubsub-middleware`, design log D77-D83): a
 full copy on each peer, kept in step without the log, and claims decided by the resources. A node
@@ -55,6 +60,7 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 | 10 | **The machine crashed once** | Oct 12, 19:32, cause unknown (D58). |
 | 11 | **Parts of the survey's plan left out** | Delay to the client in the bid; Bully and ring in the running cloud; reordering on the running system. Each was judged not worth doing (D62), and the report must say so. |
 | 12 | **Phase 2** | The discovery/presence service and claiming are built (D77-D83, `docs/directory-design.md`). Not started: direct P2P exchange, dissemination, offline support, the visible reconciliation state. Requirements: `docs/HANDOVER.md`, section 7. |
+| 14 | **Directory mode without the log: on one machine only, and option A or B still open** | The measurement against the tag `log-in-path` and against no recording (`docs/direct-bidding-measurements.md`, D94) ran on one laptop, three nodes in WSL sharing its CPU. The lab PCs (on the wired network) are still to do with `tools/direct_compare.sh`. The user chooses between option A (Paxos records nobody waits for, built) and option B (each server's own list of facts, copied on return; not built) from these numbers. |
 | 13 | **Directory measured on one laptop only** | Quick runs, loopback, no network delay (`docs/directory-measurements.md`, D83): every measurement of the project text is there, and incident service shows no cost. Still to do on the physical PCs: the same campaign (`tools/dir_measure.sh`), then set the claim margin (500 ms) and the lease (1,000 ms) from the claim time and the log's p99 there. One run of ten had 5 late acceptances during a 3.7 s disk pause. |
 
 ## 3. Limits accepted by decision (state them in the report)
@@ -104,6 +110,33 @@ The directory and claims (D77-D83):
 - The directory is in memory only: after a restart, heartbeats rebuild it within one heartbeat.
 - Directory messages from clients are checked for size and range but not authenticated: a client
   can publish a row under another client's ID.
+
+Directory mode without the log in the request path (D84-D93):
+- **A client that crashes before sending `Take` is not handled.** Its request stays open until the
+  client retries with the same request ID; the planning server's leases run out at the owners. A real
+  rescue system would need a fallback, for example the servers making a plan final themselves after
+  a long timeout. It is not built (D92).
+- **Duplicate planning can happen in rare cases:** a cheaper bid that arrives after the winner's plan
+  was sent, a wrong suspicion, or a server that missed the client's multicast and decided from fewer
+  bids. The client takes one plan and the others are released (`not_taken`, `late_bid_stops`,
+  `wrong_suspicions` count them); the cost is work and briefly held resources, never two taken plans.
+- **The servers' lists of working servers can differ for a short time** (a suspicion one server has
+  and another has not yet; a returning server counted only once its `Alive` says ready). Then two
+  servers can each decide a different winner; see the previous item.
+- **The consistency check covers confirmed requests only.** `rm-ctl check` compares the log's state at
+  one applied index, and the servers' records of which plan was taken on the requests they have in
+  common; a request not yet confirmed everywhere may be known differently.
+- After a real crash, a re-bid cannot use the resources the dead worker held until their leases end
+  (1 s by default), because owners no longer let a newer attempt take an item over (D89).
+- `Take` is re-sent to a server that does not acknowledge until the request's deadline (60 s by
+  default), so a server that is down for long costs each request a few extra messages (scenario 3 of
+  the demonstration: about 9,500 re-sends in an 8 s silence at 500 req/s).
+- The log records outcomes behind the load: in the measurement (D94) the oldest record waited up to
+  0.5-0.7 s at every load level (once up to 2 s in a smoke run at 380 req/s), and a silent server's
+  own records wait for the length of its silence. Nothing in
+  the request path waits for it; a server returning within that window learns the newest outcomes
+  from its peers' answers instead (`AlreadyTaken`, or the client's retry).
+- The new flow is for directory mode only; cloud mode keeps the log in the request path (D92).
 
 ## 4. Results
 

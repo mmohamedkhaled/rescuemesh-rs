@@ -1,5 +1,22 @@
 # Handover for the next Claude session
 
+**Update of 2026-11-02: the worker is chosen without the log (directory mode).** After a meeting on
+2026-11-01 the instructor asked that the cheapest bidder start planning at once, with no round
+through the log. The branch `direct-bidding` (on `pubsub-middleware`; design log D84-D94) does that in
+directory mode: the winner plans at once and sends its plan to the client; the client's middleware
+takes the first plan and tells every server (`Take`); a later plan gets `NotTaken`; a server that
+knows the outcome answers a re-bid with `AlreadyTaken`; each server re-bids a suspected server's work
+on its own suspicion; the log only records `Started` and `Taken` in the background (`--record
+background|off`). Owners no longer let a newer attempt, or another server on the same attempt, take or
+share a hold (D89, D93; both are changes to the claim protocol, the first approved by the user). The
+code is mostly in `src/node/direct.rs`; tests in `node::direct::tests` and `tests/direct.rs`; the six
+scenarios in `scripts/demo-direct.sh`; the comparison with the tag `log-in-path` (the build before,
+worktree `../rescuemesh-log-in-path`) in `docs/direct-bidding-measurements.md`. Open: the user chooses
+between option A (built) and option B (no Paxos for the records) from that measurement; the lab PCs.
+On this laptop (2026-11-01) the repository is `C:\Users\...\Desktop\rescuemesh-rs`; build in
+WSL with `CARGO_TARGET_DIR` on the Linux disk (`~/rm-target-direct`, and `~/rm-target-lip` for the
+baseline worktree); WSL's `/tmp` does not survive between `wsl.exe` calls.
+
 **Update of 2026-11-01: the directory.** The branch `pubsub-middleware` (on top of `shared-log`) adds
 the Phase 2 discovery/presence service and claims decided by the resources: design log D77-D83,
 `docs/directory-design.md` (how it works, with examples), `docs/directory-integration.md` (what

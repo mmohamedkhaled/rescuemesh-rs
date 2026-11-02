@@ -36,12 +36,15 @@ use crate::directory::{Applied, DirConfig, Directory, Notice};
 use crate::loadmon::LoadMon;
 use crate::net::{self, Chaos, MsgClass, NetStats, PeerNet, ReplyTx};
 use crate::paxos::storage::{Storage, WalStorage};
-use crate::paxos::{Apply, Out, Paxos, PaxosConfig, PaxosEvent};
+use crate::paxos::{Apply, Out, Paxos, PaxosConfig, PaxosEvent, PaxosMsg};
 use crate::planner::{self, ResView, World, WorldView};
 use crate::select;
 use crate::sm::StateMachine;
 use crate::types::*;
 use crate::util::{now_ms, now_us, Clock, FirstSeen, SplitMix64};
+
+mod direct;
+use direct::{Confirmed, DReq};
 
 /// How often an unapplied command is sent again, and how many times.
 const CMD_RETRY_MS: u64 = 150;
@@ -95,6 +98,34 @@ impl std::str::FromStr for ResourceSource {
     }
 }
 
+/// Directory mode: whether the shared log records `Started` and `Taken` (design log D84-). Nobody waits
+/// for either; `Off` exists only to measure what recording costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordMode {
+    Background,
+    Off,
+}
+
+impl RecordMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RecordMode::Background => "background",
+            RecordMode::Off => "off",
+        }
+    }
+}
+
+impl std::str::FromStr for RecordMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "background" | "on" => Ok(RecordMode::Background),
+            "off" | "none" => Ok(RecordMode::Off),
+            _ => Err(format!("unknown record mode {s} (background or off)")),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct NodeConfig {
     pub id: NodeId,
@@ -126,6 +157,8 @@ pub struct NodeConfig {
     /// Directory mode: a plan is proposed only if at least this much of its leases is left, on this
     /// node's count; at most half the lease (D82).
     pub claim_margin_ms: u64,
+    /// Directory mode: record `Started` and `Taken` in the shared log, or not (D84-).
+    pub record: RecordMode,
 }
 
 impl NodeConfig {
@@ -147,6 +180,7 @@ impl NodeConfig {
             dir_heartbeat_ms: 2_000,
             dir_expiry_ms: 6_000,
             claim_margin_ms: 500,
+            record: RecordMode::Background,
         }
     }
 }
@@ -154,6 +188,8 @@ impl NodeConfig {
 struct Job {
     request: RequestId,
     attempt: u32,
+    /// Set when the job is no longer this node's (design log D84-): the planner stops early.
+    cancel: Arc<AtomicBool>,
 }
 
 /// What a worker thread needs to compute one plan.
@@ -182,6 +218,8 @@ pub enum Event {
         attempt: u32,
         plan: Plan,
         service_us: u64,
+        /// The planner stopped early because the job was cancelled; `plan` is empty.
+        cancelled: bool,
     },
     /// The log writer thread finished a sync request.
     Synced {
@@ -196,6 +234,21 @@ pub enum Event {
     },
     /// A resource's answer to one of this node's claims.
     Claim(ClaimMsg),
+    /// The client took this plan (design log D84-). Acknowledged on `reply`.
+    Take {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+        reply: ReplyTx,
+    },
+    /// The client had already taken another plan when this server's arrived; this names that plan.
+    NotTaken {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
 }
 
 /// One bidding round for one attempt at one request.
@@ -238,6 +291,11 @@ struct MyJob {
     skip: BTreeSet<ResourceRef>,
     /// Directory mode: when the latest view was read from the directory, on this node's clock.
     view_ms: u64,
+    /// Shared with the planner thread running this job; set to stop it (design log D84-).
+    cancel: Arc<AtomicBool>,
+    /// Directory mode: the plan as sent to the client, once it has been sent, with the resources it holds
+    /// (`claimed[i]` is `plan.items[i]`).
+    sent: Option<(Plan, Vec<ResourceRef>)>,
 }
 
 /// Directory mode: one plan's claims, from the first claim until the log decides.
@@ -260,6 +318,12 @@ struct PendingCmd {
 enum Delayed {
     Offer(ResourceSpec),
     Read(RequestId, ReplyTx),
+    /// Directory mode: record the client's choice in the log if nobody has yet (design log D90).
+    Taken {
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
 }
 
 #[derive(Default)]
@@ -277,6 +341,16 @@ struct Counters {
     shed: u64,
     bid_age_us: u64,
     bid_age_n: u64,
+    // Directory mode (design log D84-); see `NodeStatus` for their meaning.
+    late_bids: u64,
+    late_bid_stops: u64,
+    already_taken_replies: u64,
+    rebids_after_suspicion: u64,
+    wrong_suspicions: u64,
+    jobs_cancelled: u64,
+    accept_conflicts: u64,
+    takes: u64,
+    not_taken_in: u64,
 }
 
 /// JSON-lines event log. Lines are handed to a writer thread: a file write can
@@ -383,26 +457,47 @@ pub struct Node {
     /// Plans waiting for their backoff: `(due, request, attempt)`.
     replans: Vec<(u64, RequestId, u32)>,
     claim_counters: ClaimCounters,
+
+    /// Directory mode without the log in the request path (`direct.rs`, design log D84-): requests not
+    /// yet confirmed, this server's own records of confirmed ones, the peers it suspects (since when,
+    /// on its own clock), and which peers have said they are ready.
+    dreqs: HashMap<RequestId, DReq>,
+    confirmed: HashMap<RequestId, Confirmed>,
+    suspected: HashMap<NodeId, u64>,
+    peer_ready: HashMap<NodeId, bool>,
+    /// Peer messages sent by the directory-mode code, kept for the tests to read.
+    #[cfg(test)]
+    outbox: Vec<(NodeId, PeerMsg)>,
 }
 
 /// Keep-alive traffic goes first (see `Node::run`): the shared log (including `Alive` and
 /// catch-up), pings, disk reports, the control plane. Bids, client requests and finished plans
 /// are load.
-fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<Event>) {
+fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<Event>, direct: bool) {
     let urgent = match &ev {
-        Event::Peer(_, PeerMsg::Paxos(_) | PeerMsg::Ping { .. } | PeerMsg::Pong { .. }) => true,
+        // In directory mode nobody waits for the log (design log D90): only what keeps peers alive and
+        // brings a returning peer up to date goes first; the Paxos phases wait behind the load.
+        Event::Peer(_, PeerMsg::Paxos(m)) => !direct || keeps_alive(m),
+        Event::Peer(_, PeerMsg::Ping { .. } | PeerMsg::Pong { .. }) => true,
         Event::Admin(..) | Event::JobStart { .. } | Event::Synced { .. } | Event::Shutdown => true,
         Event::Peer(_, PeerMsg::Bid(_)) | Event::Client { .. } | Event::JobDone { .. } => false,
         // A claim's lease is already running at the resource, so its answer does not wait.
         Event::Claim(_) => true,
         // Directory rows, heartbeats, queries and tables between servers are load.
         Event::Peer(_, PeerMsg::Dir(_)) | Event::Dir { .. } => false,
+        // The client's choice of plan, and a peer's answer that it already knows it, are client traffic.
+        Event::Take { .. } | Event::NotTaken { .. } | Event::Peer(_, PeerMsg::AlreadyTaken { .. }) => false,
     };
     if urgent {
         high.push(ev);
     } else {
         low.push_back(ev);
     }
+}
+
+/// The shared-log messages that stay urgent in directory mode: liveness and catch-up.
+fn keeps_alive(m: &PaxosMsg) -> bool {
+    matches!(m, PaxosMsg::Alive { .. } | PaxosMsg::CatchUp { .. } | PaxosMsg::Slots { .. } | PaxosMsg::Snapshot { .. } | PaxosMsg::Compacted { .. })
 }
 
 /// What a node that is still catching up may drop: new work it cannot take anyway.
@@ -576,6 +671,12 @@ impl Node {
             closed_rounds: Vec::new(),
             replans: Vec::new(),
             claim_counters: ClaimCounters::default(),
+            dreqs: HashMap::new(),
+            confirmed: HashMap::new(),
+            suspected: HashMap::new(),
+            peer_ready: HashMap::new(),
+            #[cfg(test)]
+            outbox: Vec::new(),
         };
         Ok((node, tasks))
     }
@@ -599,12 +700,18 @@ fn worker_loop(rx: Arc<Mutex<std::sync::mpsc::Receiver<Job>>>, events: mpsc::Unb
         }
         let Ok(Some(input)) = input.recv() else { continue };
         let started = Instant::now();
-        let plan = planner::plan(&world, &input.view, job.request, &input.spec, input.effort);
-        if now_ms() < slow.1.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(slow.0.load(Ordering::Relaxed)));
+        let plan = planner::plan_until(&world, &input.view, job.request, &input.spec, input.effort, &job.cancel);
+        if plan.is_some() && now_ms() < slow.1.load(Ordering::Relaxed) {
+            // The artificial delay is part of the plan's time, and is cut short like the plan itself.
+            let until = Instant::now() + Duration::from_millis(slow.0.load(Ordering::Relaxed));
+            while Instant::now() < until && !job.cancel.load(Ordering::Relaxed) {
+                std::thread::sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_millis(5)));
+            }
         }
         let service_us = started.elapsed().as_micros() as u64;
-        if events.send(Event::JobDone { request: job.request, attempt: job.attempt, plan, service_us }).is_err() {
+        let cancelled = plan.is_none() || job.cancel.load(Ordering::Relaxed);
+        let done = Event::JobDone { request: job.request, attempt: job.attempt, plan: plan.unwrap_or_default(), service_us, cancelled };
+        if events.send(done).is_err() {
             return;
         }
     }
@@ -622,6 +729,11 @@ impl Node {
     /// Allowed to take new work: reachable, caught up, and eligible in replicated state. In directory
     /// mode also with a settled copy of the directory, which may otherwise be missing resources.
     fn can_serve(&self) -> bool {
+        if self.direct() {
+            // Directory mode decides nothing through the log, so the log's eligibility does not gate work
+            // (design log D88): caught up, not silent, with a settled copy of the directory.
+            return !self.is_silent() && self.ready && self.dir.is_settled(self.clock.ms());
+        }
         !self.is_silent() && self.ready && self.sm.is_eligible(self.id()) && (self.cfg.resources == ResourceSource::Cloud || self.dir.is_settled(self.clock.ms()))
     }
 
@@ -635,13 +747,14 @@ impl Node {
         // catching another one up answers late, is suspected, and work moves for no reason.
         let mut low: std::collections::VecDeque<Event> = std::collections::VecDeque::new();
         let mut last_backlog_log = 0u64;
+        let direct = self.direct();
         loop {
             let mut high: Vec<Event> = Vec::new();
             if low.is_empty() {
                 tokio::select! {
                     ev = rx.recv() => {
                         let Some(ev) = ev else { return };
-                        route(ev, &mut high, &mut low);
+                        route(ev, &mut high, &mut low, direct);
                     }
                     _ = tick.tick() => {}
                 }
@@ -651,7 +764,7 @@ impl Node {
             }
             for _ in 0..50_000 {
                 match rx.try_recv() {
-                    Ok(ev) => route(ev, &mut high, &mut low),
+                    Ok(ev) => route(ev, &mut high, &mut low, direct),
                     Err(_) => break,
                 }
             }
@@ -732,6 +845,9 @@ impl Node {
             Event::Peer(from, msg) => {
                 // Anything from a peer shows it is alive (failure detection, `duties`).
                 self.last_heard.insert(from, now);
+                if self.direct() {
+                    self.d_heard(from, now);
+                }
                 self.on_peer(from, msg, now);
             }
             Event::Client { id, op, reply } => self.on_client(id, op, reply),
@@ -751,7 +867,16 @@ impl Node {
                 }
                 let _ = reply.send(input);
             }
-            Event::JobDone { request, attempt, plan, service_us } => self.on_job_done(request, attempt, plan, service_us),
+            Event::JobDone { request, attempt, plan, service_us, cancelled } => {
+                if cancelled {
+                    // Stopped because the job is no longer this node's: its partial time says nothing
+                    // about the service time, and its result is discarded.
+                    self.mon.queue.fetch_sub(1, Ordering::Relaxed);
+                    self.counters.jobs_cancelled += 1;
+                } else {
+                    self.on_job_done(request, attempt, plan, service_us);
+                }
+            }
             Event::Synced { ticket, micros } => {
                 // A slow disk delays the log without any protocol fault, so make it visible.
                 if micros >= 100_000 {
@@ -766,12 +891,33 @@ impl Node {
             Event::Shutdown => {}
             Event::Dir { msg, reply } => self.on_dir(msg, &reply, now),
             Event::Claim(msg) => self.on_claim_answer(msg),
+            Event::Take { request, worker, attempt, plan, reply } => {
+                // Every mode acknowledges; in cloud mode the log has decided already, so nothing changes.
+                self.counters.takes += 1;
+                self.stats.add(MsgClass::ClientOut, 0);
+                let _ = reply.send(NodeReply::TakeAck { request });
+                if self.direct() {
+                    self.d_confirm(request, worker, attempt, plan, direct::Source::Client);
+                }
+            }
+            Event::NotTaken { request, worker, attempt, plan } => {
+                self.counters.not_taken_in += 1;
+                if self.direct() {
+                    self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
+                }
+            }
         }
     }
 
     fn on_peer(&mut self, from: NodeId, msg: PeerMsg, now: u64) {
         match msg {
-            PeerMsg::Paxos(m) => self.paxos.handle(from, m, now, &mut self.out),
+            PeerMsg::Paxos(m) => {
+                if let PaxosMsg::Alive { ready, .. } = &m {
+                    self.peer_ready.insert(from, *ready);
+                }
+                self.paxos.handle(from, m, now, &mut self.out)
+            }
+            PeerMsg::Bid(b) if self.direct() => self.d_on_bid(from, b),
             PeerMsg::Bid(b) => self.on_bid(b),
             PeerMsg::Ping { seq, sent_us } => self.net.send(from, PeerMsg::Pong { seq, sent_us }),
             PeerMsg::Pong { seq, sent_us } => {
@@ -783,6 +929,11 @@ impl Node {
                 }
             }
             PeerMsg::Dir(m) => self.on_dir_peer(from, m, now),
+            PeerMsg::AlreadyTaken { request, worker, attempt, plan } => {
+                if self.direct() {
+                    self.d_confirm(request, worker, attempt, plan, direct::Source::Peer);
+                }
+            }
         }
     }
 
@@ -844,10 +995,10 @@ impl Node {
         let e = match a {
             Apply::Snapshot(index, data) => {
                 self.sm = StateMachine::restore(&data);
-                self.rounds.clear();
-                let claiming: Vec<RequestId> = self.claiming.keys().copied().collect();
-                for request in claiming {
-                    self.settle_claims(request);
+                // In directory mode the log decides nothing about this node's rounds and claims (D90);
+                // in cloud mode a round's assignment may be in the snapshot.
+                if !self.direct() {
+                    self.rounds.clear();
                 }
                 self.boot_floor = self.boot_floor.max(index);
                 self.log.write("snapshot_installed", serde_json::json!({ "index": index, "bytes": data.len() }));
@@ -889,7 +1040,6 @@ impl Node {
                     let bid_at = self.rounds.remove(request).and_then(|r| r.bid_at);
                     self.work_seen.age(*request, *old_attempt as u64 + 1, self.clock.ms());
                     self.log.write("reassigned", serde_json::json!({ "request": request.to_string(), "attempt": old_attempt + 1, "worker": worker }));
-                    self.settle_claims(*request);
                     if *worker == me && live {
                         self.enqueue(*request, old_attempt + 1, bid_at);
                     }
@@ -905,7 +1055,6 @@ impl Node {
                 if mine {
                     self.tentative.retain(|_, (r, _)| r != request);
                 }
-                self.settle_claims(*request);
                 if outcome == Outcome::Ok {
                     // The leases this plan took start now, as far as this node's clock is concerned.
                     let now = self.clock.ms();
@@ -934,9 +1083,9 @@ impl Node {
                     _ => {}
                 }
             }
+            // Proposed only by the build before design log D84 (directory mode through the log); this build
+            // applies it from older logs and proposes `Taken` instead.
             CmdKind::CompleteClaimed { request, attempt, .. } => {
-                // This node's claims for the request stay only if the log now holds their plan.
-                self.settle_claims(*request);
                 let my_attempt = self.my_jobs.get(request).map(|j| j.attempt);
                 match outcome {
                     Outcome::Ok | Outcome::Duplicate => {
@@ -962,8 +1111,9 @@ impl Node {
             CmdKind::MarkIneligible { node } => {
                 if outcome == Outcome::Ok {
                     self.log.write("ineligible", serde_json::json!({ "peer": node }));
-                    if *node != me {
-                        // Work held by the suspected peer goes back out for bids.
+                    if *node != me && !self.direct() {
+                        // Work held by the suspected peer goes back out for bids. (In directory mode
+                        // each server does this on its own suspicion, D88.)
                         for (request, attempt) in self.sm.assigned_to(*node) {
                             self.start_round(request, attempt + 1, Some(*node), false);
                         }
@@ -1000,6 +1150,17 @@ impl Node {
                 self.next_gc = self.clock.ms() + GC_MS + self.id() as u64 * 1_000;
             }
             CmdKind::Noop | CmdKind::ExpireLeases { .. } => {}
+            CmdKind::Started { .. } => {}
+            CmdKind::Taken { request, attempt, worker, plan, .. } => {
+                if outcome == Outcome::Conflict {
+                    self.counters.accept_conflicts += 1;
+                    self.log.write("accept_conflict", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "worker": worker }));
+                }
+                // A server that missed the client's `Take` learns the outcome here (a returning one, too).
+                if self.direct() && outcome == Outcome::Ok && !self.confirmed.contains_key(request) {
+                    self.d_confirm(*request, *worker, *attempt, plan.clone(), direct::Source::Log);
+                }
+            }
         }
     }
 
@@ -1019,6 +1180,7 @@ impl Node {
 
     fn on_client(&mut self, id: RequestId, op: ClientOp, reply: ReplyTx) {
         match op {
+            ClientOp::SubmitIncident(spec) if self.direct() => self.d_submit(id, spec, reply),
             ClientOp::SubmitIncident(spec) => {
                 if let Some(rec) = self.sm.requests.get(&id) {
                     if let Some(done) = &rec.done {
@@ -1047,7 +1209,14 @@ impl Node {
             }
             // A node that is not caught up does not answer reads (its state may be old); that is
             // decided when its turn comes (`run_delayed`).
-            ClientOp::GetStatus(target) => self.schedule(id, Delayed::Read(target, reply)),
+            ClientOp::GetStatus(target) => {
+                // Directory mode answers from this server's own record first (design log D90).
+                if let Some((worker, attempt, _)) = self.direct().then(|| self.d_outcome(target)).flatten() {
+                    self.send_reply(&reply, id, OpResult::Status(RequestState::Completed { worker, attempt }));
+                    return;
+                }
+                self.schedule(id, Delayed::Read(target, reply))
+            }
         }
     }
 
@@ -1079,6 +1248,11 @@ impl Node {
                 // A linearizable read: a no-op through the log is the barrier. The answer goes
                 // out when it is applied (`on_apply`), from state that includes everything
                 // chosen before the read arrived.
+                // Another server's copy of the record was applied first: nothing to do.
+                Delayed::Taken { .. } if self.sm.requests.get(&id).is_some_and(|r| r.done.is_some()) => {}
+                Delayed::Taken { worker, attempt, plan } => {
+                    self.submit(CmdKind::Taken { request: id, attempt, worker, plan, claimed: Vec::new() });
+                }
                 Delayed::Read(target, reply) => {
                     let seq = self.submit(CmdKind::Noop);
                     self.reads.insert(seq, (id, target, reply));
@@ -1168,7 +1342,7 @@ impl Node {
         r.fallback_at = now + assign_timeout;
         if let Some(entry) = bid {
             r.bids.insert(me, entry.clone());
-            let msg = Bid { request, attempt: r.attempt, round: r.round, entry };
+            let msg = Bid { request, attempt: r.attempt, round: r.round, entry, exclude: None };
             for (peer, _) in &self.cfg.peers {
                 self.net.send(*peer, PeerMsg::Bid(msg.clone()));
             }
@@ -1309,9 +1483,10 @@ impl Node {
         let prev = self.my_jobs.remove(&request).filter(|j| j.attempt == attempt);
         let conflicts = prev.as_ref().map_or(0, |j| j.conflicts);
         let (plans, skip) = prev.map_or((0, BTreeSet::new()), |j| (j.plans, j.skip));
-        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0 });
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None });
         self.mon.queue.fetch_add(1, Ordering::Relaxed);
-        let _ = self.job_tx.send(Job { request, attempt });
+        let _ = self.job_tx.send(Job { request, attempt, cancel });
     }
 
     /// Snapshot for a job that is about to run, or `None` if the job is no longer ours.
@@ -1319,16 +1494,23 @@ impl Node {
         if self.my_jobs.get(&request).map(|j| j.attempt) != Some(attempt) {
             return None;
         }
+        if self.direct() {
+            // Still this node's? Not if it was stopped (a cheaper late bid, another plan taken) or the
+            // outcome is known (design log D91). The incident comes from the client's multicast.
+            let spec = self.incident_spec(request);
+            if self.my_jobs[&request].cancel.load(Ordering::Relaxed) || self.d_outcome(request).is_some() || spec.is_none() {
+                self.my_jobs.remove(&request);
+                return None;
+            }
+            let view = self.dir_view(request);
+            return Some(JobInput { spec: spec.unwrap(), view, effort: self.sm.config.plan_effort });
+        }
         let rec = self.sm.requests.get(&request)?;
         if rec.done.is_some() || rec.attempt != attempt || rec.worker != self.id() {
             self.my_jobs.remove(&request);
             return None;
         }
         let spec = self.sm.incidents.get(&request)?.spec.clone();
-        if self.cfg.resources == ResourceSource::Directory {
-            let view = self.dir_view(request);
-            return Some(JobInput { spec, view, effort: self.sm.config.plan_effort });
-        }
         let tentative = &self.tentative;
         let view = self.sm.view(now_ms(), &|id| tentative.contains_key(&id));
         Some(JobInput { spec, view, effort: self.sm.config.plan_effort })
@@ -1458,21 +1640,14 @@ impl Node {
             it.resource = r.owner;
         }
         if claimed.is_empty() {
-            // Nothing to claim (nothing free, or nothing needed): the plan goes to the log as it is.
-            self.submit_claimed(request, attempt, plan, claimed);
+            // Nothing to claim (nothing free, or nothing needed): the plan goes to the client as it is.
+            self.d_send_plan(request, attempt, plan, claimed);
             return;
         }
         let (round, sends) = ClaimRound::start(request, attempt, plan_no, Claimer::Server(self.id()), &claimed, RoundConfig::default(), self.clock.ms());
         self.claim_counters.rounds += 1;
         self.claiming.insert(request, Claiming { round, plan, claimed, started: Instant::now(), proposed: false });
         self.send_claims(sends);
-    }
-
-    fn submit_claimed(&mut self, request: RequestId, attempt: u32, plan: Plan, claimed: Vec<ResourceRef>) {
-        let seq = self.submit(CmdKind::CompleteClaimed { request, attempt, plan, claimed });
-        if let Some(job) = self.my_jobs.get_mut(&request) {
-            job.submitted = Some(seq);
-        }
     }
 
     /// Send claims and releases to each resource's address, from this node's copy of the directory.
@@ -1509,7 +1684,7 @@ impl Node {
             r.on_answer(&msg)
         } else if let ClaimMsg::Granted { item, .. } = msg {
             // No round of this node's asked for it any more: a grant nobody counts on is given back.
-            vec![ClaimMsg::Release { item, request, attempt, plan }]
+            vec![ClaimMsg::Release { item, request, attempt, plan, claimer: Claimer::Server(self.id()) }]
         } else {
             Vec::new()
         };
@@ -1551,12 +1726,14 @@ impl Node {
                 let left = c.round.held_until().unwrap_or(0).saturating_sub(now);
                 let margin = self.cfg.claim_margin_ms.min(self.sm.config.lease_ms / 2);
                 if left >= margin {
+                    // Every resource is held, with time to spare: the plan goes straight to the client
+                    // (design log D86). Nothing is proposed to the log first.
                     let c = self.claiming.get_mut(&request).unwrap();
                     c.proposed = true;
                     let (plan, claimed) = (c.plan.clone(), c.claimed.clone());
-                    self.submit_claimed(request, attempt, plan, claimed);
+                    self.d_send_plan(request, attempt, plan, claimed);
                 } else {
-                    // The log could accept the plan after the leases have ended: give them back.
+                    // The client could take the plan after the leases have ended: give them back.
                     self.claim_counters.too_late += 1;
                     self.close_round(request, now);
                     self.replan(request, attempt);
@@ -1586,7 +1763,12 @@ impl Node {
                 }
                 // The round has released its other items already.
                 self.close_round(request, now);
-                self.replan(request, attempt);
+                if refusals.iter().any(|r| r.reason == RefuseReason::Superseded) {
+                    // An owner has seen a newer attempt of this request: this one stops (design log D89).
+                    self.d_stop(request, "superseded");
+                } else {
+                    self.replan(request, attempt);
+                }
             }
         }
     }
@@ -1610,43 +1792,9 @@ impl Node {
             return;
         }
         self.claim_counters.escalations += 1;
-        let Some(inc) = self.sm.incidents.get(&request) else { return };
-        let plan = Plan {
-            priority: inc.spec.severity as u32 * 10_000,
-            unmet: planner::requirements(inc.spec.category, inc.spec.severity),
-            actions: vec![Action::Escalate],
-            ..Plan::default()
-        };
-        self.submit_claimed(request, attempt, plan, Vec::new());
-    }
-
-    /// The log has applied something that may decide `request`. This node's round for it keeps its
-    /// leases only if the log holds that round's plan; otherwise they are released at once: the
-    /// attempt was replaced, the request is unknown, or another plan was accepted (design log D82).
-    /// A finished request cannot be reassigned, so its attempt names the plan that was accepted.
-    fn settle_claims(&mut self, request: RequestId) {
-        let Some(c) = self.claiming.get(&request) else { return };
-        let accepted = match self.sm.requests.get(&request) {
-            Some(r) if r.done.is_some() => r.attempt == c.round.attempt && c.proposed,
-            Some(r) if r.attempt > c.round.attempt => false,
-            Some(_) => return,
-            None => false,
-        };
-        let now = self.clock.ms();
-        if !accepted {
-            self.claim_counters.not_accepted += 1;
-            self.log.write("claims_released", serde_json::json!({ "request": request.to_string(), "attempt": c.round.attempt }));
-            self.close_round(request, now);
-            return;
-        }
-        let c = self.claiming.remove(&request).unwrap();
-        let until = c.round.held_until().unwrap_or(0);
-        if now >= until {
-            // On this node's count the leases had run out before the log accepted the plan.
-            self.claim_counters.late_acceptances += 1;
-            self.log.write("late_acceptance", serde_json::json!({ "request": request.to_string(), "late_ms": now - until }));
-        }
-        self.closed_rounds.push((until.max(now) + self.sm.config.lease_ms, c.round));
+        let Some(spec) = self.incident_spec(request) else { return };
+        let plan = Plan { priority: spec.severity as u32 * 10_000, unmet: planner::requirements(spec.category, spec.severity), actions: vec![Action::Escalate], ..Plan::default() };
+        self.d_send_plan(request, attempt, plan, Vec::new());
     }
 
     // -----------------------------------------------------------------------
@@ -1677,6 +1825,7 @@ impl Node {
         for t in self.last_heard.values_mut() {
             *t = now;
         }
+        self.suspected.clear();
         // The directory copy missed every update during the silence. It answers no query and takes
         // no work (directory mode) for one heartbeat; meanwhile it takes in the peers' tables
         // (design log D77, D83). Merging both is safe, since no key goes down.
@@ -1710,8 +1859,10 @@ impl Node {
             }),
         );
         self.recovery_pending = false;
-        // Pick up any open work that was assigned to us and that we are not already doing.
-        for (request, attempt) in self.sm.assigned_to(self.id()) {
+        // Pick up any open work that was assigned to us and that we are not already doing. (Directory
+        // mode: the log assigns nothing; the others re-bid what this node held, D88.)
+        let assigned = if self.direct() { Vec::new() } else { self.sm.assigned_to(self.id()) };
+        for (request, attempt) in assigned {
             if self.my_jobs.get(&request).map(|j| j.attempt) != Some(attempt) {
                 self.enqueue(request, attempt, None);
             }
@@ -1735,6 +1886,9 @@ impl Node {
         self.retry_pending(now);
         self.run_delayed(now);
         self.scan_rounds(now);
+        if self.direct() {
+            self.d_scan(now);
+        }
         if now >= self.next_dir_expire {
             self.next_dir_expire = now + DIR_EXPIRE_MS;
             self.dir.expire(now);
@@ -1792,7 +1946,12 @@ impl Node {
         // Failure detection: a peer this node has heard nothing from (not even `Alive`) for
         // `suspect_ms` is suspected. A timeout is a suspicion, not proof: a wrongly suspected
         // peer asks to be marked eligible again.
-        let peers: Vec<NodeId> = self.cfg.peers.iter().map(|p| p.0).collect();
+        // Directory mode acts on each server's own suspicion, re-bids at once and needs no agreement;
+        // it also times overdue work from its own decisions (`direct.rs`, design log D88).
+        if self.direct() {
+            self.d_duties(now);
+        }
+        let peers: Vec<NodeId> = if self.direct() { Vec::new() } else { self.cfg.peers.iter().map(|p| p.0).collect() };
         for p in peers {
             if !self.sm.is_eligible(p) {
                 continue;
@@ -1828,7 +1987,7 @@ impl Node {
         // Work that has been assigned for too long is offered again: every eligible peer except
         // the stuck worker opens the round for the next attempt, timed on its own clock from
         // when it saw the assignment.
-        if self.sm.is_eligible(me) {
+        if self.sm.is_eligible(me) && !self.direct() {
             let timeout = self.sm.config.work_timeout_ms;
             let open: Vec<(RequestId, u32, NodeId)> = self.sm.open.iter().filter_map(|id| self.sm.requests.get(id).map(|r| (*id, r.attempt, r.worker))).collect();
             for (request, attempt, worker) in open {
@@ -1916,6 +2075,7 @@ impl Node {
                     AdminResp::Ok
                 }
             }
+            AdminReq::Confirmed => AdminResp::Confirmed(self.confirmed_rows()),
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {
@@ -1996,6 +2156,23 @@ impl Node {
             dir: self.dir.stats.clone(),
             resource_source: self.cfg.resources.as_str().into(),
             claims: self.claim_counters.clone(),
+            late_bids: self.counters.late_bids,
+            late_bid_stops: self.counters.late_bid_stops,
+            already_taken_replies: self.counters.already_taken_replies,
+            rebids_after_suspicion: self.counters.rebids_after_suspicion,
+            wrong_suspicions: self.counters.wrong_suspicions,
+            jobs_cancelled: self.counters.jobs_cancelled,
+            accept_conflicts: self.counters.accept_conflicts,
+            takes: self.counters.takes,
+            not_taken_in: self.counters.not_taken_in,
+            confirmed: self.confirmed_count(),
+            // Commands this node still waits to see applied (it stops counting one after 40 tries), and
+            // the oldest of those or of the commands still queued in the proposer (which keeps them).
+            log_backlog: self.pending.len().max(self.paxos.queued()) as u64,
+            log_lag_ms: self.pending.values().map(|p| p.cmd.ts_ms).chain(self.paxos.oldest_queued_ts()).min().map_or(0, |t| now_ms().saturating_sub(t)),
+            suspected: self.suspected_list(),
+            working: self.working_list(),
+            record: self.cfg.record.as_str().into(),
         }
     }
 }
@@ -2012,14 +2189,14 @@ mod tests {
         IncidentSpec { reporter: 1, category: Category::Medical, zone: 0, severity: 1, created_ms: 0, ttl_ms: 1 }
     }
     fn bid() -> PeerMsg {
-        PeerMsg::Bid(Bid { request: RequestId { client: 1, seq: 1 }, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 } })
+        PeerMsg::Bid(Bid { request: RequestId { client: 1, seq: 1 }, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 }, exclude: None })
     }
     fn paxos(m: PaxosMsg) -> PeerMsg {
         PeerMsg::Paxos(m)
     }
     fn is_urgent(ev: Event) -> bool {
         let (mut high, mut low) = (Vec::new(), std::collections::VecDeque::new());
-        route(ev, &mut high, &mut low);
+        route(ev, &mut high, &mut low, false);
         assert_eq!(high.len() + low.len(), 1);
         !high.is_empty()
     }
@@ -2031,7 +2208,7 @@ mod tests {
         // What keeps the cluster alive: the shared log, liveness, catch-up, disk reports.
         assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Prepare { slot: 1, ballot }))));
         assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Accepted { slot: 1, ballot }))));
-        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Alive { chosen_upto: 1, applied: 1, max_slot: 1, max_round: 1 }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Alive { chosen_upto: 1, applied: 1, max_slot: 1, max_round: 1, ready: true }))));
         assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::CatchUp { from: 1 }))));
         assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Slots { first: 1, values: Vec::new() }))));
         assert!(is_urgent(Event::Peer(2, PeerMsg::Ping { seq: 1, sent_us: 0 })));
@@ -2042,7 +2219,7 @@ mod tests {
         // What is load.
         assert!(!is_urgent(Event::Client { id, op: ClientOp::SubmitIncident(incident()), reply: reply() }));
         assert!(!is_urgent(Event::Peer(2, bid())));
-        assert!(!is_urgent(Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1 }));
+        assert!(!is_urgent(Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1, cancelled: false }));
     }
 
     #[test]
@@ -2056,7 +2233,7 @@ mod tests {
         assert!(!sheddable(&Event::Client { id, op: ClientOp::GetStatus(id), reply: reply() }));
         // The shared log, and results of this node's own work, are not new work.
         assert!(!sheddable(&Event::Peer(2, paxos(PaxosMsg::CatchUp { from: 1 }))));
-        assert!(!sheddable(&Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1 }));
+        assert!(!sheddable(&Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1, cancelled: false }));
     }
 
     #[test]
@@ -2236,111 +2413,6 @@ mod tests {
         assert!(is_urgent(Event::Claim(granted)), "its lease is already running at the resource");
         assert!(!is_urgent(Event::Dir { msg: DirMsg::Query { qid: 1, query: crate::directory::msg::Query::Online }, reply: reply() }));
         assert!(!is_urgent(Event::Peer(2, PeerMsg::Dir(DirMsg::SnapshotReq))));
-    }
-
-    /// Node 3 in directory mode, with request R assigned to it and a pump (owner 40) and a medic
-    /// (owner 41) in its copy of the directory. Returns the node after it has planned R with the
-    /// pump and claimed it; the claim's answer is up to the test.
-    async fn claiming_node(name: &str) -> (Node, std::sync::mpsc::Receiver<Job>, PathBuf, RequestId, ResourceRef) {
-        use crate::directory::msg::{Caps, ResourceItem, Role, Row, Update};
-        let dir = std::env::temp_dir().join(format!("rm-node-{name}-{}", now_us()));
-        let peers = (1..=2u8).map(|p| (p, "127.0.0.1:1".to_string())).collect();
-        let mut cfg = NodeConfig::new(3, peers, dir.clone());
-        cfg.fsync = false;
-        cfg.resources = ResourceSource::Directory;
-        let (events_tx, _events_rx) = mpsc::unbounded_channel();
-        let (job_tx, jobs) = std::sync::mpsc::channel();
-        let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
-        let (mut node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
-        node.ready = true;
-        node.sm.config.policy = Policy::StaticId;
-        let now = node.clock.ms();
-        for (owner, kind) in [(40, ResourceKind::Pump), (41, ResourceKind::Medic)] {
-            let item = ResourceItem { item: 0, kind, quantity: 1, available: true };
-            let row = Row { id: owner, incarnation: 1, version: 1, role: Role::Resource, zone: 3, caps: Caps::kind(kind), addr: "127.0.0.1:1".into(), resources: vec![item] };
-            node.dir.apply(&Update::Publish(row), now);
-        }
-        let request = RequestId { client: 1, seq: 1 };
-        let assign = CmdKind::Assign { request, incident: incident(), worker: 3, selection: Selection::StaticId };
-        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 1, cmd: Command { origin: 2, seq: 1, ts_ms: 0, kind: assign } }));
-        assert_eq!(jobs.try_iter().count(), 1, "node 3 is the worker");
-        let input = node.job_input(request, 1).unwrap();
-        assert_eq!(input.view.resources.len(), 2, "the planner sees the directory's free resources");
-        let pump = input.view.resources.iter().find(|r| r.kind == ResourceKind::Pump).unwrap();
-        let item = PlanItem { resource: pump.id, version: pump.version, kind: ResourceKind::Pump, zone: 3, eta: 1 };
-        node.on_job_done(request, 1, Plan { items: vec![item], ..Plan::default() }, 1);
-        assert_eq!(node.claim_counters.rounds, 1);
-        assert!(node.pending.values().all(|p| !matches!(p.cmd.kind, CmdKind::CompleteClaimed { .. })), "nothing goes to the log before the grant");
-        (node, jobs, dir, request, ResourceRef { owner: 40, item: 0 })
-    }
-
-    fn claimed_proposal(node: &Node) -> Option<Command> {
-        node.pending.values().map(|p| p.cmd.clone()).find(|c| matches!(c.kind, CmdKind::CompleteClaimed { .. }))
-    }
-
-    /// The prompt's rule: if the log does not accept this attempt's plan, its leases are released at
-    /// once; if it does, they are kept.
-    #[tokio::test]
-    async fn a_plan_the_log_does_not_accept_releases_its_leases() {
-        let (mut node, _jobs, dir, request, pump) = claiming_node("not-accepted").await;
-        node.on_event(Event::Claim(ClaimMsg::Granted { item: pump, request, attempt: 1, plan: 1, lease_ms: 1_000, version: 2 }));
-        let proposal = claimed_proposal(&node).expect("every item granted with time to spare: the plan is proposed");
-        match &proposal.kind {
-            CmdKind::CompleteClaimed { claimed, plan, .. } => {
-                assert_eq!(claimed, &vec![pump]);
-                assert_eq!(plan.items[0].resource, 40, "the plan names the owner");
-            }
-            _ => unreachable!(),
-        }
-        // Before it is applied, the request moves to node 2 (attempt 2).
-        let re = CmdKind::Reassign { request, old_attempt: 1, worker: 2, selection: Selection::StaticId };
-        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 2, cmd: Command { origin: 1, seq: 1, ts_ms: 0, kind: re } }));
-        assert_eq!((node.claim_counters.not_accepted, node.claim_counters.releases), (1, 1), "the lease is given back at once");
-        assert!(node.claiming.is_empty());
-        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 3, cmd: proposal }));
-        assert_eq!(node.sm.stats.stale_completions, 1, "the old attempt's plan is stale in the log");
-        assert_eq!(node.claim_counters.releases, 1, "and nothing more is released");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[tokio::test]
-    async fn an_accepted_plan_keeps_its_leases() {
-        let (mut node, _jobs, dir, request, pump) = claiming_node("accepted").await;
-        node.on_event(Event::Claim(ClaimMsg::Granted { item: pump, request, attempt: 1, plan: 1, lease_ms: 1_000, version: 2 }));
-        let proposal = claimed_proposal(&node).unwrap();
-        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 2, cmd: proposal.clone() }));
-        assert!(node.sm.requests[&request].done.is_some());
-        assert_eq!((node.claim_counters.releases, node.claim_counters.not_accepted, node.claim_counters.late_acceptances), (0, 0, 0));
-        // The command was retried and is in the log twice: the copy is a duplicate of this attempt's own plan.
-        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 3, cmd: proposal }));
-        // A repeated grant for the accepted round is not given back either.
-        node.on_event(Event::Claim(ClaimMsg::Granted { item: pump, request, attempt: 1, plan: 1, lease_ms: 900, version: 2 }));
-        assert_eq!(node.claim_counters.releases, 0);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// A grant with less than the margin left could be accepted by the log after the lease has ended:
-    /// it is given back, and the request is planned again without going to the log.
-    #[tokio::test]
-    async fn a_grant_with_too_little_time_left_is_given_back() {
-        let (mut node, _jobs, dir, request, pump) = claiming_node("too-late").await;
-        node.on_event(Event::Claim(ClaimMsg::Granted { item: pump, request, attempt: 1, plan: 1, lease_ms: 300, version: 2 }));
-        assert!(claimed_proposal(&node).is_none(), "300 ms left is less than the 500 ms margin");
-        assert_eq!((node.claim_counters.too_late, node.claim_counters.releases, node.claim_counters.replans), (1, 1, 1));
-        assert_eq!(node.replans.len(), 1, "planned again after a short wait");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// A refused item is left out of the next plan of that attempt.
-    #[tokio::test]
-    async fn a_refused_resource_is_left_out_of_the_next_plan() {
-        let (mut node, _jobs, dir, request, pump) = claiming_node("refused").await;
-        node.on_event(Event::Claim(ClaimMsg::Refused { item: pump, request, attempt: 1, plan: 1, reason: RefuseReason::Held, version: 3, held_for_ms: 40 }));
-        assert_eq!((node.claim_counters.failed, node.claim_counters.refused_held, node.claim_counters.replans), (1, 1, 1));
-        assert_eq!(node.claim_counters.refused_stale, 1, "held for 40 ms, longer than since the directory was read");
-        let input = node.job_input(request, 1).unwrap();
-        assert_eq!(input.view.resources.iter().map(|r| r.kind).collect::<Vec<_>>(), vec![ResourceKind::Medic], "the pump is not offered again");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A copy that has just started (or just took in a peer's table) may be missing clients for one
