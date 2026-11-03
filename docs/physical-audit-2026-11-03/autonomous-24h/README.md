@@ -1,10 +1,43 @@
-# Autonomous 24-hour physical campaign
+# Autonomous 24-hour campaign: stopped early; results published
 
-The campaign **started on 3 November 2026 at 15:35:10 Africa/Cairo**
-(13:35:10 UTC). Its physical workload deadline is **4 November 2026 at
-15:35:10 Africa/Cairo**. Native storage replay and independent raw-result analysis
-run after the workload window. This is a running campaign, not a completed
-24-hour reliability claim.
+**Final status: aborted after 30 scheduled trials — 29 passed, one harness error.**
+The campaign started on **3 November 2026 at 15:35:10 Africa/Cairo** and finished
+cleanup/storage auditing at **16:16:48** the same day (41m 37.7s wall time).
+Its planned 4 November deadline was not reached. This is **not** a completed
+24-hour endurance run; the planned one-hour soaks and remaining matrix did not run.
+
+Native summaries report **2,228,398 measured completions**, **0 failed requests**,
+**12,305 successful late replies**, and **3,946 plans with unmet needs**. A zero
+request-failure count does not mean every trial passed. Independent full-trial
+analysis completed for 29 cases. The failed case's 52,075 completions remain in
+the native totals but lack a final convergence check.
+
+Trial `0030-raft-forced-snapshot-metric-r1` failed with `KeyError('max_slot_seen')`:
+the shared snapshot harness reads a Paxos status field that the historical Raft
+status does not expose. Raft reports `last_index` instead. No replacement field
+or successful forced-snapshot result is fabricated. The original
+[failed result](failed-trial/result.json), [status before the fault](failed-trial/nodes-before.json),
+[recorded crash](failed-trial/crash.json), and raw client summaries are preserved.
+This failure alone does not establish a Raft safety violation.
+
+All **96 stopped-storage copies passed native retained-history replay**, with
+zero replay refusals or unresolved storage findings. Final binary hashes match
+on all six PCs, and scoped cleanup confirms no campaign-owned native/proxy
+process remains. There is no automatic restart of this aborted campaign.
+
+- [Native summary](report/summary.json) and [execution report](report/report.md).
+- [Independent report](report/analysis/report.md), [condition CSV](report/analysis/conditions.csv),
+  [audit findings](report/analysis/audit.json), and [report figures](report/analysis/index.html).
+- [Retained-storage audit](report/storage-audit.json), [publication verification](publication-verification.json),
+  and [archive sizes/checksums](archive.json).
+- [Raw evidence release](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261103-autonomous24h01):
+  1,633 original files (1.86 GB uncompressed) in six checksummed parts, 515,210,004
+  compressed bytes. This includes all 30 trial stores/requests/logs, preflight,
+  exact frozen harnesses and timing-instrumented load sources. Build caches,
+  executables, SSH credentials and unrelated campaigns are excluded.
+
+The sections below retain the original planned design. Coverage marked planned
+must not be counted as executed coverage; consult the manifest and results.
 
 Controller: PC-04, `cse1@10.7.57.215`. Dedicated root:
 
@@ -12,11 +45,10 @@ Controller: PC-04, `cse1@10.7.57.215`. Dedicated root:
 /home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01
 ```
 
-Three detached processes survive SSH disconnection: the supervisor (PID 565629),
-the independent deadline/capacity guard (PID 565881), and the final-analysis
-waiter (PID 584180). The schedule and pinned inputs are retained in this folder;
-`status.json` is a timestamped snapshot, not a live feed. Authoritative live state
-remains on PC-04.
+The detached supervisor (PID 565629), guard (PID 565881) and analysis waiter
+(PID 584180) survived SSH disconnection and have finished. The retained
+`scheduler-proof.json` is an earlier running-state capture; `status.json` and
+`publication-verification.json` record the final aborted state.
 
 ## Coverage
 
@@ -80,7 +112,7 @@ while an unrelated native node survived. Its local probe adapter is explicit in
 [guard-proof.json](guard-proof.json); it does not claim to be a six-host fault
 test. A detached lab deadline smoke and all-six-host preflight also passed.
 
-## Read progress or stop
+## Inspect the retained run
 
 From the controller:
 
@@ -89,7 +121,7 @@ cat /home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01/status.json
 tail -f /home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01/controller.log
 ```
 
-To stop this campaign and allow scoped cleanup:
+For reference, the supervisor’s cancellation mechanism was:
 
 ```bash
 touch /home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01/STOP
@@ -123,3 +155,21 @@ Static membership scaling adds physical compute and changes placement. SIGKILL
 does not establish power-loss durability. Direct owner claims remain volatile
 across owner restart. Byzantine behavior, adversarial clock changes, real disk
 failure and dynamic membership are outside this campaign.
+
+## Download and verify the raw evidence
+
+The GitHub repository retains the reports and tests; release assets retain the
+large original requests and stopped WALs. In a fresh directory:
+
+```bash
+gh release download physical-evidence-20261103-autonomous24h01 --repo mmohamedkhaled/rescuemesh-rs
+sha256sum -c SHA256SUMS
+cat rescuemesh-autonomous24h01-evidence.tar.gz.part??? > rescuemesh-autonomous24h01-evidence.tar.gz
+sha256sum rescuemesh-autonomous24h01-evidence.tar.gz
+```
+
+The reconstructed archive SHA-256 must equal
+`a85876c69ac4853780bca19733c74f0e978a20586aa67be2aa89dbe8fe77a714`.
+`raw-files.json` inside the archive records each original file’s size and SHA-256.
+The final run reports and original failed trial are preserved without replacing
+missing measurements with inferred results.

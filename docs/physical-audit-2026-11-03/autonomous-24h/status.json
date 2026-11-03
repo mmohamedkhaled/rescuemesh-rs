@@ -1,5 +1,6 @@
 {
-  "status": "running",
+  "status": "aborted",
+  "completed": 30,
   "schedule": {
     "started_unix_s": 1793712910.6210678,
     "deadline_unix_s": 1793799310.6210678,
@@ -13,34 +14,6 @@
     "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
     "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
   },
-  "completed": 25,
-  "current": {
-    "engine": "raft",
-    "workers": 2,
-    "seed_resources": 3000,
-    "resource_clients": 1000,
-    "node_flags": [
-      "--snapshot-every",
-      "2000"
-    ],
-    "config_flags": [
-      "--lease-ms",
-      "500",
-      "--retain-ms",
-      "5400000"
-    ],
-    "policy": "metric",
-    "effort": 300,
-    "warmup": 10,
-    "sample_ms": 1000,
-    "repetition": 1,
-    "seed": 31001,
-    "victim": 1,
-    "users": 128,
-    "duration": 90,
-    "scenario": "crash-recovery",
-    "fault_at": 20,
-    "fault_duration": 8,
-    "id": "0026-raft-crash-recovery-metric-r1"
-  }
+  "finished_unix_s": 1793715408.3026285,
+  "storage_audit_returncode": 0
 }

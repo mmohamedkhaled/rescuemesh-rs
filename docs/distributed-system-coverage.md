@@ -118,8 +118,9 @@ planned replacement, checks physical source/test identities and stopped-process
 evidence, and retains the original findings in the final verification.
 ## Autonomous 24-hour extension
 
-The [24-hour campaign](physical-audit-2026-11-03/autonomous-24h/README.md) started
-3 November 2026 at 15:35 Africa/Cairo and is scheduled to stop physical load on
-4 November at 15:35. It adds repeated scale/stress/fault matrices and one-hour
-soaks per method. Its running evidence is separate from the completed campaigns
-below; do not count scheduled cases as completed trials.
+The [24-hour attempt](physical-audit-2026-11-03/autonomous-24h/README.md) started
+3 November at 15:35 Africa/Cairo and stopped early at 16:16 after 30 trials:
+29 passed and one Raft forced-snapshot harness case failed on a missing
+`max_slot_seen` status field. It did not complete 24 hours or its planned long
+soaks. Original results, final audits and downloadable raw evidence are retained;
+planned cases are not counted as completed coverage. See the [results index](testing-results.md).
