@@ -1877,3 +1877,44 @@ finite: 4,360,701 measured plans had unmet needs; 27,954 requests finished after
 These are not fully resourced-capacity figures, a long soak, physical power-loss testing or proof
 against every schedule. No measured protocol was changed. See `physical-audit-2026-11-03/verification.md`
 and `physical-campaign.md` for provenance, exact coverage, source/binary identities and cleanup.
+
+### D97 — Expand component internals and directed fault coverage (2026-11-03)
+
+The walkthrough now expands nine component workbenches, with four animated internal
+stages each. Editable examples expose fixed-point metric normalization, bucket/nonce
+ordering, priority, backoff, frame bytes, worker capacity estimates, quorum boundaries,
+nominal route/matching costs, claim/lease fences, and durable catch-up boundaries.
+Cloud resource allocation and owner claims use different explanations. Illustrative
+inputs stay separate from the live engine. Playback pace, inner replay, collapse,
+keyboard interaction and reduced motion are supported.
+
+The protocol models enumerate all 64 directed link graphs: 512 Raft configurations
+(two disk models, four pre-vote/check-quorum settings) and 128 Paxos configurations.
+Additional real TCP tests cover concurrent duplicate callers, all minority read
+boundaries, malformed/fragmented/coalesced streams, and recovery after bad sessions.
+WAL parsers are checked at every byte boundary of a short fixture. Local clock offsets
+and the boundary of volatile owner grants are explicit tests. Owner restart does not
+provide durable lease fencing; it remains an open limitation.
+
+A new six-PC harness uses fixed-destination frame proxies to exercise directional
+partitions without modifying the host network. It includes every minority, asymmetric
+cuts, one-way isolation, delayed/lost/duplicated frames, rolling and whole-cluster
+SIGKILL/WAL restarts, and policy-changing 60 s workloads. Independent audits validate
+fault counters and majority progress, raw CSV arithmetic and final state. Physical
+results are recorded separately after completion, not inferred from the plan.
+
+The independent audit also exposed a diagnostic gap: `Confirmed` returned only the
+volatile cache, omitting outcomes restored from snapshots that `d_outcome` could still
+return. The API now includes both retained state and cache entries, with the same
+precedence as request handling. `rm-ctl check` requires every requested peer and a
+complete agreeing inventory; an agreeing intersection is labeled incomplete. The
+runner enforces the same condition. A separate direct-mode retest uses 300000 ms
+retention so the 60 s workload does not cross its own diagnostic retention horizon.
+This changes diagnostics; worker selection, agreement, resource granting, and client
+acceptance remain as before. Original attempts and findings are retained.
+
+D97 validation: 239 Rust tests, 15 dashboard server tests, 12 harness/auditor tests,
+and four calculation tests pass. Chromium visits 21 walkthroughs / 152 outer steps,
+108 internal stages across all three explanations, editable calculations, keyboard,
+mobile, reduced motion, playback and SVG export. Its live-cluster check submits an
+incident, checks replicas, and stops the local cluster afterwards.

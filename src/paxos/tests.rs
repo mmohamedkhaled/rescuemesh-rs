@@ -256,6 +256,7 @@ struct Sim {
     /// One value per slot over all nodes (property 1).
     chosen: HashMap<Slot, Value>,
     silent: HashSet<NodeId>,
+    blocked: HashSet<(NodeId, NodeId)>,
     drop_rate: f64,
     dup_rate: f64,
     max_delay: u64,
@@ -295,6 +296,7 @@ impl Sim {
             canon: Vec::new(),
             chosen: HashMap::new(),
             silent: HashSet::new(),
+            blocked: HashSet::new(),
             drop_rate: 0.0,
             dup_rate: 0.0,
             max_delay: 3,
@@ -429,7 +431,7 @@ impl Sim {
         let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.wire).into_iter().partition(|m| m.0 <= now);
         self.wire = rest;
         for (_, from, to, msg) in due {
-            if self.silent.contains(&to) || !self.nodes.contains_key(&to) {
+            if self.silent.contains(&to) || self.blocked.contains(&(from, to)) || !self.nodes.contains_key(&to) {
                 continue;
             }
             let mut out = Out::default();
@@ -959,5 +961,59 @@ fn nothing_is_chosen_until_a_majority_has_synced() {
     sim.run(3_000);
     for id in 1..=3 {
         assert_eq!(sorted(sim.values(id)), sorted(sent.clone()), "node {id}");
+    }
+}
+
+/// All directed cuts of a three-peer network, including asymmetric cycles and
+/// total isolation, with simultaneous proposers, compaction and cached writes.
+#[test]
+fn every_directed_partition_graph_preserves_paxos_safety_and_heals() {
+    let edges = [(1, 2), (1, 3), (2, 1), (2, 3), (3, 1), (3, 2)];
+    for async_disk in [false, true] {
+        for mask in 0..64u64 {
+            let mut sim = Sim::with_disks(90_000 + mask, async_disk);
+            sim.run(200);
+            let first = sim.propose(1);
+            sim.run(500);
+            assert!(sim.values(1).contains(&first));
+            for id in 1..=3 {
+                sim.snapshot_node(id);
+            }
+            for (bit, edge) in edges.iter().enumerate() {
+                if mask & (1 << bit) != 0 {
+                    sim.blocked.insert(*edge);
+                }
+            }
+            sim.max_delay = 40;
+            sim.max_sync_delay = 60;
+            sim.dup_rate = 0.2;
+            for round in 0..30 {
+                for id in 1..=3 {
+                    sim.propose(id);
+                }
+                if round == 10 {
+                    sim.restart(1 + (mask % 3) as u8);
+                }
+                sim.run(35);
+            }
+            if mask % 4 == 0 {
+                for id in 1..=3 {
+                    sim.restart(id);
+                }
+            }
+            sim.blocked.clear();
+            sim.max_delay = 3;
+            sim.max_sync_delay = 5;
+            sim.dup_rate = 0.0;
+            sim.run(300);
+            let marker = sim.propose(2);
+            sim.run(5_000);
+            for id in 1..=3 {
+                let values = sim.values(id);
+                assert!(values.contains(&first), "durable prefix lost: mask {mask}, async {async_disk}");
+                assert!(values.contains(&marker), "no post-heal progress: mask {mask}, async {async_disk}");
+                assert_eq!(values, sim.values(1));
+            }
+        }
     }
 }

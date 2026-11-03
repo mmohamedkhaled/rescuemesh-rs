@@ -993,3 +993,40 @@ fn claims_never_give_one_item_to_two_requests_and_rounds_end_with_all_or_none() 
         "{totals:?}"
     );
 }
+
+/// Absolute clock origins differ across machines; expiry depends on local
+/// elapsed time, not on the publisher's or another replica's clock origin.
+#[test]
+fn expiry_and_claim_exclusivity_are_invariant_to_local_clock_offsets() {
+    for offset in [0, 1, 100_000, 1_000_000_000_000] {
+        let mut d = Directory::new(DirConfig::default(), offset);
+        let row = user_row(5, 2);
+        d.apply(&keyed(&row, 1, 3), offset + 100);
+        assert_eq!(d.expire(offset + 6_099), 0);
+        assert_eq!(d.expire(offset + 6_100), 1);
+        let (mut owner, mut table) = pump_owner();
+        assert!(matches!(table.handle(&mut owner, &claim(R1, 1, 1, 1), offset + 100), Some(ClaimMsg::Granted { .. })));
+        assert!(matches!(table.handle(&mut owner, &claim(R2, 1, 1, 1), offset + 1_099), Some(ClaimMsg::Refused { .. })));
+        assert!(matches!(table.handle(&mut owner, &claim(R2, 1, 1, 1), offset + 1_100), Some(ClaimMsg::Granted { .. })));
+        // An old holder's delayed release after expiry must not free the new holder.
+        table.handle(&mut owner, &release(R1, 1, 1, 1), offset + 1_101);
+        assert_eq!(table.holder(1), Some((R2, 1)));
+    }
+}
+
+/// Characterize an explicit boundary: claim tables are volatile owner state.
+/// Restarting an owner does not provide durable fencing of an old external
+/// consumer. This must not be counted as crash-safe cross-incarnation leases.
+#[test]
+fn owner_restart_changes_incarnation_but_does_not_persist_claim_holders() {
+    let (mut owner, mut table) = pump_owner();
+    let first = table.handle(&mut owner, &claim(R1, 1, 1, 1), 100);
+    assert!(matches!(first, Some(ClaimMsg::Granted { lease_ms: 1_000, .. })));
+    let mut restarted = Owner::new(resource_row(7, 3, &[ResourceKind::Pump, ResourceKind::Medic]), 2, 2_000);
+    let mut fresh_table = ClaimTable::new(1_000, 60_000);
+    assert!(restarted.row().incarnation > owner.row().incarnation);
+    // At t=200 the old grant could still be in use elsewhere until t=1100.
+    assert!(matches!(fresh_table.handle(&mut restarted, &claim(R2, 1, 1, 1), 200), Some(ClaimMsg::Granted { .. })));
+    assert_eq!(table.holder(1), Some((R1, 1)));
+    assert_eq!(fresh_table.holder(1), Some((R2, 1)));
+}

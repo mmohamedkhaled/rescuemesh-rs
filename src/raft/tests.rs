@@ -35,6 +35,7 @@ struct Sim {
     /// What each node has applied, in order.
     applied: BTreeMap<NodeId, Vec<(Index, u64)>>,
     silent: HashSet<NodeId>,
+    blocked: HashSet<(NodeId, NodeId)>,
     drop_rate: f64,
     max_delay: u64,
     leaders_by_term: HashMap<Term, NodeId>,
@@ -64,6 +65,7 @@ impl Sim {
             wire: Vec::new(),
             applied: BTreeMap::new(),
             silent: HashSet::new(),
+            blocked: HashSet::new(),
             drop_rate: 0.0,
             max_delay: 3,
             leaders_by_term: HashMap::new(),
@@ -169,7 +171,7 @@ impl Sim {
         let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.wire).into_iter().partition(|m| m.0 <= now);
         self.wire = rest;
         for (_, from, to, msg) in due {
-            if self.silent.contains(&to) || !self.nodes.contains_key(&to) {
+            if self.silent.contains(&to) || self.blocked.contains(&(from, to)) || !self.nodes.contains_key(&to) {
                 continue;
             }
             let mut out = Out::default();
@@ -803,4 +805,69 @@ fn a_transfer_to_an_unreachable_peer_is_abandoned() {
     let f = (1..=3).find(|n| *n != l && *n != target).unwrap();
     let mut out = Out::default();
     assert!(sim.nodes.get_mut(&f).unwrap().transfer_leadership(l, now, &mut out).is_err());
+}
+
+/// Enumerate all 2^6 directed link graphs, both disk models and all pre-vote /
+/// check-quorum combinations. Safety is checked at every virtual millisecond;
+/// liveness is required only once the network is healed. No NIC faults implied.
+#[test]
+fn every_directed_partition_graph_preserves_raft_safety_and_heals() {
+    let edges = [(1, 2), (1, 3), (2, 1), (2, 3), (3, 1), (3, 2)];
+    for async_disk in [false, true] {
+        for flags in 0..4 {
+            for mask in 0..64u64 {
+                let mut sim = Sim::with_disks(3, 80_000 + mask + flags * 64, async_disk);
+                sim.pre_vote = flags & 1 != 0;
+                sim.check_quorum = flags & 2 != 0;
+                for node in sim.nodes.values_mut() {
+                    node.cfg.pre_vote = sim.pre_vote;
+                    node.cfg.check_quorum = sim.check_quorum;
+                }
+                let leader = sim.wait_leader();
+                let first = sim.propose(leader).unwrap();
+                sim.run(300);
+                assert!(sim.values(leader).contains(&first));
+                for id in 1..=3 {
+                    sim.snapshot_node(id);
+                }
+                for (bit, edge) in edges.iter().enumerate() {
+                    if mask & (1 << bit) != 0 {
+                        sim.blocked.insert(*edge);
+                    }
+                }
+                sim.max_delay = 40;
+                sim.max_sync_delay = 60;
+                for round in 0..30 {
+                    for id in 1..=3 {
+                        sim.propose(id);
+                    }
+                    if round == 10 {
+                        sim.restart(1 + (mask % 3) as u8);
+                    }
+                    sim.run(35);
+                }
+                // Crash the whole cluster after some cut schedules; only synced writes survive.
+                if mask % 4 == 0 {
+                    for id in 1..=3 {
+                        sim.restart(id);
+                    }
+                }
+                sim.blocked.clear();
+                sim.max_delay = 3;
+                sim.max_sync_delay = 5;
+                // With check-quorum disabled a stale leader can remain until it hears
+                // the healed network. A locally accepted proposal is not a commit.
+                sim.run(2_000);
+                let leader = sim.wait_leader();
+                let marker = sim.propose(leader).unwrap();
+                sim.run(3_000);
+                for id in 1..=3 {
+                    let values = sim.values(id);
+                    assert!(values.contains(&first), "durable prefix lost: mask {mask}, flags {flags}, async {async_disk}");
+                    assert!(values.contains(&marker), "no post-heal progress: mask {mask}, flags {flags}, async {async_disk}");
+                    assert_eq!(values, sim.values(leader));
+                }
+            }
+        }
+    }
 }

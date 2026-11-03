@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shlex
 import signal
 import subprocess
@@ -39,6 +40,16 @@ def matrix(repeats):
     for i, trial in enumerate(trials):
         trial['id'] = f"{i+1:04d}-{trial['engine']}-{trial['scenario']}-{trial['policy']}-u{trial['users']}-r{trial['repetition']}"
     return trials
+
+
+def complete_check(check, direct=False):
+    hashes = re.findall(r'node (\d+) applied (\d+) hash (\w+)', check)
+    if len(hashes) != 3 or {n for n, _, _ in hashes} != {'1', '2', '3'} or len({(i,h) for _,i,h in hashes}) != 1 or 'DIVERGED' in check:
+        return False
+    if direct:
+        counts = re.search(r'outcomes known: node 1 (\d+), node 2 (\d+), node 3 (\d+); on every node (\d+); recorded differently (\d+)', check)
+        return bool(counts and len(set(map(int, counts.groups()[:4]))) == 1 and int(counts[5]) == 0 and 'OUTCOMES AGREE' in check)
+    return 'CONSISTENT' in check
 
 
 class Campaign:
@@ -110,7 +121,7 @@ class Campaign:
                 flags += ['--resources', 'directory']
             if trial['scenario'] in ['snapshot', 'forced-snapshot']:
                 flags += ['--snapshot-every', '200']
-            command = [self.binary(trial['engine'], 'rm-node'), '--id', str(node), '--cluster', self.cluster, '--data', str(data), *flags]
+            command = self.node_command(trial, node, data, flags)
             script = f'mkdir -p {shlex.quote(str(data))} && (setsid {shlex.join(command)} >{shlex.quote(str(data / "stderr.log"))} 2>&1 </dev/null & echo $!)'
             pid = int(self.remote(host, script).stdout.strip())
             return host, pid, data
@@ -133,6 +144,12 @@ class Campaign:
             time.sleep(.25)
         raise RuntimeError('Cluster did not become ready')
 
+    def node_command(self, trial, node, data, flags):
+        return [self.binary(trial['engine'], 'rm-node'), '--id', str(node), '--cluster', self.cluster, '--data', str(data), *flags]
+
+    def during_load(self, trial, dest):
+        """Optional isolated campaign extension, after all native clients launch."""
+
     def run_trial(self, trial):
         dest = self.out / trial['id']
         dest.mkdir(exist_ok=True)
@@ -150,7 +167,7 @@ class Campaign:
             commands = []
             for client, host in enumerate(CLIENTS, 1):
                 remote_out = self.root / 'client-data' / trial['id'] / f'client{client}'
-                command = [self.binary(trial['engine'], 'rm-load'), '--nodes', self.nodes, 'run', '--users', str(trial['users']), '--duration', str(trial['duration']), '--warmup', '1', '--resources', '0', '--offer-ratio', '0', '--effort', str(effort), '--seed', str(trial['seed'] * 10 + client), '--run', str(trial['repetition']), '--label', trial['id'] + f'-c{client}', '--out', str(remote_out), '--sample-ms', '500']
+                command = [self.binary(trial['engine'], 'rm-load'), '--nodes', self.nodes, 'run', '--users', str(trial['users']), '--duration', str(trial['duration']), '--warmup', '1', '--resources', '0', '--offer-ratio', str(trial.get('offer_ratio', 0)), '--effort', str(effort), '--seed', str(trial['seed'] * 10 + client), '--run', str(trial['repetition']), '--label', trial['id'] + f'-c{client}', '--out', str(remote_out), '--sample-ms', '500']
                 if trial['engine'] == 'direct':
                     command += ['--resource-clients', '400', '--claims-listen', f'0.0.0.0:{self.args.port+client}', '--claims-advertise', f'{host}:{self.args.port+client}']
                 # One injector only; all three client streams observe the same physical fault.
@@ -172,6 +189,7 @@ class Campaign:
                 processes.append(process)
             self.active_clients = processes
             self.save(dest / 'commands.json', commands)
+            self.during_load(trial, dest)
             if trial['scenario'] in ['crash', 'forced-snapshot']:
                 forced = trial['scenario'] == 'forced-snapshot'
                 time.sleep(.5 if forced else 3)
@@ -238,7 +256,7 @@ class Campaign:
             while True:
                 check = self.ctl('check', check=False)
                 nodes = json.loads(self.ctl('json'))
-                good = len(nodes) == 3 and all(n and n['ready'] and not n['silent'] for n in nodes) and 'CONSISTENT' in check and 'DIVERGED' not in check
+                good = len(nodes) == 3 and all(n and n['ready'] and not n['silent'] for n in nodes) and complete_check(check, trial['engine'] == 'direct')
                 if trial['engine'] == 'direct':
                     good = good and 'OUTCOMES AGREE' in check
                 if good or time.monotonic() >= deadline:

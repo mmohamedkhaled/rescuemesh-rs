@@ -123,10 +123,21 @@ impl Node {
         self.confirmed.len() as u64
     }
 
-    /// This server's records of confirmed requests, for `rm-ctl check`.
+    /// All retained outcomes this server can return, including snapshot-restored
+    /// state. The volatile cache alone loses older rows on a snapshot restart.
     pub(super) fn confirmed_rows(&self) -> Vec<ConfirmedRow> {
-        let mut rows: Vec<ConfirmedRow> =
-            self.confirmed.iter().map(|(request, c)| ConfirmedRow { request: *request, worker: c.worker, attempt: c.attempt, plan_hash: plan_hash(&c.plan) }).collect();
+        let mut known: HashMap<RequestId, ConfirmedRow> = self
+            .sm
+            .requests
+            .iter()
+            .filter_map(|(request, r)| r.done.as_ref().map(|d| (*request, ConfirmedRow { request: *request, worker: r.worker, attempt: r.attempt, plan_hash: plan_hash(&d.plan) })))
+            .collect();
+        // Match d_outcome's precedence, keeping any cache/log disagreement visible
+        // to the cross-peer comparison rather than silently replacing the cache.
+        for (request, c) in &self.confirmed {
+            known.insert(*request, ConfirmedRow { request: *request, worker: c.worker, attempt: c.attempt, plan_hash: plan_hash(&c.plan) });
+        }
+        let mut rows: Vec<ConfirmedRow> = known.into_values().collect();
         rows.sort_by_key(|r| r.request);
         rows
     }
@@ -1175,5 +1186,23 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         assert!(!urgent(Event::Take { request: R, worker: 1, attempt: 1, plan: Plan::default(), reply: tx }, true));
         assert!(!urgent(Event::Peer(2, PeerMsg::AlreadyTaken { request: R, worker: 1, attempt: 1, plan: Plan::default() }), true));
+    }
+
+    #[tokio::test]
+    async fn outcome_inventory_includes_snapshot_restored_and_unlogged_cache_rows() {
+        let (mut node, _jobs, dir) = direct_node("inventory-snapshot", 1);
+        let plan = Plan::default();
+        node.sm.apply(1, &Command { origin: 1, seq: 1, ts_ms: 100, kind: CmdKind::Taken { request: R, attempt: 2, worker: 2, plan: plan.clone(), claimed: Vec::new() } });
+        node.sm = StateMachine::restore(&node.sm.snapshot());
+        assert!(node.confirmed.is_empty(), "a restored snapshot has no volatile confirmation cache");
+        let rows = node.confirmed_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].request, rows[0].worker, rows[0].attempt, rows[0].plan_hash), (R, 2, 2, plan_hash(&plan)));
+        let other = RequestId { client: R.client, seq: R.seq + 1 };
+        node.d_confirm(other, 1, 1, plan.clone(), Source::Client);
+        assert_eq!(node.confirmed_rows().len(), 2, "unlogged confirmations must remain visible too");
+        node.d_confirm(R, 2, 2, plan, Source::Client);
+        assert_eq!(node.confirmed_rows().len(), 2, "cache and log copies are one record");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

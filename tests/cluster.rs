@@ -686,3 +686,88 @@ async fn lost_and_duplicated_peer_messages_are_survived() {
     assert!(dropped > 100 && twice > 100, "the faults were really injected: {dropped} dropped, {twice} sent twice");
     c.stop().await;
 }
+
+/// Duplicate delivery on many independent connections is one logical incident.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_duplicate_calls_across_connections_have_one_outcome() {
+    let c = Cluster::start("concurrent-dedup").await;
+    c.set_config(|cfg| cfg.plan_effort = 100).await;
+    let id = RequestId { client: 7_777, seq: 1 };
+    let op = incident(1);
+    let mut calls = Vec::new();
+    for _ in 0..24 {
+        let client = c.client();
+        let op = op.clone();
+        calls.push(tokio::spawn(async move { client.request(id, op).await.unwrap().result }));
+    }
+    let mut outcomes = Vec::new();
+    for call in calls {
+        outcomes.push(call.await.unwrap());
+    }
+    let bytes = bincode::serialize(&outcomes[0]).unwrap();
+    assert!(outcomes.iter().all(|o| bincode::serialize(o).unwrap() == bytes));
+    let states = c.assert_consistent().await;
+    assert_eq!(states[0].incidents, 1);
+    assert_eq!(states[0].completed_by_node.iter().map(|x| x.1).sum::<u64>(), 1);
+    c.stop().await;
+}
+
+/// A cached completion does not authorize a cloud status read without a log
+/// barrier. Check each possible surviving minority, then heal and read again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_cloud_minority_refuses_authoritative_reads_until_healed() {
+    let c = Cluster::start("minority-reads").await;
+    c.set_config(|cfg| cfg.plan_effort = 10).await;
+    let target = RequestId { client: 7_778, seq: 1 };
+    c.client().request(target, incident(1)).await.unwrap();
+    c.assert_consistent().await;
+    for minority in 0..3 {
+        for (i, addr) in c.addrs.iter().enumerate() {
+            if i != minority {
+                admin(addr, AdminReq::Silence { duration_ms: 5_000 }).await.unwrap();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let client = Client::connect(&c.addrs[minority..=minority], ClientConfig { timeout_ms: 100, max_timeout_ms: 200, deadline_ms: 700 });
+        assert!(client.request(RequestId { client: 7_779, seq: minority as u64 }, ClientOp::GetStatus(target)).await.is_err(), "minority {} answered a quorum read", minority + 1);
+        for addr in &c.addrs {
+            admin(addr, AdminReq::Silence { duration_ms: 0 }).await.unwrap();
+        }
+        c.wait(|st| st.len() == 3 && st.iter().all(|s| s.ready && s.eligible.len() == 3), "healed read quorum").await;
+        let result = client.request(RequestId { client: 7_780, seq: minority as u64 }, ClientOp::GetStatus(target)).await.unwrap();
+        assert!(matches!(result.result, OpResult::Status(RequestState::Completed { .. })));
+    }
+    c.stop().await;
+}
+
+/// Reject invalid/truncated connections independently. A valid stream can split
+/// a header across writes or combine multiple messages in one write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn malformed_fragmented_and_coalesced_tcp_sessions_do_not_poison_nodes() {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+    let c = Cluster::start("bad-streams").await;
+    for addr in &c.addrs {
+        for bytes in [vec![0x20, 0, 0, 1], vec![0, 0, 0, 4, 255, 255, 255, 255], vec![0, 0, 0, 100, 1, 2, 3]] {
+            let mut socket = TcpStream::connect(addr).await.unwrap();
+            socket.write_all(&bytes).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+        let payload = rescuemesh::net::encode(&Frame::Client(ClientMsg::Admin(AdminReq::Status)));
+        let mut frame = (payload.len() as u32).to_be_bytes().to_vec();
+        frame.extend(payload);
+        let mut socket = TcpStream::connect(addr).await.unwrap();
+        for byte in &frame {
+            socket.write_all(&[*byte]).await.unwrap();
+        }
+        socket.write_all(&[frame.clone(), frame].concat()).await.unwrap();
+        for _ in 0..3 {
+            let bytes = tokio::time::timeout(Duration::from_secs(2), rescuemesh::net::read_frame(&mut socket)).await.unwrap().unwrap();
+            assert!(matches!(bincode::deserialize::<Frame>(&bytes).unwrap(), Frame::Reply(NodeReply::Admin(AdminResp::Status(_)))));
+        }
+    }
+    c.set_config(|cfg| cfg.plan_effort = 10).await;
+    c.client().request(RequestId { client: 7_781, seq: 1 }, incident(1)).await.unwrap();
+    c.assert_consistent().await;
+    c.stop().await;
+}

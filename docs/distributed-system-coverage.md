@@ -1,0 +1,97 @@
+# Distributed-system coverage and explicit boundaries
+
+The goal is broad, reproducible coverage with separate evidence for models,
+real TCP tests, and physical machines. No finite campaign exhausts all network
+schedules, hardware faults, workloads, and timing combinations. Passing a test
+establishes its stated invariant under its stated fault model.
+
+The earlier [six-PC report](physical-audit-2026-11-03/verification.md) contains
+204 verified trials. The [directional resilience extension](physical-audit-2026-11-03/resilience/report.md)
+adds a separately retained 81-trial plan. The extension's `audit.json` is the
+source of truth for completed and independently verified trials; the plan count
+alone is not a result.
+
+| Aspect | Automated evidence | Physical coverage / boundary |
+|---|---|---|
+| Agreement safety | Raft log-prefix / one-leader-per-term assertions; Paxos one-value-per-slot and canonical applied order | Final three-peer equal-index fingerprints; same-index comparisons during fault observations; stopped retained-WAL replay |
+| Directed partitions | Every one of the 64 directed three-peer graphs, including cycles, one-way cuts, and full isolation | Every bidirectional minority, directed cycle cuts, and outbound isolation of every peer, using fixed-destination TCP frame proxies |
+| Quorum availability | 512 Raft configurations: 64 graphs × two disk models × all four pre-vote/check-quorum combinations. 128 Paxos configurations: 64 graphs × two disk models | During each bidirectional cut, the minority log stops while the majority advances; convergence after healing. Direct plans have a separate availability boundary |
+| Elections and coordinator transfer | Raft term/vote persistence, pre-vote, quorum checking, transfer, competing candidacies | Earlier transfers and flag variants; extension restarts every peer and all peers together. Current Paxos/direct binaries have no Raft coordinator |
+| Delivery anomalies | Reordering, delay, loss, duplication, stale terms/ballots, retained promises and retry tests | Earlier 10% drop/duplicate trials; extension proves 40 ms per-frame delay, 5% loss and 10% duplication on all six directed links |
+| TCP stream integrity | Partial header/body, invalid enum, oversized length, fragmented and coalesced messages; valid requests still work afterwards | These integration tests also run on lab machines; physical proxy checks complete-frame boundaries. No NIC or kernel fault injection |
+| Persistence | Sync-gated acknowledgements; crash models discard unsynced writes; snapshot validation; torn-WAL recovery at every byte boundary of a short fixture | SIGKILL and restart from original WAL; all-three simultaneous outage; retained-history audit. SIGKILL is not loss of power or volatile disk cache |
+| Catch-up and compaction | Paced catch-up, compaction, snapshot installation, lost-disk quarantine | Earlier six fenced forced-snapshot trials prove actual installation beyond a captured highest-seen slot; new workloads compact every 1000 slots |
+| Idempotency | Random command replay; repeated conditional assignments/completions; 24 concurrent callers on independent connections share one request ID and outcome | Per-request arithmetic and complete direct taken-plan inventories checked. Deduplication remains bounded by retention |
+| Reads and consistency | Cloud GetStatus after completion, plus each possible minority must time out instead of answering without its barrier; heal and read again | This targets cloud read-after-completion and quorum boundaries; it is not a general history-based proof of all API linearizability. Direct status can answer from local outcome records |
+| Stale workers and conflicts | Attempt, resource version, claimant and plan fencing; partial claim release; generated claim-network tests | Earlier failed/slow workers and real claims; extension rolling crashes and healed partitions. Resource fulfilment is counted separately from request transport success |
+| Directory convergence | Incarnation/version order, missed heartbeat repair, expiry, leave tombstones, subscription overflow, zone updates | Earlier query populations 100/1000/5000, lossy updates, recovery; native owners republish during the extension |
+| Clocks and leases | Local clock offsets from 0 to 10^12 ms preserve expiry intervals; stale release after expiry cannot free the next holder | No host clocks are changed. Retention and incident age still use wall-clock timestamps; arbitrary skew/drift is not qualified |
+| Owner restart | Explicit characterization shows new incarnation and lost in-memory holders | **Open limitation:** owner grants are not persisted/fenced across owner restarts. Cloud-peer crash results do not establish crash-safe owner leases |
+| Resource exhaustion | Missing kinds, unmet requirements, matching uniqueness, lease release and expiry | Earlier resource shortages plus 5 s leases in extension; raw unmet-plan counts remain visible |
+| Configuration changes | Invalid/stale configuration and selection-evidence version checks | 60 s runs change metric → random → static → metric under load; cloud runs also offer resources. Three 60 s trials per engine are not a multi-day soak |
+| Load, contention and backpressure | Priority handling, catch-up shedding, worker cancellation, waiter cleanup, client cancellation/deadline tests | Earlier 3000 total users, CPU pressure and slow worker trials. Closed-loop users do not establish open-loop overload stability or a global memory bound |
+| Client acceptance | First-plan selection, Take retransmission, NotTaken, duplicate replies, concurrent callers, deadline cleanup | Every direct trial checks acknowledgement/conflict counters and identical complete taken-plan inventories. A client crash before Take still needs a fallback |
+| Algorithm baselines | Metric/random/static selection; Bully and Chang–Roberts simulation | Raft, Paxos cloud and direct bidding are physically exercised; Bully/ring are simulation-only comparison algorithms |
+| Operational containment | Dedicated roots and ports, guarded process identities, preserved failed attempts, raw SHA-256 digests | No package/OS upgrades, global kills, firewall edits, existing-team data changes, or credentials in evidence. Owned processes are checked stopped after campaigns |
+
+Not implemented or qualified: dynamic membership/joint consensus, Byzantine
+fault tolerance, authenticated/encrypted peer/admin protocols, multi-datacenter
+WAN behavior, real switch isolation, machine power cuts, SSD failure/write-cache
+behavior, disk-full/permission failure, long-term clock drift, resource-owner
+crash-safe grants, and a multi-day endurance run. These require separate
+implementation or dedicated hardware/fault facilities, rather than being
+inferred from successful short lab trials.
+
+## Reproduce the new checks
+
+```sh
+cargo test --locked --release
+python3 -m unittest discover -s tools -p 'test_*.py'
+python3 -m unittest discover -s dashboard -p 'test_*.py'
+node --test dashboard/flow_math.test.cjs
+```
+
+`cargo test --release --lib every_directed_partition_graph -- --nocapture`
+runs the 640 bounded protocol configurations. The graph mask order is
+`1→2, 1→3, 2→1, 2→3, 3→1, 3→2`. Raft seeds are `80000 + mask + flags*64`;
+Paxos seeds are `90000 + mask`. Async disks delay completion by up to 60 virtual
+milliseconds and lose unsynced writes on restart. Graphs heal before the test
+requires progress; lack of availability during an arbitrary directed cut is
+not treated as a safety violation. Proposals accepted by a stale Raft leader
+are not assumed committed. Every test run checks the healed committed marker
+and the earlier durable prefix on all three nodes.
+
+For the physical extension, prepare a fresh `rescuemesh-rs-campaign-*` directory
+on every lab PC, containing the previously pinned `raft/target/release` and
+`direct/target/release` binaries and their identities. Put `physical_campaign.py`,
+`physical_resilience.py`, `frame_proxy.py` in `ROOT/tools` on the control PC and
+`frame_proxy.py` on all cloud peers. Put `verify_run.py` at
+`ROOT/direct/tools/verify_run.py`. Existing SSH keys are used, never passwords in
+scripts. Check the main/claim/proxy ports are free; never run two physical
+campaigns on the same hardware at once.
+
+```sh
+python3 ROOT/tools/physical_resilience.py --root ROOT --port 17501 --repeats 3
+python3 tools/physical_resilience_report.py --evidence ROOT/evidence \
+  --out docs/physical-audit-2026-11-03/resilience
+python3 tools/physical_storage_audit.py --evidence ROOT/evidence \
+  --raft-binary PINNED_RAFT_AUDITOR --direct-binary target/release/rm-audit-log \
+  --applied-prefix-on-gap --out docs/physical-audit-2026-11-03/resilience/storage-audit.json
+```
+
+Ports `17501` (nodes), `17502–17504` (client claim listeners), and
+`17512–17514` (loopback peer proxies) belong only to this campaign. Each cloud
+node's own address remains the physical node port; other peer addresses point
+to its local fixed-destination routes. The proxy's short Unix control socket
+lives under `ROOT/p`, below the portable 103-byte path limit. Fault records name
+source and destination separately. Unix control stays local; no host firewall
+changes are needed. The first attempted root `...resilience01` failed during
+setup because a longer socket path exceeded the OS limit; no engine trial ran
+there. That evidence is preserved; the corrected campaign uses `...resilience02`.
+
+The browser check needs optional local Playwright and Chromium, never installed
+on the lab machines. Start `python3 dashboard/server.py --port 8765`, then run
+`python3 dashboard/flow_browser_check.py --live`. It visits 21 walkthroughs,
+152 outer steps, all 36 internal stages, editable decisions, playback, SVG
+export, keyboard/mobile/reduced-motion behavior, and actual local engine state.
+The `--live` option starts and stops only the local dashboard cluster.

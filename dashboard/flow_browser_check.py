@@ -57,8 +57,9 @@ def main():
         assert 'Planner worker pool' in page.locator('#flow-component').inner_text()
         page.locator('[data-flow-step="2"]').click()
         assert 'Enter the IPC service' in page.locator('#flow-active').inner_text()
+        page.select_option('#flow-speed','4500')
         page.locator('[data-flow=play]').click()
-        page.wait_for_timeout(2600)
+        page.wait_for_timeout(4700)
         assert page.locator('#flow-count').inner_text().startswith('4 /')
         page.locator('[data-flow=play]').click()
         assert page.locator('[data-flow=play]').inner_text() == 'Play steps'
@@ -67,6 +68,40 @@ def main():
         svg_path = args.out / 'component-flow.svg'
         info.value.save_as(str(svg_path))
         assert ET.parse(svg_path).getroot().tag == '{http://www.w3.org/2000/svg}svg'
+        # Expand all nine components and inspect all 36 internal stages.
+        expanded = 0
+        for internal_method in ['direct','paxos','raft']:
+            page.select_option('#flow-method', internal_method)
+            for component in ['app','middleware','transport','loop','bidding','log','planner','resources','wal']:
+                page.locator(f'[data-flow-component="{component}"]').focus()
+                page.keyboard.press('Enter')
+                for phase in range(4):
+                    page.locator(f'[data-lab-phase="{phase}"]').click()
+                    assert page.locator('.flow-calculation-panel').get_attribute('data-phase') == str(phase)
+                    assert page.locator('.flow-calculation-panel').inner_text() or page.locator('.flow-route svg').count()
+                    expanded += 1
+                if component=='resources' and internal_method!='direct':
+                    page.locator('[data-flow-value="actualVersion"]').fill('13')
+                    page.locator('[data-flow-value="actualVersion"]').press('Tab')
+                    assert 'Reject conflicting plan' in page.locator('.flow-calculation-panel').inner_text()
+        page.select_option('#flow-method','direct')
+        # Editable inputs change a real decision, not only its label.
+        page.locator('[data-flow-component=bidding]').focus()
+        page.keyboard.press('Enter')
+        for key,value in [('queue','0'),('promised','0'),('cpu','0'),('rtt','0'),('service','0'),('io','0'),('reliability','100')]:
+            page.locator(f'[data-flow-value="{key}"]').fill(value)
+            page.locator(f'[data-flow-value="{key}"]').press('Tab')
+        page.locator('[data-lab-phase="3"]').click()
+        assert '0 / 1,000,000 → Node 2 wins' in page.locator('.flow-calculation-panel').inner_text()
+        page.locator('[data-lab=collapse]').click()
+        assert page.locator('#flow-lab-body').is_hidden()
+        page.locator('[data-lab=collapse]').click()
+        page.locator('[data-lab=replay]').click()
+        page.wait_for_timeout(1600)
+        assert page.locator('[data-lab-phase="1"]').get_attribute('aria-current') == 'step'
+        page.locator('[data-lab=play]').click()
+        page.locator('[data-lab-phase="2"]').click()
+        page.wait_for_timeout(700)
         page.screenshot(path=str(args.out / 'flow-desktop.png'), full_page=True)
         page.locator('[data-flow=play]').click()
         page.locator('.nav[data-view=overview]').click()
@@ -78,13 +113,19 @@ def main():
         page.screenshot(path=str(args.out / 'flow-mobile.png'), full_page=True)
         page.locator('[data-flow=reset]').click()
         assert page.locator('#flow-count').inner_text().startswith('1 /')
+        # Keyboard operability and reduced motion remain available.
+        page.emulate_media(reduced_motion='reduce')
+        page.locator('[data-flow=next]').click()
+        assert page.locator('[data-lab=play]').inner_text() == 'Animate inside'
+        assert page.locator('.flow-map-packet').evaluate("e => getComputedStyle(e).display") == 'none'
+        page.emulate_media(reduced_motion='no-preference')
         assert not posts, f'Walkthrough must not mutate the engine: {posts}'
         assert not errors, errors
         page.locator('.nav[data-view=requirements]').click()
         assert 'Engine available' in page.locator('#page').inner_text()
         assert 'Physical report' in page.locator('#page').inner_text()
         page.locator('.nav[data-view=flow]').click()
-        report = dict(walkthroughs=walks, steps=total_steps, browser_errors=errors, engine_mutations=posts, keyboard=True, mobile=True, playback=True, svg_export=True)
+        report = dict(walkthroughs=walks, steps=total_steps, browser_errors=errors, engine_mutations=posts, keyboard=True, mobile=True, playback=True, svg_export=True, expanded_stages=expanded, editable_calculations=True, reduced_motion=True)
         if args.live:
             assert not page.request.get(args.url + '/api/state').json()['running'], 'Live QA requires a stopped dashboard cluster'
             try:

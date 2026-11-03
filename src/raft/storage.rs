@@ -666,4 +666,39 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
         }
     }
+
+    /// Every possible byte cut of a short WAL must yield exactly the complete
+    /// records before that cut, then remain appendable. This tests recovery
+    /// parsing; cutting previously fsynced bytes is not a supported disk fault.
+    #[test]
+    fn every_byte_boundary_of_a_torn_wal_recovers_an_appendable_prefix() {
+        let dir = temp_dir("all-tail-cuts");
+        let original = vec![entry(1, 1), entry(2, 1), entry(3, 2)];
+        let mut boundaries = Vec::new();
+        {
+            let mut storage = FileStorage::open(&dir, false).unwrap();
+            storage.load().unwrap();
+            for record in &original {
+                storage.append(std::slice::from_ref(record));
+                storage.sync();
+                boundaries.push(fs::metadata(dir.join("log.bin")).unwrap().len() as usize);
+            }
+        }
+        let bytes = fs::read(dir.join("log.bin")).unwrap();
+        for cut in 0..=bytes.len() {
+            fs::write(dir.join("log.bin"), &bytes[..cut]).unwrap();
+            let count = boundaries.iter().filter(|&&end| end <= cut).count();
+            {
+                let mut storage = FileStorage::open(&dir, false).unwrap();
+                let restored = storage.load().unwrap();
+                assert_eq!(restored.entries, original[..count], "cut at byte {cut}");
+                assert_eq!(fs::metadata(dir.join("log.bin")).unwrap().len() as usize, if count == 0 { 0 } else { boundaries[count - 1] });
+                storage.append(&[entry(count as u64 + 1, 3)]);
+                storage.sync();
+            }
+            let mut storage = FileStorage::open(&dir, false).unwrap();
+            assert_eq!(storage.load().unwrap().entries.len(), count + 1, "append after cut at {cut}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

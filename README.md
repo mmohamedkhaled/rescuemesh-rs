@@ -540,3 +540,9 @@ from Ongaro and Ousterhout's description; pre-vote and check-quorum follow Ongar
 etcd behaviour described by Jensen et al. Code was written with AI assistance
 (Claude, Anthropic) as the project description permits; the team is responsible for understanding and
 defending every part of it.
+
+The expanded **How it works** page has nine animated component workbenches,
+36 internal stages, and editable calculations. See the
+[distributed-system coverage ledger](docs/distributed-system-coverage.md) for
+directed partition enumeration, TCP and persistence checks, physical resilience
+reproduction, and explicit remaining limits.

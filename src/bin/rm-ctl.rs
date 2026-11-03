@@ -144,7 +144,7 @@ async fn main() {
                         }
                     }
                 }
-                if st.len() >= 2 && st.iter().all(|s| s.applied == st[0].applied) {
+                if st.len() >= 2 && st.len() == addrs.len() && st.iter().all(|s| s.applied == st[0].applied) {
                     let same = st.iter().all(|s| s.state_hash == st[0].state_hash);
                     for s in &st {
                         println!("node {} applied {} hash {:016x}", s.id, s.applied, s.state_hash);
@@ -319,7 +319,18 @@ async fn directory(args: &Args, addrs: &[String]) {
     }
 }
 
-/// Compare the servers' records of which plan the client took, on the requests they have in common.
+/// Require every requested server and a complete matching retained inventory.
+/// An agreeing intersection alone is insufficient after a crash or snapshot.
+fn outcome_verdict(expected: usize, responded: usize, union: usize, everywhere: usize, different: usize) -> &'static str {
+    if different != 0 {
+        "OUTCOMES DIFFER"
+    } else if responded != expected || everywhere != union {
+        "OUTCOMES INCOMPLETE"
+    } else {
+        "OUTCOMES AGREE"
+    }
+}
+
 async fn check_outcomes(addrs: &[String]) -> bool {
     let mut held: Vec<(usize, BTreeMap<RequestId, ConfirmedRow>)> = Vec::new();
     for (i, a) in addrs.iter().enumerate() {
@@ -344,8 +355,9 @@ async fn check_outcomes(addrs: &[String]) -> bool {
     }
     let counts: Vec<String> = held.iter().map(|(n, m)| format!("node {n} {}", m.len())).collect();
     println!("outcomes known: {}; on every node {everywhere}; recorded differently {differ}", counts.join(", "));
-    println!("{}", if differ == 0 { "OUTCOMES AGREE" } else { "OUTCOMES DIFFER" });
-    differ == 0
+    let verdict = outcome_verdict(addrs.len(), held.len(), all.len(), everywhere, differ);
+    println!("{verdict}");
+    verdict == "OUTCOMES AGREE"
 }
 
 /// A list of node IDs as `1,2,3`, or `-` if empty (one field for awk).
@@ -454,5 +466,14 @@ mod tests {
         assert_eq!(untouched, old);
         // With no option at all only the version moves.
         assert_eq!(apply_config_args(&args(&["config"]), old.clone()), SharedConfig { version: old.version + 1, ..old });
+    }
+
+    #[test]
+    fn outcome_check_requires_every_peer_and_every_retained_record() {
+        assert_eq!(outcome_verdict(3, 3, 100, 100, 0), "OUTCOMES AGREE");
+        assert_eq!(outcome_verdict(3, 2, 100, 100, 0), "OUTCOMES INCOMPLETE");
+        assert_eq!(outcome_verdict(3, 0, 0, 0, 0), "OUTCOMES INCOMPLETE");
+        assert_eq!(outcome_verdict(3, 3, 100, 99, 0), "OUTCOMES INCOMPLETE");
+        assert_eq!(outcome_verdict(3, 3, 100, 100, 1), "OUTCOMES DIFFER");
     }
 }
