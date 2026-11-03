@@ -600,6 +600,7 @@ class Handler(BaseHTTPRequestHandler):
                 allowed.update({'snapshots/'+file for file in ['index.html','report.md','conditions.csv','audit.json','storage-audit.json']})
                 allowed.update({'snapshots-preliminary/'+file for file in ['index.html','report.md','conditions.csv','audit.json']})
                 allowed.update({prefix+file for prefix in ['resilience/','resilience/retest/'] for file in ['index.html','report.md','conditions.csv','audit.json','storage-audit.json','verification.json','verification.md','model-tests.txt','source-identities.json','stopped-processes.json']})
+                allowed.update({'resilience/test-logs/'+host+'.txt' for host in ['10.7.57.146','10.7.57.18','10.7.57.72','10.7.57.215','10.7.57.225','10.7.57.21']})
                 file=ROOT/'docs'/'physical-audit-2026-11-03'/name
                 if name not in allowed or not file.is_file():
                     return self.output({'error':'Physical campaign artifact not available'},404)

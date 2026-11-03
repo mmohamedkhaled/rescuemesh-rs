@@ -20,6 +20,10 @@ class DashboardTests(unittest.TestCase):
             report.mkdir(parents=True)
             (report/'audit.json').write_text('{"summary":{"audited_trials":171}}')
             (report/'private.txt').write_text('not an exposed artifact')
+            for child in ['resilience','resilience/retest']:
+                directory=report/child;directory.mkdir(parents=True,exist_ok=True)
+                (directory/'verification.json').write_text('{"status":"verified"}')
+                (directory/'private.txt').write_text('not exposed')
             httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
             thread=threading.Thread(target=httpd.serve_forever,daemon=True)
             thread.start()
@@ -28,7 +32,11 @@ class DashboardTests(unittest.TestCase):
                 with urlopen(base+'/physical-audit/audit.json') as response:
                     self.assertEqual(response.headers.get_content_type(),'application/json')
                     self.assertEqual(json.load(response),{'summary':{'audited_trials':171}})
-                for path in ['private.txt','../../Cargo.toml','%2e%2e/Cargo.toml']:
+                for child in ['resilience','resilience/retest']:
+                    with urlopen(base+'/physical-audit/'+child+'/verification.json') as response:
+                        self.assertEqual(response.headers.get_content_type(),'application/json')
+                        self.assertEqual(json.load(response),{'status':'verified'})
+                for path in ['private.txt','resilience/private.txt','resilience/retest/private.txt','../../Cargo.toml','%2e%2e/Cargo.toml']:
                     with self.subTest(path=path),self.assertRaises(HTTPError) as error:
                         urlopen(base+'/physical-audit/'+path)
                     self.assertEqual(error.exception.code,404)

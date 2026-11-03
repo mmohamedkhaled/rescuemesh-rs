@@ -5,6 +5,7 @@ import csv
 import hashlib
 import html
 import json
+import re
 from pathlib import Path
 
 from physical_report import audit_trial, aggregate
@@ -89,6 +90,13 @@ def audit(directory):
             starts=[json.loads(line) for line in (directory/f'node{node}'/'events.jsonl').read_text().splitlines() if line.strip()]
             if sum(e.get('ev')=='start' for e in starts)!=2:
                 problems.append(f'node{node}: restart not confirmed in native event log')
+    if result.get('source_trial') and result['scenario']=='rolling-restart':
+        states=json.loads((directory/'nodes-after.json').read_text())
+        counts=re.search(r'outcomes known: node 1 (\d+), node 2 (\d+), node 3 (\d+);', (directory/'check.txt').read_text())
+        restored=sum(max(0,int(counts[i+1])-node['confirmed']) for i,node in enumerate(states)) if counts else 0
+        result['snapshot_inventory_rows_beyond_cache']=restored
+        if restored<=0 or not any(n['base_index']>0 for n in states):
+            problems.append('Retest did not demonstrate snapshot-restored outcomes beyond volatile caches')
     if result['scenario']=='mixed-soak':
         if result['duration']<60 or not {'policy-random','policy-static','policy-metric'} <= {o['label'] for o in observations}:
             problems.append('missing longer run / policy transitions')
@@ -162,10 +170,15 @@ Known boundary found by the expanded tests: owner claim tables are volatile. Res
         table_start=text.index('| Condition |')
         table_end=text.index('Every trial independently',table_start)
         text=text[:table_start]+"| Condition | Trials |\n|---|---:|\n| Each possible minority partition | 9 |\n| Asymmetric directed cycle | 3 |\n| Outbound isolation (each victim once) | 3 |\n| Delay / loss / duplication | 3 |\n| Rolling restart of all peers | 3 |\n| Whole-cluster restart | 3 |\n| 60 s policy-changing workloads | 3 |\n\n"+text[table_end:]
+        text=text.replace('../../distributed-system-coverage.md','../../../distributed-system-coverage.md')
         text=text.replace('This extends the earlier 204 verified trials; it does not replace or rewrite their evidence.', 'This retests the direct portion of the 81-trial extension; its original evidence and diagnostic findings remain separate.')
     (args.out/'report.md').write_text(text)
     table='<table><tr><th>Engine</th><th>Condition</th><th>Victim</th><th>n</th><th>Completed</th><th>Failed</th><th>Mean requests/s</th></tr>'+''.join('<tr>'+''.join('<td>'+html.escape(str(x))+'</td>' for x in [r['engine'],r['scenario'],r['victim'],r['repetitions'],r['completed'],r['failed'],round(r['throughput_mean'],1)])+'</tr>' for r in rows)+'</table>'
-    body=f'<h1>Directional faults & recovery</h1><p>{totals["trials"]}/{totals["planned"]} trials · {totals["completed"]:,} completions · {totals["failed_requests"]} failed requests · {totals["audit_failed"]} failed audits</p><p><a href="report.md">Full scope & limits</a> · <a href="audit.json">Independent evidence audit</a> · <a href="conditions.csv">Condition data</a> · <a href="storage-audit.json">Retained WAL audit</a> · <a href="../">Earlier six-PC campaigns</a></p>'+table
+    banner=''
+    if (args.out/'verification.json').exists():
+        verified=json.loads((args.out/'verification.json').read_text())['summary']
+        banner=f'<aside><strong>Verified qualifying matrix: {verified["qualifying_matrix_trials"]} trials.</strong> {verified["executed_trials"]} physical executions include the original matrix and full direct retest. Original diagnostic findings remain explicit. <a href="verification.md">Verification and limits</a> · <a href="retest/">Corrected direct retest</a></aside>'
+    body=banner+f'<h1>Directional faults & recovery</h1><p>{totals["trials"]}/{totals["planned"]} trials · {totals["completed"]:,} completions · {totals["failed_requests"]} failed requests · {totals["audit_failed"]} failed audits</p><p><a href="report.md">Full scope & limits</a> · <a href="audit.json">Independent evidence audit</a> · <a href="conditions.csv">Condition data</a> · <a href="storage-audit.json">Retained WAL audit</a> · <a href="../">Earlier six-PC campaigns</a></p>'+table
     (args.out/'index.html').write_text('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>RescueMesh directional resilience evidence</title><style>body{font:15px/1.7 system-ui;margin:40px auto;padding:0 20px;max-width:1100px;color:#20354b}table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:9px;border-bottom:1px solid #dfe5ed}a{color:#3d71a9}table{display:block;overflow:auto}</style>'+body+'</html>\n')
     print(json.dumps(totals))
 

@@ -145,3 +145,20 @@ message faults do not test switch disconnection, kernel packet reordering or phy
 The full suites additionally cover randomized protocol schedules, conflicting claims, duplicate
 commands, torn writes, lost disks, late results and resource expiry. The separate mutation check
 confirms that removing each of 99 critical rules causes its corresponding test to fail.
+
+## Directional-fault extension and diagnostic retest
+
+The follow-up is retained separately under `rescuemesh-rs-campaign-20261103-resilience02`
+and `rescuemesh-rs-campaign-20261103-inventory03` on all six hosts. It uses main
+port 17501, client-owner ports 17502–17504 and loopback proxy ports 17512–17514.
+The original 81 trials used the same previously pinned binaries. The 27 direct
+retests used source `60e1a26ba763796314a6731cfeb410b213971be7`, after all 239 tests
+passed on each PC. Six original diagnostic inventory findings are preserved;
+the qualifying matrix substitutes every direct condition with its corrected
+retest. No original evidence is overwritten or silently relabeled as passing.
+
+See [resilience verification](physical-audit-2026-11-03/resilience/verification.md)
+for the 108 executions, 324 storage audits, exact source/binary identities,
+cleanup evidence, two explicit tail replay refusals and their verified applied
+prefixes. [The coverage ledger](distributed-system-coverage.md) gives the fault
+model, bounded graph enumeration, reproduction commands, and remaining limits.

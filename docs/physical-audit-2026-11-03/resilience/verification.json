@@ -1,0 +1,551 @@
+{
+  "physical_test_log_sha256": {
+    "10.7.57.146": "00315baf0a69627591444b4458c68f97ff8dcd4a3397f1753ba1a8b571f6ea6b",
+    "10.7.57.18": "6f842d74aae4de07b1fc8de90e07996b6e12ab705060ea26c5b8e3e9a096cbb9",
+    "10.7.57.72": "213e5f2baffa41e437a26a27f167fd29f15cc13cebd5f0e8e9275d4f7153ef5c",
+    "10.7.57.215": "2d96ef67ac68f5f13a9f9b3cbc28e0f34206161cd5f7fa31822c2d64d49aa68c",
+    "10.7.57.225": "93503b162f856fd934c3a13faa5739eeff195edb7bfd8dfaf6893be45a1df286",
+    "10.7.57.21": "3c4048de4f706ec76f3a07176271c570d2f43d3edd51d579b12900555eb0251b"
+  },
+  "analysis_binary_sha256": {
+    "paxos": "e84d6c1970cf09d748308b6e7e3e544783a16de7296493edd0c6b59891b2374e",
+    "raft": "9b60ee1c1e089ddd3baa893bdc1c1267049bcfce8477896d15b34d528480c948"
+  },
+  "source_archive_sha256": "0dabf652156fa72c54a9237eda0ccc248d831c738a7b470d1519ca72b2aa515f",
+  "status": "verified-qualifying-matrix",
+  "summary": {
+    "executed_trials": 108,
+    "executed_client_streams": 324,
+    "qualifying_matrix_trials": 81,
+    "qualifying_client_streams": 243,
+    "original_inventory_findings": [
+      "0001-direct-mixed-soak-v2-r1",
+      "0012-direct-rolling-restart-v2-r1",
+      "0041-direct-mixed-soak-v3-r2",
+      "0052-direct-rolling-restart-v3-r2",
+      "0060-direct-mixed-soak-v1-r3",
+      "0072-direct-rolling-restart-v1-r3"
+    ],
+    "measured_completions_all_executions": 2149948,
+    "qualifying_measured_completions": 1411823,
+    "failed_requests": 0,
+    "answered_late_all_executions": 1196,
+    "unmet_plans_all_executions": 1781006,
+    "physical_corrected_test_executions": 1434,
+    "snapshot_inventory_rows_beyond_cache": 10250,
+    "directed_model_configurations": 640,
+    "raft_model_configurations": 512,
+    "paxos_model_configurations": 128,
+    "stopped_storage_copies": 324,
+    "full_replay_refusals": 2,
+    "verified_applied_prefixes": 2
+  },
+  "corrected_sources": {
+    "hosts": {
+      "10.7.57.146": {
+        "passed": 239,
+        "binaries": {
+          "target/release/rm-node": "2b5d522d52b18b9fe226fb6f8cf933dc4faa44883ab9907817c4adf7e08078da",
+          "target/release/rm-load": "0d3376ddb1f6db47f90de1c66cdb1dfb6d4bce18b5db3be06e9091e5c4d11a51",
+          "target/release/rm-ctl": "15157b7d6274e109483747d2fdb6735845da15e9f7f99439a0fbab3c3c281ace",
+          "target/release/rm-audit-log": "89adcd244be8a1e5f071c1a4dbc2435515abfaae5dbfa999d56cc238d4f0fe99"
+        },
+        "source_commit": "60e1a26ba763796314a6731cfeb410b213971be7"
+      },
+      "10.7.57.18": {
+        "passed": 239,
+        "binaries": {
+          "target/release/rm-node": "c7050d5a2d750f719c7f6f5d6320640eac982877754ef00c79cf485f50a0f041",
+          "target/release/rm-load": "c463da54fbf91bc6a6fdf73238a6846024f903e7ca903bae02808fefc1062b06",
+          "target/release/rm-ctl": "5f320eb5d4529aef3ef3e15354b1d6c9ce23a0c1f6cdd4d06c6e9ec56b860d68",
+          "target/release/rm-audit-log": "c4170829a007d9bd02a8133ebd179c44911e541a05480b75541f18bfa04df5e9"
+        },
+        "source_commit": "60e1a26ba763796314a6731cfeb410b213971be7"
+      },
+      "10.7.57.72": {
+        "passed": 239,
+        "binaries": {
+          "target/release/rm-node": "f8ecbd2cbd2f41a18004b8a11027ec90c3ba05ce16944c86dc167cd9b5d82691",
+          "target/release/rm-load": "1014cf223aa5a706a52e4fba3da1b20f70e387cdef39863a4477bd39435f9463",
+          "target/release/rm-ctl": "8dd5a3ff39b7c8547dd1ac607f26c0b45f150320cebcdc691e76d08163162a6b",
+          "target/release/rm-audit-log": "2d15d80f7f1021db160f60d982df2cca7b9ca0851eda173450fddab82755f0d7"
+        },
+        "source_commit": "60e1a26ba763796314a6731cfeb410b213971be7"
+      },
+      "10.7.57.215": {
+        "passed": 239,
+        "binaries": {
+          "target/release/rm-node": "2b5d522d52b18b9fe226fb6f8cf933dc4faa44883ab9907817c4adf7e08078da",
+          "target/release/rm-load": "0d3376ddb1f6db47f90de1c66cdb1dfb6d4bce18b5db3be06e9091e5c4d11a51",
+          "target/release/rm-ctl": "15157b7d6274e109483747d2fdb6735845da15e9f7f99439a0fbab3c3c281ace",
+          "target/release/rm-audit-log": "89adcd244be8a1e5f071c1a4dbc2435515abfaae5dbfa999d56cc238d4f0fe99"
+        },
+        "source_commit": "60e1a26ba763796314a6731cfeb410b213971be7"
+      },
+      "10.7.57.225": {
+        "passed": 239,
+        "binaries": {
+          "target/release/rm-node": "f8ecbd2cbd2f41a18004b8a11027ec90c3ba05ce16944c86dc167cd9b5d82691",
+          "target/release/rm-load": "1014cf223aa5a706a52e4fba3da1b20f70e387cdef39863a4477bd39435f9463",
+          "target/release/rm-ctl": "8dd5a3ff39b7c8547dd1ac607f26c0b45f150320cebcdc691e76d08163162a6b",
+          "target/release/rm-audit-log": "2d15d80f7f1021db160f60d982df2cca7b9ca0851eda173450fddab82755f0d7"
+        },
+        "source_commit": "60e1a26ba763796314a6731cfeb410b213971be7"
+      },
+      "10.7.57.21": {
+        "passed": 239,
+        "binaries": {
+          "target/release/rm-node": "c7050d5a2d750f719c7f6f5d6320640eac982877754ef00c79cf485f50a0f041",
+          "target/release/rm-load": "c463da54fbf91bc6a6fdf73238a6846024f903e7ca903bae02808fefc1062b06",
+          "target/release/rm-ctl": "5f320eb5d4529aef3ef3e15354b1d6c9ce23a0c1f6cdd4d06c6e9ec56b860d68",
+          "target/release/rm-audit-log": "c4170829a007d9bd02a8133ebd179c44911e541a05480b75541f18bfa04df5e9"
+        },
+        "source_commit": "60e1a26ba763796314a6731cfeb410b213971be7"
+      }
+    },
+    "test_executions": 1434
+  },
+  "owned_process_check": {
+    "checked_cairo": "2026-11-03T08:10:00.653331+02:00",
+    "hosts": {
+      "10.7.57.146": {
+        "owned_processes": [],
+        "campaign_listeners": [],
+        "identities": {
+          "rescuemesh-rs-campaign-20261103-resilience01": {
+            "harness_sha256": {
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be"
+            },
+            "binaries": {
+              "direct/rm-node": "89e5c072a461e3165990cf45265dfebcd52dbc4bbdde5ccb829e1fd651c365f1",
+              "direct/rm-ctl": "f809f3d0ed3f7cfec33f9f06b7cb0f7d3863c11a609eb5656bd9ebcabe47ebe7",
+              "direct/rm-load": "7fb60ee9c2fc0ab021490282859b9a98b256fcaca63f6bf9de3c5022726b99c2",
+              "direct/rm-audit-log": "d7e22764178261a2f40f02101e2fec0f6bb8757a760ccf475de62d1c38ec8f35",
+              "raft/rm-node": "6a096100dd1032613f908936e65dbeb0b107bd6ebaadf5f16f5d5ebb877eeef5",
+              "raft/rm-ctl": "f48caa9740876e96a64153ac215064e8f553a426a763b43ec9b2d9e7034cafa4",
+              "raft/rm-load": "a2143bc124375f83193c894e5dafd7df16c5a45c69258a0b1be1605dd27845ac",
+              "raft/rm-audit-log": "9b60ee1c1e089ddd3baa893bdc1c1267049bcfce8477896d15b34d528480c948"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-resilience02": {
+            "harness_sha256": {
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be"
+            },
+            "binaries": {
+              "direct/rm-node": "89e5c072a461e3165990cf45265dfebcd52dbc4bbdde5ccb829e1fd651c365f1",
+              "direct/rm-ctl": "f809f3d0ed3f7cfec33f9f06b7cb0f7d3863c11a609eb5656bd9ebcabe47ebe7",
+              "direct/rm-load": "7fb60ee9c2fc0ab021490282859b9a98b256fcaca63f6bf9de3c5022726b99c2",
+              "direct/rm-audit-log": "d7e22764178261a2f40f02101e2fec0f6bb8757a760ccf475de62d1c38ec8f35",
+              "raft/rm-node": "6a096100dd1032613f908936e65dbeb0b107bd6ebaadf5f16f5d5ebb877eeef5",
+              "raft/rm-ctl": "f48caa9740876e96a64153ac215064e8f553a426a763b43ec9b2d9e7034cafa4",
+              "raft/rm-load": "a2143bc124375f83193c894e5dafd7df16c5a45c69258a0b1be1605dd27845ac",
+              "raft/rm-audit-log": "9b60ee1c1e089ddd3baa893bdc1c1267049bcfce8477896d15b34d528480c948"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-inventory03": {
+            "harness_sha256": {
+              "physical_inventory_retest.py": "f02f33399b1d9a66ba02874a3b46c7ceb06b69ec6c5d18acd8a352d3371b34f6",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_storage_audit.py": "b44b27e16c5c2aaf6cf5e9c1889a23d0485f3c473f2c98fea51263a51aed1a76",
+              "physical_report.py": "0427403cbec590a586921ca3471ab9b4a38abddc6ffbe2de15f7a49d69445af2",
+              "test_frame_proxy.py": "6f60b98010b5cbed042a687370151d77e8f8bc00020f29fa4315b00c8a7052d4",
+              "test_physical_report.py": "f79479fce8da7be93c111a16fd81007c55497677b4850a9d4f2a57538b4d99a1",
+              "test_physical_resilience.py": "94337c9a4f88f6ef87ea3e1d9bf373ff69eb31ff3df3e0f9fe5b9b9b34d2fe9f",
+              "events.py": "7e2a3d268f1edbce399a338a903f2d8960f3ca7240a8187e3c0e3320519f3a51",
+              "physical_campaign.py": "9ba717366507854522ae761e471770bf53fdb85badb7b4cc0d1c18e95a351dc5",
+              "compare_summ.py": "a5d9a4985508308b1fd216bed6b3e8c3af275f35e8c1049a18e67d89c1fe440a",
+              "inspect_runs.py": "9617f7d4b2c90053c191008e12a5cd96e7eb2a76bc966ad156b183d43ce9f0d7",
+              "physical_supplement.py": "f11a30670099fbecbb09eb543274a2ad89a3e5a9de8bc6ca0562f4ac7c2e9f27",
+              "study_summ.py": "3caca6826e8621559fe45e9c3cd0bc957a572925dffcbc881a5a90a84bf671d3",
+              "mutation_check.py": "4d37e119df247e1e7eda7f733f83b63cd468e5bed7d0069b3acea8104e0bf3cc",
+              "frame_proxy.py": "53474c71cbde1232027c5d88bb5657e7a032c73d1aeafce5fd9a0971d4180ca9",
+              "direct_summ.py": "88ba767f39c035a9a2268bc69457a7c076e9a2e060d34d8966f13b2995de2659",
+              "summ.py": "2c60353ba17c7cf703dc6c05eaa5a93440840ef19535c30c0664501b9b1cc91b",
+              "test_physical_campaign.py": "26943c7fb2a9e1c4e7733384e326232189a2e57ea3a3dc8b7d28f524fd2f9417",
+              "physical_followup.py": "8a78a8659c0f6cbbd85a8f2187642063871fffb446b94333f67e20a2c7263830",
+              "physical_resilience.py": "941ab29e9065b023f29e9f19503724fd736e73eeb8d9db18bedbd521d8f7c7b7",
+              "physical_snapshot_probe.py": "7f40782d78a4993f003be17f2b42989d8e3f92d4f12affc1ae07489563ea54ea",
+              "physical_resilience_report.py": "0a6450bab54bf6cda1bb36213125640f0f4b4ea22754cea9ca74da8a46279472"
+            },
+            "binaries": null
+          }
+        }
+      },
+      "10.7.57.18": {
+        "owned_processes": [],
+        "campaign_listeners": [],
+        "identities": {
+          "rescuemesh-rs-campaign-20261103-resilience01": {
+            "harness_sha256": {
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3"
+            },
+            "binaries": {
+              "direct/rm-node": "bec17ca23bce4fb3e3bee73c9ccd1aa446ab465ebd32b6c8e16539ee4d33b349",
+              "direct/rm-ctl": "d556cdff1cc3f6221c1cde05342875b2cc99d795aea1578b02b1241945ec799b",
+              "direct/rm-load": "3d5f5ce05eb712efd2d9bcacc6777db59b0cd096ab0ea0bba5861a188d9828c0",
+              "direct/rm-audit-log": "31f7316a0b823011200050fe13ef2c1b77b6b291052c6bc4ba643e2d786dcf25",
+              "raft/rm-node": "b41bbcad99bf2784eafa824ad6b48f10ed1bb361b5a4762cedd04824b1deb313",
+              "raft/rm-ctl": "11ad9eafc287b34caff5778d30e0fb7f8eb551f11ed5f8d252210d719e7e1457",
+              "raft/rm-load": "f52b9f8b027acc73e74a9b3c66e14f56dfe92ca5220ea6df77f405bc12645225",
+              "raft/rm-audit-log": "8341c660e10aa781b264631cd9ca579845bf037422fba19188a4692e430e35de"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-resilience02": {
+            "harness_sha256": {
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3"
+            },
+            "binaries": {
+              "direct/rm-node": "bec17ca23bce4fb3e3bee73c9ccd1aa446ab465ebd32b6c8e16539ee4d33b349",
+              "direct/rm-ctl": "d556cdff1cc3f6221c1cde05342875b2cc99d795aea1578b02b1241945ec799b",
+              "direct/rm-load": "3d5f5ce05eb712efd2d9bcacc6777db59b0cd096ab0ea0bba5861a188d9828c0",
+              "direct/rm-audit-log": "31f7316a0b823011200050fe13ef2c1b77b6b291052c6bc4ba643e2d786dcf25",
+              "raft/rm-node": "b41bbcad99bf2784eafa824ad6b48f10ed1bb361b5a4762cedd04824b1deb313",
+              "raft/rm-ctl": "11ad9eafc287b34caff5778d30e0fb7f8eb551f11ed5f8d252210d719e7e1457",
+              "raft/rm-load": "f52b9f8b027acc73e74a9b3c66e14f56dfe92ca5220ea6df77f405bc12645225",
+              "raft/rm-audit-log": "8341c660e10aa781b264631cd9ca579845bf037422fba19188a4692e430e35de"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-inventory03": {
+            "harness_sha256": {
+              "physical_campaign.py": "9ba717366507854522ae761e471770bf53fdb85badb7b4cc0d1c18e95a351dc5",
+              "events.py": "7e2a3d268f1edbce399a338a903f2d8960f3ca7240a8187e3c0e3320519f3a51",
+              "physical_followup.py": "8a78a8659c0f6cbbd85a8f2187642063871fffb446b94333f67e20a2c7263830",
+              "physical_report.py": "0427403cbec590a586921ca3471ab9b4a38abddc6ffbe2de15f7a49d69445af2",
+              "physical_resilience_report.py": "0a6450bab54bf6cda1bb36213125640f0f4b4ea22754cea9ca74da8a46279472",
+              "mutation_check.py": "4d37e119df247e1e7eda7f733f83b63cd468e5bed7d0069b3acea8104e0bf3cc",
+              "direct_summ.py": "88ba767f39c035a9a2268bc69457a7c076e9a2e060d34d8966f13b2995de2659",
+              "physical_inventory_retest.py": "f02f33399b1d9a66ba02874a3b46c7ceb06b69ec6c5d18acd8a352d3371b34f6",
+              "test_physical_report.py": "f79479fce8da7be93c111a16fd81007c55497677b4850a9d4f2a57538b4d99a1",
+              "physical_resilience.py": "941ab29e9065b023f29e9f19503724fd736e73eeb8d9db18bedbd521d8f7c7b7",
+              "inspect_runs.py": "9617f7d4b2c90053c191008e12a5cd96e7eb2a76bc966ad156b183d43ce9f0d7",
+              "physical_storage_audit.py": "b44b27e16c5c2aaf6cf5e9c1889a23d0485f3c473f2c98fea51263a51aed1a76",
+              "physical_snapshot_probe.py": "7f40782d78a4993f003be17f2b42989d8e3f92d4f12affc1ae07489563ea54ea",
+              "test_frame_proxy.py": "6f60b98010b5cbed042a687370151d77e8f8bc00020f29fa4315b00c8a7052d4",
+              "study_summ.py": "3caca6826e8621559fe45e9c3cd0bc957a572925dffcbc881a5a90a84bf671d3",
+              "frame_proxy.py": "53474c71cbde1232027c5d88bb5657e7a032c73d1aeafce5fd9a0971d4180ca9",
+              "test_physical_campaign.py": "26943c7fb2a9e1c4e7733384e326232189a2e57ea3a3dc8b7d28f524fd2f9417",
+              "compare_summ.py": "a5d9a4985508308b1fd216bed6b3e8c3af275f35e8c1049a18e67d89c1fe440a",
+              "physical_supplement.py": "f11a30670099fbecbb09eb543274a2ad89a3e5a9de8bc6ca0562f4ac7c2e9f27",
+              "summ.py": "2c60353ba17c7cf703dc6c05eaa5a93440840ef19535c30c0664501b9b1cc91b",
+              "test_physical_resilience.py": "94337c9a4f88f6ef87ea3e1d9bf373ff69eb31ff3df3e0f9fe5b9b9b34d2fe9f",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3"
+            },
+            "binaries": null
+          }
+        }
+      },
+      "10.7.57.72": {
+        "owned_processes": [],
+        "campaign_listeners": [],
+        "identities": {
+          "rescuemesh-rs-campaign-20261103-resilience01": {
+            "harness_sha256": {
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686"
+            },
+            "binaries": {
+              "direct/rm-node": "31dab829ab37da97b38c4277632f429730de1ff72cb6fae94d6b2c896cf5b407",
+              "direct/rm-ctl": "86cbbb8981b27a258cdc7becfa8174f8d4193a0ef98ab933722a7c938b500d7a",
+              "direct/rm-load": "65515c4c62f8d1768c727f01f92b3bdfcff6ae9d31d9e80a5dbfe175170b1557",
+              "direct/rm-audit-log": "47b7179fc4f36e9539e6750d28d1af1ec7a590ca182465e20ee4403437218b08",
+              "raft/rm-node": "8aac8a5f77402c2f80b02ab28e6897b9b72cfd1c107dbaafd801137f1ada068b",
+              "raft/rm-ctl": "e84e130c0073494909369c9de6fa10eb44c1f51766257b3190811cf8c2099434",
+              "raft/rm-load": "48027310e18e1c210f2645df6227180a3a1fbfabb2d1ae02711721b310b3e387",
+              "raft/rm-audit-log": "976575cec0b37d7757e32d71e27a18332d91501c2411227ec9bbd272b3e00771"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-resilience02": {
+            "harness_sha256": {
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686"
+            },
+            "binaries": {
+              "direct/rm-node": "31dab829ab37da97b38c4277632f429730de1ff72cb6fae94d6b2c896cf5b407",
+              "direct/rm-ctl": "86cbbb8981b27a258cdc7becfa8174f8d4193a0ef98ab933722a7c938b500d7a",
+              "direct/rm-load": "65515c4c62f8d1768c727f01f92b3bdfcff6ae9d31d9e80a5dbfe175170b1557",
+              "direct/rm-audit-log": "47b7179fc4f36e9539e6750d28d1af1ec7a590ca182465e20ee4403437218b08",
+              "raft/rm-node": "8aac8a5f77402c2f80b02ab28e6897b9b72cfd1c107dbaafd801137f1ada068b",
+              "raft/rm-ctl": "e84e130c0073494909369c9de6fa10eb44c1f51766257b3190811cf8c2099434",
+              "raft/rm-load": "48027310e18e1c210f2645df6227180a3a1fbfabb2d1ae02711721b310b3e387",
+              "raft/rm-audit-log": "976575cec0b37d7757e32d71e27a18332d91501c2411227ec9bbd272b3e00771"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-inventory03": {
+            "harness_sha256": {
+              "physical_inventory_retest.py": "f02f33399b1d9a66ba02874a3b46c7ceb06b69ec6c5d18acd8a352d3371b34f6",
+              "events.py": "7e2a3d268f1edbce399a338a903f2d8960f3ca7240a8187e3c0e3320519f3a51",
+              "compare_summ.py": "a5d9a4985508308b1fd216bed6b3e8c3af275f35e8c1049a18e67d89c1fe440a",
+              "study_summ.py": "3caca6826e8621559fe45e9c3cd0bc957a572925dffcbc881a5a90a84bf671d3",
+              "physical_followup.py": "8a78a8659c0f6cbbd85a8f2187642063871fffb446b94333f67e20a2c7263830",
+              "physical_snapshot_probe.py": "7f40782d78a4993f003be17f2b42989d8e3f92d4f12affc1ae07489563ea54ea",
+              "test_physical_campaign.py": "26943c7fb2a9e1c4e7733384e326232189a2e57ea3a3dc8b7d28f524fd2f9417",
+              "test_physical_resilience.py": "94337c9a4f88f6ef87ea3e1d9bf373ff69eb31ff3df3e0f9fe5b9b9b34d2fe9f",
+              "mutation_check.py": "4d37e119df247e1e7eda7f733f83b63cd468e5bed7d0069b3acea8104e0bf3cc",
+              "physical_storage_audit.py": "b44b27e16c5c2aaf6cf5e9c1889a23d0485f3c473f2c98fea51263a51aed1a76",
+              "physical_report.py": "0427403cbec590a586921ca3471ab9b4a38abddc6ffbe2de15f7a49d69445af2",
+              "summ.py": "2c60353ba17c7cf703dc6c05eaa5a93440840ef19535c30c0664501b9b1cc91b",
+              "inspect_runs.py": "9617f7d4b2c90053c191008e12a5cd96e7eb2a76bc966ad156b183d43ce9f0d7",
+              "direct_summ.py": "88ba767f39c035a9a2268bc69457a7c076e9a2e060d34d8966f13b2995de2659",
+              "test_physical_report.py": "f79479fce8da7be93c111a16fd81007c55497677b4850a9d4f2a57538b4d99a1",
+              "physical_resilience_report.py": "0a6450bab54bf6cda1bb36213125640f0f4b4ea22754cea9ca74da8a46279472",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "test_frame_proxy.py": "6f60b98010b5cbed042a687370151d77e8f8bc00020f29fa4315b00c8a7052d4",
+              "physical_resilience.py": "941ab29e9065b023f29e9f19503724fd736e73eeb8d9db18bedbd521d8f7c7b7",
+              "frame_proxy.py": "53474c71cbde1232027c5d88bb5657e7a032c73d1aeafce5fd9a0971d4180ca9",
+              "physical_campaign.py": "9ba717366507854522ae761e471770bf53fdb85badb7b4cc0d1c18e95a351dc5",
+              "physical_supplement.py": "f11a30670099fbecbb09eb543274a2ad89a3e5a9de8bc6ca0562f4ac7c2e9f27"
+            },
+            "binaries": null
+          }
+        }
+      },
+      "10.7.57.215": {
+        "owned_processes": [],
+        "campaign_listeners": [],
+        "identities": {
+          "rescuemesh-rs-campaign-20261103-resilience01": {
+            "harness_sha256": {
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "physical_resilience.py": "01cf010943b8509665da7cf05bc2f6e72d7f399f119529ee9b17b836947e85ee",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3"
+            },
+            "binaries": {
+              "direct/rm-node": "89e5c072a461e3165990cf45265dfebcd52dbc4bbdde5ccb829e1fd651c365f1",
+              "direct/rm-ctl": "f809f3d0ed3f7cfec33f9f06b7cb0f7d3863c11a609eb5656bd9ebcabe47ebe7",
+              "direct/rm-load": "7fb60ee9c2fc0ab021490282859b9a98b256fcaca63f6bf9de3c5022726b99c2",
+              "direct/rm-audit-log": "d7e22764178261a2f40f02101e2fec0f6bb8757a760ccf475de62d1c38ec8f35",
+              "raft/rm-node": "6a096100dd1032613f908936e65dbeb0b107bd6ebaadf5f16f5d5ebb877eeef5",
+              "raft/rm-ctl": "f48caa9740876e96a64153ac215064e8f553a426a763b43ec9b2d9e7034cafa4",
+              "raft/rm-load": "a2143bc124375f83193c894e5dafd7df16c5a45c69258a0b1be1605dd27845ac",
+              "raft/rm-audit-log": "9b60ee1c1e089ddd3baa893bdc1c1267049bcfce8477896d15b34d528480c948"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-resilience02": {
+            "harness_sha256": {
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "physical_resilience.py": "01cf010943b8509665da7cf05bc2f6e72d7f399f119529ee9b17b836947e85ee",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3"
+            },
+            "binaries": {
+              "direct/rm-node": "89e5c072a461e3165990cf45265dfebcd52dbc4bbdde5ccb829e1fd651c365f1",
+              "direct/rm-ctl": "f809f3d0ed3f7cfec33f9f06b7cb0f7d3863c11a609eb5656bd9ebcabe47ebe7",
+              "direct/rm-load": "7fb60ee9c2fc0ab021490282859b9a98b256fcaca63f6bf9de3c5022726b99c2",
+              "direct/rm-audit-log": "d7e22764178261a2f40f02101e2fec0f6bb8757a760ccf475de62d1c38ec8f35",
+              "raft/rm-node": "6a096100dd1032613f908936e65dbeb0b107bd6ebaadf5f16f5d5ebb877eeef5",
+              "raft/rm-ctl": "f48caa9740876e96a64153ac215064e8f553a426a763b43ec9b2d9e7034cafa4",
+              "raft/rm-load": "a2143bc124375f83193c894e5dafd7df16c5a45c69258a0b1be1605dd27845ac",
+              "raft/rm-audit-log": "9b60ee1c1e089ddd3baa893bdc1c1267049bcfce8477896d15b34d528480c948"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-inventory03": {
+            "harness_sha256": {
+              "physical_campaign.py": "9ba717366507854522ae761e471770bf53fdb85badb7b4cc0d1c18e95a351dc5",
+              "test_physical_report.py": "f79479fce8da7be93c111a16fd81007c55497677b4850a9d4f2a57538b4d99a1",
+              "test_physical_resilience.py": "94337c9a4f88f6ef87ea3e1d9bf373ff69eb31ff3df3e0f9fe5b9b9b34d2fe9f",
+              "test_frame_proxy.py": "6f60b98010b5cbed042a687370151d77e8f8bc00020f29fa4315b00c8a7052d4",
+              "summ.py": "2c60353ba17c7cf703dc6c05eaa5a93440840ef19535c30c0664501b9b1cc91b",
+              "direct_summ.py": "88ba767f39c035a9a2268bc69457a7c076e9a2e060d34d8966f13b2995de2659",
+              "inspect_runs.py": "9617f7d4b2c90053c191008e12a5cd96e7eb2a76bc966ad156b183d43ce9f0d7",
+              "physical_storage_audit.py": "b44b27e16c5c2aaf6cf5e9c1889a23d0485f3c473f2c98fea51263a51aed1a76",
+              "physical_followup.py": "8a78a8659c0f6cbbd85a8f2187642063871fffb446b94333f67e20a2c7263830",
+              "physical_inventory_retest.py": "f02f33399b1d9a66ba02874a3b46c7ceb06b69ec6c5d18acd8a352d3371b34f6",
+              "mutation_check.py": "4d37e119df247e1e7eda7f733f83b63cd468e5bed7d0069b3acea8104e0bf3cc",
+              "frame_proxy.py": "53474c71cbde1232027c5d88bb5657e7a032c73d1aeafce5fd9a0971d4180ca9",
+              "compare_summ.py": "a5d9a4985508308b1fd216bed6b3e8c3af275f35e8c1049a18e67d89c1fe440a",
+              "test_physical_campaign.py": "26943c7fb2a9e1c4e7733384e326232189a2e57ea3a3dc8b7d28f524fd2f9417",
+              "physical_snapshot_probe.py": "7f40782d78a4993f003be17f2b42989d8e3f92d4f12affc1ae07489563ea54ea",
+              "physical_report.py": "0427403cbec590a586921ca3471ab9b4a38abddc6ffbe2de15f7a49d69445af2",
+              "physical_supplement.py": "f11a30670099fbecbb09eb543274a2ad89a3e5a9de8bc6ca0562f4ac7c2e9f27",
+              "physical_resilience_report.py": "0a6450bab54bf6cda1bb36213125640f0f4b4ea22754cea9ca74da8a46279472",
+              "events.py": "7e2a3d268f1edbce399a338a903f2d8960f3ca7240a8187e3c0e3320519f3a51",
+              "physical_resilience.py": "941ab29e9065b023f29e9f19503724fd736e73eeb8d9db18bedbd521d8f7c7b7",
+              "study_summ.py": "3caca6826e8621559fe45e9c3cd0bc957a572925dffcbc881a5a90a84bf671d3",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3"
+            },
+            "binaries": null
+          }
+        }
+      },
+      "10.7.57.225": {
+        "owned_processes": [],
+        "campaign_listeners": [],
+        "identities": {
+          "rescuemesh-rs-campaign-20261103-resilience01": {
+            "harness_sha256": {
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686"
+            },
+            "binaries": {
+              "direct/rm-node": "31dab829ab37da97b38c4277632f429730de1ff72cb6fae94d6b2c896cf5b407",
+              "direct/rm-ctl": "86cbbb8981b27a258cdc7becfa8174f8d4193a0ef98ab933722a7c938b500d7a",
+              "direct/rm-load": "65515c4c62f8d1768c727f01f92b3bdfcff6ae9d31d9e80a5dbfe175170b1557",
+              "direct/rm-audit-log": "47b7179fc4f36e9539e6750d28d1af1ec7a590ca182465e20ee4403437218b08",
+              "raft/rm-node": "8aac8a5f77402c2f80b02ab28e6897b9b72cfd1c107dbaafd801137f1ada068b",
+              "raft/rm-ctl": "e84e130c0073494909369c9de6fa10eb44c1f51766257b3190811cf8c2099434",
+              "raft/rm-load": "48027310e18e1c210f2645df6227180a3a1fbfabb2d1ae02711721b310b3e387",
+              "raft/rm-audit-log": "976575cec0b37d7757e32d71e27a18332d91501c2411227ec9bbd272b3e00771"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-resilience02": {
+            "harness_sha256": {
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686"
+            },
+            "binaries": {
+              "direct/rm-node": "31dab829ab37da97b38c4277632f429730de1ff72cb6fae94d6b2c896cf5b407",
+              "direct/rm-ctl": "86cbbb8981b27a258cdc7becfa8174f8d4193a0ef98ab933722a7c938b500d7a",
+              "direct/rm-load": "65515c4c62f8d1768c727f01f92b3bdfcff6ae9d31d9e80a5dbfe175170b1557",
+              "direct/rm-audit-log": "47b7179fc4f36e9539e6750d28d1af1ec7a590ca182465e20ee4403437218b08",
+              "raft/rm-node": "8aac8a5f77402c2f80b02ab28e6897b9b72cfd1c107dbaafd801137f1ada068b",
+              "raft/rm-ctl": "e84e130c0073494909369c9de6fa10eb44c1f51766257b3190811cf8c2099434",
+              "raft/rm-load": "48027310e18e1c210f2645df6227180a3a1fbfabb2d1ae02711721b310b3e387",
+              "raft/rm-audit-log": "976575cec0b37d7757e32d71e27a18332d91501c2411227ec9bbd272b3e00771"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-inventory03": {
+            "harness_sha256": {
+              "frame_proxy.py": "53474c71cbde1232027c5d88bb5657e7a032c73d1aeafce5fd9a0971d4180ca9",
+              "study_summ.py": "3caca6826e8621559fe45e9c3cd0bc957a572925dffcbc881a5a90a84bf671d3",
+              "test_physical_campaign.py": "26943c7fb2a9e1c4e7733384e326232189a2e57ea3a3dc8b7d28f524fd2f9417",
+              "test_physical_resilience.py": "94337c9a4f88f6ef87ea3e1d9bf373ff69eb31ff3df3e0f9fe5b9b9b34d2fe9f",
+              "physical_resilience.py": "941ab29e9065b023f29e9f19503724fd736e73eeb8d9db18bedbd521d8f7c7b7",
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "inspect_runs.py": "9617f7d4b2c90053c191008e12a5cd96e7eb2a76bc966ad156b183d43ce9f0d7",
+              "mutation_check.py": "4d37e119df247e1e7eda7f733f83b63cd468e5bed7d0069b3acea8104e0bf3cc",
+              "physical_snapshot_probe.py": "7f40782d78a4993f003be17f2b42989d8e3f92d4f12affc1ae07489563ea54ea",
+              "direct_summ.py": "88ba767f39c035a9a2268bc69457a7c076e9a2e060d34d8966f13b2995de2659",
+              "test_physical_report.py": "f79479fce8da7be93c111a16fd81007c55497677b4850a9d4f2a57538b4d99a1",
+              "physical_inventory_retest.py": "f02f33399b1d9a66ba02874a3b46c7ceb06b69ec6c5d18acd8a352d3371b34f6",
+              "physical_campaign.py": "9ba717366507854522ae761e471770bf53fdb85badb7b4cc0d1c18e95a351dc5",
+              "physical_followup.py": "8a78a8659c0f6cbbd85a8f2187642063871fffb446b94333f67e20a2c7263830",
+              "physical_storage_audit.py": "b44b27e16c5c2aaf6cf5e9c1889a23d0485f3c473f2c98fea51263a51aed1a76",
+              "physical_report.py": "0427403cbec590a586921ca3471ab9b4a38abddc6ffbe2de15f7a49d69445af2",
+              "events.py": "7e2a3d268f1edbce399a338a903f2d8960f3ca7240a8187e3c0e3320519f3a51",
+              "summ.py": "2c60353ba17c7cf703dc6c05eaa5a93440840ef19535c30c0664501b9b1cc91b",
+              "physical_supplement.py": "f11a30670099fbecbb09eb543274a2ad89a3e5a9de8bc6ca0562f4ac7c2e9f27",
+              "test_frame_proxy.py": "6f60b98010b5cbed042a687370151d77e8f8bc00020f29fa4315b00c8a7052d4",
+              "compare_summ.py": "a5d9a4985508308b1fd216bed6b3e8c3af275f35e8c1049a18e67d89c1fe440a",
+              "physical_resilience_report.py": "0a6450bab54bf6cda1bb36213125640f0f4b4ea22754cea9ca74da8a46279472"
+            },
+            "binaries": null
+          }
+        }
+      },
+      "10.7.57.21": {
+        "owned_processes": [],
+        "campaign_listeners": [],
+        "identities": {
+          "rescuemesh-rs-campaign-20261103-resilience01": {
+            "harness_sha256": {
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be",
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35"
+            },
+            "binaries": {
+              "direct/rm-node": "bec17ca23bce4fb3e3bee73c9ccd1aa446ab465ebd32b6c8e16539ee4d33b349",
+              "direct/rm-ctl": "d556cdff1cc3f6221c1cde05342875b2cc99d795aea1578b02b1241945ec799b",
+              "direct/rm-load": "3d5f5ce05eb712efd2d9bcacc6777db59b0cd096ab0ea0bba5861a188d9828c0",
+              "direct/rm-audit-log": "31f7316a0b823011200050fe13ef2c1b77b6b291052c6bc4ba643e2d786dcf25",
+              "raft/rm-node": "b41bbcad99bf2784eafa824ad6b48f10ed1bb361b5a4762cedd04824b1deb313",
+              "raft/rm-ctl": "11ad9eafc287b34caff5778d30e0fb7f8eb551f11ed5f8d252210d719e7e1457",
+              "raft/rm-load": "f52b9f8b027acc73e74a9b3c66e14f56dfe92ca5220ea6df77f405bc12645225",
+              "raft/rm-audit-log": "8341c660e10aa781b264631cd9ca579845bf037422fba19188a4692e430e35de"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-resilience02": {
+            "harness_sha256": {
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "physical_resilience.py": "e16cabfa760b7d02ce5e5af4e40a788cdafc645bb1c8e59526377a964c9556be",
+              "physical_campaign.py": "29f40a0cbfcbac745c1173f0fbc7d736fff9af69908cefc6bc47c93ed09ce686",
+              "frame_proxy.py": "bede5f57932c9a940ad89a999ba553ec7b68f63950f1605677610a47a3b46d35"
+            },
+            "binaries": {
+              "direct/rm-node": "bec17ca23bce4fb3e3bee73c9ccd1aa446ab465ebd32b6c8e16539ee4d33b349",
+              "direct/rm-ctl": "d556cdff1cc3f6221c1cde05342875b2cc99d795aea1578b02b1241945ec799b",
+              "direct/rm-load": "3d5f5ce05eb712efd2d9bcacc6777db59b0cd096ab0ea0bba5861a188d9828c0",
+              "direct/rm-audit-log": "31f7316a0b823011200050fe13ef2c1b77b6b291052c6bc4ba643e2d786dcf25",
+              "raft/rm-node": "b41bbcad99bf2784eafa824ad6b48f10ed1bb361b5a4762cedd04824b1deb313",
+              "raft/rm-ctl": "11ad9eafc287b34caff5778d30e0fb7f8eb551f11ed5f8d252210d719e7e1457",
+              "raft/rm-load": "f52b9f8b027acc73e74a9b3c66e14f56dfe92ca5220ea6df77f405bc12645225",
+              "raft/rm-audit-log": "8341c660e10aa781b264631cd9ca579845bf037422fba19188a4692e430e35de"
+            }
+          },
+          "rescuemesh-rs-campaign-20261103-inventory03": {
+            "harness_sha256": {
+              "verify_run.py": "85160e110b2ecc83cf8d12b1b9b338c5c9bcac6b6656f6d238db9334dd5813e3",
+              "mutation_check.py": "4d37e119df247e1e7eda7f733f83b63cd468e5bed7d0069b3acea8104e0bf3cc",
+              "physical_resilience_report.py": "0a6450bab54bf6cda1bb36213125640f0f4b4ea22754cea9ca74da8a46279472",
+              "study_summ.py": "3caca6826e8621559fe45e9c3cd0bc957a572925dffcbc881a5a90a84bf671d3",
+              "physical_supplement.py": "f11a30670099fbecbb09eb543274a2ad89a3e5a9de8bc6ca0562f4ac7c2e9f27",
+              "test_physical_resilience.py": "94337c9a4f88f6ef87ea3e1d9bf373ff69eb31ff3df3e0f9fe5b9b9b34d2fe9f",
+              "physical_snapshot_probe.py": "7f40782d78a4993f003be17f2b42989d8e3f92d4f12affc1ae07489563ea54ea",
+              "physical_followup.py": "8a78a8659c0f6cbbd85a8f2187642063871fffb446b94333f67e20a2c7263830",
+              "physical_inventory_retest.py": "f02f33399b1d9a66ba02874a3b46c7ceb06b69ec6c5d18acd8a352d3371b34f6",
+              "physical_resilience.py": "941ab29e9065b023f29e9f19503724fd736e73eeb8d9db18bedbd521d8f7c7b7",
+              "physical_storage_audit.py": "b44b27e16c5c2aaf6cf5e9c1889a23d0485f3c473f2c98fea51263a51aed1a76",
+              "physical_campaign.py": "9ba717366507854522ae761e471770bf53fdb85badb7b4cc0d1c18e95a351dc5",
+              "frame_proxy.py": "53474c71cbde1232027c5d88bb5657e7a032c73d1aeafce5fd9a0971d4180ca9",
+              "test_physical_report.py": "f79479fce8da7be93c111a16fd81007c55497677b4850a9d4f2a57538b4d99a1",
+              "test_physical_campaign.py": "26943c7fb2a9e1c4e7733384e326232189a2e57ea3a3dc8b7d28f524fd2f9417",
+              "direct_summ.py": "88ba767f39c035a9a2268bc69457a7c076e9a2e060d34d8966f13b2995de2659",
+              "inspect_runs.py": "9617f7d4b2c90053c191008e12a5cd96e7eb2a76bc966ad156b183d43ce9f0d7",
+              "summ.py": "2c60353ba17c7cf703dc6c05eaa5a93440840ef19535c30c0664501b9b1cc91b",
+              "test_frame_proxy.py": "6f60b98010b5cbed042a687370151d77e8f8bc00020f29fa4315b00c8a7052d4",
+              "compare_summ.py": "a5d9a4985508308b1fd216bed6b3e8c3af275f35e8c1049a18e67d89c1fe440a",
+              "physical_report.py": "0427403cbec590a586921ca3471ab9b4a38abddc6ffbe2de15f7a49d69445af2",
+              "events.py": "7e2a3d268f1edbce399a338a903f2d8960f3ca7240a8187e3c0e3320519f3a51"
+            },
+            "binaries": null
+          }
+        }
+      }
+    }
+  },
+  "browser": {
+    "walkthroughs": 21,
+    "steps": 152,
+    "browser_errors": [],
+    "engine_mutations": [],
+    "keyboard": true,
+    "mobile": true,
+    "playback": true,
+    "svg_export": true,
+    "expanded_stages": 108,
+    "editable_calculations": true,
+    "reduced_motion": true,
+    "live_engine": true
+  },
+  "artifact_sha256": {
+    "docs/physical-audit-2026-11-03/resilience/audit.json": "1730195742e7c92aacc316e2829bd87ecf61cacc3ff58bba576187186b8ca249",
+    "docs/physical-audit-2026-11-03/resilience/retest/audit.json": "e17f81c724397ccf4378cf26e43e547d696c0a096be030f7f62aa591ab2b2b86",
+    "docs/physical-audit-2026-11-03/resilience/storage-audit.json": "445c5f9bb94ec396be661fe2d0e32a9574754232d082244740cb4d46f424c256",
+    "docs/physical-audit-2026-11-03/resilience/retest/storage-audit.json": "ffc8b203a0ca7ebc36934ded90dc9f626cca26b355fdcb8f35c8d2fc081296e7",
+    "results/lab-20261103/resilience-provenance/source-identities.json": "6f0761e6ed1a2a2656517674036370c2e9bc7e429f0a0b6af03afa387fd104d8",
+    "results/lab-20261103/resilience-stopped-processes.json": "81a231eacef49d142c5729f96a2d162f06a4c8d98a9358b1d07837205c6d16ee",
+    "dashboard/test-artifacts/flow-expanded/browser-check.json": "f1805606a1369d4cce9c90f0c496cc9a9a27ef6050c9a114892edde4b0bb019f"
+  },
+  "boundary": "Original diagnostic findings remain explicit. The qualifying matrix uses original Raft/Paxos cases and corrected direct cases; versions, retention variants and repetitions are not pooled for performance inference."
+}

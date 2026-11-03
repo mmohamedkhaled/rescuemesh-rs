@@ -1918,3 +1918,39 @@ and four calculation tests pass. Chromium visits 21 walkthroughs / 152 outer ste
 108 internal stages across all three explanations, editable calculations, keyboard,
 mobile, reduced motion, playback and SVG export. Its live-cluster check submits an
 incident, checks replicas, and stops the local cluster afterwards.
+
+### D98 — Verify the directional campaign and corrected inventory retest (2026-11-03)
+
+Completed 108 additional six-PC trials / 324 native client streams: the original
+81-trial matrix and all 27 direct conditions repeated with D97's corrected
+snapshot-outcome diagnostics and 300000 ms retention. They recorded 2,149,948
+measured completions, no failed requests, 1,196 late answers and 1,781,006 plans
+with unmet needs. All original fault rules, proxy counters, restart identities,
+three-peer state comparisons and raw CSV calculations were independently checked.
+
+Six original direct inventory checks failed completeness: all three mixed-soak
+and all three rolling-restart trials. Their common cache entries agreed, but that
+did not establish complete retained outcomes. Those failures remain in the
+original report. All 27 corrected direct retests passed; the rolling-restart
+checks included 10,250 outcome rows beyond the volatile caches. The qualifying
+81-trial matrix uses the original 54 Raft/Paxos cases and corrected 27 direct
+cases, and has 1,411,823 measured completions. Different source/retention variants
+are not pooled for performance inference.
+
+All 239 Rust tests passed on each physical PC (1,434 executions), including the
+640 directed-graph model configurations. Local checks include 15 dashboard,
+15 harness/auditor and four calculation tests. Chromium verifies the expanded
+walkthroughs, real local engine state, preserved findings, corrected retest links
+and JSON downloads. Every physical source commit and node/load/control/auditor
+binary has a recorded identity.
+
+All 324 stopped storage copies were audited. Two full replay refusals remain
+explicit in Paxos full-restart r2, nodes 2 and 3: a tail gap at 7101 after 7099.
+Each separately captured applied prefix through 7070 matches hash
+779b88fb15e7d500. No unresolved prefix finding remains; compacted history and
+commitment of every retained Raft tail entry are outside the replay audit.
+All owned cloud/client/proxy/controller processes were checked stopped on all six
+hosts, and campaign ports were free. Original data and the failed overlong Unix
+socket setup attempt remain intact. Physical power loss, multi-day endurance,
+dynamic membership, authenticated transport and durable resource-owner grants
+remain outside the qualified scope. See `physical-audit-2026-11-03/resilience/verification.md`.

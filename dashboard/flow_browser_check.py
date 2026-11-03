@@ -113,6 +113,12 @@ def main():
         page.screenshot(path=str(args.out / 'flow-mobile.png'), full_page=True)
         page.locator('[data-flow=reset]').click()
         assert page.locator('#flow-count').inner_text().startswith('1 /')
+        page.select_option('#flow-method','paxos')
+        page.select_option('#flow-scenario','quorum')
+        page.locator('[data-flow-component=log]').focus()
+        page.keyboard.press('Enter')
+        assert 'Node 3' in page.locator('.flow-quorum-viz .acked').inner_text()
+        assert page.locator('.flow-quorum-viz .unreachable').count()==2
         # Keyboard operability and reduced motion remain available.
         page.emulate_media(reduced_motion='reduce')
         page.locator('[data-flow=next]').click()

@@ -7,9 +7,11 @@ establishes its stated invariant under its stated fault model.
 
 The earlier [six-PC report](physical-audit-2026-11-03/verification.md) contains
 204 verified trials. The [directional resilience extension](physical-audit-2026-11-03/resilience/report.md)
-adds a separately retained 81-trial plan. The extension's `audit.json` is the
-source of truth for completed and independently verified trials; the plan count
-alone is not a result.
+records 108 additional executions: an 81-trial original matrix and all 27 direct
+conditions repeated after the diagnostic correction. Its qualifying 81-trial
+matrix uses the original Raft/Paxos cases and corrected direct cases. Six original
+inventory findings remain explicit. See the [verification](physical-audit-2026-11-03/resilience/verification.md)
+for counts and scope; a plan count alone is not a result.
 
 | Aspect | Automated evidence | Physical coverage / boundary |
 |---|---|---|
@@ -92,6 +94,15 @@ there. That evidence is preserved; the corrected campaign uses `...resilience02`
 The browser check needs optional local Playwright and Chromium, never installed
 on the lab machines. Start `python3 dashboard/server.py --port 8765`, then run
 `python3 dashboard/flow_browser_check.py --live`. It visits 21 walkthroughs,
-152 outer steps, all 36 internal stages, editable decisions, playback, SVG
+152 outer steps, 108 internal stages across the three explanations, editable decisions, playback, SVG
 export, keyboard/mobile/reduced-motion behavior, and actual local engine state.
 The `--live` option starts and stops only the local dashboard cluster.
+
+The corrected direct retest is run with `tools/physical_inventory_retest.py`,
+using an exported source commit on all six hosts, 300000 ms retention, and the
+same users, effort, workers, snapshots and seeds. `physical_followup.py` waits
+for the original controller to complete, builds and runs all 239 Rust tests on
+each PC, records source/binary identities, then launches that retest.
+`physical_resilience_verify.py` combines the independent audits, requires every
+planned replacement, checks physical source/test identities and stopped-process
+evidence, and retains the original findings in the final verification.
