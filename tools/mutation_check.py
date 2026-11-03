@@ -110,6 +110,12 @@ MUT = [
     ("src/directory/claim.rs", "                self.stats.refused_same_request += 1;\n                return refuse(RefuseReason::Held, owner.row().version, now_ms.saturating_sub(h.since_ms));", "                self.stats.refused_same_request += 1;\n                let _ = h;", "a_taken_plan_keeps_its_leases_when_a_later_attempt_claims", ["--lib"]),
     ("src/directory/claim.rs", "Some(h) if h.request == request && h.attempt == attempt && h.claimer == claimer => {", "Some(h) if h.request == request && h.attempt == attempt => {", "two_servers_on_one_attempt_do_not_share_a_grant", ["--lib"]),
     ("src/directory/claim.rs", "h.claimer == claimer && plan >= h.plan", "plan >= h.plan", "two_servers_on_one_attempt_do_not_share_a_grant", ["--lib"]),
+    # An idle server's service time fades, so a server that was slow wins work again (D95).
+    ("src/loadmon.rs", "self.service_us -= EWMA * self.service_us;", "", "a_slow_service_time_fades", ["--lib"]),
+    ("src/loadmon.rs", ">= SERVICE_IDLE_MS {", "> SERVICE_IDLE_MS {", "a_slow_service_time_fades", ["--lib"]),
+    ("src/loadmon.rs", "if self.queue_len() == 0 && now_ms", "if now_ms", "a_node_with_work_in_hand", ["--lib"]),
+    ("src/loadmon.rs", "self.service_at_ms = now_ms;", "let _ = now_ms;", "a_finished_job_restarts_the_idle_wait", ["--lib"]),
+    ("src/node.rs", "            self.mon.fade_idle_service(now);\n", "", "a_server_that_was_slow_gets_work_again", ["--test", "direct"]),
 ]
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.

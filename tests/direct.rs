@@ -351,3 +351,24 @@ async fn a_returning_server_is_counted_once_ready() {
     host.shutdown();
     c.stop().await;
 }
+
+/// A server that was slow and is fast again gets work again. Its service time, the largest term of its
+/// bid, is an average over the jobs it finished; while it wins nothing it finishes nothing, so it would
+/// keep the slow value and lose every round for good (seen on the lab PCs: demo scenario 2, then 1). An
+/// idle server's service time fades instead (design log D95).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_that_was_slow_gets_work_again() {
+    let c = Cluster::start("slowed", |_| {}).await;
+    let host = c.resources(150).await;
+    let client = c.client(&c.addrs);
+    let share = |t: &Taken| t.values().filter(|(w, _, _)| *w == 3).count() as f64 / t.len().max(1) as f64;
+    admin(&c.addrs[2], AdminReq::Slow { delay_ms: 60, duration_ms: 1_500 }).await.unwrap();
+    let slow = load(&client, 6, Duration::from_millis(1_500), 5).await;
+    assert!(share(&slow) < 0.15, "a slowed node 3 loses most rounds: {:.2} of {}", share(&slow), slow.len());
+    // The slowdown is over, and no work arrives for a while, as between two demo scenarios.
+    tokio::time::sleep(Duration::from_millis(3_000)).await;
+    let after = load(&client, 6, Duration::from_millis(2_000), 6).await;
+    assert!(share(&after) > 0.2, "node 3 works again once it is fast: {:.2} of {}", share(&after), after.len());
+    host.shutdown();
+    c.stop().await;
+}

@@ -1518,7 +1518,7 @@ impl Node {
 
     fn on_job_done(&mut self, request: RequestId, attempt: u32, plan: Plan, service_us: u64) {
         self.mon.queue.fetch_sub(1, Ordering::Relaxed);
-        self.mon.record_service(service_us);
+        self.mon.record_service(service_us, self.clock.ms());
         if self.my_jobs.get(&request).map(|j| j.attempt) != Some(attempt) {
             self.counters.jobs_stale += 1;
             return;
@@ -1908,6 +1908,7 @@ impl Node {
         if now >= self.next_sample {
             self.next_sample = now + SAMPLE_MS;
             self.mon.sample_cpu();
+            self.mon.fade_idle_service(now);
         }
         if now >= self.next_ping {
             self.next_ping = now + PING_MS;

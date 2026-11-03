@@ -1802,3 +1802,33 @@ except at one user, where it is about 1 ms.
 delay (so no late bid happened: the new counters stayed at 0 on this healthy cluster), 5 runs per
 point. The lab PCs are still to do. The user chooses between option A (built) and option B (each
 server's own list of facts, no Paxos) from this.
+
+### D95. An idle server's service time fades (2026-11-02)
+**Found.** In the first run of `scripts/demo-direct.sh` on the six lab PCs (cloud nodes on -28, -29,
+-30), node 3 got no work after scenario 2 (60 ms more per plan for 12 s) although it was fast again.
+Scenario 1 straight after gave shares 0.50/0.50/0.00, and in scenario 3 node 3 did nothing until node 2
+was silenced. Its bid cost stayed at 0.16 against the others' 0.02 (0.18 after 30 s idle);
+`ssh-cluster.sh restart 3` brought the shares back to a third each.
+**Cause.** Service time is the largest term of the bid (500 of 1000, D63) and an average over finished
+jobs (`LoadMon::record_service`, called only from `on_job_done`). A server that wins nothing finishes
+nothing, so it keeps the value of its last jobs: 60 ms is 0.3 of the 200 ms limit, 0.15 on the cost,
+three 0.05-wide buckets above the others, so it loses every round. The other terms refresh on timers
+(CPU and fsync samples, pings, the queue counter). D42 and D63 measured a peer slow for the whole run,
+so the time after a slowdown was never looked at; D63's larger weight made the effect stronger. Cloud
+mode has the same bid (`make_bid`).
+**Decision.** On every CPU sample (200 ms), a node with nothing queued or running that has finished no
+job for 1 s (`SERVICE_IDLE_MS`) lowers its service time by one EWMA step (20%): 60 ms becomes about
+13 ms in 1.4 s, the node wins a job and measures itself again. A node that is still slow drops out
+again after that job, so the price is a few slow requests (0-2 a second on node 3 during scenario 2).
+Not chosen: sending an idle node a test job now and then (more code, and a request sent on purpose to
+a server that may be slow); resetting the value when an injected slowdown ends (fixes the test only).
+**Assessed.** Tests `a_slow_service_time_fades_once_the_node_is_idle`,
+`a_node_with_work_in_hand_keeps_its_service_time`, `a_finished_job_restarts_the_idle_wait` (loadmon)
+and `a_server_that_was_slow_gets_work_again` (tests/direct.rs: node 3 had 0 of 111 requests without
+the change); five mutation-check entries, all caught; the full suite (225 tests) passes. On the lab
+PCs: scenario 2 then 1 gave 0.33/0.33/0.34 without a restart, node 3's cost 0.02 three seconds after
+the slowdown. The full six-scenario demo had no failed request and every check consistent; in scenario
+3 all three servers worked before the fault, longest gap 18 ms against 154 ms, 908 against 861 req/s;
+scenario 2's shares were unchanged (0.46/0.46/0.09).
+**Limits.** One run each on the PCs. The 1 s wait and the 20% step are first choices, not tuned. The
+imbalance study (D42, D63, D64) was not repeated with the change.
