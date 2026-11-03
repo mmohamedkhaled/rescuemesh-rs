@@ -50,6 +50,10 @@ harness suite passed **41 tests** before deployment:
 PYTHONPATH=tools python3 -m unittest discover -s tools -p 'test_physical*.py'
 ```
 
+The [GitHub CI workflow](../../../.github/workflows/physical-harness.yml) runs
+these regressions when harness code or the retained status fixture changes.
+CI uses no lab credentials and does not launch physical workloads.
+
 On the controller, after deploying a fresh isolated root and matching binaries:
 
 ```bash

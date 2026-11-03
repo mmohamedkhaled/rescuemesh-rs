@@ -1,0 +1,35 @@
+name: Physical campaign harness
+
+on:
+  push:
+    paths:
+      - 'tools/**'
+      - 'docs/physical-audit-2026-11-03/autonomous-24h/failed-trial/nodes-before.json'
+      - '.github/workflows/physical-harness.yml'
+  pull_request:
+    paths:
+      - 'tools/**'
+      - 'docs/physical-audit-2026-11-03/autonomous-24h/failed-trial/nodes-before.json'
+      - '.github/workflows/physical-harness.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: Snapshot schema and campaign lifecycle regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check harness syntax
+        run: >-
+          python3 -m py_compile tools/physical_campaign.py tools/physical_report.py
+          tools/physical_24h.py tools/physical_24h_analysis.py
+      - name: Run physical harness regressions without lab access
+        env:
+          PYTHONPATH: tools
+        run: python3 -m unittest discover -s tools -p 'test_physical*.py' -v
