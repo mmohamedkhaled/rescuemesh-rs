@@ -5,10 +5,33 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch, Mock
 
-from physical_24h import block, focused_block, hosts_probe, report, save, supervise
+from physical_24h import block, focused_block, hosts_probe, report, save, supervise, wait_for_deadline
 
 
 class AutonomousCampaignTests(unittest.TestCase):
+    def test_duration_is_not_completed_until_the_configured_deadline(self):
+        with tempfile.TemporaryDirectory() as temp, \
+             patch('physical_24h.time.time',side_effect=[100,101,102]), \
+             patch('physical_24h.time.sleep') as sleep:
+            self.assertEqual(wait_for_deadline(Path(temp),102),'completed')
+            self.assertEqual(sleep.call_count,2)
+
+    def test_interrupted_cooling_does_not_certify_twelve_hours(self):
+        for name,outcome in [('STOP','cancelled'),('guard-stop.json','aborted')]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                root=Path(temp);(root/name).touch()
+                with patch('physical_24h.time.time',return_value=100), patch('physical_24h.time.sleep') as sleep:
+                    self.assertEqual(wait_for_deadline(root,43300),outcome)
+                    sleep.assert_not_called()
+
+    def test_report_uses_twelve_hour_schedule_without_relabeling_twenty_four(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);(root/'report').mkdir();(root/'evidence').mkdir()
+            save(root/'schedule.json',dict(hours=12,profile='autonomous'))
+            report(root,'running')
+            self.assertIn('12-hour physical campaign',(root/'report/report.md').read_text())
+            self.assertNotIn('24-hour',(root/'report/report.md').read_text())
+
     def test_focused_budget_exhaustion_is_not_a_passing_empty_campaign(self):
         with tempfile.TemporaryDirectory(prefix='rescuemesh-rs-campaign-focused-test-') as temp:
             root=Path(temp);(root/'evidence').mkdir()
@@ -74,6 +97,8 @@ class AutonomousCampaignTests(unittest.TestCase):
     def test_balanced_round_covers_methods_load_scale_and_real_faults(self):
         cases=block(1)
         self.assertEqual(cases,block(1))
+        self.assertEqual([t['engine'] for t in cases[:3]],['raft','paxos','direct'])
+        self.assertTrue(all(t['scenario']=='forced-snapshot' for t in cases[:3]))
         for engine in ['raft','paxos','direct']:
             c=[t for t in cases if t['engine']==engine]
             scale=[t for t in c if t['scenario']=='scale']

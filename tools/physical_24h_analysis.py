@@ -163,13 +163,13 @@ def main():
     charts=[scenario for scenario in ['scale','membership-scale','stress'] if chart(records,scenario,out/(scenario+'.svg'))]
     schedule=json.loads((r/'schedule.json').read_text());state=json.loads((r/'status.json').read_text())
     focused=schedule.get('profile')=='focused'
-    title='Focused physical campaign' if focused else '24-hour campaign'
+    title='Focused physical campaign' if focused else f"{schedule['hours']:g}-hour campaign"
     md='# Independent '+title+' analysis\n\n'
     md+=f"Controller status: **{state.get('status')}**. Independently analysed {len(records)} executions; {len(errors)} executions could not be analysed.\n\n"
     if focused:
         md+=f"Finite critical-path matrix with a {schedule['hours']*60:g}-minute workload deadline; storage replay and independent analysis run after load stops. The 90-second steady runs do not establish long-term endurance. Each trial uses a fresh cluster.\n\n"
     else:
-        md+='This is a 24-hour wall-clock campaign window, including setup, fault control, collection and cooling. It is not 24 hours of continuous load on every engine. One-hour soaks are separate uninterrupted trials. Each repetition uses a fresh cluster.\n\n'
+        md+=f"This is a {schedule['hours']:g}-hour wall-clock workload window, including setup, fault control, collection and cooling. It is not {schedule['hours']:g} hours of continuous load on every engine. One-hour soaks are separate uninterrupted trials. Each repetition uses a fresh cluster. Storage replay and independent analysis follow the workload window.\n\n"
     md+='Latencies are pooled from raw requests inside each trial, then condition means and two-sided 95% t intervals are calculated over repetitions. Three client streams are not three repetitions. A missing interval means insufficient repetitions. Late replies, failed requests and unmet plans are separate. No condition with an audit finding enters the charts.\n\n'
     md+='| Engine / scenario / policy | Users × clients | Servers | Reps | Throughput mean | p99 mean ms | Findings |\n|---|---:|---:|---:|---:|---:|---:|\n'
     for t in rows:md+=f"| {t['engine']} / {t['scenario']} / {t['policy']} | {t['users_per_client']} × {t['clients']} | {t['servers']} | {t['repetitions']} | {t['throughput_mean']:.1f} | {t['p99_ms_mean']:.1f} | {t['findings']} |\n"

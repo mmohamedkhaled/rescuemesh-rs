@@ -37,7 +37,7 @@ def save(path, value):
 
 
 def block(repetition):
-    """A balanced, reproducible round; startup/collection count toward 24 hours."""
+    """A balanced round; startup/collection count toward the configured window."""
     cases = []
     for engine in ['raft', 'paxos', 'direct']:
         common = dict(engine=engine, workers=2, seed_resources=3000,
@@ -64,8 +64,11 @@ def block(repetition):
         t.update(repetition=repetition, seed=32000+repetition, runner='topology')
         cases.append(t)
     random.Random(20261103 + repetition).shuffle(cases)
-    # Keep all three long soaks together at the end, after broad fault coverage.
-    return [t for t in cases if t['scenario'] != 'soak'] + [t for t in cases if t['scenario'] == 'soak']
+    # Exercise the protocol-specific snapshot contract before the longer matrix.
+    snapshots = [next(t for t in cases if t['scenario']=='forced-snapshot' and t['engine']==engine)
+                 for engine in ['raft','paxos','direct']]
+    return (snapshots + [t for t in cases if t['scenario'] not in ['forced-snapshot','soak']] +
+            [t for t in cases if t['scenario']=='soak'])
 
 
 def focused_block():
@@ -166,7 +169,8 @@ def report(root, status):
                                       throughput_each=[r.get('throughput') for r in v]) for k,v in groups.items()},
                    scope='Physical SIGKILL/restart, scoped user-space peer proxies, static membership. No power-loss, disk-full, Byzantine, or dynamic-membership proof. Direct owner restart fencing remains open. Runtime includes startup, collection, audits and cooling intervals.')
     save(root/'report/summary.json', summary)
-    text = '# ' + ('Focused physical campaign' if summary['schedule'].get('profile')=='focused' else 'Autonomous 24-hour physical campaign') + '\n\n'
+    hours = summary['schedule']['hours']
+    text = '# ' + ('Focused physical campaign' if summary['schedule'].get('profile')=='focused' else f'Autonomous {hours:g}-hour physical campaign') + '\n\n'
     text += f"Status: **{status}**. {len(rows)} executions, {summary['passed']} passed, {summary['failed']} findings.\n\n"
     text += f"Native measured completions: {totals['completed']:,}; failed requests: {totals['failed_requests']:,}; late replies: {totals['answered_late']:,}; unmet plans: {totals['unmet_plans']:,}.\n\n"
     text += 'Late and unmet replies are separate outcomes and remain visible even when a trial passes convergence checks. Missing/aborted trials are not passing trials.\n\n'
@@ -225,6 +229,18 @@ def guard(args):
         time.sleep(10)
 
 
+def wait_for_deadline(root, deadline):
+    """An interrupted cooling interval must not certify a complete duration."""
+    while True:
+        if (root/'STOP').exists():
+            return 'cancelled'
+        if (root/'guard-stop.json').exists():
+            return 'aborted'
+        if time.time() >= deadline:
+            return 'completed'
+        time.sleep(1)
+
+
 def supervise(args):
     root = args.root
     lock = (root/'24h.lock').open('w')
@@ -250,7 +266,7 @@ def supervise(args):
     guard_log = (root/'guard.log').open('a')
     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--root', str(root), '--guard', '--controller-pid', str(os.getpid())],
                      stdout=guard_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-    manifest = dict(kind='focused-critical' if focused else 'autonomous-24h', schedule=schedule,
+    manifest = dict(kind='focused-critical' if focused else 'autonomous', schedule=schedule,
                     cloud=CLOUD, clients=CLIENTS, port=args.port, plan=[])
     if focused:
         manifest['intended_plan'] = planned
@@ -305,7 +321,7 @@ def supervise(args):
                     break
                 continue
             break
-        # Do not call a safety-stopped short run a completed 24-hour run.
+        # Do not call a safety-stopped short run a completed configured window.
         if time.time()<schedule['deadline_unix_s']-180 and final=='completed-with-findings':
             final='aborted'
         if focused and final=='completed' and len(results)!=len(planned):
@@ -314,7 +330,7 @@ def supervise(args):
                                                  reason='Not all focused cases fit before the workload deadline'))
         if final=='completed' and not focused:
             save(root/'status.json',dict(status='running',phase='deadline-cooling',completed=len(results),schedule=schedule))
-            while time.time()<schedule['deadline_unix_s'] and not (root/'STOP').exists() and not (root/'guard-stop.json').exists():time.sleep(1)
+            final=wait_for_deadline(root,schedule['deadline_unix_s'])
     except Exception as error:
         final='aborted'
         save(root/'supervisor-error.json',dict(error=repr(error),time=time.time()))
