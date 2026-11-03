@@ -587,6 +587,23 @@ class Handler(BaseHTTPRequestHandler):
                         for file in directory.iterdir():
                             if file.is_file(): archive.write(file,file.name)
                     return self.output(stream.getvalue(),content_type='application/zip',filename=f'rescuemesh-{run_id[:8]}.zip')
+            if path.startswith('/physical-audit/'):
+                name=path[len('/physical-audit/'):] or 'index.html'
+                if name=='supplement/': name='supplement/index.html'
+                if name=='snapshots/': name='snapshots/index.html'
+                if name=='snapshots-preliminary/': name='snapshots-preliminary/index.html'
+                allowed={'index.html','report.md','conditions.csv','audit.json','scale.svg','latency.svg',
+                         'verification.md','verification.json','storage-audit.json','mutation-check.txt','clocks.txt',
+                         'supplement/index.html','supplement/report.md','supplement/conditions.csv',
+                         'supplement/audit.json','supplement/storage-audit.json'}
+                allowed.update({'snapshots/'+file for file in ['index.html','report.md','conditions.csv','audit.json','storage-audit.json']})
+                allowed.update({'snapshots-preliminary/'+file for file in ['index.html','report.md','conditions.csv','audit.json']})
+                file=ROOT/'docs'/'physical-audit-2026-11-03'/name
+                if name not in allowed or not file.is_file():
+                    return self.output({'error':'Physical campaign artifact not available'},404)
+                mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
+                      '.csv':'text/csv; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8'}
+                return self.output(file.read_bytes(),content_type=mime[file.suffix])
             if path.startswith('/audit/'):
                 name=path[len('/audit/'):] or 'index.html'
                 allowed={'index.html','report.md','report.pdf','figures.pdf','runs.csv','recovery-order.csv',
@@ -599,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
                 mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
                       '.csv':'text/csv; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.pdf':'application/pdf'}
                 return self.output(file.read_bytes(),content_type=mime[file.suffix])
-            files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/favicon.svg':'favicon.svg'}
+            files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/flow.js':'flow.js','/flow.css':'flow.css','/favicon.svg':'favicon.svg'}
             if path in files:
                 mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'}
                 file=HERE/'static'/files[path]

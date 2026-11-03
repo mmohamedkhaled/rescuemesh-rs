@@ -30,6 +30,12 @@ No request failed or replica divergence was observed. The report includes load s
 resource fulfillment, retention, unsuccessful transfers, the election fix and its focused retest.
 Three processes on one PC do not replace physical-machine or Phase 2 testing.
 
+The [2026-11-03 six-PC campaign](docs/physical-audit-2026-11-03/report.md) compares the Raft build,
+the Paxos cloud path and direct directory bidding on three cloud PCs and three client PCs.
+Its [procedure](docs/physical-campaign.md) retains raw requests, injected conditions and stopped
+node storage. The dashboard’s **How it works** page (`/#flow`) traces the middleware, Incident
+Processing and Coordination service, process IPC, worker pool, resource owners and recovery.
+
 ```bash
 cargo build --release
 cargo test --release            # unit and end-to-end checks
@@ -346,8 +352,8 @@ any machine that has the repository, such as a laptop when the lab machines cann
 `ssh-cluster.sh` has the same commands as `cluster.sh` and `sim6.sh`, so the demo and experiment scripts
 run unchanged. For directory mode, set `NODE_FLAGS="--system-cpu --resources directory"` before `start`:
 `load` then hosts `DIR_CLIENTS` (default 700) resource clients on each client machine and gives the servers that
-machine's LAN address. `demo.sh` and `experiments.sh` run cloud mode only. The script has been tried against
-stand-in machines on one host, not yet on real ones.
+machine's LAN address. `demo.sh` and `experiments.sh` run cloud mode only. The isolated physical campaign
+and its retained evidence are documented in `docs/physical-campaign.md`.
 
 By hand instead, on each of the three cloud machines (same `--cluster` string everywhere):
 

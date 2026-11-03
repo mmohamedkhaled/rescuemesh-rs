@@ -6,12 +6,35 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import server
 from audit_campaigns import condition_errors
 
 
 class DashboardTests(unittest.TestCase):
+    def test_physical_json_download_and_report_file_whitelist(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(server,'ROOT',Path(temp)):
+            report=Path(temp)/'docs/physical-audit-2026-11-03'
+            report.mkdir(parents=True)
+            (report/'audit.json').write_text('{"summary":{"audited_trials":171}}')
+            (report/'private.txt').write_text('not an exposed artifact')
+            httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+            thread=threading.Thread(target=httpd.serve_forever,daemon=True)
+            thread.start()
+            base=f'http://127.0.0.1:{httpd.server_port}'
+            try:
+                with urlopen(base+'/physical-audit/audit.json') as response:
+                    self.assertEqual(response.headers.get_content_type(),'application/json')
+                    self.assertEqual(json.load(response),{'summary':{'audited_trials':171}})
+                for path in ['private.txt','../../Cargo.toml','%2e%2e/Cargo.toml']:
+                    with self.subTest(path=path),self.assertRaises(HTTPError) as error:
+                        urlopen(base+'/physical-audit/'+path)
+                    self.assertEqual(error.exception.code,404)
+            finally:
+                httpd.shutdown();httpd.server_close();thread.join(timeout=5)
+
     def test_atomic_json_retries_a_windows_reader_lock_without_truncating_the_old_file(self):
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp)/'audit.json'

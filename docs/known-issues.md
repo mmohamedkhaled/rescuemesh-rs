@@ -47,10 +47,10 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 
 | # | Item | Notes |
 |---|---|---|
-| 1 | **Real separate machines** | Nothing has run on more than one physical machine. The procedure is in `docs/physical-testing.md`. `scripts/ssh-cluster.sh` has only been tried against stand-in machines (D67). |
+| 1 | **Real separate machines** | The finite six-PC campaign is now recorded in `physical-audit-2026-11-03/report.md` and `physical-campaign.md`. Long soaks, larger repeat counts and physical power-loss tests remain outside its scope. |
 | 2 | **The Phase 1 report** and each member's contribution section | Not started. The work is divided in `docs/phase1-remaining-work.md`. |
 | 3 | ~~Election timeout~~ | No longer applies: the shared log has no elections (D73). The Raft build kept 150-300 ms (D65). |
-| 3a | **Shared log measured on one machine only** | `docs/raft-vs-shared-log.md` is a quick comparison (about 5 runs per configuration) on this laptop. The full campaign and the physical machines are still to do. |
+| 3a | **Shared log measured on one machine only** | `docs/raft-vs-shared-log.md` is the earlier laptop comparison. `physical-audit-2026-11-03/report.md` adds three-repeat physical comparisons of Raft, Paxos cloud and direct directory paths; it does not claim a 30-repeat physical campaign. |
 | 4 | **Planner effort for the demo machines** | 300 was chosen on a laptop. Pick a value for the lab hardware (`docs/physical-testing.md`, section 3). |
 | 5 | **Default cost weights changed** | 250/100/50/500/50/50 since D63. The team should confirm it. |
 | 6 | **Untested setting** | Imbalance caused by a slow disk on one peer. (Closed on Oct 20, D69: the suspicion timeout at 64 and 128 users, no false suspicion in 630 runs; CPU shortage on one peer, the `cpuload` experiment.) |

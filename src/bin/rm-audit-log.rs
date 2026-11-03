@@ -24,6 +24,12 @@ struct Entry {
 }
 
 fn audit(directory: &Path) -> Result<serde_json::Value, String> {
+    audit_through(directory, None)
+}
+
+/// Limit replay to a separately observed applied index. Still validate every retained record's
+/// checksum and reject conflicting chosen values anywhere in the file. Never skip a prefix gap.
+fn audit_through(directory: &Path, through: Option<Index>) -> Result<serde_json::Value, String> {
     let mut sm = StateMachine::new(&[1, 2, 3]);
     let mut snapshot_index = 0;
     let snapshot_path = directory.join("snapshot.bin");
@@ -38,6 +44,9 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
             return Err("snapshot index disagrees with its state".into());
         }
         snapshot_index = index;
+    }
+    if through.map_or(false, |limit| limit < snapshot_index) {
+        return Err("requested applied index is older than the retained snapshot".into());
     }
     let bytes = std::fs::read(directory.join("log.bin")).map_err(|e| e.to_string())?;
     let (records, valid) = decode_records(&bytes);
@@ -58,12 +67,19 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
     let mut ordered = Vec::new();
     let mut next = snapshot_index + 1;
     for (slot, value) in chosen.range(next..) {
+        if through.map_or(false, |limit| *slot > limit) {
+            break;
+        }
         if *slot != next {
             return Err(format!("noncontiguous log at {} after {} (stopped before a gap was filled)", slot, next - 1));
         }
         ordered.extend(value.iter().map(|cmd| Entry { index: *slot, cmd: cmd.clone() }));
         next += 1;
     }
+    if through.map_or(false, |limit| next - 1 != limit) {
+        return Err("requested applied index is not a complete retained chosen prefix".into());
+    }
+    let tail_chosen_slots_excluded = through.map_or(0, |limit| chosen.range((std::ops::Bound::Excluded(limit), std::ops::Bound::Unbounded)).count());
     let mut entries = 0u64;
     let (mut accepted, mut conflicts, mut stale, mut duplicates) = (0u64, 0u64, 0u64, 0u64);
     let (mut taken, mut taken_copies) = (0u64, 0u64);
@@ -127,18 +143,38 @@ fn audit(directory: &Path) -> Result<serde_json::Value, String> {
         "started_records": starts.values().map(|w| w.len()).sum::<usize>(), "attempts_started_twice": starts.values().filter(|w| w.len() > 1).count(),
         "taken_records": taken, "taken_copies": taken_copies,
         "resources": sm.resources.len(), "requests": sm.requests.len(), "state_hash": sm.hash(), "safe": true,
-        "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked"}))
+        "requested_applied_index": through, "tail_chosen_slots_excluded": tail_chosen_slots_excluded,
+        "scope": if through.is_some() { "chosen prefix through the requested applied index; later chosen slots excluded; compacted history not rechecked" }
+                 else { "chosen slots retained on this node's disk; pruned snapshot history is not rechecked" }}))
 }
 
 fn main() {
-    let directories: Vec<String> = std::env::args().skip(1).collect();
+    let mut directories = Vec::new();
+    let mut through = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--through" {
+            through = match args.next().and_then(|value| value.parse::<Index>().ok()) {
+                Some(index) if through.is_none() => Some(index),
+                _ => {
+                    eprintln!("--through requires one applied index, once");
+                    std::process::exit(2);
+                }
+            };
+        } else if arg.starts_with("--") {
+            eprintln!("unknown option: {arg}");
+            std::process::exit(2);
+        } else {
+            directories.push(arg);
+        }
+    }
     if directories.is_empty() {
-        eprintln!("usage: rm-audit-log STOPPED_NODE_PAXOS_DIR [...]   (the paxos directory under a node's data)");
+        eprintln!("usage: rm-audit-log [--through APPLIED_INDEX] STOPPED_NODE_PAXOS_DIR [...]\nOnly use --through with a separately recorded applied index; it excludes later chosen slots.");
         std::process::exit(2);
     }
     let mut failed = false;
     for directory in directories {
-        match audit(Path::new(&directory)) {
+        match if through.is_some() { audit_through(Path::new(&directory), through) } else { audit(Path::new(&directory)) } {
             Ok(value) => println!("{value}"),
             Err(error) => {
                 println!("{}", json!({"directory": directory, "safe": false, "error": error}));
@@ -260,6 +296,57 @@ mod tests {
         bytes[8] ^= 1;
         std::fs::write(path.join("log.bin"), &bytes).unwrap();
         assert!(audit(&path).unwrap_err().contains("damaged record"));
+        clean(&path);
+    }
+
+    #[test]
+    fn an_observed_applied_prefix_is_audited_without_claiming_a_gapped_tail_is_safe() {
+        let path = fixture("prefix");
+        let mut bytes = Vec::new();
+        record(1, CmdKind::Noop, &mut bytes);
+        record(3, CmdKind::Noop, &mut bytes);
+        std::fs::write(path.join("log.bin"), &bytes).unwrap();
+        assert!(audit(&path).unwrap_err().contains("noncontiguous"));
+        let result = audit_through(&path, Some(1)).unwrap();
+        assert_eq!(result["last_index"], 1);
+        assert_eq!(result["requested_applied_index"], 1);
+        assert_eq!(result["tail_chosen_slots_excluded"], 1);
+        assert!(audit_through(&path, Some(2)).unwrap_err().contains("complete retained chosen prefix"));
+        assert!(audit_through(&path, Some(3)).unwrap_err().contains("noncontiguous"));
+        assert_eq!(std::fs::read(path.join("log.bin")).unwrap(), bytes);
+        clean(&path);
+    }
+
+    #[test]
+    fn limiting_replay_still_refuses_conflicting_values_and_corruption_in_the_tail() {
+        let path = fixture("prefix-corruption");
+        let mut bytes = Vec::new();
+        record(1, CmdKind::Noop, &mut bytes);
+        record(3, CmdKind::Noop, &mut bytes);
+        record(3, CmdKind::SetConfig(SharedConfig::default()), &mut bytes);
+        std::fs::write(path.join("log.bin"), &bytes).unwrap();
+        assert!(audit_through(&path, Some(1)).unwrap_err().contains("two values"));
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        std::fs::write(path.join("log.bin"), &bytes).unwrap();
+        assert!(audit_through(&path, Some(1)).unwrap_err().contains("damaged record"));
+        clean(&path);
+    }
+
+    #[test]
+    fn a_snapshot_cannot_be_reported_as_an_older_observed_prefix() {
+        use rescuemesh::paxos::storage::{FileStorage, Storage};
+        let path = fixture("prefix-snapshot");
+        let mut sm = StateMachine::new(&[1, 2, 3]);
+        sm.applied = 5;
+        let mut storage = FileStorage::open(&path, true).unwrap();
+        storage.save_snapshot(5, 5, &sm.snapshot(), &[]);
+        drop(storage);
+        assert!(audit_through(&path, Some(4)).unwrap_err().contains("older than the retained snapshot"));
+        let result = audit_through(&path, Some(5)).unwrap();
+        assert_eq!(result["last_index"], 5);
+        assert_eq!(result["retained_entries_replayed"], 0);
+        assert!(audit_through(&path, Some(6)).is_err());
         clean(&path);
     }
 }

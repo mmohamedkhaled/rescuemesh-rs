@@ -1,6 +1,10 @@
 # Phase 1: what is required, what is done, what is missing
 
 Written 2026-10-12; updated 2026-10-20 (design log D53-D69) and 2026-10-31 (no coordinator, D73-D76).
+The 2026-11-03 physical follow-up is recorded in [the six-PC report](physical-audit-2026-11-03/report.md)
+and [its procedure](physical-campaign.md); consult its explicit completion status and limits.
+The earlier survey evaluation and remaining-work list below predate that campaign.
+
 Phase 1 is due **Wednesday, November 4, 8 PM**.
 
 Sources: the project text (`RescueMesh_Term_Project_v2.pdf`), the team's Phase 0 survey
@@ -47,7 +51,7 @@ transfer, cold starts, coordinator gap) describe the Raft build and its results.
 | Concurrent request processing; document the client and cloud-node parallelization models | Partly | Implemented. Described in the README and module comments; not yet written in a report |
 | Inject server failures of up to 20 s; transparent continuation | Done | The peers agree on a victim themselves, periodically (D12); clients never name a peer |
 | Server rejoin and state recovery | Done | Log replay or snapshot; a peer must prove it is caught up before it takes work (D11) |
-| Stress across increasing client loads; statistically meaningful data | Done (emulated) | 1,621 runs on six emulated machines, 30 per configuration, 1 to 128 users; no failed request; every number recomputed from the raw data. Not yet on physical machines |
+| Stress across increasing client loads; statistically meaningful data | Done (emulated) | 1,621 runs on six emulated machines, 30 per configuration, 1 to 128 users; no failed request; every number recomputed from the raw data. Physical comparisons are now recorded separately in `physical-audit-2026-11-03/report.md` |
 
 ### 1.2 Design points the text calls out
 
@@ -70,7 +74,7 @@ transfer, cold starts, coordinator gap) describe the Raft build and its results.
 | Server failure during active workload | Done (step 3) |
 | Server recovery | Done (step 4) |
 | Scale/stress | Partly: scripts done; results wait for the campaign |
-| **All of them on six physical machines** | **Not done.** Everything has run on one host, as processes or as emulated machines |
+| **All of them on six physical machines** | **See dated physical evidence.** The 2026-11-03 campaign covers the three cloud / three client deployment; its report states which trials and repetitions completed |
 
 ### 1.4 Measurements
 

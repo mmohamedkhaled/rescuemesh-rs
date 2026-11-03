@@ -1832,3 +1832,48 @@ the slowdown. The full six-scenario demo had no failed request and every check c
 scenario 2's shares were unchanged (0.46/0.46/0.09).
 **Limits.** One run each on the PCs. The 1 s wait and the 20% step are first choices, not tuned. The
 imbalance study (D42, D63, D64) was not repeated with the change.
+
+## D96 — Physical campaigns, component walkthroughs, and bounded storage replay (2026-11-03)
+
+**Problem.** Repeat the Raft, shared-log cloud and direct directory paths on the six lab PCs,
+including failures, and explain the middleware and Incident Processing and Coordination service
+in the dashboard. The older dashboard coverage text still described directory features as absent.
+
+**Changes.** The new How it works page has three protocol paths and seven examples each: normal,
+slow worker, failure, recovery, quorum loss, retry/competing replies and resource contention.
+It distinguishes the IPC service from process IPC (the Python/Rust bridge's stdin/stdout), in-process
+channels, framed TCP, planner threads, resource authority and durable storage. Component inspection,
+stepping/playback, keyboard access and SVG export work without changing the local engine. Actual
+local peer state and the separate physical reports are explicitly identified.
+
+**Physical evidence.** Dedicated directories and port 17401 preserved existing team folders and
+processes. Three cloud PCs and three client PCs ran 171 main trials, 27 focused crash/control/stress
+trials and six fenced snapshot trials: 204 verified trials / 612 native client runs / 5,268,779 measured
+completions, with no failed request or observed replica divergence. Worker policies were metric,
+random and static. Focused checks include real SIGKILL/restart, Raft transfer and election flags,
+periodic faults, 3,000 users, fast-worker settings, directory queries, update loss and recovery.
+The main comparisons have three repetitions; selected stress variants have one and no CI.
+
+**Audit findings.** Four stopped Paxos logs had a gap in their later chosen tail, after the separately
+observed common applied index. Full replay refusals remain in the evidence. `rm-audit-log --through`
+can now explicitly replay an observed prefix, still checking every retained record for corruption
+or conflicting chosen values and refusing gaps inside the requested prefix. All four reconstructed
+exactly the captured state hash; their later incomplete tails are not declared safe. Compacted
+history and commitment of every retained Raft tail entry remain outside the audit.
+
+Shorter snapshot-configured failures often recovered from retained entries. Six preliminary forced
+attempts were retained separately; one did not transfer a snapshot because the peer advanced between
+reading its applied index and delivering an SSH kill. The replacement first disables its traffic,
+captures max_slot_seen (including unapplied work), kills it, waits until both healthy compaction
+bases exceed that frontier, then restarts. All six replacement trials installed a newer snapshot.
+
+**Validation and limits.** Both pinned builds passed their full suites on all six PCs (1,974 test
+executions). The edited tree passes 228 Rust tests, 15 dashboard tests and five harness/report tests.
+All 99 rule mutations were caught. Chromium checked 21 walkthroughs / 152 steps, mobile layout,
+keyboard controls, playback, SVG export and separation of explanation from actual engine state.
+612 stopped storage copies were audited; all requested applied prefixes checked safely, with the
+four full-tail refusals retained. Raw CSVs were independently recomputed. The resource pool was
+finite: 4,360,701 measured plans had unmet needs; 27,954 requests finished after their measured window.
+These are not fully resourced-capacity figures, a long soak, physical power-loss testing or proof
+against every schedule. No measured protocol was changed. See `physical-audit-2026-11-03/verification.md`
+and `physical-campaign.md` for provenance, exact coverage, source/binary identities and cleanup.

@@ -201,6 +201,12 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 
 ## 3. Not verified automatically
 
+**2026-11-03 follow-up:** the [physical report](physical-audit-2026-11-03/report.md) and
+[reproduction procedure](physical-campaign.md) now add automatic raw-data, injected-condition,
+three-replica and retained-storage checks on separate machines. The list below records the earlier
+audit’s limits; its one-host-only statements are superseded by that dated evidence. It does not
+establish long-soak, physical power-cut or arbitrary offline-reconciliation coverage.
+
 - `rm-ctl` beyond its option handling (exercised by `demo.sh` and the scripts).
 - The examples' output (they are run and read, not asserted).
 - The columns `bid_age_ms`, `cpu_cores`, `rss_mb`, `queue_spread` and the shared-log counters (`proposals` to `catchup_snapshots`), and `coordinator_gap_ms` of the Raft build: `verify_run.py` cannot recompute them, because they come from the nodes' counters, not from the request log. (`first_reassigned_done_ms` it does recompute.) `coordinator_gap_ms` was wrong in `periodic` runs until D69; the fix is checked only by 10 new runs that give plausible values (7-14 ms where an election happened, `results/check-d68`).

@@ -36,6 +36,21 @@ For foreground output, run `python dashboard/server.py`. Logs and results stay i
 
 ## Measurement semantics
 
+**How it works** (`/#flow`) is an interactive architecture page. It covers the direct directory path,
+the current Paxos cloud path, and the separate historical Raft build. Seven examples trace normal
+requests, slow workers, silence, recovery, quorum loss, retries and competing resource claims.
+Use Back/Next, Play, numbered steps or keyboard-accessible component inspection; download the selected
+message flow as SVG. The page explains task/thread channels separately from the dashboard bridge's
+stdin/stdout process IPC. The IPC service (Incident Processing and Coordination) is identified in the diagram separately from process IPC. Selecting a walkthrough does not reconfigure the running cluster.
+The live evidence panel polls the actual local engine, independently of the selected explanation.
+The **Six-PC report** link opens the retained physical campaign report and condition CSV.
+
+`dashboard/flow_browser_check.py` checks all 21 walkthroughs (152 steps), keyboard use, playback,
+SVG export and the mobile layout. With optional Playwright/Chromium installed, run it against the
+dashboard; `--live` additionally starts and stops a dashboard-owned local cluster and checks that a
+Raft explanation never relabels the observed Paxos engine. `FLOW_BROWSER_EXECUTABLE` selects an
+already installed Chromium. Artifacts go to ignored `dashboard/test-artifacts/flow/`.
+
 - Live throughput counts **accepted incident plans**, derived from replicated counters. Completed-run throughput also counts resource offers. These have different denominators.
 - Authoritative summaries and CSV files come from `rm-load`. Charts do not invent missing measurements.
 - Histograms exclude warm-up, failed requests, and answers outside the native measured-window allowance. Negative-zero start times count as warm-up.

@@ -1,0 +1,765 @@
+{
+  "stopped_nodes": 18,
+  "full_replay_refusals": 2,
+  "verified_applied_prefixes": 2,
+  "unresolved_failures": 0,
+  "scope": "Native retained-history replay; compacted history is outside the audit. Full replay refusals remain explicit even if a separately observed applied prefix is verified.",
+  "results": [
+    {
+      "trial": "snapshot-fenced-paxos-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 1,
+      "audit": [
+        {
+          "directory": "snapshot-fenced-paxos-r1/node1/paxos",
+          "error": "noncontiguous log at 9330 after 9328 (stopped before a gap was filled)",
+          "safe": false
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2483030,
+          "sha256": "ba33260f8d27ef916fcde1688317db536765c22b35a84175bbd4226886f52807"
+        },
+        "snapshot.bin": {
+          "size": 5320585,
+          "sha256": "a0b30dc08e7d40fe3a0ea63bc9b7f40c28e367c20862a468eae9f144dfe0a921"
+        }
+      },
+      "applied_prefix": {
+        "observed_applied": 9319,
+        "observed_hash": "972f09e7c480b521",
+        "matches_observed_state": true,
+        "audit": {
+          "accepted_completions_checked": 188,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 142,
+          "directory": "snapshot-fenced-paxos-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9319,
+          "requested_applied_index": 9319,
+          "requests": 26328,
+          "resources": 1200,
+          "retained_entries_replayed": 536,
+          "safe": true,
+          "scope": "chosen prefix through the requested applied index; later chosen slots excluded; compacted history not rechecked",
+          "snapshot_index": 9200,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 10893936914671383841,
+          "tail_chosen_slots_excluded": 11,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      },
+      "error": "{\"directory\":\"results/lab-20261103/snapshot-fenced-evidence/snapshot-fenced-paxos-r1/node1/paxos\",\"error\":\"noncontiguous log at 9330 after 9328 (stopped before a gap was filled)\",\"safe\":false}\n"
+    },
+    {
+      "trial": "snapshot-fenced-paxos-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 97,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 59,
+          "directory": "snapshot-fenced-paxos-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9328,
+          "requested_applied_index": null,
+          "requests": 26328,
+          "resources": 1200,
+          "retained_entries_replayed": 263,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 9240,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 11052177611781762078,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2385841,
+          "sha256": "2b3714e9bd0d7a058a1660935ed8e92187e6bb304d9de552ff90d451ecf0750a"
+        },
+        "snapshot.bin": {
+          "size": 5341273,
+          "sha256": "5b0452adf78364af1ed61ec69a60960fab8cda9402d653e883f9e4d9a5c8790d"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-paxos-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 1,
+      "audit": [
+        {
+          "directory": "snapshot-fenced-paxos-r1/node3/paxos",
+          "error": "noncontiguous log at 9330 after 9328 (stopped before a gap was filled)",
+          "safe": false
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2593557,
+          "sha256": "759977d11c7417fab261f2756e5b0dcc92bc0dfab333cf677d4e8055d26e32a9"
+        },
+        "snapshot.bin": {
+          "size": 5296557,
+          "sha256": "5db469c63f0e5f4a214e1ed1716862cafdd6e5fcf63a37a07c3c90f29bda6cb1"
+        }
+      },
+      "applied_prefix": {
+        "observed_applied": 9319,
+        "observed_hash": "972f09e7c480b521",
+        "matches_observed_state": true,
+        "audit": {
+          "accepted_completions_checked": 307,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 240,
+          "directory": "snapshot-fenced-paxos-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9319,
+          "requested_applied_index": 9319,
+          "requests": 26328,
+          "resources": 1200,
+          "retained_entries_replayed": 879,
+          "safe": true,
+          "scope": "chosen prefix through the requested applied index; later chosen slots excluded; compacted history not rechecked",
+          "snapshot_index": 9156,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 10893936914671383841,
+          "tail_chosen_slots_excluded": 11,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      },
+      "error": "{\"directory\":\"results/lab-20261103/snapshot-fenced-evidence/snapshot-fenced-paxos-r1/node3/paxos\",\"error\":\"noncontiguous log at 9330 after 9328 (stopped before a gap was filled)\",\"safe\":false}\n"
+    },
+    {
+      "trial": "snapshot-fenced-direct-r1",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8422,
+          "requested_applied_index": null,
+          "requests": 111919,
+          "resources": 0,
+          "retained_entries_replayed": 398,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8407,
+          "stale_rejected": 0,
+          "started_records": 95,
+          "state_hash": 13325385589399334678,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 173,
+          "taken_records": 90
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6312196,
+          "sha256": "629c823546ce804059828586c3bfab12e646e9434e877d146b34fc6c5deb7a6b"
+        },
+        "snapshot.bin": {
+          "size": 19662050,
+          "sha256": "1953c40aa2ce1c18aee32b3be9ae5a6f4439b6130ee58166e348dea9596b5372"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-direct-r1",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 4,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8422,
+          "requested_applied_index": null,
+          "requests": 111919,
+          "resources": 0,
+          "retained_entries_replayed": 1171,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8360,
+          "stale_rejected": 0,
+          "started_records": 443,
+          "state_hash": 13325385589399334678,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 215,
+          "taken_records": 473
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6584028,
+          "sha256": "18e5ec89059792177fff494f5850097e00ba103d8e1df332d74db50140c02edb"
+        },
+        "snapshot.bin": {
+          "size": 19589113,
+          "sha256": "a04b6e4bc4e54f64112fdca6a184c1ab08f0a48b19c47cc2e2665061f739fb6e"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-direct-r1",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 5,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8422,
+          "requested_applied_index": null,
+          "requests": 111919,
+          "resources": 0,
+          "retained_entries_replayed": 6515,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8209,
+          "stale_rejected": 0,
+          "started_records": 2857,
+          "state_hash": 13325385589399334678,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 914,
+          "taken_records": 2699
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7571967,
+          "sha256": "4e4396d0373c637a156f6cfbb616b60f26759487930ef4fcda5678fe2b6e253d"
+        },
+        "snapshot.bin": {
+          "size": 19187116,
+          "sha256": "4e46a15b89d63cadf8ae52a44b63989531724be3297db1cee6f074dfd924babb"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-paxos-r2",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 99,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 100,
+          "directory": "snapshot-fenced-paxos-r2/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9475,
+          "requested_applied_index": null,
+          "requests": 25808,
+          "resources": 1200,
+          "retained_entries_replayed": 300,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 9400,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 425091409510401784,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2400808,
+          "sha256": "73b469ea51adb020153f0b20cb88c18bcd7828db6265733696cc157ae138d174"
+        },
+        "snapshot.bin": {
+          "size": 5192602,
+          "sha256": "1a1ae031eeb9bea307752314bbafcf181ffc59d2f7d72888a09b4fa19d261a00"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-paxos-r2",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-paxos-r2/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9483,
+          "requested_applied_index": null,
+          "requests": 25808,
+          "resources": 1200,
+          "retained_entries_replayed": 23,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 9460,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 15144065928595272588,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2280185,
+          "sha256": "ac4ad2cdff7158af9e3ae9b5c0716385542f7ac9529a08183f40761c52b26342"
+        },
+        "snapshot.bin": {
+          "size": 5199961,
+          "sha256": "a9058930d723bd61e52762a4f17a74a2a60218da2f9555ef0bcf4f4db42ccfdb"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-paxos-r2",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 151,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 149,
+          "directory": "snapshot-fenced-paxos-r2/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9483,
+          "requested_applied_index": null,
+          "requests": 25808,
+          "resources": 1200,
+          "retained_entries_replayed": 476,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 9380,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 15144065928595272588,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2459213,
+          "sha256": "5e115c5eb319db51ed99eeeaaf26dcf74ec202025f2566a2d3e25b82618eb912"
+        },
+        "snapshot.bin": {
+          "size": 5238989,
+          "sha256": "ea2e3b0df4465818d52d45f242fa4b6ccc226c5987a50a4ce52649de6b716a0b"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-direct-r2",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 1,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r2/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8261,
+          "requested_applied_index": null,
+          "requests": 111454,
+          "resources": 0,
+          "retained_entries_replayed": 883,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8210,
+          "stale_rejected": 0,
+          "started_records": 366,
+          "state_hash": 17462863968839111822,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 116,
+          "taken_records": 401
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7447016,
+          "sha256": "1301954d8a09af47b051f82ec2b0ee3c4c7b6811089cd822429e8f7964ddb6b9"
+        },
+        "snapshot.bin": {
+          "size": 19472149,
+          "sha256": "96217ccad3440bae45f584b6bc2515531b8bdc70a6bd3deca1c6522b2fc492cb"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-direct-r2",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 3,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r2/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8261,
+          "requested_applied_index": null,
+          "requests": 111454,
+          "resources": 0,
+          "retained_entries_replayed": 4263,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8147,
+          "stale_rejected": 0,
+          "started_records": 1923,
+          "state_hash": 17462863968839111822,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 1093,
+          "taken_records": 1207
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 8329070,
+          "sha256": "78ee39aa444298f824134b0daf68a3fc36b4444abba2a17a19c543b986c8a8c6"
+        },
+        "snapshot.bin": {
+          "size": 19272082,
+          "sha256": "9dd7596bc1a8089924b6978a1e1f791f1ded6d59463907ffbd493b7a4fdce77e"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-direct-r2",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 2,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r2/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8261,
+          "requested_applied_index": null,
+          "requests": 111454,
+          "resources": 0,
+          "retained_entries_replayed": 1391,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8201,
+          "stale_rejected": 0,
+          "started_records": 556,
+          "state_hash": 17462863968839111822,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 239,
+          "taken_records": 556
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7525953,
+          "sha256": "63231e32668b35a557e9bfcea7593fbb939585e0ece6313c8658ee788aa810d5"
+        },
+        "snapshot.bin": {
+          "size": 19438850,
+          "sha256": "451459f6d346e227fbe4f40264660e4561ed58bf9e19c056bd5582bf0f081efc"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-paxos-r3",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 227,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 175,
+          "directory": "snapshot-fenced-paxos-r3/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9386,
+          "requested_applied_index": null,
+          "requests": 26084,
+          "resources": 1200,
+          "retained_entries_replayed": 666,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 9200,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8521751716465212532,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2554759,
+          "sha256": "61e2d70a6f305241fa0735923385a43bd274fae35c17900a84774c86bb495228"
+        },
+        "snapshot.bin": {
+          "size": 5257641,
+          "sha256": "e73f000548f2bf92fb4211f5c83c59dc4279f270d6e988df3892d094eda3a8c3"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-paxos-r3",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 166,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 111,
+          "directory": "snapshot-fenced-paxos-r3/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9386,
+          "requested_applied_index": null,
+          "requests": 26084,
+          "resources": 1200,
+          "retained_entries_replayed": 477,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 9242,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8521751716465212532,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2467300,
+          "sha256": "d504c1bec1b4b9405a2cc1b3fb5c703c4d25634c8ab4a10eb50f8377be000223"
+        },
+        "snapshot.bin": {
+          "size": 5270796,
+          "sha256": "7a3101f4cb12dde3215f4a001904b68d8b592b28901e9fff0ab8b9b57459ad8e"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-paxos-r3",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-paxos-r3/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9386,
+          "requested_applied_index": null,
+          "requests": 26084,
+          "resources": 1200,
+          "retained_entries_replayed": 5,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 9381,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8521751716465212532,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2203392,
+          "sha256": "9a50073f51377d91714da1da6cae85c6648a0ec917fe444e54f922433cab09f0"
+        },
+        "snapshot.bin": {
+          "size": 5276994,
+          "sha256": "f23f9ff2835ea0a3b7ec34868dbea4a84f7f7403e83d08e0290d8f43d3d52fc6"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-direct-r3",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 9,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r3/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8336,
+          "requested_applied_index": null,
+          "requests": 112590,
+          "resources": 0,
+          "retained_entries_replayed": 4191,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8200,
+          "stale_rejected": 0,
+          "started_records": 1747,
+          "state_hash": 260897646458634195,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 669,
+          "taken_records": 1775
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7262152,
+          "sha256": "c9b95e4a49a2a58f57177514128c24b27eebe64dbc0131c9e0ec000c9940366d"
+        },
+        "snapshot.bin": {
+          "size": 19454543,
+          "sha256": "5fd187534655723a55f8e3042005f3c30047a893ec72f2dfc29f0bb391c10576"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-direct-r3",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 10,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r3/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8336,
+          "requested_applied_index": null,
+          "requests": 112590,
+          "resources": 0,
+          "retained_entries_replayed": 7196,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8140,
+          "stale_rejected": 0,
+          "started_records": 3211,
+          "state_hash": 260897646458634195,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 1290,
+          "taken_records": 2695
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7897482,
+          "sha256": "e61e6cee13f15cd8b329b1911ab1ad98828895df964b25870733ed29fd2ba209"
+        },
+        "snapshot.bin": {
+          "size": 19263629,
+          "sha256": "9eaed0d70c65e87e48603be62bd3066347e34b14474ac119f145b489ed9c0fb3"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "snapshot-fenced-direct-r3",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 8,
+          "conflicts_rejected": 0,
+          "directory": "snapshot-fenced-direct-r3/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 8336,
+          "requested_applied_index": null,
+          "requests": 112590,
+          "resources": 0,
+          "retained_entries_replayed": 4077,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8208,
+          "stale_rejected": 0,
+          "started_records": 1719,
+          "state_hash": 260897646458634195,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 669,
+          "taken_records": 1689
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7264882,
+          "sha256": "c63807d0d0f868804f01091bfa66c80f0f17371ebcd39d948390570018737ff2"
+        },
+        "snapshot.bin": {
+          "size": 19463843,
+          "sha256": "ad4f41882b028a39a8fac8bdc7cda1a5fe5bfd5103a0ab6e836f9fa3b8388086"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    }
+  ]
+}

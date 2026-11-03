@@ -3,9 +3,11 @@
 This is the procedure for the demo and for repeating the key experiments on real hardware. It is
 also section 9 of the overview PDF (`python tools/overview/build.py`).
 
-Nothing has run on six physical machines yet. `scripts/ssh-cluster.sh` has been tried only against
-stand-in machines on one host (`tools/try_ssh_cluster.sh`). Write down anything that fails on real
-machines in `docs/known-issues.md`.
+The [2026-11-03 six-PC campaign](physical-audit-2026-11-03/report.md) now supplies physical evidence
+for Raft, the Paxos cloud path and direct directory bidding. On the shared lab PCs, use the
+[isolated campaign procedure](physical-campaign.md), which preserves other teams’ folders and uses
+dedicated ports. The generic procedure below uses example addresses and must be configured for its
+actual deployment. Larger repeat counts, long soaks and physical power loss are separate work.
 
 Machines 1-3 are the cloud and machines 4-6 the clients. The commands assume Linux with bash on all
 six; the last part covers Windows lab machines.
@@ -37,6 +39,7 @@ export CLOUD_HOSTS=you@10.0.0.1,you@10.0.0.2,you@10.0.0.3
 export NODES=10.0.0.1:7001,10.0.0.2:7001,10.0.0.3:7001
 # lets the demo and the experiments start and restart the nodes
 export CLUSTER=scripts/ssh-cluster.sh MANAGED=1
+export REMOTE_DIR=rescuemesh-rs
 
 scripts/ssh-cluster.sh deploy     # copy the sources to each cloud machine, build there
 scripts/ssh-cluster.sh clocks     # offsets should be a few ms

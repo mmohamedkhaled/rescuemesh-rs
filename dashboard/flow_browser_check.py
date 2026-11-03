@@ -1,0 +1,110 @@
+"""Exercise all flow walkthroughs against a running local dashboard.
+
+Requires optional Playwright and an installed Chromium; no lab access needed.
+FLOW_BROWSER_EXECUTABLE can point to an existing browser installation.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from playwright.sync_api import sync_playwright
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--url', default='http://127.0.0.1:8765')
+    parser.add_argument('--out', type=Path, default=Path('dashboard/test-artifacts/flow'))
+    parser.add_argument('--live', action='store_true', help='Also start and stop this dashboard’s local cluster')
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get('FLOW_BROWSER_EXECUTABLE'))
+        page = browser.new_page(viewport={'width': 1440, 'height': 1100})
+        errors, posts = [], []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.on('request', lambda request: posts.append(request.url) if request.method == 'POST' else None)
+        page.goto(args.url+'/#flow', wait_until='networkidle')
+        assert page.locator('#page-title').inner_text() == 'How RescueMesh works', 'Flow permalink did not open the page'
+        page.locator('.nav[data-view=flow]').click()
+        assert page.locator('#page-title').inner_text() == 'How RescueMesh works'
+        walks, total_steps = 0, 0
+        for method in ['direct', 'paxos', 'raft']:
+            page.select_option('#flow-method', method)
+            for scenario in ['normal', 'imbalance', 'failure', 'recovery', 'quorum', 'duplicate', 'conflict']:
+                page.select_option('#flow-scenario', scenario)
+                steps = page.locator('[data-flow-step]').count()
+                assert steps >= 3
+                assert page.locator('[data-flow=previous]').is_disabled()
+                for index in range(steps):
+                    if index:
+                        page.locator('[data-flow=next]').click()
+                    assert page.locator('#flow-count').inner_text() == f'{index+1} / {steps}'
+                    assert page.locator(f'[data-flow-step="{index}"]').get_attribute('aria-current') == 'step'
+                    assert page.locator('#flow-active code').inner_text()
+                    assert page.locator('#flow-svg').get_attribute('aria-labelledby') == 'flow-svg-title'
+                assert page.locator('[data-flow=next]').is_disabled()
+                total_steps += steps
+                walks += 1
+                if scenario == 'quorum':
+                    text = page.locator('#flow-steps').inner_text()
+                    assert ('Direct requests have a different boundary' in text) == (method == 'direct')
+        page.select_option('#flow-method', 'direct')
+        page.select_option('#flow-scenario', 'normal')
+        page.locator('[data-flow-component=planner]').focus()
+        page.keyboard.press('Enter')
+        assert 'Planner worker pool' in page.locator('#flow-component').inner_text()
+        page.locator('[data-flow-step="2"]').click()
+        assert 'Enter the IPC service' in page.locator('#flow-active').inner_text()
+        page.locator('[data-flow=play]').click()
+        page.wait_for_timeout(2600)
+        assert page.locator('#flow-count').inner_text().startswith('4 /')
+        page.locator('[data-flow=play]').click()
+        assert page.locator('[data-flow=play]').inner_text() == 'Play steps'
+        with page.expect_download() as info:
+            page.locator('[data-flow=export]').click()
+        svg_path = args.out / 'component-flow.svg'
+        info.value.save_as(str(svg_path))
+        assert ET.parse(svg_path).getroot().tag == '{http://www.w3.org/2000/svg}svg'
+        page.screenshot(path=str(args.out / 'flow-desktop.png'), full_page=True)
+        page.locator('[data-flow=play]').click()
+        page.locator('.nav[data-view=overview]').click()
+        page.wait_for_timeout(2600)
+        page.locator('.nav[data-view=flow]').click()
+        assert page.locator('[data-flow=play]').inner_text() == 'Play steps'
+        page.set_viewport_size({'width': 390, 'height': 844})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Page overflows on mobile'
+        page.screenshot(path=str(args.out / 'flow-mobile.png'), full_page=True)
+        page.locator('[data-flow=reset]').click()
+        assert page.locator('#flow-count').inner_text().startswith('1 /')
+        assert not posts, f'Walkthrough must not mutate the engine: {posts}'
+        assert not errors, errors
+        page.locator('.nav[data-view=requirements]').click()
+        assert 'Engine available' in page.locator('#page').inner_text()
+        assert 'Physical report' in page.locator('#page').inner_text()
+        page.locator('.nav[data-view=flow]').click()
+        report = dict(walkthroughs=walks, steps=total_steps, browser_errors=errors, engine_mutations=posts, keyboard=True, mobile=True, playback=True, svg_export=True)
+        if args.live:
+            assert not page.request.get(args.url + '/api/state').json()['running'], 'Live QA requires a stopped dashboard cluster'
+            try:
+                response = page.request.post(args.url + '/api/cluster/start', data={})
+                assert response.ok, response.text()
+                page.select_option('#flow-method', 'raft')
+                page.locator('#flow-live').get_by_text('Node 1', exact=True).wait_for(timeout=30000)
+                assert 'Paxos shared log' in page.locator('#flow-live').inner_text()
+                assert 'cloud resources' in page.locator('#flow-live').inner_text()
+                assert 'Raft' not in page.locator('#flow-live').inner_text()
+                reply = page.request.post(args.url + '/api/request', data={'kind': 'incident', 'client': 1, 'category': 'Flooding', 'zone': 7, 'severity': 2})
+                assert reply.ok, reply.text()
+                assert page.request.post(args.url + '/api/check', data={}).json()['consistent']
+                report['live_engine'] = True
+            finally:
+                page.request.post(args.url + '/api/cluster/stop', data={})
+        (args.out / 'browser-check.json').write_text(json.dumps(report, indent=2) + '\n')
+        print(json.dumps(report))
+        browser.close()
+
+
+if __name__ == '__main__':
+    main()
