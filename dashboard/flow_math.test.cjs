@@ -28,3 +28,12 @@ test('nominal planner hazard cap and integer resource quantity preference',()=>{
  assert.equal(m.resourceCost(1700,2),29200);
  assert.equal(m.resourceCost(1700,3),28533);
 });
+test('request-hash selection matches wrapping u64 Rust fixtures, including five candidates',()=>{
+ // These fixtures were produced by src/util.rs::mix and the src/select.rs expression in rustc.
+ assert.equal(m.randomSelection([],42,8,1),null);
+ assert.deepEqual(m.randomSelection([1,2,3],42,8,1),{hash:'10446142488266978424',hex:'0x90f8273f3e44b478',index:0,node:1});
+ assert.equal(m.randomSelection([1,2,3,8,9],42,0,1).node,3);
+ assert.equal(m.randomSelection([1,2,3,8,9],42,8,65535).hash,'3804506450222927940');
+ assert.equal(m.randomSelection([1,2,3,8,9],42,8,65536).hash,'14486435440272157817');
+ assert.deepEqual(m.randomSelection([1,2,3,8,9],0xffffffffffffffffn,0xffffffffffffffffn,0xffffffffn),{hash:'15736180952952192646',hex:'0xda622533edfbbe86',index:1,node:2});
+});

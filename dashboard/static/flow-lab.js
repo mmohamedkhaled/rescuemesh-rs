@@ -9,12 +9,24 @@ const FlowMath = (() => {
     return {components, terms, weights, cost:Math.floor(terms.reduce((a,b)=>a+b,0)/Math.max(1,weights.reduce((a,b)=>a+b,0)))};
   }
   const winner = (bids, bucket) => [...bids].sort((a,b)=>Math.floor(a.cost/Math.max(1,bucket))-Math.floor(b.cost/Math.max(1,bucket)) || a.nonce-b.nonce || a.node-b.node)[0];
+  const mix64 = value => {
+    let x=BigInt.asUintN(64,BigInt(value)+0x9e3779b97f4a7c15n);
+    x=BigInt.asUintN(64,(x^(x>>30n))*0xbf58476d1ce4e5b9n);
+    x=BigInt.asUintN(64,(x^(x>>27n))*0x94d049bb133111ebn);
+    return x^(x>>31n);
+  };
+  function randomSelection(candidates,client=42,seq=8,attempt=1){
+    if(!candidates.length)return null;
+    const h=mix64(BigInt(client)^mix64(seq)^BigInt.asUintN(64,BigInt(attempt)<<48n));
+    const index=Number(h%BigInt(candidates.length));
+    return {hash:h.toString(),hex:'0x'+h.toString(16).padStart(16,'0'),index,node:candidates[index]};
+  }
   const priority = (severity, age, congestion) => Math.min(severity,5)*10000 + Math.min(Math.max(0,Math.floor(age)),600)*10 + Math.min(congestion,50)*200 + 600;
   const retry = n => Math.min(1000*2**Math.min(20,n),4000);
   const frame = bytes => ({total:bytes+4, header:[24,16,8,0].map(shift=>(bytes>>>shift)&255)});
   const edge = (base, hazard) => base*100*(1+Math.min(hazard,3));
   const resourceCost = (distance, quantity) => distance*16+Math.floor(4000/Math.max(quantity,1));
-  return {norm,bid,winner,priority,retry,frame,edge,resourceCost,clamp};
+  return {norm,bid,winner,mix64,randomSelection,priority,retry,frame,edge,resourceCost,clamp};
 })();
 if (typeof module !== 'undefined') module.exports = FlowMath;
 
@@ -32,11 +44,11 @@ const FlowWorkbench = typeof document === 'undefined' ? null : (() => {
     wal:['Inside durable storage',['Append a record','Wait for fsync','Recover a prefix','Catch up a peer']]
   };
   const defaults = {
-    app:{severity:2,age:12,congestion:3}, middleware:{retry:0,elapsed:0}, transport:{bytes:300,chunk:64},
-    loop:{queued:6,workers:2,service:60}, bidding:{queue:4,promised:1,maxQueue:16,cpu:30,rtt:4,service:60,io:2,reliability:98,bucket:50000},
+    app:{severity:2,age:12,congestion:3}, middleware:{retry:0,elapsed:0}, transport:{bytes:300,chunk:64,missingTail:0},
+    loop:{queued:6,workers:2,service:60}, bidding:{queue:4,promised:1,maxQueue:16,cpu:30,rtt:4,service:60,io:2,reliability:98,bucket:50000,requestSeq:8,requestAttempt:1},
     log:{reachable:3,durable:2}, planner:{hazard:1,quantity:2}, resources:{lease:30000,elapsed:4500,margin:500,held:0,readVersion:12,actualVersion:12,attempt:1,currentAttempt:1}, wal:{applied:120,base:180,seen:240,durable:0}
   };
-  let component='middleware', method='direct', scenario='normal', phase=0, timer=null, collapsed=false, context='', values=structuredClone(defaults);
+  let component='middleware', method='direct', scenario='normal', phase=0, timer=null, collapsed=false, context='', studioPolicy='metric', values=structuredClone(defaults);
   const el = sel => document.querySelector(sel);
   const fmt = n => Number(n).toLocaleString('en-US',{maximumFractionDigits:3});
   const input = (key,label,min,max,unit='',step=1) => `<label class="flow-input"><span>${label}<small>${unit}</small></span><input data-flow-value="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${values[component][key]}" /></label>`;
@@ -55,7 +67,7 @@ const FlowWorkbench = typeof document === 'undefined' ? null : (() => {
       machines=[chip('Incident','Flooding · zone 7'),chip('Requirements',needs.length+' slots'),chip('Priority',fmt(FlowMath.priority(v.severity,v.age,v.congestion))),chip('Client API','stable RequestId')];source='src/planner.rs · requirements / priority';
       note='Severity dominates the score. Age and local congestion add bounded urgency.';
     } else if(component==='bidding') {
-      controls=input('queue','Queued / running jobs',0,100)+input('promised','Just-won jobs',0,100)+input('maxQueue','Queue limit',1,100)+input('cpu','CPU EWMA',0,100,'%')+input('rtt','Mean peer RTT',0,200,'ms')+input('service','Service EWMA',0,1000,'ms')+input('io','Fsync EWMA',0,200,'ms')+input('reliability','Answered pings EWMA',0,100,'%')+input('bucket','Bucket width',1,1000000,'millionths');
+      controls=input('queue','Queued / running jobs',0,100)+input('promised','Just-won jobs',0,100)+input('maxQueue','Queue limit',1,100)+input('cpu','CPU EWMA',0,100,'%')+input('rtt','Mean peer RTT',0,200,'ms')+input('service','Service EWMA',0,1000,'ms')+input('io','Fsync EWMA',0,200,'ms')+input('reliability','Answered pings EWMA',0,100,'%')+input('bucket','Bucket width',1,1000000,'millionths')+input('requestSeq','Worked request sequence',0,65535)+input('requestAttempt','Worked request attempt',1,65535);
       const b=FlowMath.bid(v), bids=[{node:1,cost:225000,nonce:9},{node:2,cost:b.cost,nonce:3},{node:3,cost:420000,nonce:1}], best=FlowMath.winner(bids,v.bucket);
       panels=[table(['Signal','Sample / limit','Weight'],[['Queue',`${v.queue}+${v.promised} / ${v.maxQueue}`,250],['CPU',`${v.cpu}% / 100%`,100],['RTT',`${v.rtt} / 20 ms`,50],['Service',`${v.service} / 200 ms`,500],['Fsync',`${v.io} / 20 ms`,50],['Loss',`1 − ${v.reliability}%`,50]]),table(['Component','Normalized (10⁶)','Weighted contribution'],b.components.map((c,i)=>[['Queue','CPU','RTT','Service','Fsync','Loss'][i],fmt(c),fmt(b.terms[i]/1000)])),table(['Peer','Cost','(bucket, nonce, ID)'],bids.map(x=>[`Node ${x.node}`,fmt(x.cost),`(${Math.floor(x.cost/v.bucket)}, ${x.nonce}, ${x.node})${x.node===best.node?' ← winner':''}`])),equation('Integer weighted mean','floor(Σ(weight × normalized) / Σweights)',`${fmt(b.cost)} / 1,000,000 → Node ${best.node} wins`)];
       machines=[chip('Raw signals','6 measurements'),chip('Cost',fmt(b.cost)),chip('Bid tuple',`(${Math.floor(b.cost/v.bucket)}, 3, 2)`),chip('Winner','Node '+best.node,'success')];source='src/loadmon.rs · components; src/select.rs · cost_micros / winner_metric';
@@ -68,7 +80,7 @@ const FlowWorkbench = typeof document === 'undefined' ? null : (() => {
       machines=[chip('Request','42:8'),chip('Retry timer',actual+' ms'),chip('Reply filter','A selected · B refused'),chip('Application','one result','success')];source='src/client.rs · request / on_response / resend_takes';
       note='Default timeout 1 s, maximum 4 s, overall deadline 60 s. Take acknowledgement and competing-plan handling apply to the direct path.';
     } else if(component==='transport') {
-      controls=input('bytes','Encoded payload size',0,1048576,'bytes')+input('chunk','Illustrative read chunk',1,4096,'bytes');
+      controls=input('bytes','Encoded payload size',0,1048576,'bytes')+input('chunk','Illustrative read chunk',1,4096,'bytes')+input('missingTail','Withheld tail bytes',0,1048580,'bytes');
       const frame=FlowMath.frame(v.bytes),chunks=Math.ceil(frame.total/v.chunk);
       panels=[equation('Serialization','bincode::serialize(Frame)',`${fmt(v.bytes)} payload bytes`),equation('Wire prefix',frame.header.map(n=>n.toString(16).padStart(2,'0')).join(' '),`4-byte big-endian u32 + payload = ${fmt(frame.total)} bytes`),equation('Arbitrary TCP boundaries',`ceil(${frame.total} / ${v.chunk})`,`${chunks} illustrative chunks · read_exact reconstructs the frame`),equation('Decode only a complete frame','TCP bytes → Frame::Peer / Client / Admin → Event','Truncated or oversized frames return an error')];
       machines=[chip('Bincode',v.bytes+' bytes'),chip('Length header',frame.header.map(n=>n.toString(16).padStart(2,'0')).join(' ')),chip('TCP chunks',chunks+' reads'),chip('Event','decoded frame','success')];source='src/net.rs · read_frame / write_frame / connection';
@@ -172,7 +184,24 @@ const FlowWorkbench = typeof document === 'undefined' ? null : (() => {
     const raw=Number(input.value);
     if(!Number.isFinite(raw)){input.value=values[component][input.dataset.flowValue];return;}
     values[component][input.dataset.flowValue]=Math.round(FlowMath.clamp(raw,Number(input.min),Number(input.max)));
-    const key=input.dataset.flowValue;stop();render(true);el(`[data-flow-value="${key}"]`)?.focus();
+    const key=input.dataset.flowValue;stop();render(true);el(`[data-flow-value="${key}"]`)?.focus();if(typeof FlowStudio!=='undefined')FlowStudio.rebuild();
   });
-  return {shell,set,stop,render,model};
+  function snapshot(){return {component,method,scenario,phase,studioPolicy,values:structuredClone(values)};}
+  function edit(key,value){if(Object.hasOwn(values[component],key)&&Number.isFinite(value)){values[component][key]=value;stop();render();}}
+  function resetValues(id=component){if(defaults[id])values[id]={...defaults[id]};render();}
+  function restore(incoming){
+    if(!incoming||typeof incoming!=='object')return;
+    const original=component;
+    for(const id of Object.keys(defaults)){
+      if(!incoming[id]||typeof incoming[id]!=='object')continue;
+      component=id;const holder=document.createElement('div');holder.innerHTML=model().controls;
+      for(const input of holder.querySelectorAll('[data-flow-value]')){
+        const key=input.dataset.flowValue,value=incoming[id][key];
+        if(typeof value==='number'&&Number.isFinite(value))values[id][key]=Math.round(FlowMath.clamp(value,Number(input.min),Number(input.max)));
+      }
+    }
+    component=original;stop();render();
+  }
+  function setStudioPolicy(value){studioPolicy=['metric','random','static'].includes(value)?value:'metric';}
+  return {shell,set,stop,render,model,snapshot,edit,resetValues,restore,setStudioPolicy};
 })();

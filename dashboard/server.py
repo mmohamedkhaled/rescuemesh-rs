@@ -589,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.output(stream.getvalue(),content_type='application/zip',filename=f'rescuemesh-{run_id[:8]}.zip')
             if path.startswith('/physical-audit/'):
                 name=path[len('/physical-audit/'):] or 'index.html'
-                if name in ['resilience/','resilience/retest/']: name+='index.html'
+                if name in ['resilience/','resilience/retest/','performance/','performance/raft-status-retest/']: name+='index.html'
                 if name=='supplement/': name='supplement/index.html'
                 if name=='snapshots/': name='snapshots/index.html'
                 if name=='snapshots-preliminary/': name='snapshots-preliminary/index.html'
@@ -601,11 +601,13 @@ class Handler(BaseHTTPRequestHandler):
                 allowed.update({'snapshots-preliminary/'+file for file in ['index.html','report.md','conditions.csv','audit.json']})
                 allowed.update({prefix+file for prefix in ['resilience/','resilience/retest/'] for file in ['index.html','report.md','conditions.csv','audit.json','storage-audit.json','verification.json','verification.md','model-tests.txt','source-identities.json','stopped-processes.json']})
                 allowed.update({'resilience/test-logs/'+host+'.txt' for host in ['10.7.57.146','10.7.57.18','10.7.57.72','10.7.57.215','10.7.57.225','10.7.57.21']})
+                allowed.update({'performance/'+file for file in ['index.html','report.md','conditions.csv','trials.csv','summary.json','audit.json','storage-audit.json','topology-storage-audit.json','verification.json','verification.md','source-identities.json','stopped-processes.json','clock-audit-stream-early.json','clock-audit-stream-final.json','scale-throughput.svg','scale-latency.svg','scale-fulfilled.svg','scale-memory.svg','scale-cpu.svg','stress.svg','recovery.svg','soak.svg','membership-scale.svg']})
+                allowed.update({'performance/raft-status-retest/'+file for file in ['index.html','report.md','conditions.csv','trials.csv','summary.json','audit.json','storage-audit.json','source-identities.json','recovery.svg','original-regression.txt','corrected-regression.txt','diagnostic-source.patch']})
                 file=ROOT/'docs'/'physical-audit-2026-11-03'/name
                 if name not in allowed or not file.is_file():
                     return self.output({'error':'Physical campaign artifact not available'},404)
                 mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
-                      '.csv':'text/csv; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8'}
+                      '.csv':'text/csv; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.patch':'text/plain; charset=utf-8'}
                 return self.output(file.read_bytes(),content_type=mime[file.suffix])
             if path.startswith('/audit/'):
                 name=path[len('/audit/'):] or 'index.html'
@@ -619,7 +621,7 @@ class Handler(BaseHTTPRequestHandler):
                 mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
                       '.csv':'text/csv; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.pdf':'application/pdf'}
                 return self.output(file.read_bytes(),content_type=mime[file.suffix])
-            files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/flow.js':'flow.js','/flow-lab.js':'flow-lab.js','/flow.css':'flow.css','/favicon.svg':'favicon.svg'}
+            files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/flow.js':'flow.js','/flow-lab.js':'flow-lab.js','/flow.css':'flow.css','/flow-studio.js':'flow-studio.js','/flow-studio.css':'flow-studio.css','/favicon.svg':'favicon.svg'}
             if path in files:
                 mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'}
                 file=HERE/'static'/files[path]

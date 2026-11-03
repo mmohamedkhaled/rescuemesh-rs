@@ -29,6 +29,7 @@ def main():
         assert page.locator('#page-title').inner_text() == 'How RescueMesh works', 'Flow permalink did not open the page'
         page.locator('.nav[data-view=flow]').click()
         assert page.locator('#page-title').inner_text() == 'How RescueMesh works'
+        page.locator('.flow-reference').evaluate_all("nodes => nodes.forEach(node => node.open = true)")
         walks, total_steps = 0, 0
         for method in ['direct', 'paxos', 'raft']:
             page.select_option('#flow-method', method)
@@ -107,6 +108,7 @@ def main():
         page.locator('.nav[data-view=overview]').click()
         page.wait_for_timeout(2600)
         page.locator('.nav[data-view=flow]').click()
+        page.locator('.flow-reference').evaluate_all("nodes => nodes.forEach(node => node.open = true)")
         assert page.locator('[data-flow=play]').inner_text() == 'Play steps'
         page.set_viewport_size({'width': 390, 'height': 844})
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Page overflows on mobile'
