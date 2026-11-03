@@ -2,8 +2,17 @@
 
 This is the requested **12-hour replacement**, separate from the completed
 30-minute-limit regression campaign and the original aborted 24-hour attempt.
-Status: **prepared; launch not yet confirmed**. Planned coverage is not counted
-as executed coverage.
+Status: **running**, started **4 November 2026 at 00:07:52 Africa/Cairo**.
+The 12-hour workload deadline is **4 November at 12:07:52 Africa/Cairo**.
+Storage replay and independent analysis follow workload shutdown. Planned
+coverage is not counted as executed coverage.
+
+[Launch proof](scheduler-proof.json), [exact 43,200-second schedule](schedule.json),
+[detached process verification](detached-verification.json),
+[six-PC preparation](preparation.json), [binary identities](source-identities.json),
+[frozen harness hashes](harness-identities.json), [44 passing checks](harness-tests.txt)
+and [initial clock samples](clock-before.json) are retained here. The running
+physical harness revision is `494511ada0311ce36fa6c4f3036dc92043d18c37`.
 
 Controller: `cse1@10.7.57.215`. Fresh root:
 `/home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01`. Main port: `18001`.

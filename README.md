@@ -27,7 +27,10 @@ repeated experiments, and result charts. See [the dashboard guide](dashboard/REA
 Flow Studio now includes directed component animations, cinema view and editable
 beat pacing. See its [review rubric and iteration evidence](docs/animation-review-2026-11-03/iterations.md).
 The [test results index](docs/testing-results.md) links test code, physical reports
-and downloadable raw evidence. The [24-hour attempt](docs/physical-audit-2026-11-03/autonomous-24h/README.md)
+and downloadable raw evidence. The [12-hour campaign](docs/physical-audit-2026-11-04/autonomous-12h/README.md)
+is running from **00:07:52 to 12:07:52 Cairo on 4 November**, with snapshot-first
+rounds, one-hour soaks, an independent guard and automatic final analysis.
+The [24-hour attempt](docs/physical-audit-2026-11-03/autonomous-24h/README.md)
 stopped early after 29 passing trials and one Raft snapshot-harness error; its
 failed case and incomplete coverage remain explicit.
 The snapshot harness is now repaired: the [focused replacement](docs/physical-audit-2026-11-03/focused-30m/README.md)

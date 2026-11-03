@@ -1,5 +1,12 @@
 # Tests and published results
 
+**Running: 12-hour campaign**, 4 November 2026, **00:07:52–12:07:52 Cairo**.
+The [new autonomous run](physical-audit-2026-11-04/autonomous-12h/README.md)
+repeats the broad six-PC matrix, starts each round with snapshot recovery, and
+includes one-hour soaks for each method as the budget allows. Native evidence
+collection, deadline/capacity guarding, final storage replay and independent
+analysis are detached from SSH. Its planned cases are not completed results.
+
 Test source and reports are on branch
 [`physical-testing-flow-20261103`](https://github.com/mmohamedkhaled/rescuemesh-rs/tree/physical-testing-flow-20261103).
 The measurements below are separate campaigns; corrected retests and preliminary

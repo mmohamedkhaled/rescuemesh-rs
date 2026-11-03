@@ -1,0 +1,43 @@
+{
+  "captured_unix_s": 1793743672.3467934,
+  "supervisor_pid": 683991,
+  "analysis_waiter_pid": 684008,
+  "command": [
+    "python3",
+    "-u",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/tools/physical_24h.py",
+    "--root",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01",
+    "--port",
+    "18001",
+    "--profile",
+    "autonomous",
+    "--hours",
+    "12"
+  ],
+  "status": {
+    "status": "running",
+    "phase": "preflight",
+    "completed": 0,
+    "schedule": {
+      "started_unix_s": 1793743672.281394,
+      "deadline_unix_s": 1793786872.281394,
+      "hours": 12.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 683991,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18001,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+    }
+  },
+  "detached": true,
+  "started_at_cairo": "2026-11-04T00:07:52+02:00",
+  "deadline_at_cairo": "2026-11-04T12:07:52+02:00"
+}
