@@ -1,6 +1,12 @@
 {
-  "checked_unix_s": 1793743741.6481652,
+  "checked_unix_s": 1793743766.3296487,
   "processes": [
+    {
+      "role": "supervisor",
+      "pid": 683991,
+      "session_id": 683991,
+      "process_group": 683991
+    },
     {
       "role": "guard",
       "pid": 683992,
@@ -8,10 +14,16 @@
       "process_group": 683992
     },
     {
+      "role": "analysis-waiter",
+      "pid": 684008,
+      "session_id": 684008,
+      "process_group": 684008
+    },
+    {
       "role": "trial-worker",
-      "pid": 684308,
-      "session_id": 684308,
-      "process_group": 684308
+      "pid": 685524,
+      "session_id": 685524,
+      "process_group": 685524
     }
   ],
   "status": {
@@ -33,9 +45,9 @@
       "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
       "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
     },
-    "completed": 0,
+    "completed": 1,
     "current": {
-      "engine": "raft",
+      "engine": "paxos",
       "workers": 2,
       "seed_resources": 3000,
       "resource_clients": 1000,
@@ -60,7 +72,7 @@
       "duration": 60,
       "scenario": "forced-snapshot",
       "runner": "native",
-      "id": "0001-raft-forced-snapshot-metric-r1"
+      "id": "0002-paxos-forced-snapshot-metric-r1"
     }
   }
 }

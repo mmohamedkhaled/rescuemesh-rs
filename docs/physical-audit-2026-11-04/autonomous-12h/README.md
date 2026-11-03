@@ -14,6 +14,13 @@ coverage is not counted as executed coverage.
 and [initial clock samples](clock-before.json) are retained here. The running
 physical harness revision is `494511ada0311ce36fa6c4f3036dc92043d18c37`.
 
+At **00:13:00 Cairo**, four trials had passed, including all three initial
+forced-snapshot checks. Native events confirm newer snapshot installation beyond
+each fenced frontier. The guard saw all six hosts reachable, at least 10.3 GiB
+available RAM on every host, and no stop condition. See the
+[timestamped launch check](launch-status-check.json). This is an early checkpoint,
+not a completed 12-hour result.
+
 Controller: `cse1@10.7.57.215`. Fresh root:
 `/home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01`. Main port: `18001`.
 The pinned protocol/load binaries are copied from the verified focused campaign;
@@ -60,6 +67,12 @@ final analysis waiter run detached from SSH.
 automatically runs schema and lifecycle regressions. Duration-sensitive reports
 use the actual configured 12-hour schedule; interrupted cooling is marked
 cancelled/aborted rather than completed.
+[The successful GitHub CI run](https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41728219497)
+tested the same tool tree as the frozen physical harness; see
+[CI verification](ci-verification.json).
+
+The GitHub status files are timestamped launch captures. The controller commands
+below show live progress and, after shutdown, the actual final outcome.
 
 Inspect on the controller:
 
