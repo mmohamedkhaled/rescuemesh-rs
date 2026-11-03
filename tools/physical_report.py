@@ -19,9 +19,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_run import check as verify_raw, percentile, start_of
 
 
-def snapshot_proof_errors(proof, installed, require_fence=False):
+def snapshot_proof_errors(proof, installed, require_fence=False, engine=None):
     problems=[]
-    frontier=proof.get('old_max_slot_seen',proof['old_applied'])
+    engine=engine or proof.get('engine','paxos')
+    field='last_index' if engine=='raft' else 'max_slot_seen'
+    frontier=proof.get('offline_frontier',proof.get('old_'+field,proof['old_applied']))
     boundary=proof['observations'][-1]['healthy']
     if not proof['crossed'] or len(boundary)!=2 or not all(n['base_index']>frontier for n in boundary):
         problems.append('Offline peer was restarted before both healthy peers compacted beyond its position')
@@ -29,7 +31,10 @@ def snapshot_proof_errors(proof, installed, require_fence=False):
         problems.append('A newer snapshot was not installed on the returning peer')
     if require_fence:
         status=proof.get('fenced_status',{})
-        if not status.get('silent') or status.get('max_slot_seen')!=proof.get('old_max_slot_seen') or status.get('applied')!=proof['old_applied']:
+        if (type(frontier) is not int or frontier < proof['old_applied'] or
+                not status.get('silent') or status.get(field)!=frontier or
+                status.get('applied')!=proof['old_applied'] or
+                proof.get('frontier_field',field)!=field or proof.get('engine',engine)!=engine):
             problems.append('Snapshot frontier was not captured after fencing the peer')
     return problems
 
@@ -108,8 +113,9 @@ def audit_trial(directory, require_fence=False):
         proof = json.loads((directory / 'forced-snapshot.json').read_text())
         installed = [e for e in events if e.get('ev') == 'snapshot_installed' and e.get('node') == 3]
         boundary = proof['observations'][-1]['healthy']
-        frontier = proof.get('old_max_slot_seen',proof['old_applied'])
-        problems.extend(snapshot_proof_errors(proof,installed,require_fence))
+        field = 'last_index' if result['engine']=='raft' else 'max_slot_seen'
+        frontier = proof.get('offline_frontier',proof.get('old_'+field,proof['old_applied']))
+        problems.extend(snapshot_proof_errors(proof,installed,require_fence,result['engine']))
         result.update(offline_applied=proof['old_applied'],offline_frontier=frontier,healthy_base_at_restart=[n['base_index'] for n in boundary],
                       installed_snapshot_index=max((e['index'] for e in installed),default=None))
     if scenario == 'transfer':

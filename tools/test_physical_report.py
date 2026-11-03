@@ -11,6 +11,21 @@ def sample(rate, flag='--no-pre-vote'):
 
 
 class PhysicalReportTests(unittest.TestCase):
+    def test_raft_snapshot_proof_checks_log_tail_not_applied_or_paxos_slot(self):
+        proof=dict(engine='raft',frontier_field='last_index',offline_frontier=100,
+                   old_applied=10,old_last_index=100,crossed=True,
+                   fenced_status=dict(applied=10,last_index=100,silent=True),
+                   observations=[dict(healthy=[dict(base_index=101),dict(base_index=102)])])
+        self.assertEqual(snapshot_proof_errors(proof,[dict(index=200)],True,'raft'),[])
+        proof['observations'][-1]['healthy'][0]['base_index']=50
+        self.assertTrue(snapshot_proof_errors(proof,[dict(index=200)],True,'raft'))
+        proof['observations'][-1]['healthy'][0]['base_index']=101
+        proof['fenced_status']['last_index']=101
+        self.assertTrue(snapshot_proof_errors(proof,[dict(index=200)],True,'raft'))
+        proof['fenced_status']['last_index']=100
+        proof['frontier_field']='max_slot_seen'
+        self.assertTrue(snapshot_proof_errors(proof,[dict(index=200)],True,'raft'))
+
     def test_snapshot_proof_uses_fenced_highest_slot_including_unapplied_work(self):
         proof=dict(old_applied=10,old_max_slot_seen=100,crossed=True,
                    fenced_status=dict(applied=10,max_slot_seen=100,silent=True),

@@ -68,6 +68,33 @@ def block(repetition):
     return [t for t in cases if t['scenario'] != 'soak'] + [t for t in cases if t['scenario'] == 'soak']
 
 
+def focused_block():
+    """One finite critical-path campaign; snapshot compatibility is tested first."""
+    cases = []
+    dimensions = [
+        dict(scenario='forced-snapshot', runner='native', users=16, duration=30),
+        dict(scenario='scale', users=4, duration=20),
+        dict(scenario='scale', users=512, duration=20),
+        dict(scenario='stress', users=1024, duration=40),
+        dict(scenario='crash-recovery', users=128, duration=40, fault_at=10, fault_duration=5),
+        dict(scenario='quorum-recovery', users=128, duration=40, fault_at=10, fault_duration=5),
+        dict(scenario='partition', runner='resilience', users=16, duration=25),
+        dict(scenario='delay-loss-duplicate', runner='resilience', users=16, duration=25),
+        dict(scenario='full-restart', runner='resilience', users=16, duration=25),
+        dict(scenario='soak', users=8, duration=90, effort=3000,
+             all_client_flags=['--think-ms','100']),
+    ]
+    for dimension in dimensions:
+        for engine in ['raft','paxos','direct']:
+            common = dict(engine=engine, policy='metric', workers=2, seed_resources=3000,
+                          resource_clients=1000, node_flags=['--snapshot-every','2000'],
+                          config_flags=['--lease-ms','500','--retain-ms','1800000'],
+                          effort=300, warmup=3, sample_ms=500, repetition=1,
+                          seed=41001, victim=3)
+            cases.append(dict(common, **dimension))
+    return cases
+
+
 def ssh():
     return ['ssh', '-i', str(Path.home()/'.ssh/rescuemesh_rs'), '-o', 'BatchMode=yes',
             '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
@@ -139,7 +166,7 @@ def report(root, status):
                                       throughput_each=[r.get('throughput') for r in v]) for k,v in groups.items()},
                    scope='Physical SIGKILL/restart, scoped user-space peer proxies, static membership. No power-loss, disk-full, Byzantine, or dynamic-membership proof. Direct owner restart fencing remains open. Runtime includes startup, collection, audits and cooling intervals.')
     save(root/'report/summary.json', summary)
-    text = '# Autonomous 24-hour physical campaign\n\n'
+    text = '# ' + ('Focused physical campaign' if summary['schedule'].get('profile')=='focused' else 'Autonomous 24-hour physical campaign') + '\n\n'
     text += f"Status: **{status}**. {len(rows)} executions, {summary['passed']} passed, {summary['failed']} findings.\n\n"
     text += f"Native measured completions: {totals['completed']:,}; failed requests: {totals['failed_requests']:,}; late replies: {totals['answered_late']:,}; unmet plans: {totals['unmet_plans']:,}.\n\n"
     text += 'Late and unmet replies are separate outcomes and remain visible even when a trial passes convergence checks. Missing/aborted trials are not passing trials.\n\n'
@@ -206,7 +233,12 @@ def supervise(args):
         raise RuntimeError('Immutable schedule already exists: do not silently restart/relabel a run')
     (root/'report').mkdir(exist_ok=True)
     start = time.time()
+    focused = args.profile == 'focused'
+    planned = focused_block() if focused else None
     schedule = dict(started_unix_s=start, deadline_unix_s=start+args.hours*3600, hours=args.hours,
+                    profile=args.profile, intended_trials=len(planned) if focused else None,
+                    completion='finite planned matrix' if focused else 'repeat rounds until deadline',
+                    storage_audit_timeout_s=300 if focused else 3600,
                     controller_pid=os.getpid(), boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
                     port=args.port, source_identities='source-identities.json',
                     stop_command='touch '+str(root/'STOP'), mechanism='detached setsid supervisor + independent deadline/capacity guard',
@@ -214,21 +246,25 @@ def supervise(args):
                     continuation='fresh case IDs and clusters; no failed case is retried or hidden')
     save(root/'schedule.json', schedule)
     env = SimpleNamespace(root=str(root), port=args.port, repeats=1)
-    Performance(env).preflight()
+    save(root/'status.json',dict(status='running',phase='preflight',completed=0,schedule=schedule))
     guard_log = (root/'guard.log').open('a')
     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--root', str(root), '--guard', '--controller-pid', str(os.getpid())],
                      stdout=guard_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-    manifest = dict(kind='autonomous-24h', schedule=schedule, cloud=CLOUD, clients=CLIENTS, port=args.port, plan=[])
+    manifest = dict(kind='focused-critical' if focused else 'autonomous-24h', schedule=schedule,
+                    cloud=CLOUD, clients=CLIENTS, port=args.port, plan=[])
+    if focused:
+        manifest['intended_plan'] = planned
     save(root/'evidence/manifest.json', manifest)
     results = []
     sequence = 0
     final = 'completed'
     try:
+        Performance(env).preflight()
         round_no = 0
         while time.time() < schedule['deadline_unix_s']-180:
             round_no += 1
             admitted = 0
-            for t in block(round_no):
+            for t in (planned if focused else block(round_no)):
                 if (root/'guard-stop.json').exists() or (root/'STOP').exists():
                     final = 'cancelled' if (root/'STOP').exists() else 'aborted'
                     break
@@ -265,14 +301,18 @@ def supervise(args):
                     final = 'completed-with-findings' if clean['clean'] else 'aborted'
                     break
             else:
-                if not admitted:
+                if focused or not admitted:
                     break
                 continue
             break
         # Do not call a safety-stopped short run a completed 24-hour run.
         if time.time()<schedule['deadline_unix_s']-180 and final=='completed-with-findings':
             final='aborted'
-        if final=='completed':
+        if focused and final=='completed' and len(results)!=len(planned):
+            final='aborted'
+            save(root/'budget-exhausted.json',dict(executed=len(results),planned=len(planned),
+                                                 reason='Not all focused cases fit before the workload deadline'))
+        if final=='completed' and not focused:
             save(root/'status.json',dict(status='running',phase='deadline-cooling',completed=len(results),schedule=schedule))
             while time.time()<schedule['deadline_unix_s'] and not (root/'STOP').exists() and not (root/'guard-stop.json').exists():time.sleep(1)
     except Exception as error:
@@ -288,7 +328,7 @@ def supervise(args):
                 audit = subprocess.run([sys.executable,str(root/'tools/physical_storage_audit.py'),'--evidence',str(root/'evidence'),
                                     '--direct-binary',str(root/'direct/target/release/rm-audit-log'),
                                     '--raft-binary',str(root/'raft/target/release/rm-audit-log'),
-                                    '--out',str(root/'report/storage-audit.json'),'--applied-prefix-on-gap'],stdout=log,stderr=subprocess.STDOUT,timeout=3600)
+                                    '--out',str(root/'report/storage-audit.json'),'--applied-prefix-on-gap'],stdout=log,stderr=subprocess.STDOUT,timeout=schedule['storage_audit_timeout_s'])
             audit_code = audit.returncode
         except Exception as error:
             save(root/'report/storage-audit-error.json',dict(error=repr(error)))
@@ -301,8 +341,10 @@ def supervise(args):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root',type=Path,required=True);p.add_argument('--port',type=int,default=17901)
-    p.add_argument('--hours',type=float,default=24);p.add_argument('--trial');p.add_argument('--guard',action='store_true');p.add_argument('--controller-pid',type=int)
+    p.add_argument('--profile',choices=['autonomous','focused'],default='autonomous')
+    p.add_argument('--hours',type=float);p.add_argument('--trial');p.add_argument('--guard',action='store_true');p.add_argument('--controller-pid',type=int)
     a=p.parse_args();a.root=a.root.resolve()
+    if a.hours is None:a.hours=.5 if a.profile=='focused' else 24
     if not a.root.name.startswith('rescuemesh-rs-campaign-') or not 0<a.hours<=24 or not 1024<=a.port<=65520:p.error('dedicated root, hours in (0,24], valid port required')
     return worker(a) if a.trial else guard(a) if a.guard else supervise(a)
 

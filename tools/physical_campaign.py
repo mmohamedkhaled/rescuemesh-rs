@@ -52,6 +52,28 @@ def complete_check(check, direct=False):
     return 'CONSISTENT' in check
 
 
+def snapshot_frontier(engine, status, require_fence=False):
+    """Highest retained/accepted position, including work not yet applied.
+
+    Raft's last log index and Paxos's highest seen slot are different API fields.
+    Never substitute the applied index: that can falsely prove snapshot recovery.
+    """
+    fields = {'raft': 'last_index', 'paxos': 'max_slot_seen', 'direct': 'max_slot_seen'}
+    if engine not in fields:
+        raise ValueError(f'Unsupported snapshot engine: {engine}')
+    field = fields[engine]
+    if not isinstance(status, dict):
+        raise ValueError(f'{engine} snapshot status is missing')
+    values = {key: status.get(key) for key in [field, 'applied', 'base_index']}
+    if any(type(value) is not int or value < 0 for value in values.values()):
+        raise ValueError(f'{engine} snapshot status requires nonnegative integer {field}, applied and base_index')
+    if not values['base_index'] <= values['applied'] <= values[field]:
+        raise ValueError(f'{engine} snapshot status has inconsistent base/applied/{field} frontiers')
+    if require_fence and status.get('silent') is not True:
+        raise ValueError('Snapshot target must be fenced before its frontier is captured')
+    return field, values[field]
+
+
 class Campaign:
     def __init__(self, args):
         self.args = args
@@ -157,7 +179,13 @@ class Campaign:
         record = dict(trial, status='running', started=time.time())
         self.save(self.out / 'progress.json', dict(total=self.args.total, completed=len(self.results), current=record))
         try:
-            self.save(dest / 'nodes-before.json', self.start(trial))
+            initial = self.start(trial)
+            self.save(dest / 'nodes-before.json', initial)
+            if trial['scenario'] == 'forced-snapshot':
+                # Catch incompatible status APIs before launching load or killing a peer.
+                self.save(dest / 'snapshot-status-preflight.json', [
+                    dict(node=n['id'], field=snapshot_frontier(trial['engine'], n)[0],
+                         frontier=snapshot_frontier(trial['engine'], n)[1]) for n in initial])
             effort = trial.get('effort', 100)
             (dest / 'config.txt').write_text(self.ctl('config', '--policy', trial['policy'], '--effort', effort, *trial.get('config_flags', [])))
             if trial['engine'] != 'direct':
@@ -200,8 +228,11 @@ class Campaign:
                     (dest / 'fence.txt').write_text(self.ctl('silence', '--node', 3, '--ms', 120000))
                     time.sleep(.25)
                 before_crash = json.loads(self.ctl('json'))[2]
-                if forced and not before_crash['silent']:
-                    raise RuntimeError('Snapshot target did not enter silence before its position was captured')
+                if forced:
+                    field, frontier = snapshot_frontier(trial['engine'], before_crash, require_fence=True)
+                    proof = dict(engine=trial['engine'], frontier_field=field, offline_frontier=frontier,
+                                 old_applied=before_crash['applied'], fenced_status=before_crash,
+                                 **{'old_' + field: frontier})
                 host, pid, data = next(item for item in self.owned if item[0] == CLOUD[2])
                 guard = f"test -r /proc/{pid}/cmdline && tr '\\0' ' ' </proc/{pid}/cmdline | grep -F -- {shlex.quote(str(data))} >/dev/null && kill -KILL {pid}"
                 self.remote(host, guard)
@@ -212,13 +243,13 @@ class Campaign:
                     while True:
                         healthy = json.loads(self.ctl('json'))[:2]
                         observations.append(dict(time=time.time(), healthy=[dict(id=n['id'],applied=n['applied'],base_index=n['base_index']) for n in healthy]))
-                        if all(n['base_index'] > before_crash['max_slot_seen'] for n in healthy):
+                        if len(healthy) == 2 and all(n['base_index'] > frontier for n in healthy):
                             break
                         if time.monotonic() >= deadline:
-                            self.save(dest / 'forced-snapshot.json', dict(old_applied=before_crash['applied'],old_max_slot_seen=before_crash['max_slot_seen'],fenced_status=before_crash,observations=observations,crossed=False))
+                            self.save(dest / 'forced-snapshot.json', dict(proof, observations=observations, crossed=False))
                             raise RuntimeError('Healthy peers did not compact beyond the offline peer within 25 s')
                         time.sleep(.5)
-                    self.save(dest / 'forced-snapshot.json', dict(old_applied=before_crash['applied'],old_max_slot_seen=before_crash['max_slot_seen'],fenced_status=before_crash,observations=observations,crossed=True))
+                    self.save(dest / 'forced-snapshot.json', dict(proof, observations=observations, crossed=True))
                 else:
                     time.sleep(2)
                 flags = ['--system-cpu', '--workers', str(trial.get('workers', 2)), *trial.get('node_flags', [])]

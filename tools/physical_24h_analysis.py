@@ -52,10 +52,24 @@ def analyse(directory):
     if result['scenario'].endswith('-recovery'):
         recovery=recovery_metrics(result,json.loads((directory/'recovery-events.json').read_text()),good,clients)
         problems.extend(recovery['problems'])
+    snapshot=None
+    if result['scenario']=='forced-snapshot':
+        from physical_report import snapshot_proof_errors
+        proof=json.loads((directory/'forced-snapshot.json').read_text())
+        events=[json.loads(line) for line in (directory/'node3/events.jsonl').read_text().splitlines() if line.strip()]
+        installed=[e for e in events if e.get('ev')=='snapshot_installed' and e.get('node')==3]
+        problems.extend(snapshot_proof_errors(proof,installed,require_fence=True,engine=result['engine']))
+        snapshot=dict(frontier_field=proof['frontier_field'],offline_frontier=proof['offline_frontier'],
+                      offline_applied=proof['old_applied'],healthy_base_at_restart=[n['base_index'] for n in proof['observations'][-1]['healthy']],
+                      installed_snapshot_index=max((e['index'] for e in installed),default=None))
+    if result.get('runner')=='resilience':
+        from physical_resilience_report import audit as audit_fault
+        problems.extend(audit_fault(directory)['audit_problems'])
     from physical_performance_report import bin_completions
     common_start=max(c['measured_start_unix_ms'] for c in clients);common_end=min(c['measured_end_unix_ms'] for c in clients)
     timeline=bin_completions(good,common_start,0,max(0,math.floor((common_end-common_start)/1000)))
-    first=timeline[:60];last=timeline[-60:]
+    width=min(60,len(timeline)//2)
+    first=timeline[:width];last=timeline[-width:] if width else []
     early=statistics.mean(b['completed'] for b in first) if first else None
     late=statistics.mean(b['completed'] for b in last) if last else None
     output={k:result[k] for k in ['id','engine','scenario','policy','users','duration','warmup','effort','repetition','seed','status']}
@@ -65,8 +79,8 @@ def analyse(directory):
                   p95_ms=percentile(latencies,95),p99_ms=percentile(latencies,99),
                   answered_late=sum(c['answered_late'] for c in clients),unmet_plans=sum(c['unmet_plans'] for c in clients),
                   retries_total=sum(c['retries_total'] for c in clients),warmup_failed=sum(c['warmup_failed'] for c in clients),
-                  resources=resource,recovery=recovery,problems=sorted(set(problems)),warnings=warnings,
-                  soak=dict(first_60s_throughput=early,last_60s_throughput=late,
+                  resources=resource,recovery=recovery,snapshot=snapshot,problems=sorted(set(problems)),warnings=warnings,
+                  soak=dict(window_s=width,first_window_throughput=early,last_window_throughput=late,
                             change_percent=100*(late/early-1) if early else None) if result['scenario']=='soak' else None,
                   input_sha256={str(p.relative_to(directory)):digest(p) for p in directory.rglob('*') if p.is_file() and p.suffix in ['.csv','.json','.jsonl','.txt']})
     for key in ['completed','failed_requests','throughput','answered_late','unmet_plans']:
@@ -146,9 +160,14 @@ def main():
         with (out/'conditions.csv').open('w') as f:w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
     charts=[scenario for scenario in ['scale','membership-scale','stress'] if chart(records,scenario,out/(scenario+'.svg'))]
     schedule=json.loads((r/'schedule.json').read_text());state=json.loads((r/'status.json').read_text())
-    md='# Independent 24-hour campaign analysis\n\n'
+    focused=schedule.get('profile')=='focused'
+    title='Focused physical campaign' if focused else '24-hour campaign'
+    md='# Independent '+title+' analysis\n\n'
     md+=f"Controller status: **{state.get('status')}**. Independently analysed {len(records)} executions; {len(errors)} executions could not be analysed.\n\n"
-    md+='This is a 24-hour wall-clock campaign window, including setup, fault control, collection and cooling. It is not 24 hours of continuous load on every engine. One-hour soaks are separate uninterrupted trials. Each repetition uses a fresh cluster.\n\n'
+    if focused:
+        md+=f"Finite critical-path matrix with a {schedule['hours']*60:g}-minute workload deadline; storage replay and independent analysis run after load stops. The 90-second steady runs do not establish long-term endurance. Each trial uses a fresh cluster.\n\n"
+    else:
+        md+='This is a 24-hour wall-clock campaign window, including setup, fault control, collection and cooling. It is not 24 hours of continuous load on every engine. One-hour soaks are separate uninterrupted trials. Each repetition uses a fresh cluster.\n\n'
     md+='Latencies are pooled from raw requests inside each trial, then condition means and two-sided 95% t intervals are calculated over repetitions. Three client streams are not three repetitions. A missing interval means insufficient repetitions. Late replies, failed requests and unmet plans are separate. No condition with an audit finding enters the charts.\n\n'
     md+='| Engine / scenario / policy | Users × clients | Servers | Reps | Throughput mean | p99 mean ms | Findings |\n|---|---:|---:|---:|---:|---:|---:|\n'
     for t in rows:md+=f"| {t['engine']} / {t['scenario']} / {t['policy']} | {t['users_per_client']} × {t['clients']} | {t['servers']} | {t['repetitions']} | {t['throughput_mean']:.1f} | {t['p99_ms_mean']:.1f} | {t['findings']} |\n"
@@ -156,10 +175,10 @@ def main():
     for t in records:
         if t['recovery']:
             recovery=t['recovery'];md+=f"- {t['id']}: service {json.dumps(recovery.get('throughput_90pct_after_restore'))}; service + latency {json.dumps(recovery.get('throughput_and_latency_after_restore'))}.\n"
-        if t['soak']:md+=f"- {t['id']}: one-hour soak {json.dumps(t['soak'])}; RSS fit {t['resources'].get('rss_fitted_mb_per_min')} MiB/min. Retained outcomes affect memory; slope alone is not proof of a leak.\n"
+        if t['soak']:md+=f"- {t['id']}: {t['duration']}-second steady run {json.dumps(t['soak'])}; RSS fit {t['resources'].get('rss_fitted_mb_per_min')} MiB/min. Retained outcomes affect memory; slope alone is not proof of a leak.\n"
     md+='\n## Scope and findings\n\n'+json.dumps(dict(unanalysed=errors,findings=[dict(trial=t['id'],problems=t['problems']) for t in records if t['problems']]),indent=2)+'\n\nStatic 3/4/5-server placement adds physical compute; it is not dynamic membership. SIGKILL is not power loss. User-space peer proxies do not model all WAN behavior. Direct owner claims remain volatile across owner restart. Native timelines only expose the first three servers in 4/5-member runs, so aggregate process-resource comparisons for those cases are explicitly unavailable. Final retained-storage replay is reported separately in ../storage-audit.json.\n'
     (out/'report.md').write_text(md)
-    page='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>RescueMesh 24-hour campaign</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:40px auto;padding:20px;color:#172e42}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 monospace}img{width:100%;max-width:760px}a{color:#087b70}</style><h1>RescueMesh · 24-hour physical campaign</h1><p><a href="report.md">Full report</a> · <a href="conditions.csv">Condition data</a> · <a href="audit.json">Audit findings</a></p>'
+    page='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>RescueMesh '+html.escape(title)+'</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:40px auto;padding:20px;color:#172e42}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 monospace}img{width:100%;max-width:760px}a{color:#087b70}</style><h1>RescueMesh · '+html.escape(title)+'</h1><p><a href="report.md">Full report</a> · <a href="conditions.csv">Condition data</a> · <a href="audit.json">Audit findings</a></p>'
     page+=''.join(f'<img src="{c}.svg" alt="{html.escape(c)} throughput condition means and 95 percent intervals">' for c in charts)
     page+='<pre>'+html.escape(md)+'</pre></html>';(out/'index.html').write_text(page)
     save(out/'analysis-provenance.json',dict(generated_unix_s=time.time(),schedule=schedule,script_sha256=digest(Path(__file__)),source_identities_sha256=digest(r/'source-identities.json'),controller_state=state,interim=a.interim))
