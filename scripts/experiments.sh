@@ -18,6 +18,15 @@
 #   prevote    election churn with and without pre-vote / check-quorum
 #   durability fsync on against fsync off
 #
+# Experiments added for the demonstration (each sampled with --sample-ms, so figures can show the
+# nodes' bid cost, queue and log position over time):
+#   dynamic     load rises and falls in steps (ramp); which peers win the elections as it changes
+#   hotspot     a slowness that moves from node 1 to 2 to 3; the elections follow it away
+#   dose        how strongly the policy reacts to a slow peer: slow-node delay 0..200 ms
+#   victim      a silent coordinator against a silent worker: which failure costs more
+#   convergence outage of 2..20 s: recovery time and replayed entries against outage length
+#   stress      beyond the scale range (128..1024 users): where it saturates, and whether it fails
+#
 # Afterwards: python3 scripts/plot.py <out>
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -36,10 +45,13 @@ LOCAL=1; [[ "$NODES" == 127.0.0.1:* || -n "${MANAGED:-}" ]] || LOCAL=0
 if [[ "$MODE" == full ]]; then
   OUT=${OUT:-results/full}; RUNS=${RUNS:-30}; REQ=${REQ:-10000}
   USERS_LIST=${USERS_LIST:-"1 4 8 16 32 64 128"}; FAIL_USERS=${FAIL_USERS:-"8 32 64"}; PERIODIC_USERS=${PERIODIC_USERS:-"16 64"}
+  DEMO_RUNS=${DEMO_RUNS:-10}; DELAYS=${DELAYS:-"0 10 25 50 100 200"}; OUTAGES=${OUTAGES:-"2 5 10 15 20"}; STRESS_USERS=${STRESS_USERS:-"128 256 512 1024"}
 else
   OUT=${OUT:-results/quick}; RUNS=${RUNS:-3}; REQ=${REQ:-1500}
   USERS_LIST=${USERS_LIST:-"4 16 48"}; FAIL_USERS=${FAIL_USERS:-"16"}; PERIODIC_USERS=${PERIODIC_USERS:-"16"}
+  DEMO_RUNS=${DEMO_RUNS:-2}; DELAYS=${DELAYS:-"0 25 100"}; OUTAGES=${OUTAGES:-"3 10"}; STRESS_USERS=${STRESS_USERS:-"128 512"}
 fi
+SAMPLE=${SAMPLE:-200}
 EFFORT=${EFFORT:-300}
 
 ctl() { "$BIN/rm-ctl" --nodes "$NODES" "$@"; }
@@ -150,6 +162,88 @@ if want durability && [[ $LOCAL == 1 ]]; then
         load run --policy metric --effort "$EFFORT" --users "$users" --requests "$REQ" --warmup 2 \
           --seed "$run" --run "$run" --label "$name" --out "$OUT/durability/${name}_u${users}_r${run}"
       done
+    done
+  done
+fi
+
+# ----- experiments for the demonstration scenarios -----
+
+if want dynamic; then
+  # Scenario "normal operation": 4 -> 24 -> 64 -> 8 users. Under bidding, which peer wins follows
+  # the queues; under random it does not look at them.
+  fresh
+  for policy in metric random; do
+    for run in $(seq 1 $DEMO_RUNS); do
+      load run --policy "$policy" --effort "$EFFORT" --ramp 0:4,10:24,20:64,30:8 --duration 40 --warmup 2 \
+        --sample-ms "$SAMPLE" --seed "$run" --run "$run" --label "$policy" --out "$OUT/dynamic/${policy}_r${run}"
+      sleep 3
+    done
+  done
+fi
+
+if want hotspot; then
+  # Scenario "load imbalance", moving: node 1, then 2, then 3 is slow for 8 s each.
+  fresh
+  for policy in metric random; do
+    for run in $(seq 1 $DEMO_RUNS); do
+      load run --policy "$policy" --effort "$EFFORT" --users 16 --duration 34 --warmup 2 \
+        --slow-plan 3:1:60:8000,13:2:60:8000,23:3:60:8000 \
+        --sample-ms "$SAMPLE" --seed "$run" --run "$run" --label "$policy" --out "$OUT/hotspot/${policy}_r${run}"
+      sleep 3
+    done
+  done
+fi
+
+if want dose; then
+  # How strong is the reaction? The added delay on node 3 grows; static is left out (it always elects node 3).
+  fresh
+  for policy in metric random; do
+    for delay in $DELAYS; do
+      for run in $(seq 1 $DEMO_RUNS); do
+        if [[ $delay == 0 ]]; then slow=(); else slow=(--slow-at 0 --slow-node 3 --slow-delay-ms "$delay" --slow-ms 20000); fi
+        load run --policy "$policy" --effort "$EFFORT" --users 16 --duration 15 --warmup 2 "${slow[@]}" \
+          --seed "$run" --run "$run" --label "${policy}_d${delay}" --out "$OUT/dose/${policy}_d${delay}_r${run}"
+        sleep 3
+      done
+    done
+  done
+fi
+
+if want victim; then
+  # Scenario "server failure": the same 10 s silence hits the coordinator or a worker.
+  fresh
+  for who in leader worker; do
+    for run in $(seq 1 $DEMO_RUNS); do
+      load run --policy metric --effort "$EFFORT" --users 32 --duration 24 --warmup 2 \
+        --silence-at 4 --silence-node "$who" --silence-ms 10000 \
+        --sample-ms "$SAMPLE" --seed "$run" --run "$run" --label "$who" --out "$OUT/victim/${who}_r${run}"
+      sleep 3
+    done
+  done
+fi
+
+if want convergence; then
+  # Scenario "server recovery": the coordinator is silent for 2..20 s; how long does the returning
+  # node take to replay what it missed, and how much was there to replay?
+  fresh
+  for secs in $OUTAGES; do
+    for run in $(seq 1 $DEMO_RUNS); do
+      load run --policy metric --effort "$EFFORT" --users 32 --duration $(( secs + 14 )) --warmup 2 \
+        --silence-at 4 --silence-node leader --silence-ms $(( secs * 1000 )) \
+        --sample-ms 100 --seed "$run" --run "$run" --label "s${secs}" --out "$OUT/convergence/s${secs}_r${run}"
+      sleep 3
+    done
+  done
+fi
+
+if want stress; then
+  # Beyond the scale range: closed-loop users until the coordinator saturates.
+  fresh
+  for users in $STRESS_USERS; do
+    for run in $(seq 1 $DEMO_RUNS); do
+      load run --policy metric --effort "$EFFORT" --users "$users" --duration 20 --warmup 3 \
+        --sample-ms 500 --seed "$run" --run "$run" --label metric --out "$OUT/stress/u${users}_r${run}"
+      sleep 3
     done
   done
 fi

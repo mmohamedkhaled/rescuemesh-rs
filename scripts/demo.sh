@@ -4,6 +4,9 @@
 #
 #   scripts/demo.sh            run all scenarios
 #   scripts/demo.sh 3          run only scenario 3 (cluster must already be up)
+#   scripts/demo.sh 6          a short scale/stress sweep
+#
+# Afterwards, one figure per scenario: python3 scripts/plot_demo.py results/demo
 #
 # For the six-machine demo, start rm-node on each cloud machine yourself and set
 #   NODES=host1:7001,host2:7001,host3:7001 scripts/demo.sh
@@ -34,8 +37,10 @@ mkdir -p "$OUT"
 if want 1; then
   say "1. Normal operation: different peers are elected as load changes"
   ctl status
-  load run --policy metric --users "$USERS" --duration 10 --label normal --out "$OUT/normal"
-  echo "Look at 'shares': each peer won roughly a third of the elections."
+  # The load changes in steps: 4, then 24, then 64, then 8 users.
+  load run --policy metric --ramp 0:4,8:24,16:64,24:8 --duration 32 --label normal --out "$OUT/normal" --sample-ms 200
+  echo "Look at 'shares': each peer won part of the elections. Per-second winners (node1,node2,node3):"
+  cut -d, -f1,2,5,6,7 "$OUT/normal/timeline.csv" | column -s, -t
   ctl status
   ctl check
 fi
@@ -43,7 +48,7 @@ fi
 if want 2; then
   say "2. Load imbalance: node 3 becomes slow 3 s into the run"
   load run --policy metric --users "$USERS" --duration 15 --label imbalance --out "$OUT/imbalance" \
-    --slow-at 3 --slow-node 3 --slow-delay-ms 60 --slow-ms 12000
+    --slow-at 3 --slow-node 3 --slow-delay-ms 60 --slow-ms 12000 --sample-ms 200
   echo "Per-second completions by worker (node1,node2,node3):"
   cut -d, -f1,2,5,6,7 "$OUT/imbalance/timeline.csv" | column -s, -t
   echo "Node 3's share drops after second 3: its bids carry its longer queue and service time."
@@ -54,7 +59,7 @@ if want 3; then
   say "3. Server failure: the coordinator goes silent for 8 s under load"
   ctl status
   load run --policy metric --users "$USERS" --duration 20 --label failure --out "$OUT/failure" \
-    --silence-at 5 --silence-node leader --silence-ms 8000
+    --silence-at 5 --silence-node leader --silence-ms 8000 --sample-ms 100
   echo "Per-second completions by worker (node1,node2,node3) and retried requests:"
   cut -d, -f1,2,4,5,6,7,8 "$OUT/failure/timeline.csv" | column -s, -t
   echo "No request failed; the silent node's column is zero while it is away."
@@ -78,3 +83,18 @@ if want 5; then
   ctl status
   ctl check
 fi
+
+if want 6; then
+  say "6. Scale/stress: throughput and latency as users grow"
+  for users in ${STRESS_USERS:-4 16 64 256}; do
+    for run in 1 2 3; do
+      load run --policy metric --users "$users" --duration 8 --warmup 2 --seed "$run" --run "$run" \
+        --label metric --out "$OUT/scale/u${users}_r${run}"
+    done
+  done
+  "$BIN/rm-load" aggregate --in "$OUT/scale/runs.csv"
+  echo "Means and 95% intervals per load level are in $OUT/scale/aggregate.csv."
+fi
+
+echo
+echo "Figures for every scenario: python3 scripts/plot_demo.py $OUT"

@@ -45,9 +45,13 @@ fault and load injection during a run (times are seconds after the warm-up):
   --silence-at S --silence-node N|leader|worker --silence-ms MS
   --burn-at S --burn-node N --burn-threads T --burn-ms MS
   --slow-at S --slow-node N --slow-delay-ms X --slow-ms MS
+  --slow-plan S:N:X:MS,...   several slow periods, e.g. a hotspot that moves from node to node
+  --ramp S:U,S:U,...   change the number of active users at S seconds (e.g. 0:4,10:32,20:64,30:8);
+                       --users is raised to the largest U
   --transfer-at S      the coordinator hands its role to the next peer (a planned change, no failure)
   --chaos-drop PCT --chaos-dup PCT   every node drops / duplicates that share of its peer messages for the whole run
   --sample-ms MS       record every node's queue, CPU, memory and log size every MS ms (nodes_timeline.csv)
+Every injection is written to injections.csv (time, kind, node, value, ms) next to the results.
 ";
 
 #[derive(Clone)]
@@ -67,7 +71,10 @@ struct Params {
     label: String,
     silence: Option<(f64, String, u64)>,
     burn: Option<(f64, usize, u32, u64)>,
-    slow: Option<(f64, usize, u64, u64)>,
+    /// Slow periods: (at, node, delay_ms, duration_ms).
+    slow: Vec<(f64, usize, u64, u64)>,
+    /// Active users from a given second on, in time order; empty means all users all the time.
+    ramp: Vec<(f64, usize)>,
     transfer_at: Option<f64>,
     /// Percent of peer messages dropped and duplicated by every node during the run.
     chaos: (f64, f64),
@@ -328,6 +335,10 @@ async fn run_once(p: &Params) -> RunSummary {
             let mut seq = 0u64;
             let mut out = Vec::new();
             while !stop.load(Ordering::Relaxed) {
+                if u >= active_users(&p.ramp, t0.elapsed().as_secs_f64() - p.warmup_s, p.users) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    continue;
+                }
                 if let Some(limit) = p.requests {
                     // The request budget counts only measured requests.
                     if t0.elapsed() >= warmup && issued.fetch_add(1, Ordering::Relaxed) >= limit {
@@ -397,7 +408,9 @@ async fn run_once(p: &Params) -> RunSummary {
         })
     });
 
-    // Scheduled injections, relative to the end of the warm-up.
+    // Scheduled injections, relative to the end of the warm-up. Each is also written to
+    // injections.csv so that figures can mark when it happened.
+    let mut injections: Vec<(f64, &str, usize, u64, u64)> = Vec::new();
     let mut fault: Option<(f64, NodeId, u64)> = None;
     let fault_task = p.silence.clone().map(|(at, who, ms)| {
         let nodes = p.nodes.clone();
@@ -417,6 +430,7 @@ async fn run_once(p: &Params) -> RunSummary {
         })
     });
     if let Some((at, node, threads, ms)) = p.burn {
+        injections.push((at, "burn", node, threads as u64, ms));
         let addr = p.nodes[node - 1].clone();
         tokio::spawn(async move {
             tokio::time::sleep(warmup + Duration::from_secs_f64(at)).await;
@@ -424,7 +438,8 @@ async fn run_once(p: &Params) -> RunSummary {
         });
     }
 
-    if let Some((at, node, delay_ms, ms)) = p.slow {
+    for &(at, node, delay_ms, ms) in &p.slow {
+        injections.push((at, "slow", node, delay_ms, ms));
         let addr = p.nodes[node - 1].clone();
         tokio::spawn(async move {
             tokio::time::sleep(warmup + Duration::from_secs_f64(at)).await;
@@ -432,7 +447,12 @@ async fn run_once(p: &Params) -> RunSummary {
         });
     }
 
+    for &(at, users) in &p.ramp {
+        injections.push((at, "users", 0, users as u64, 0));
+    }
+
     if let Some(at) = p.transfer_at {
+        injections.push((at, "transfer", 0, 0, 0));
         let nodes = p.nodes.clone();
         tokio::spawn(async move {
             tokio::time::sleep(warmup + Duration::from_secs_f64(at)).await;
@@ -496,6 +516,17 @@ async fn run_once(p: &Params) -> RunSummary {
             r.unmet
         )
         .unwrap();
+    }
+    drop(f);
+    let mut f = std::io::BufWriter::new(std::fs::File::create(p.out.join("injections.csv")).unwrap());
+    writeln!(f, "t_s,kind,node,value,ms").unwrap();
+    if let Some((at, node, ms)) = fault {
+        // The silenced node is chosen at the moment of the injection, so it is known only now.
+        injections.push((at, "silence", node as usize, 0, ms));
+    }
+    injections.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    for (t, kind, node, value, ms) in &injections {
+        writeln!(f, "{t:.3},{kind},{node},{value},{ms}").unwrap();
     }
     drop(f);
 
@@ -636,11 +667,11 @@ async fn run_once(p: &Params) -> RunSummary {
     std::fs::write(p.out.join("nodes_after.json"), serde_json::to_string_pretty(&after).unwrap()).unwrap();
     if !samples.is_empty() {
         let mut f = std::io::BufWriter::new(std::fs::File::create(p.out.join("nodes_timeline.csv")).unwrap());
-        writeln!(f, "t_ms,node,role,queue,cost,cpu_centis,rss_kb,log_bytes,applied,base_index,requests_kept,requests_open,incidents,resources").unwrap();
+        writeln!(f, "t_ms,node,role,queue,cost,cpu_centis,rss_kb,log_bytes,applied,base_index,requests_kept,requests_open,incidents,resources,commit,silent,ready,eligible").unwrap();
         for (t, n) in &samples {
             writeln!(
                 f,
-                "{t:.0},{},{},{},{:.4},{},{},{},{},{},{},{},{},{}",
+                "{t:.0},{},{},{},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 n.id,
                 n.role,
                 n.queue_len,
@@ -653,12 +684,60 @@ async fn run_once(p: &Params) -> RunSummary {
                 n.requests_kept,
                 n.requests_open,
                 n.incidents,
-                n.resources
+                n.resources,
+                n.commit,
+                n.silent as u8,
+                n.ready as u8,
+                // The nodes this node's replica lets bid, e.g. "13"; a silent node's view is stale,
+                // so read the coordinator's row to see when a returning node is eligible again.
+                n.eligible.iter().map(|e| e.to_string()).collect::<String>()
             )
             .unwrap();
         }
     }
     s
+}
+
+/// Users allowed to send at `t` seconds after the warm-up under a ramp (the first step also
+/// applies to the warm-up).
+fn active_users(ramp: &[(f64, usize)], t: f64, all: usize) -> usize {
+    match ramp.iter().rev().find(|(at, _)| *at <= t).or(ramp.first()) {
+        Some((_, n)) => (*n).min(all),
+        None => all,
+    }
+}
+
+/// `S:N:X:MS,...` as (at, node, delay_ms, duration_ms).
+fn parse_slow_plan(items: &[String], nodes: usize) -> Vec<(f64, usize, u64, u64)> {
+    items
+        .iter()
+        .map(|item| {
+            let f: Vec<&str> = item.split(':').collect();
+            let parsed = (f.len() == 4).then(|| Some((f[0].parse().ok()?, f[1].parse().ok()?, f[2].parse().ok()?, f[3].parse().ok()?))).flatten();
+            match parsed {
+                Some(x) if (1..=nodes).contains(&x.1) => x,
+                _ => {
+                    eprintln!("--slow-plan entries are AT:NODE:DELAY_MS:DURATION_MS with a node between 1 and {nodes}; got {item}");
+                    std::process::exit(2)
+                }
+            }
+        })
+        .collect()
+}
+
+/// `S:U,...` as (at, users), sorted by time.
+fn parse_ramp(items: &[String]) -> Vec<(f64, usize)> {
+    let mut ramp: Vec<(f64, usize)> = items
+        .iter()
+        .map(|item| {
+            item.split_once(':').and_then(|(a, u)| Some((a.parse().ok()?, u.parse().ok()?))).unwrap_or_else(|| {
+                eprintln!("--ramp entries are SECONDS:USERS; got {item}");
+                std::process::exit(2)
+            })
+        })
+        .collect();
+    ramp.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    ramp
 }
 
 /// 0 = finished before the fault began, 1 = open at some moment of it, 2 = started after it ended.
@@ -768,10 +847,14 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
     }
     let silence = args.get("silence-at").map(|at| (at.parse().expect("silence-at"), args.string("silence-node", "leader"), args.num("silence-ms", 10_000)));
     let burn = args.get("burn-at").map(|at| (at.parse().expect("burn-at"), args.num("burn-node", 1usize), args.num("burn-threads", 4u32), args.num("burn-ms", 20_000u64)));
-    let slow = args.get("slow-at").map(|at| (at.parse().expect("slow-at"), args.num("slow-node", 1usize), args.num("slow-delay-ms", 50u64), args.num("slow-ms", 20_000u64)));
+    let mut slow: Vec<_> = args.get("slow-at").map(|at| (at.parse().expect("slow-at"), args.num("slow-node", 1usize), args.num("slow-delay-ms", 50u64), args.num("slow-ms", 20_000u64))).into_iter().collect();
+    slow.extend(parse_slow_plan(&args.list("slow-plan"), nodes.len()));
+    let ramp = parse_ramp(&args.list("ramp"));
+    // Under a ramp the run starts as many users as its largest step needs.
+    let users = ramp.iter().map(|r| r.1).max().unwrap_or(0).max(args.num("users", if ramp.is_empty() { 20 } else { 0 }));
     Params {
         nodes,
-        users: args.num("users", 20),
+        users,
         duration_s: args.num("duration", 20.0),
         requests: args.get("requests").map(|v| v.parse().expect("requests")),
         warmup_s: args.num("warmup", 2.0),
@@ -786,6 +869,7 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
         silence,
         burn,
         slow,
+        ramp,
         transfer_at: args.get("transfer-at").map(|at| at.parse().expect("transfer-at")),
         chaos: (args.num::<f64>("chaos-drop", 0.0).clamp(0.0, 100.0), args.num::<f64>("chaos-dup", 0.0).clamp(0.0, 100.0)),
         sample_ms: args.num("sample-ms", 0),
@@ -1054,6 +1138,23 @@ mod tests {
         let samples = vec![at(0.0, 0), at(0.0, 4), at(0.0, 1), at(1_000.0, 2), at(1_000.0, 2), at(1_000.0, 2)];
         assert_eq!(queue_spread(&samples), 2.0);
         assert_eq!(queue_spread(&[]), 0.0);
+    }
+
+    #[test]
+    fn a_ramp_sets_the_active_users_by_time() {
+        let ramp = parse_ramp(&["10:32".into(), "0:4".into(), "20:8".into()]);
+        assert_eq!(ramp, vec![(0.0, 4), (10.0, 32), (20.0, 8)]);
+        assert_eq!(active_users(&ramp, -1.0, 32), 4, "the first step covers the warm-up");
+        assert_eq!(active_users(&ramp, 9.9, 32), 4);
+        assert_eq!(active_users(&ramp, 10.0, 32), 32);
+        assert_eq!(active_users(&ramp, 25.0, 32), 8);
+        assert_eq!(active_users(&[], 5.0, 16), 16, "no ramp: everyone");
+    }
+
+    #[test]
+    fn a_slow_plan_lists_each_period() {
+        let plan = parse_slow_plan(&["2:1:60:8000".into(), "12:3:30:5000".into()], 3);
+        assert_eq!(plan, vec![(2.0, 1, 60, 8000), (12.0, 3, 30, 5000)]);
     }
 
     #[test]

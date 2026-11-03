@@ -42,7 +42,8 @@ Where to read next: `docs/design-log.md` (every decision and why), `docs/known-i
 and results so far), `docs/phase1-status.md` (the Phase 1 requirements and the survey's plan, item by
 item: done or missing), `docs/verification.md` (which test supports which claim), `docs/HANDOVER.md`
 (how to work on the development machine, and what Phase 2 requires), `docs/physical-testing.md`
-(the six-machine procedure), `docs/phase1-remaining-work.md` (what is left, divided among five students).
+(the six-machine procedure), `docs/phase1-remaining-work.md` (what is left, divided among five students),
+`docs/demo-experiments.md` (the demo-day experiments and what each figure shows).
 
 ## What is in the box
 
@@ -61,7 +62,8 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `scripts/ssh-cluster.sh` | The same on three real cloud machines, over SSH; also deploys, compares clocks, collects event logs |
 | `scripts/demo.sh` | Normal operation, load imbalance, server failure, server recovery, agreed fault |
 | `scripts/experiments.sh` | The measurement campaigns (`quick` or `full`) |
-| `scripts/plot.py` | Figures from the experiment results |
+| `scripts/plot.py` | Figures from the experiment results (and `figures/key_numbers.md`) |
+| `scripts/plot_demo.py` | One figure per demonstration scenario from `scripts/demo.sh` |
 | `tools/campaign.sh`, `tools/study.sh` | The full campaign and the parameter studies on the emulated machines |
 | `tools/restart_campaign.sh`, `tools/after_campaign.sh`, `tools/rewait.sh` | Start the campaign again from the verified copy; run the newer studies when it ends; replace the waiting script |
 | `tools/progress.sh` | Where a running campaign is: experiment, runs done, failed runs |
