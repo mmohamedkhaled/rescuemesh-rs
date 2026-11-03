@@ -4,9 +4,13 @@ The replacement campaign uses a new root,
 `/home/cse1/rescuemesh-rs-campaign-20261103-focused01`, and port `17941`.
 The original aborted attempt and its release remain unchanged.
 
-Status: **prepared; physical execution not yet confirmed**. Results below must
-be updated from retained evidence after execution, rather than inferred from
-this planned matrix.
+Status: **running**, started 3 November 2026 at **23:15:31 Africa/Cairo**
+(21:15:31 UTC). Workload deadline: **23:45:31 Africa/Cairo**. The detached
+supervisor and independent guard run on the controller; independent analysis
+waits for finalization. See [launch proof](scheduler-proof.json),
+[schedule](schedule.json), [deployment verification](preparation.json), and
+[41 passing harness checks](harness-tests.txt). Planned coverage below must not
+be counted as completed until the final evidence is collected.
 
 The finite matrix has 30 fresh-cluster trials, one per condition and method:
 historical corrected-status Raft, current Paxos cloud, and Direct directory.

@@ -5,11 +5,14 @@ Test source and reports are on branch
 The measurements below are separate campaigns; corrected retests and preliminary
 duplicates are not silently pooled into extra independent repetitions.
 
-**Latest lab check: 3 November 2026, 22:59 Africa/Cairo.** All six PCs are
-reachable; no active campaign processes were detected. The 24-hour attempt
-remains aborted at 29 passes and one harness error, with no new trials.
-See the [timestamped status and next required work](physical-audit-2026-11-03/autonomous-24h/current-status.md)
-and [read-only probe evidence](physical-audit-2026-11-03/autonomous-24h/current-status.json).
+**Replacement campaign started: 3 November 2026, 23:15 Africa/Cairo.** The
+snapshot status mismatch is repaired and 41 harness checks pass. The
+[focused campaign](physical-audit-2026-11-03/focused-30m/README.md) runs a finite
+30-trial critical matrix with a 30-minute workload limit, testing snapshots
+first. Its coverage is planned until verified results are collected. The
+original 24-hour attempt remains aborted at 29 passes and one harness error;
+its [22:59 status check](physical-audit-2026-11-03/autonomous-24h/current-status.md)
+is a historical observation before this replacement started.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
