@@ -1,0 +1,21 @@
+   Compiling rescuemesh v0.1.0 (/home/cse1/rescuemesh-rs-campaign-20261103-raftstatus01/raft)
+    Finished `release` profile [optimized + debuginfo] target(s) in 3.64s
+     Running unittests src/lib.rs (target/release/deps/rescuemesh-7b37e73eba139ae0)
+
+running 1 test
+
+thread 'node::tests::status_frontier_must_match_state_hash' (533164) panicked at src/node.rs:1691:9:
+assertion `left == right` failed: status index must identify its hashed state
+  left: (1, 11952251133120926724)
+ right: (0, 11952251133120926724)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test node::tests::status_frontier_must_match_state_hash ... FAILED
+
+failures:
+
+failures:
+    node::tests::status_frontier_must_match_state_hash
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 81 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

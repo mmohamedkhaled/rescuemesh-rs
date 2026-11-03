@@ -22,7 +22,7 @@ def main():
     for trial in manifest['plan']:
         if not (args.evidence / trial['id'] / 'result.json').exists():
             continue
-        for node in range(1, 4):
+        for node in range(1, trial.get('server_count', 3) + 1):
             cases.append((trial, node))
     def audit(item):
         trial, node = item

@@ -1,0 +1,711 @@
+{
+  "stopped_nodes": 18,
+  "full_replay_refusals": 0,
+  "verified_applied_prefixes": 0,
+  "unresolved_failures": 0,
+  "scope": "Native retained-history replay; compacted history is outside the audit. Full replay refusals remain explicit even if a separately observed applied prefix is verified.",
+  "results": [
+    {
+      "trial": "0001-raft-quorum-recovery-metric-u128-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 611,
+          "conflicts_rejected": 43,
+          "directory": "0001-raft-quorum-recovery-metric-u128-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 161042,
+          "requests": 67130,
+          "resources": 3000,
+          "retained_entries_replayed": 1083,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 159959,
+          "stale_rejected": 0,
+          "state_hash": 18133554280122516051
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 585049,
+          "sha256": "76116fea0a515eb1bf82ae803a9330d4e9f8ef5a86f2f598f6904bcf0f50648f"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "fb6882209b2a0a2d15ec0aff119e7acbb0c0f6e3fa02d0b2fdaab65421ce5d97"
+        },
+        "snapshot.bin": {
+          "size": 12937766,
+          "sha256": "976bebe2aafe527f534702992fb2e75bc99c97af1b3893be288194e13420af55"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0001-raft-quorum-recovery-metric-u128-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 921,
+          "conflicts_rejected": 72,
+          "directory": "0001-raft-quorum-recovery-metric-u128-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 161042,
+          "requests": 67130,
+          "resources": 3000,
+          "retained_entries_replayed": 1654,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 159388,
+          "stale_rejected": 0,
+          "state_hash": 18133554280122516051
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 686552,
+          "sha256": "6694b740cfdbd2e0129cdaf3c23e116a599cab8a2300213f3bad1e4deff43630"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "fb6882209b2a0a2d15ec0aff119e7acbb0c0f6e3fa02d0b2fdaab65421ce5d97"
+        },
+        "snapshot.bin": {
+          "size": 12877868,
+          "sha256": "514f3a1bd96b10a8e09ac965ba4d483ecac645f65eec86516ab4158c72bb47a3"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0001-raft-quorum-recovery-metric-u128-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 661,
+          "conflicts_rejected": 51,
+          "directory": "0001-raft-quorum-recovery-metric-u128-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 161040,
+          "requests": 67130,
+          "resources": 3000,
+          "retained_entries_replayed": 1196,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 159844,
+          "stale_rejected": 0,
+          "state_hash": 5235383817244623538
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 606212,
+          "sha256": "63cc554d34a8610c4e3a60c4bcb49e65588c9e87f2f0c8e9bd0c745885d192e1"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "987ff36f80f9e05333e2c2c2aa8ae9f98028de794beb8ca00ce787cf00fb1a5a"
+        },
+        "snapshot.bin": {
+          "size": 12927735,
+          "sha256": "fd178881963ea7e402d3d06fe827993b77dda559296554b57f0e19577bd4f404"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0002-raft-crash-recovery-metric-u128-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 555,
+          "conflicts_rejected": 54,
+          "directory": "0002-raft-crash-recovery-metric-u128-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 157279,
+          "requests": 73496,
+          "resources": 3000,
+          "retained_entries_replayed": 932,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 156347,
+          "stale_rejected": 0,
+          "state_hash": 3477978637855188007
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 561056,
+          "sha256": "683eb3dd2b5b29b8e5124717f026200f44dce05703eadd4c8053142336ddd179"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "46ee5a686a8fa57e1b04555d62044f1b2807987a8a4d01bacc8065a32c174edc"
+        },
+        "snapshot.bin": {
+          "size": 13981280,
+          "sha256": "ea718cb4ddf93bdea3cbda04743bffe38016a41557a4c47c42a8a3a234ab72c7"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0002-raft-crash-recovery-metric-u128-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 467,
+          "conflicts_rejected": 44,
+          "directory": "0002-raft-crash-recovery-metric-u128-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 157279,
+          "requests": 73496,
+          "resources": 3000,
+          "retained_entries_replayed": 712,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 156567,
+          "stale_rejected": 0,
+          "state_hash": 3477978637855188007
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 523189,
+          "sha256": "8db13060f05fd2c9b141936a2169f0d3bee5e8a44b77b3d08b64d79fad934b24"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "46ee5a686a8fa57e1b04555d62044f1b2807987a8a4d01bacc8065a32c174edc"
+        },
+        "snapshot.bin": {
+          "size": 14003967,
+          "sha256": "83ab532fffb22a4d1012c519367981edba38beb14b8863ff350b3c1c17cae0c8"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0002-raft-crash-recovery-metric-u128-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 130,
+          "conflicts_rejected": 10,
+          "directory": "0002-raft-crash-recovery-metric-u128-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 157279,
+          "requests": 73496,
+          "resources": 3000,
+          "retained_entries_replayed": 222,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 157057,
+          "stale_rejected": 0,
+          "state_hash": 3477978637855188007
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 435164,
+          "sha256": "5fe4ca01d10a26b4d00d5f38f4282fcf4311bcc82fda2a6c1886820dcdc63b97"
+        },
+        "meta.bin": {
+          "size": 9,
+          "sha256": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3"
+        },
+        "snapshot.bin": {
+          "size": 14048162,
+          "sha256": "8c084bb5a7d8d11a7632398db106b84f5c82d922ca6b3586385c581f2842fb88"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0003-raft-quorum-recovery-metric-u128-r2",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 277,
+          "conflicts_rejected": 14,
+          "directory": "0003-raft-quorum-recovery-metric-u128-r2/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 159384,
+          "requests": 65310,
+          "resources": 3000,
+          "retained_entries_replayed": 376,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 159008,
+          "stale_rejected": 0,
+          "state_hash": 8044224995886882272
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 453847,
+          "sha256": "86aaf1de6ec92324b11e47c3708f2b9fab961b91d32d6dbaf8fa923403b23f5c"
+        },
+        "meta.bin": {
+          "size": 9,
+          "sha256": "dc4c8669df128318c5790c414c870cc76c585268552851e78d3ee8604dbec0e3"
+        },
+        "snapshot.bin": {
+          "size": 12640532,
+          "sha256": "0260bc129b397f0262364c59d3e87a02fd6c73ccb66af54230ae6cd68f1efb09"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0003-raft-quorum-recovery-metric-u128-r2",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 543,
+          "conflicts_rejected": 39,
+          "directory": "0003-raft-quorum-recovery-metric-u128-r2/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 159384,
+          "requests": 65310,
+          "resources": 3000,
+          "retained_entries_replayed": 922,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 158462,
+          "stale_rejected": 0,
+          "state_hash": 8044224995886882272
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 553031,
+          "sha256": "f1bb06d530f9d8827ee71c73f030d83818d0d077d842d807df2e4ffdfd83b7ea"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "3248b65d50280e7dfe4072bd6ea6f6ea7dcef2b8791f8a6274f1df47ea61e11c"
+        },
+        "snapshot.bin": {
+          "size": 12585944,
+          "sha256": "16f0a6376c42405757a556ed42bd94c16ede14bf64875c6b2bfc871698510b93"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0003-raft-quorum-recovery-metric-u128-r2",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 295,
+          "conflicts_rejected": 14,
+          "directory": "0003-raft-quorum-recovery-metric-u128-r2/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 159384,
+          "requests": 65310,
+          "resources": 3000,
+          "retained_entries_replayed": 417,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 158967,
+          "stale_rejected": 0,
+          "state_hash": 8044224995886882272
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 460589,
+          "sha256": "f540c7b0f4ef49bca14f9dd7ee76c4708b56daf781602aa8cfcf3830185f60bb"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "3248b65d50280e7dfe4072bd6ea6f6ea7dcef2b8791f8a6274f1df47ea61e11c"
+        },
+        "snapshot.bin": {
+          "size": 12635239,
+          "sha256": "92b4cd49d551f27104c87d76917b7d40c8076eb1cfc113b7ec5ef3866e576246"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0004-raft-crash-recovery-metric-u128-r2",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 285,
+          "conflicts_rejected": 22,
+          "directory": "0004-raft-crash-recovery-metric-u128-r2/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 152663,
+          "requests": 71571,
+          "resources": 3000,
+          "retained_entries_replayed": 416,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 152247,
+          "stale_rejected": 0,
+          "state_hash": 17349257954002222973
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 463222,
+          "sha256": "093d917ba6d863d2bc945850e3a119560dd0fe9ae84c600d806e632aff2e88ef"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "79d6f248470655bf499385caed6b7fe659b8891ac0ac260e29ea23797a2615c9"
+        },
+        "snapshot.bin": {
+          "size": 13657973,
+          "sha256": "52a31a9d0b0b1236a74b0e99be2827191ce85ba3e30e9a8dc38527ccdfead5e5"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0004-raft-crash-recovery-metric-u128-r2",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 438,
+          "conflicts_rejected": 36,
+          "directory": "0004-raft-crash-recovery-metric-u128-r2/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 152661,
+          "requests": 71571,
+          "resources": 3000,
+          "retained_entries_replayed": 696,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 151965,
+          "stale_rejected": 0,
+          "state_hash": 10009419308374745316
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 517440,
+          "sha256": "f78ce51c94e20300f66e67502c228888c28ed40cf33665b999fbe4b87dffa12b"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "09c8048c70b1581f847b6f95cecd74436c646917e913539acc3641a1bca7e715"
+        },
+        "snapshot.bin": {
+          "size": 13629380,
+          "sha256": "c913c08e36145cf17c9be6d83c44704dfe0a4ac52627ac904d03598a39e344e8"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0004-raft-crash-recovery-metric-u128-r2",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 56,
+          "conflicts_rejected": 6,
+          "directory": "0004-raft-crash-recovery-metric-u128-r2/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 152663,
+          "requests": 71571,
+          "resources": 3000,
+          "retained_entries_replayed": 77,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 152586,
+          "stale_rejected": 0,
+          "state_hash": 17349257954002222973
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 402149,
+          "sha256": "13030a9900db5f065c2c33011c76118282d8e84bf2b4e2885634ebf77186df34"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "79d6f248470655bf499385caed6b7fe659b8891ac0ac260e29ea23797a2615c9"
+        },
+        "snapshot.bin": {
+          "size": 13690637,
+          "sha256": "9ccfe6a77023e0082d0aea134a5a10ff018237ade1bc80b89b1e6d4dd8c5607b"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0005-raft-quorum-recovery-metric-u128-r3",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 77,
+          "conflicts_rejected": 13,
+          "directory": "0005-raft-quorum-recovery-metric-u128-r3/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 497392,
+          "requests": 55745,
+          "resources": 3000,
+          "retained_entries_replayed": 122,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 497270,
+          "stale_rejected": 0,
+          "state_hash": 18035502079054515283
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 411091,
+          "sha256": "17a42091685bdd0dbba4a9c0e39e08114b41355459a2003be60749bcffc18921"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "79d6f248470655bf499385caed6b7fe659b8891ac0ac260e29ea23797a2615c9"
+        },
+        "snapshot.bin": {
+          "size": 10617697,
+          "sha256": "17199798f0ea6ed2b366664690acd6ad3ce80dd41567c5e6f0fe9f455d76ff18"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0005-raft-quorum-recovery-metric-u128-r3",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 557,
+          "conflicts_rejected": 35,
+          "directory": "0005-raft-quorum-recovery-metric-u128-r3/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 497390,
+          "requests": 55745,
+          "resources": 3000,
+          "retained_entries_replayed": 962,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 496428,
+          "stale_rejected": 0,
+          "state_hash": 9130622048496047803
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 562449,
+          "sha256": "542b9cf0cee264f3e3fc6bba1f731e4bee184f576b4152848758895383656c66"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "09c8048c70b1581f847b6f95cecd74436c646917e913539acc3641a1bca7e715"
+        },
+        "snapshot.bin": {
+          "size": 10534225,
+          "sha256": "f30fcec8b4ad2c591a848bdb78fb9c27a9180d32e534ac8055bd4387d28bc07d"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0005-raft-quorum-recovery-metric-u128-r3",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 113,
+          "conflicts_rejected": 13,
+          "directory": "0005-raft-quorum-recovery-metric-u128-r3/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 497392,
+          "requests": 55745,
+          "resources": 3000,
+          "retained_entries_replayed": 188,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 497204,
+          "stale_rejected": 0,
+          "state_hash": 18035502079054515283
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 424767,
+          "sha256": "b4436149f9c301d1fe17c815271878ecb17666f8cd70b9569df3dd98c2cc4ff3"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "79d6f248470655bf499385caed6b7fe659b8891ac0ac260e29ea23797a2615c9"
+        },
+        "snapshot.bin": {
+          "size": 10613246,
+          "sha256": "07fe3e9babcd29eb705ae139711751202377a560b0827ee6f288584b1948846c"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0006-raft-crash-recovery-metric-u128-r3",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 593,
+          "conflicts_rejected": 60,
+          "directory": "0006-raft-crash-recovery-metric-u128-r3/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 153458,
+          "requests": 71794,
+          "resources": 3000,
+          "retained_entries_replayed": 1094,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 152364,
+          "stale_rejected": 0,
+          "state_hash": 2939351089976875768
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 586673,
+          "sha256": "8a9976cb0acb3402a852b2068480013f719c2ca35e8a17de1f7548bce820790f"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "46ee5a686a8fa57e1b04555d62044f1b2807987a8a4d01bacc8065a32c174edc"
+        },
+        "snapshot.bin": {
+          "size": 13638986,
+          "sha256": "db5f21fe8fd51dbd94f1bcaa172d30a415177a505de6557cc4fe27e28cf4b3c9"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0006-raft-crash-recovery-metric-u128-r3",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 722,
+          "conflicts_rejected": 68,
+          "directory": "0006-raft-crash-recovery-metric-u128-r3/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 153460,
+          "requests": 71794,
+          "resources": 3000,
+          "retained_entries_replayed": 1303,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 152157,
+          "stale_rejected": 0,
+          "state_hash": 3392902953303078093
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 625795,
+          "sha256": "e61d3cc3e89044430d72876a6b807fa8ecde89f2e8e5198d5aed3c2bec80dd3d"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "987ff36f80f9e05333e2c2c2aa8ae9f98028de794beb8ca00ce787cf00fb1a5a"
+        },
+        "snapshot.bin": {
+          "size": 13618468,
+          "sha256": "9dbedebe5652e7caad06767f87bdcbb7c04b2280943cecee45f7f3ab0eb7c1e3"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0006-raft-crash-recovery-metric-u128-r3",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 840,
+          "conflicts_rejected": 78,
+          "directory": "0006-raft-crash-recovery-metric-u128-r3/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 153460,
+          "requests": 71794,
+          "resources": 3000,
+          "retained_entries_replayed": 1567,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 151893,
+          "stale_rejected": 0,
+          "state_hash": 3392902953303078093
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 673211,
+          "sha256": "84d5316a23f69321280d242d3985a6a125871c006fb2012db397c7c564fb4aa8"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "987ff36f80f9e05333e2c2c2aa8ae9f98028de794beb8ca00ce787cf00fb1a5a"
+        },
+        "snapshot.bin": {
+          "size": 13590182,
+          "sha256": "baaf10691543e77255ec65d1c23bdda69ac9d6072e77925bd2f0caf9ca1cbe5b"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    }
+  ]
+}

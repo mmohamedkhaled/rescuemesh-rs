@@ -427,6 +427,25 @@ async fn run_once(p: &Params) -> RunSummary {
     let t0 = Instant::now();
     let warmup = Duration::from_secs_f64(p.warmup_s);
 
+    // An external fault controller must anchor to the actual load window, after
+    // cluster/directory bootstrap, rather than to the SSH process launch time.
+    std::fs::create_dir_all(&p.out).expect("create load output directory");
+    let marker_unix_ms = now_ms();
+    let load_elapsed_at_marker_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    std::fs::write(
+        p.out.join("run-start.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "load_started_unix_ms": marker_unix_ms,
+            "load_elapsed_at_marker_ms": load_elapsed_at_marker_ms,
+            "warmup_ms": p.warmup_s * 1000.0,
+            "measured_duration_ms": p.duration_s * 1000.0,
+            "users": p.users,
+            "seed": p.seed
+        }))
+        .expect("serialize load start marker"),
+    )
+    .expect("write load start marker");
+
     let mut tasks = Vec::new();
     for u in 0..p.users {
         let client = clients[u % clients.len()].clone();
