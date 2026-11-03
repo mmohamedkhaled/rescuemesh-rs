@@ -30,6 +30,11 @@ The [test results index](docs/testing-results.md) links test code, physical repo
 and downloadable raw evidence. The [24-hour attempt](docs/physical-audit-2026-11-03/autonomous-24h/README.md)
 stopped early after 29 passing trials and one Raft snapshot-harness error; its
 failed case and incomplete coverage remain explicit.
+The snapshot harness is now repaired: the [focused replacement](docs/physical-audit-2026-11-03/focused-30m/README.md)
+passed **30/30 physical trials in 24m 15.7s**, including all three methods'
+snapshot recovery, stress, crash/quorum recovery, partitions and full restart.
+All 30 independent analyses and 90 stopped-store replays pass; the harness
+regression suite runs automatically in GitHub CI.
 
 The [completed local dashboard evaluation](docs/dashboard-audit-2026-10-20/report.md) (of the Raft build, tag `raft-final`) records
 702 verified controlled runs, 9,978,139 measured operations and 90 dedicated protocol trials.

@@ -1,5 +1,9 @@
 # Autonomous 24-hour campaign: stopped early; results published
 
+The harness was subsequently repaired; the [focused replacement](../focused-30m/README.md)
+passed 30/30 physical trials in 24m 15.7s. This original attempt remains aborted
+and its failed result is preserved.
+
 [Latest status check: 3 November 2026, 22:59 Africa/Cairo](current-status.md):
 all six PCs reachable, no active campaign processes, and no new trials.
 The [probe JSON](current-status.json) records the read-only host and release checks.

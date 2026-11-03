@@ -59,7 +59,9 @@ def analyse(directory):
         events=[json.loads(line) for line in (directory/'node3/events.jsonl').read_text().splitlines() if line.strip()]
         installed=[e for e in events if e.get('ev')=='snapshot_installed' and e.get('node')==3]
         problems.extend(snapshot_proof_errors(proof,installed,require_fence=True,engine=result['engine']))
-        snapshot=dict(frontier_field=proof['frontier_field'],offline_frontier=proof['offline_frontier'],
+        field='last_index' if result['engine']=='raft' else 'max_slot_seen'
+        snapshot=dict(frontier_field=proof.get('frontier_field',field),
+                      offline_frontier=proof.get('offline_frontier',proof.get('old_'+field,proof['old_applied'])),
                       offline_applied=proof['old_applied'],healthy_base_at_restart=[n['base_index'] for n in proof['observations'][-1]['healthy']],
                       installed_snapshot_index=max((e['index'] for e in installed),default=None))
     if result.get('runner')=='resilience':

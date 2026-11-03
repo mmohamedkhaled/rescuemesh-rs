@@ -124,3 +124,16 @@ The [24-hour attempt](physical-audit-2026-11-03/autonomous-24h/README.md) starte
 `max_slot_seen` status field. It did not complete 24 hours or its planned long
 soaks. Original results, final audits and downloadable raw evidence are retained;
 planned cases are not counted as completed coverage. See the [results index](testing-results.md).
+
+## Focused replacement
+
+The [shorter campaign](physical-audit-2026-11-03/focused-30m/README.md) completed
+30/30 fresh physical trials in 24m 15.7s within a 30-minute workload limit.
+It tests forced snapshots first for Raft/Paxos/Direct, followed by scale,
+3,072-user stress, actual peer/leader crash recovery, total peer isolation,
+minority partitions, link delay/loss/duplication, full-cluster restart and
+90-second steady runs. All 30 independent analyses have zero findings; all
+90 stopped stores pass retained-history replay; scoped cleanup is confirmed
+on every host. The formerly failing status schema is covered by 41 harness
+checks and automatic GitHub CI. Short steady runs do not establish endurance;
+the original failed campaign and the earlier broader matrices remain separate.

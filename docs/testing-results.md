@@ -5,17 +5,17 @@ Test source and reports are on branch
 The measurements below are separate campaigns; corrected retests and preliminary
 duplicates are not silently pooled into extra independent repetitions.
 
-**Replacement campaign started: 3 November 2026, 23:15 Africa/Cairo.** The
-snapshot status mismatch is repaired and 41 harness checks pass. The
-[focused campaign](physical-audit-2026-11-03/focused-30m/README.md) runs a finite
-30-trial critical matrix with a 30-minute workload limit, testing snapshots
-first. Its coverage is planned until verified results are collected. The
-original 24-hour attempt remains aborted at 29 passes and one harness error;
-its [22:59 status check](physical-audit-2026-11-03/autonomous-24h/current-status.md)
-is a historical observation before this replacement started.
+**Latest completed campaign: 3 November 2026, 23:39 Africa/Cairo.** The snapshot
+status mismatch is repaired. The [focused replacement](physical-audit-2026-11-03/focused-30m/README.md)
+passed all 30 physical trials in **24m 15.7s**, within its 30-minute workload limit.
+Independent analysis covered all 30 with no findings; all 90 stopped stores
+passed replay; all six scoped process probes are empty. The 41 harness checks
+also pass in GitHub CI. The original 24-hour attempt remains preserved as an
+aborted run with 29 passes and one harness error.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
+| Focused replacement: snapshots, scale, stress and recovery | **30/30 passed**, 926,235 completions, 24m 15.7s; 30 independently analysed; 90 storage copies verified | [Report and 265 MB raw download](physical-audit-2026-11-03/focused-30m/README.md), [quantitative verification](physical-audit-2026-11-03/focused-30m/verification.md) |
 | Initial six-PC comparison | 204 verified trials, plus separately scoped snapshot probes | [Report](physical-audit-2026-11-03/report.md), [verification](physical-audit-2026-11-03/verification.md) |
 | Directed resilience extension | 108 original/retest executions; qualifying 81-case matrix; original findings retained | [Report](physical-audit-2026-11-03/resilience/report.md), [verification](physical-audit-2026-11-03/resilience/verification.md) |
 | Scale, stress, recovery, membership | 171 executions; 5,578,317 in-window completions; historical diagnostic findings and all six corrected Raft retests retained | [Verification](physical-audit-2026-11-03/performance/verification.md), [analysis](physical-audit-2026-11-03/performance/report.md) |
@@ -42,6 +42,14 @@ PCs (1,434 executions), as recorded in the resilience verification. These are
 component/integration test executions, not 1,434 distributed load trials.
 
 ## Latest raw evidence
+
+[Focused replacement release](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261103-focused01)
+contains 1,614 original files in three parts totaling 265,193,560 bytes. All
+downloaded parts and original file hashes were independently verified. It
+retains raw requests, all stopped WALs, fault records, exact frozen harness
+sources, native timing sources and final analyses. The README includes download
+and reconstruction commands. This short campaign does not replace endurance
+testing or overwrite the earlier failed attempt.
 
 [GitHub release: physical-evidence-20261103-autonomous24h01](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261103-autonomous24h01)
 contains the full retained evidence from the autonomous attempt: raw native

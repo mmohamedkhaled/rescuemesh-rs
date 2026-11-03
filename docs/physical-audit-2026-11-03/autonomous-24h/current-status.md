@@ -1,5 +1,9 @@
 # Current lab and publication status
 
+This historical check predates the [completed focused replacement](../focused-30m/README.md):
+the harness was subsequently repaired and all 30 shorter physical trials passed.
+The observations below remain the original 22:59 capture.
+
 **Checked: 3 November 2026, 22:59:00 Africa/Cairo (20:59:00 UTC).**
 This is a read-only status refresh, backed by [the machine-readable probe](current-status.json).
 No new trials or animation revisions were performed during this refresh.

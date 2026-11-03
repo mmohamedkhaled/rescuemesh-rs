@@ -1,0 +1,1322 @@
+{
+  "0001-raft-forced-snapshot-metric-r1": {
+    "proof": {
+      "engine": "raft",
+      "frontier_field": "last_index",
+      "offline_frontier": 3002,
+      "old_applied": 3002,
+      "fenced_status": {
+        "id": 3,
+        "role": "leader",
+        "term": 1,
+        "leader": 3,
+        "commit": 3002,
+        "applied": 3002,
+        "last_index": 3002,
+        "base_index": 882,
+        "silent": true,
+        "ready": false,
+        "eligible": [
+          1,
+          2,
+          3
+        ],
+        "queue_len": 0,
+        "state_hash": 16129801360981952527,
+        "config": {
+          "version": 2,
+          "policy": "Metric",
+          "bucket_micros": 50000,
+          "weights": [
+            250,
+            100,
+            50,
+            500,
+            50,
+            50
+          ],
+          "max_queue": 16,
+          "rtt_limit_us": 20000,
+          "service_limit_us": 200000,
+          "io_limit_us": 20000,
+          "lease_ms": 500,
+          "plan_effort": 300,
+          "work_timeout_ms": 5000,
+          "fault_period_ms": 0,
+          "fault_max_ms": 20000,
+          "retain_ms": 1800000
+        },
+        "cost": 54839,
+        "components": [
+          0,
+          2283,
+          1000000,
+          0,
+          92222,
+          0
+        ],
+        "sent": {
+          "vote": [
+            4,
+            166
+          ],
+          "append": [
+            1414,
+            566250
+          ],
+          "snapshot": [
+            0,
+            0
+          ],
+          "bid": [
+            0,
+            0
+          ],
+          "forward": [
+            0,
+            0
+          ],
+          "ping": [
+            16,
+            464
+          ],
+          "client_in": [
+            3000,
+            174000
+          ],
+          "client_out": [
+            3000,
+            0
+          ]
+        },
+        "elections_started": 1,
+        "times_leader": 1,
+        "jobs_done": 0,
+        "jobs_stale": 0,
+        "jobs_conflict": 0,
+        "bid_rounds": 0,
+        "bid_retries": 0,
+        "recoveries": 1,
+        "last_recovery_ms": 230,
+        "last_recovery_entries": 1,
+        "shed": 0,
+        "fsync_us": 1844,
+        "slow_fsyncs": 0,
+        "incidents": 0,
+        "resources": 3000,
+        "requests_open": 0,
+        "assigned_by_node": [],
+        "completed_by_node": [],
+        "reassignments": 0,
+        "conflicts": 0,
+        "stale_completions": 0,
+        "rejected": 0,
+        "log_bytes": 184440,
+        "leader_losses": 0,
+        "last_leaderless_ms": 0,
+        "bid_age_us": 0,
+        "bid_age_n": 0,
+        "requests_kept": 0,
+        "cpu_centis": 8,
+        "rss_kb": 6948,
+        "chaos_dropped": 0,
+        "chaos_duplicated": 0
+      },
+      "old_last_index": 3002,
+      "observations": [
+        {
+          "time": 1793740540.5847523,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 3526,
+              "base_index": 1524
+            },
+            {
+              "id": 2,
+              "applied": 3526,
+              "base_index": 1371
+            }
+          ]
+        },
+        {
+          "time": 1793740541.0905197,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 4584,
+              "base_index": 2531
+            },
+            {
+              "id": 2,
+              "applied": 4584,
+              "base_index": 2480
+            }
+          ]
+        },
+        {
+          "time": 1793740541.5964096,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 5634,
+              "base_index": 3556
+            },
+            {
+              "id": 2,
+              "applied": 5638,
+              "base_index": 3593
+            }
+          ]
+        }
+      ],
+      "crossed": true
+    },
+    "status_preflight": [
+      {
+        "node": 1,
+        "field": "last_index",
+        "frontier": 1
+      },
+      {
+        "node": 2,
+        "field": "last_index",
+        "frontier": 1
+      },
+      {
+        "node": 3,
+        "field": "last_index",
+        "frontier": 1
+      }
+    ],
+    "crash": {
+      "host": "10.7.57.72",
+      "pid": 1747561,
+      "data": "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/node-data/0001-raft-forced-snapshot-metric-r1/node3",
+      "signal": "SIGKILL",
+      "time": 1793740540.5796018
+    },
+    "restart": {
+      "host": "10.7.57.72",
+      "pid": 1747707,
+      "argv": [
+        "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/raft/target/release/rm-node",
+        "--id",
+        "3",
+        "--cluster",
+        "1=10.7.57.146:17941,2=10.7.57.18:17941,3=10.7.57.72:17941",
+        "--data",
+        "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/node-data/0001-raft-forced-snapshot-metric-r1/node3",
+        "--system-cpu",
+        "--workers",
+        "2",
+        "--snapshot-every",
+        "2000",
+        "--snapshot-every",
+        "200"
+      ],
+      "time": 1793740541.7985508
+    }
+  },
+  "0002-paxos-forced-snapshot-metric-r1": {
+    "proof": {
+      "engine": "paxos",
+      "frontier_field": "max_slot_seen",
+      "offline_frontier": 968,
+      "old_applied": 968,
+      "fenced_status": {
+        "id": 3,
+        "chosen_upto": 968,
+        "applied": 968,
+        "max_slot_seen": 968,
+        "base_index": 0,
+        "silent": true,
+        "ready": false,
+        "eligible": [
+          1,
+          2,
+          3
+        ],
+        "queue_len": 0,
+        "state_hash": 5105568342056762770,
+        "config": {
+          "version": 2,
+          "policy": "Metric",
+          "bucket_micros": 50000,
+          "weights": [
+            250,
+            100,
+            50,
+            500,
+            50,
+            50
+          ],
+          "max_queue": 16,
+          "rtt_limit_us": 20000,
+          "service_limit_us": 200000,
+          "io_limit_us": 20000,
+          "lease_ms": 500,
+          "plan_effort": 300,
+          "work_timeout_ms": 5000,
+          "fault_period_ms": 0,
+          "fault_max_ms": 20000,
+          "retain_ms": 1800000
+        },
+        "cost": 54757,
+        "components": [
+          0,
+          3059,
+          1000000,
+          0,
+          89033,
+          0
+        ],
+        "sent": {
+          "vote": [
+            1577,
+            57097
+          ],
+          "append": [
+            2131,
+            250931
+          ],
+          "snapshot": [
+            0,
+            0
+          ],
+          "bid": [
+            0,
+            0
+          ],
+          "forward": [
+            0,
+            0
+          ],
+          "ping": [
+            168,
+            7812
+          ],
+          "client_in": [
+            3000,
+            174000
+          ],
+          "client_out": [
+            3000,
+            0
+          ],
+          "dir_in": [
+            0,
+            0
+          ],
+          "dir_out": [
+            0,
+            0
+          ],
+          "claim": [
+            0,
+            0
+          ]
+        },
+        "proposals": 389,
+        "slots_lost": 1,
+        "paxos_rejects": 1,
+        "gap_fills": 0,
+        "catchup_slots": 0,
+        "catchup_snapshots": 0,
+        "amnesic": false,
+        "jobs_done": 0,
+        "jobs_stale": 0,
+        "jobs_conflict": 0,
+        "bid_rounds": 0,
+        "bid_retries": 0,
+        "recoveries": 1,
+        "last_recovery_ms": 100,
+        "last_recovery_entries": 0,
+        "shed": 0,
+        "fsync_us": 1780,
+        "slow_fsyncs": 0,
+        "incidents": 0,
+        "resources": 3000,
+        "requests_open": 0,
+        "assigned_by_node": [],
+        "completed_by_node": [],
+        "reassignments": 0,
+        "conflicts": 0,
+        "stale_completions": 0,
+        "rejected": 0,
+        "log_bytes": 217977,
+        "bid_age_us": 0,
+        "bid_age_n": 0,
+        "requests_kept": 0,
+        "cpu_centis": 16,
+        "rss_kb": 5952,
+        "chaos_dropped": 0,
+        "chaos_duplicated": 0,
+        "dir_rows": 0,
+        "dir_hash": 12161962213042174405,
+        "dir_settled": true,
+        "dir": {
+          "added": 0,
+          "changed": 0,
+          "refreshed": 0,
+          "left": 0,
+          "expired": 0,
+          "old": 0,
+          "duplicates": 0,
+          "invalid": 0,
+          "restores": 0
+        },
+        "resource_source": "cloud",
+        "claims": {
+          "rounds": 0,
+          "held": 0,
+          "failed": 0,
+          "refused_held": 0,
+          "refused_superseded": 0,
+          "refused_unknown": 0,
+          "refused_stale": 0,
+          "refused_contest": 0,
+          "too_late": 0,
+          "late_acceptances": 0,
+          "not_accepted": 0,
+          "replans": 0,
+          "escalations": 0,
+          "releases": 0,
+          "claim_us": 0
+        },
+        "late_bids": 0,
+        "late_bid_stops": 0,
+        "already_taken_replies": 0,
+        "rebids_after_suspicion": 0,
+        "wrong_suspicions": 0,
+        "jobs_cancelled": 0,
+        "accept_conflicts": 0,
+        "takes": 0,
+        "not_taken_in": 0,
+        "confirmed": 0,
+        "log_backlog": 0,
+        "log_lag_ms": 0,
+        "suspected": [],
+        "working": [],
+        "record": "background"
+      },
+      "old_max_slot_seen": 968,
+      "observations": [
+        {
+          "time": 1793740582.3488815,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1069,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1069,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740582.854759,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1193,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1193,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740583.360836,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1309,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1309,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740583.8670998,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1422,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1423,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740584.372518,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1540,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1540,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740584.8796086,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1653,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1654,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740585.3864596,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1769,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1769,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740585.892724,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1885,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1885,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740586.4000392,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1999,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 2000,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740586.9058545,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2116,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 2117,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740587.413382,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2232,
+              "base_index": 200
+            },
+            {
+              "id": 2,
+              "applied": 2233,
+              "base_index": 200
+            }
+          ]
+        },
+        {
+          "time": 1793740587.9207582,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2349,
+              "base_index": 200
+            },
+            {
+              "id": 2,
+              "applied": 2350,
+              "base_index": 200
+            }
+          ]
+        },
+        {
+          "time": 1793740588.427899,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2461,
+              "base_index": 400
+            },
+            {
+              "id": 2,
+              "applied": 2461,
+              "base_index": 420
+            }
+          ]
+        },
+        {
+          "time": 1793740588.9348004,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2578,
+              "base_index": 400
+            },
+            {
+              "id": 2,
+              "applied": 2578,
+              "base_index": 420
+            }
+          ]
+        },
+        {
+          "time": 1793740589.4416904,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2691,
+              "base_index": 600
+            },
+            {
+              "id": 2,
+              "applied": 2691,
+              "base_index": 640
+            }
+          ]
+        },
+        {
+          "time": 1793740589.9498358,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2805,
+              "base_index": 800
+            },
+            {
+              "id": 2,
+              "applied": 2806,
+              "base_index": 640
+            }
+          ]
+        },
+        {
+          "time": 1793740590.4570987,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2921,
+              "base_index": 800
+            },
+            {
+              "id": 2,
+              "applied": 2921,
+              "base_index": 860
+            }
+          ]
+        },
+        {
+          "time": 1793740590.9654882,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 3037,
+              "base_index": 1000
+            },
+            {
+              "id": 2,
+              "applied": 3037,
+              "base_index": 860
+            }
+          ]
+        },
+        {
+          "time": 1793740591.4736779,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 3152,
+              "base_index": 1000
+            },
+            {
+              "id": 2,
+              "applied": 3153,
+              "base_index": 1080
+            }
+          ]
+        }
+      ],
+      "crossed": true
+    },
+    "status_preflight": [
+      {
+        "node": 1,
+        "field": "max_slot_seen",
+        "frontier": 0
+      },
+      {
+        "node": 2,
+        "field": "max_slot_seen",
+        "frontier": 0
+      },
+      {
+        "node": 3,
+        "field": "max_slot_seen",
+        "frontier": 0
+      }
+    ],
+    "crash": {
+      "host": "10.7.57.72",
+      "pid": 1748278,
+      "data": "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/node-data/0002-paxos-forced-snapshot-metric-r1/node3",
+      "signal": "SIGKILL",
+      "time": 1793740582.344317
+    },
+    "restart": {
+      "host": "10.7.57.72",
+      "pid": 1748471,
+      "argv": [
+        "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/direct/target/release/rm-node",
+        "--id",
+        "3",
+        "--cluster",
+        "1=10.7.57.146:17941,2=10.7.57.18:17941,3=10.7.57.72:17941",
+        "--data",
+        "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/node-data/0002-paxos-forced-snapshot-metric-r1/node3",
+        "--system-cpu",
+        "--workers",
+        "2",
+        "--snapshot-every",
+        "2000",
+        "--snapshot-every",
+        "200"
+      ],
+      "time": 1793740591.6818414
+    }
+  },
+  "0003-direct-forced-snapshot-metric-r1": {
+    "proof": {
+      "engine": "direct",
+      "frontier_field": "max_slot_seen",
+      "offline_frontier": 1,
+      "old_applied": 1,
+      "fenced_status": {
+        "id": 3,
+        "chosen_upto": 1,
+        "applied": 1,
+        "max_slot_seen": 1,
+        "base_index": 0,
+        "silent": true,
+        "ready": false,
+        "eligible": [
+          1,
+          2,
+          3
+        ],
+        "queue_len": 0,
+        "state_hash": 13887236560240920204,
+        "config": {
+          "version": 2,
+          "policy": "Metric",
+          "bucket_micros": 50000,
+          "weights": [
+            250,
+            100,
+            50,
+            500,
+            50,
+            50
+          ],
+          "max_queue": 16,
+          "rtt_limit_us": 20000,
+          "service_limit_us": 200000,
+          "io_limit_us": 20000,
+          "lease_ms": 500,
+          "plan_effort": 300,
+          "work_timeout_ms": 5000,
+          "fault_period_ms": 0,
+          "fault_max_ms": 20000,
+          "retain_ms": 1800000
+        },
+        "cost": 63822,
+        "components": [
+          0,
+          1511,
+          1000000,
+          0,
+          273427,
+          0
+        ],
+        "sent": {
+          "vote": [
+            1,
+            35
+          ],
+          "append": [
+            1,
+            34
+          ],
+          "snapshot": [
+            0,
+            0
+          ],
+          "bid": [
+            0,
+            0
+          ],
+          "forward": [
+            0,
+            0
+          ],
+          "ping": [
+            39,
+            1803
+          ],
+          "client_in": [
+            0,
+            0
+          ],
+          "client_out": [
+            0,
+            0
+          ],
+          "dir_in": [
+            459,
+            47583
+          ],
+          "dir_out": [
+            0,
+            0
+          ],
+          "claim": [
+            0,
+            0
+          ]
+        },
+        "proposals": 0,
+        "slots_lost": 0,
+        "paxos_rejects": 0,
+        "gap_fills": 0,
+        "catchup_slots": 0,
+        "catchup_snapshots": 0,
+        "amnesic": false,
+        "jobs_done": 0,
+        "jobs_stale": 0,
+        "jobs_conflict": 0,
+        "bid_rounds": 0,
+        "bid_retries": 0,
+        "recoveries": 1,
+        "last_recovery_ms": 100,
+        "last_recovery_entries": 0,
+        "shed": 0,
+        "fsync_us": 5468,
+        "slow_fsyncs": 0,
+        "incidents": 0,
+        "resources": 0,
+        "requests_open": 0,
+        "assigned_by_node": [],
+        "completed_by_node": [],
+        "reassignments": 0,
+        "conflicts": 0,
+        "stale_completions": 0,
+        "rejected": 0,
+        "log_bytes": 328,
+        "bid_age_us": 0,
+        "bid_age_n": 0,
+        "requests_kept": 0,
+        "cpu_centis": 1,
+        "rss_kb": 4224,
+        "chaos_dropped": 0,
+        "chaos_duplicated": 0,
+        "dir_rows": 459,
+        "dir_hash": 3910412655071586587,
+        "dir_settled": false,
+        "dir": {
+          "added": 459,
+          "changed": 0,
+          "refreshed": 0,
+          "left": 0,
+          "expired": 0,
+          "old": 0,
+          "duplicates": 0,
+          "invalid": 0,
+          "restores": 0
+        },
+        "resource_source": "directory",
+        "claims": {
+          "rounds": 0,
+          "held": 0,
+          "failed": 0,
+          "refused_held": 0,
+          "refused_superseded": 0,
+          "refused_unknown": 0,
+          "refused_stale": 0,
+          "refused_contest": 0,
+          "too_late": 0,
+          "late_acceptances": 0,
+          "not_accepted": 0,
+          "replans": 0,
+          "escalations": 0,
+          "releases": 0,
+          "claim_us": 0
+        },
+        "late_bids": 0,
+        "late_bid_stops": 0,
+        "already_taken_replies": 0,
+        "rebids_after_suspicion": 0,
+        "wrong_suspicions": 0,
+        "jobs_cancelled": 0,
+        "accept_conflicts": 0,
+        "takes": 0,
+        "not_taken_in": 0,
+        "confirmed": 0,
+        "log_backlog": 0,
+        "log_lag_ms": 0,
+        "suspected": [],
+        "working": [
+          1,
+          2
+        ],
+        "record": "background"
+      },
+      "old_max_slot_seen": 1,
+      "observations": [
+        {
+          "time": 1793740621.5178175,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 3,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 3,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740622.023398,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 3,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 3,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740622.5294144,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 3,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 3,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740623.0354064,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 3,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 3,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740623.5394104,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 104,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 104,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740624.0444329,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 236,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 237,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740624.549472,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 357,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 357,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740625.0555036,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 479,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 480,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740625.5623314,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 610,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 611,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740626.0695229,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 720,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 721,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740626.5756683,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 833,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 833,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740627.0825043,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 938,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 939,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740627.5894136,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1050,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1050,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740628.096696,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1195,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1195,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740628.605887,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1330,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1331,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740629.113732,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1443,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1443,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740629.6222222,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1555,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1555,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740630.131624,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1666,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1666,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740630.6435907,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1775,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1776,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740631.155227,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1887,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1888,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740631.6655464,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 1994,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 1995,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740632.177675,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2121,
+              "base_index": 0
+            },
+            {
+              "id": 2,
+              "applied": 2121,
+              "base_index": 0
+            }
+          ]
+        },
+        {
+          "time": 1793740632.6898658,
+          "healthy": [
+            {
+              "id": 1,
+              "applied": 2242,
+              "base_index": 201
+            },
+            {
+              "id": 2,
+              "applied": 2242,
+              "base_index": 200
+            }
+          ]
+        }
+      ],
+      "crossed": true
+    },
+    "status_preflight": [
+      {
+        "node": 1,
+        "field": "max_slot_seen",
+        "frontier": 0
+      },
+      {
+        "node": 2,
+        "field": "max_slot_seen",
+        "frontier": 0
+      },
+      {
+        "node": 3,
+        "field": "max_slot_seen",
+        "frontier": 0
+      }
+    ],
+    "crash": {
+      "host": "10.7.57.72",
+      "pid": 1748989,
+      "data": "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/node-data/0003-direct-forced-snapshot-metric-r1/node3",
+      "signal": "SIGKILL",
+      "time": 1793740621.5130053
+    },
+    "restart": {
+      "host": "10.7.57.72",
+      "pid": 1749190,
+      "argv": [
+        "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/direct/target/release/rm-node",
+        "--id",
+        "3",
+        "--cluster",
+        "1=10.7.57.146:17941,2=10.7.57.18:17941,3=10.7.57.72:17941",
+        "--data",
+        "/home/cse1/rescuemesh-rs-campaign-20261103-focused01/node-data/0003-direct-forced-snapshot-metric-r1/node3",
+        "--system-cpu",
+        "--workers",
+        "2",
+        "--snapshot-every",
+        "2000",
+        "--resources",
+        "directory",
+        "--snapshot-every",
+        "200"
+      ],
+      "time": 1793740632.890517
+    }
+  }
+}

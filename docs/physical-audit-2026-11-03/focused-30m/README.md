@@ -4,15 +4,33 @@ The replacement campaign uses a new root,
 `/home/cse1/rescuemesh-rs-campaign-20261103-focused01`, and port `17941`.
 The original aborted attempt and its release remain unchanged.
 
-Status: **running**, started 3 November 2026 at **23:15:31 Africa/Cairo**
-(21:15:31 UTC). Workload deadline: **23:45:31 Africa/Cairo**. The detached
-supervisor and independent guard run on the controller; independent analysis
-waits for finalization. See [launch proof](scheduler-proof.json),
-[schedule](schedule.json), [deployment verification](preparation.json), and
-[41 passing harness checks](harness-tests.txt). Planned coverage below must not
-be counted as completed until the final evidence is collected.
+**Completed: 30/30 physical trials passed in 24m 15.7s**, including cleanup and
+storage replay. Started 3 November 2026 at **23:15:31 Africa/Cairo** (21:15:31
+UTC); finalized at **23:39:47**, before the 23:45:31 workload deadline. The finite
+matrix exited immediately after completion. No case was retried or dropped.
 
-The finite matrix has 30 fresh-cluster trials, one per condition and method:
+Native measured completions: **926,235**; failed requests: **0**; successful late
+replies: **16,743**; plans with unmet needs: **1,469**. Independent analysis
+completed for all 30 trials with **zero findings and no unanalysed cases**.
+All **90 stopped-storage copies passed retained-history replay**, with no
+full-replay refusals or unresolved failures. Final binary hashes match the
+preparation identities on every host; all six scoped native/proxy process probes
+are empty. The supervisor, guard and analysis waiter have finished.
+
+- [Quantitative verification and snapshot proofs](verification.md).
+- [Native summary](report/summary.json), [all original trial results](trial-results.json),
+  and [all final state/inventory checks](final-checks.json).
+- [Independent report](report/analysis/report.md), [condition CSV](report/analysis/conditions.csv),
+  [audit outcome](report/analysis/audit.json), and [storage replay](report/storage-audit.json).
+- [Publication host checks](publication-verification.json), [launch proof](scheduler-proof.json),
+  [schedule](schedule.json), [deployment identities](preparation.json), and
+  [41 passing harness checks](harness-tests.txt).
+- [Full raw evidence release](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261103-focused01):
+  1,614 original files, 1,087,536,799 uncompressed bytes, in three archive parts
+  totaling 265,193,560 bytes. [Archive manifest](archive.json),
+  [part checksums](SHA256SUMS), [all-file reconstruction verification](archive-verification.json).
+
+The completed finite matrix has 30 fresh-cluster trials, one per condition and method:
 historical corrected-status Raft, current Paxos cloud, and Direct directory.
 
 | Condition per method | Measured time | Purpose |
@@ -53,6 +71,13 @@ PYTHONPATH=tools python3 -m unittest discover -s tools -p 'test_physical*.py'
 The [GitHub CI workflow](../../../.github/workflows/physical-harness.yml) runs
 these regressions when harness code or the retained status fixture changes.
 CI uses no lab credentials and does not launch physical workloads.
+The [successful CI run](https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41721335550)
+tested the same tool tree as the deployed frozen harness; see
+[CI verification](ci-verification.json). Frozen physical harness revision:
+`8ac181696cfa955f703f1bc272c1119a9dc19d6a`. Exact deployed script hashes and
+source files are retained in [harness-identities.json](harness-identities.json)
+and the raw archive. A later checkout can audit older snapshot-proof formats
+without rewriting their original evidence.
 
 On the controller, after deploying a fresh isolated root and matching binaries:
 
@@ -72,3 +97,21 @@ The website animations are in the dashboard at `http://127.0.0.1:8765/#flow`
 The website loads the authored director and Studio scripts directly; the movie
 is review evidence captured from that page. These are adjustable worked
 illustrations, separate from live protocol measurements.
+
+To download the raw evidence, authenticate to the private repository and run:
+
+```bash
+gh release download physical-evidence-20261103-focused01 \
+  --repo mmohamedkhaled/rescuemesh-rs \
+  --pattern 'rescuemesh-focused01-evidence.tar.gz.part*' \
+  --pattern SHA256SUMS --pattern archive.json --pattern raw-files.json
+sha256sum -c SHA256SUMS
+cat rescuemesh-focused01-evidence.tar.gz.part000 \
+    rescuemesh-focused01-evidence.tar.gz.part001 \
+    rescuemesh-focused01-evidence.tar.gz.part002 > rescuemesh-focused01-evidence.tar.gz
+echo '37c70beb216531580e1bb30833ae3ee8a5fc16058c59e80b62dcd03b09f13849  rescuemesh-focused01-evidence.tar.gz' | sha256sum -c -
+```
+
+Extract into a fresh directory. The release's `raw-files.json` lists the size
+and SHA-256 of every original file. This publication reconstructed the downloaded
+archive and independently checked all 1,614 original files against that manifest.

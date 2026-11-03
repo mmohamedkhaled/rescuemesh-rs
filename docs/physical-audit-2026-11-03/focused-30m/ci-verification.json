@@ -1,0 +1,69 @@
+{
+  "conclusion": "success",
+  "headSha": "bf2f6bea81bbb486107df8fea15e6914bb6b880a",
+  "jobs": [
+    {
+      "completedAt": "2026-11-03T21:23:28Z",
+      "conclusion": "success",
+      "databaseId": 126214580567,
+      "name": "Snapshot schema and campaign lifecycle regression",
+      "startedAt": "2026-11-03T21:23:21Z",
+      "status": "completed",
+      "steps": [
+        {
+          "completedAt": "2026-11-03T21:23:23Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-03T21:23:22Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-03T21:23:25Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 2,
+          "startedAt": "2026-11-03T21:23:23Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-03T21:23:25Z",
+          "conclusion": "success",
+          "name": "Check harness syntax",
+          "number": 3,
+          "startedAt": "2026-11-03T21:23:25Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-03T21:23:25Z",
+          "conclusion": "success",
+          "name": "Run physical harness regressions without lab access",
+          "number": 4,
+          "startedAt": "2026-11-03T21:23:25Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-03T21:23:25Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 8,
+          "startedAt": "2026-11-03T21:23:25Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-03T21:23:25Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-03T21:23:25Z",
+          "status": "completed"
+        }
+      ],
+      "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41721335550/job/126214580567"
+    }
+  ],
+  "status": "completed",
+  "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41721335550",
+  "physical_harness_revision": "8ac181696cfa955f703f1bc272c1119a9dc19d6a",
+  "tool_tree_matches_physical_revision": true
+}
