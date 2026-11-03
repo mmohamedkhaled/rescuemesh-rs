@@ -1,0 +1,63 @@
+{
+  "test": "Expired-deadline guard with hung supervisor and real native processes; local transport adapter",
+  "elapsed_s": 31.157300233840942,
+  "owned_native_stopped": true,
+  "unrelated_native_survived": true,
+  "supervisor_stopped": true,
+  "result": {
+    "reason": "deadline",
+    "time": 1793714580.5039704,
+    "cleanup": {
+      "time": 1793714550.4976513,
+      "terminated": [
+        {
+          "host": "local",
+          "reachable": true,
+          "disk_free_bytes": 16106127360,
+          "available_kb": 50887444,
+          "processes": [
+            {
+              "pid": 689628,
+              "argv": [
+                "/tmp/rescuemesh-rs-campaign-guard-proof-3ou8tj61/rm-node",
+                "--id",
+                "1",
+                "--cluster",
+                "1=127.0.0.1:18001",
+                "--data",
+                "/tmp/rescuemesh-rs-campaign-guard-proof-3ou8tj61/node-data"
+              ],
+              "rss_kb": 4984,
+              "cpu_centis": 0,
+              "threads": 37
+            }
+          ],
+          "cpu_busy_ticks": 116049637,
+          "cpu_total_ticks": 144683823,
+          "loadavg": [
+            "27.96",
+            "29.17",
+            "29.46"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "host": "local",
+          "reachable": true,
+          "disk_free_bytes": 16106127360,
+          "available_kb": 50879668,
+          "processes": [],
+          "cpu_busy_ticks": 116052472,
+          "cpu_total_ticks": 144687236,
+          "loadavg": [
+            "27.96",
+            "29.17",
+            "29.46"
+          ]
+        }
+      ],
+      "clean": true
+    }
+  }
+}

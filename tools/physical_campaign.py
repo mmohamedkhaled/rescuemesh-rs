@@ -170,6 +170,7 @@ class Campaign:
                 command = [self.binary(trial['engine'], 'rm-load'), '--nodes', self.nodes, 'run', '--users', str(trial['users']), '--duration', str(trial['duration']), '--warmup', str(trial.get('warmup', 1)), '--resources', '0', '--offer-ratio', str(trial.get('offer_ratio', 0)), '--effort', str(effort), '--seed', str(trial['seed'] * 10 + client), '--run', str(trial['repetition']), '--label', trial['id'] + f'-c{client}', '--out', str(remote_out), '--sample-ms', str(trial.get('sample_ms', 500))]
                 if trial['engine'] == 'direct':
                     command += ['--resource-clients', str(trial.get('resource_clients', 400)), '--claims-listen', f'0.0.0.0:{self.args.port+client}', '--claims-advertise', f'{host}:{self.args.port+client}']
+                command += trial.get('all_client_flags', [])
                 # One injector only; all three client streams observe the same physical fault.
                 if client == 1:
                     command += trial.get('load_flags', [])

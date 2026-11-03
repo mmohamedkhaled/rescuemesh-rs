@@ -1,0 +1,46 @@
+{
+  "status": "running",
+  "schedule": {
+    "started_unix_s": 1793712910.6210678,
+    "deadline_unix_s": 1793799310.6210678,
+    "hours": 24.0,
+    "controller_pid": 565629,
+    "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+    "port": 17901,
+    "source_identities": "source-identities.json",
+    "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01/STOP",
+    "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+    "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+    "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+  },
+  "completed": 25,
+  "current": {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 90,
+    "scenario": "crash-recovery",
+    "fault_at": 20,
+    "fault_duration": 8,
+    "id": "0026-raft-crash-recovery-metric-r1"
+  }
+}

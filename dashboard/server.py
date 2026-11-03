@@ -621,7 +621,7 @@ class Handler(BaseHTTPRequestHandler):
                 mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
                       '.csv':'text/csv; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.pdf':'application/pdf'}
                 return self.output(file.read_bytes(),content_type=mime[file.suffix])
-            files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/flow.js':'flow.js','/flow-lab.js':'flow-lab.js','/flow.css':'flow.css','/flow-studio.js':'flow-studio.js','/flow-studio.css':'flow-studio.css','/favicon.svg':'favicon.svg'}
+            files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/flow.js':'flow.js','/flow-lab.js':'flow-lab.js','/flow.css':'flow.css','/flow-director.js':'flow-director.js','/flow-studio.js':'flow-studio.js','/flow-studio.css':'flow-studio.css','/favicon.svg':'favicon.svg'}
             if path in files:
                 mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'}
                 file=HERE/'static'/files[path]

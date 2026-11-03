@@ -1,0 +1,2272 @@
+{
+  "closeup_frames": [
+    {
+      "chapter": "app",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "Severity 2 \u00b7 2 required kinds",
+      "label": "Turn a report into a precise operation. Flooding \u00b7 zone 7 Severity 2 \u00b7 2 required kinds. Pump + technician"
+    },
+    {
+      "chapter": "app",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "Severity 2 \u00b7 2 required kinds",
+      "label": "Turn a report into a precise operation. Severity determines the required kinds. Severity 2 \u00b7 2 required kinds. Pump + technician"
+    },
+    {
+      "chapter": "app",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "20,094 / target 21,320",
+      "label": "Turn a report into a precise operation. Watch each bounded term enter the score. 20,094 / target 21,320. Each colored term contributes to the same integer total."
+    },
+    {
+      "chapter": "app",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "21,320 / target 21,320",
+      "label": "Turn a report into a precise operation. Age stops at 600s; congestion stops at 50. 21,320 / target 21,320. Each colored term contributes to the same integer total."
+    },
+    {
+      "chapter": "app",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "21,320 / target 21,320",
+      "label": "Turn a report into a precise operation. The running score settles at its target. 21,320 / target 21,320. Each colored term contributes to the same integer total."
+    },
+    {
+      "chapter": "app",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "21,320 / target 21,320",
+      "label": "Turn a report into a precise operation. Submit the typed incident to middleware. 21,320 / target 21,320. Each colored term contributes to the same integer total. Explore next: give the operation a stable identity."
+    },
+    {
+      "chapter": "middleware",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "Request 42:8 stays unchanged",
+      "label": "One caller. Many deliveries.. Retries keep the same request ID. Request 42:8 stays unchanged. Node 1 supplies selected Plan A. Take names that plan; NotTaken rejects a competitor."
+    },
+    {
+      "chapter": "middleware",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "Request 42:8 stays unchanged",
+      "label": "One caller. Many deliveries.. Each connection sends independently. Request 42:8 stays unchanged. Node 1 supplies selected Plan A. Take names that plan; NotTaken rejects a competitor."
+    },
+    {
+      "chapter": "middleware",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "1,000 ms wait \u00b7 60,000 ms left",
+      "label": "One caller. Many deliveries.. Backoff fits inside the remaining deadline. 1,000 ms wait \u00b7 60,000 ms left. Node 1 supplies selected Plan A. Take names that plan; NotTaken rejects a competitor."
+    },
+    {
+      "chapter": "middleware",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "1,000 ms wait \u00b7 60,000 ms left",
+      "label": "One caller. Many deliveries.. Keep the first accepted plan, ignore copies. 1,000 ms wait \u00b7 60,000 ms left. Node 1 supplies selected Plan A. Take names that plan; NotTaken rejects a competitor."
+    },
+    {
+      "chapter": "middleware",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "Take(selected plan) \u2192 TakeAck",
+      "label": "One caller. Many deliveries.. Direct mode confirms with Take / TakeAck. Take(selected plan) \u2192 TakeAck. Node 1 supplies selected Plan A. Take names that plan; NotTaken rejects a competitor."
+    },
+    {
+      "chapter": "middleware",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "One successful application completion",
+      "label": "One caller. Many deliveries.. Only one application call completes. One successful application completion. Node 1 supplies selected Plan A. Take names that plan; NotTaken rejects a competitor. Explore next: carry the request as framed bytes."
+    },
+    {
+      "chapter": "transport",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "0 / 304 wire bytes",
+      "label": "Bytes are not messages yet. Serialize the typed frame. 0 / 304 wire bytes. A partial read does not deliver a node event."
+    },
+    {
+      "chapter": "transport",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "[00 00 01 2c]",
+      "label": "Bytes are not messages yet. The length is a big-endian u32. [00 00 01 2c]. A partial read does not deliver a node event."
+    },
+    {
+      "chapter": "transport",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "0 / 304 wire bytes",
+      "label": "Bytes are not messages yet. Reads may split anywhere. 0 / 304 wire bytes. A partial read does not deliver a node event."
+    },
+    {
+      "chapter": "transport",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "256 / 304 wire bytes",
+      "label": "Bytes are not messages yet. Wait for the announced number of bytes. 256 / 304 wire bytes. A partial read does not deliver a node event."
+    },
+    {
+      "chapter": "transport",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "304 / 304 wire bytes",
+      "label": "Bytes are not messages yet. A full payload can be validated. 304 / 304 wire bytes. Positive payload bytes are assumed valid in this length-only model."
+    },
+    {
+      "chapter": "transport",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "304 / 304 wire bytes",
+      "label": "Bytes are not messages yet. Only a decoded frame becomes an event. 304 / 304 wire bytes. Positive payload bytes are assumed valid in this length-only model. Explore next: cross into the node\u2019s event channel."
+    },
+    {
+      "chapter": "loop",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "Socket task \u2192 mpsc<Event> \u2192 state owner",
+      "label": "One owner. Concurrent work.. Separate processes use pipes and TCP. Socket task \u2192 mpsc<Event> \u2192 state owner. Planner threads use snapshots; the event loop retains mutable state."
+    },
+    {
+      "chapter": "loop",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "Socket task \u2192 mpsc<Event> \u2192 state owner",
+      "label": "One owner. Concurrent work.. Readers send typed events. Socket task \u2192 mpsc<Event> \u2192 state owner. Planner threads use snapshots; the event loop retains mutable state."
+    },
+    {
+      "chapter": "loop",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "Socket task \u2192 mpsc<Event> \u2192 state owner",
+      "label": "One owner. Concurrent work.. Only the node loop mutates coordination state. Socket task \u2192 mpsc<Event> \u2192 state owner. Planner threads use snapshots; the event loop retains mutable state."
+    },
+    {
+      "chapter": "loop",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "2 threads \u00b7 ideal 33.33 jobs/s",
+      "label": "One owner. Concurrent work.. Planner jobs cross into OS worker threads. 2 threads \u00b7 ideal 33.33 jobs/s. Planner threads use snapshots; the event loop retains mutable state."
+    },
+    {
+      "chapter": "loop",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "2 threads \u00b7 ideal 33.33 jobs/s",
+      "label": "One owner. Concurrent work.. An ideal estimate excludes protocol overhead. 2 threads \u00b7 ideal 33.33 jobs/s. ceil((6+1) / 2) \u00d7 60 = 240 ms; ideal estimate."
+    },
+    {
+      "chapter": "loop",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "Worker Result \u2192 node Event",
+      "label": "One owner. Concurrent work.. The worker\u2019s result returns through the owner. Worker Result \u2192 node Event. Planner threads use snapshots; the event loop retains mutable state. Explore next: compare available workers."
+    },
+    {
+      "chapter": "bidding",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "0 / target 274,125",
+      "label": "Show every term of the decision. Six signals describe different pressures. 0 / target 274,125. Compare (cost bucket, nonce, node ID); bucket width 50,000."
+    },
+    {
+      "chapter": "bidding",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "8,125 / target 274,125",
+      "label": "Show every term of the decision. Each sample clamps to [0, 1]. 8,125 / target 274,125. Compare (cost bucket, nonce, node ID); bucket width 50,000."
+    },
+    {
+      "chapter": "bidding",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "271,382 / target 274,125",
+      "label": "Show every term of the decision. Each signal contributes its configured weight. 271,382 / target 274,125. Compare (cost bucket, nonce, node ID); bucket width 50,000."
+    },
+    {
+      "chapter": "bidding",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "METRIC \u2192 Node 1",
+      "label": "Show every term of the decision. Only eligible peers enter the decision. METRIC \u2192 Node 1. Compare (cost bucket, nonce, node ID); bucket width 50,000."
+    },
+    {
+      "chapter": "bidding",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "METRIC \u2192 Node 1",
+      "label": "Show every term of the decision. Metric, random and static use separate rules. METRIC \u2192 Node 1. Compare (cost bucket, nonce, node ID); bucket width 50,000."
+    },
+    {
+      "chapter": "bidding",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "METRIC \u2192 Node 1",
+      "label": "Show every term of the decision. The selected worker performs CPU work. METRIC \u2192 Node 1. Compare (cost bucket, nonce, node ID); bucket width 50,000. Explore next: the agreement boundary."
+    },
+    {
+      "chapter": "log",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "0 distinct durable peers / 2 required",
+      "label": "Durable peers, counted once. The log orders conditional commands. 0 distinct durable peers / 2 required. The direct response precedes background Paxos durability."
+    },
+    {
+      "chapter": "log",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "0 distinct durable peers / 2 required",
+      "label": "Durable peers, counted once. Peers check the protocol\u2019s preconditions. 0 distinct durable peers / 2 required. The direct response precedes background Paxos durability."
+    },
+    {
+      "chapter": "log",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "0 distinct durable peers / 2 required",
+      "label": "Durable peers, counted once. A durability-dependent reply waits for fsync. 0 distinct durable peers / 2 required. The direct response precedes background Paxos durability."
+    },
+    {
+      "chapter": "log",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "0 distinct durable peers / 2 required",
+      "label": "Durable peers, counted once. Count distinct durable responses. 0 distinct durable peers / 2 required. The direct response precedes background Paxos durability."
+    },
+    {
+      "chapter": "log",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "2 distinct durable peers / 2 required",
+      "label": "Durable peers, counted once. A fixed three-peer majority requires two. 2 distinct durable peers / 2 required. The direct response precedes background Paxos durability."
+    },
+    {
+      "chapter": "log",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "2 distinct durable peers / 2 required",
+      "label": "Durable peers, counted once. Apply a contiguous prefix, then check conditions. 2 distinct durable peers / 2 required. The direct response precedes background Paxos durability. Explore next: how the planner computes a candidate."
+    },
+    {
+      "chapter": "planner",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "min(2,200, 1,700) = 1,700",
+      "label": "Compare the paths before choosing. Hazards alter edge costs. min(2,200, 1,700) = 1,700. One nominal four-zone graph and one resource slot; production planning uses more."
+    },
+    {
+      "chapter": "planner",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "min(2,200, 1,700) = 1,700",
+      "label": "Compare the paths before choosing. Relax the incident\u2019s neighbors. min(2,200, 1,700) = 1,700. One nominal four-zone graph and one resource slot; production planning uses more."
+    },
+    {
+      "chapter": "planner",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "min(2,200, 1,700) = 1,700",
+      "label": "Compare the paths before choosing. Compare both complete routes. min(2,200, 1,700) = 1,700. One nominal four-zone graph and one resource slot; production planning uses more."
+    },
+    {
+      "chapter": "planner",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "min(2,200, 1,700) = 1,700",
+      "label": "Compare the paths before choosing. Follow the chosen predecessor chain. min(2,200, 1,700) = 1,700. One nominal four-zone graph and one resource slot; production planning uses more."
+    },
+    {
+      "chapter": "planner",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "Pump A \u00b7 min(29,200, 34,400)",
+      "label": "Compare the paths before choosing. Compare compatible resource costs. Pump A \u00b7 min(29,200, 34,400). One nominal four-zone graph and one resource slot; production planning uses more."
+    },
+    {
+      "chapter": "planner",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "Pump A \u00b7 min(29,200, 34,400)",
+      "label": "Compare the paths before choosing. A route is computed; authority is checked next. Pump A \u00b7 min(29,200, 34,400). One nominal four-zone graph and one resource slot; production planning uses more. Explore next: validate the proposed resources."
+    },
+    {
+      "chapter": "resources",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "25,500 ms remaining / margin 500 ms",
+      "label": "A proposal must earn authority. A directory row or snapshot is a planning hint. 25,500 ms remaining / margin 500 ms. Claims are volatile: owner restart fencing remains unimplemented."
+    },
+    {
+      "chapter": "resources",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "25,500 ms remaining / margin 500 ms",
+      "label": "A proposal must earn authority. Another request may use the same resource. 25,500 ms remaining / margin 500 ms. Claims are volatile: owner restart fencing remains unimplemented."
+    },
+    {
+      "chapter": "resources",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "25,500 ms remaining / margin 500 ms",
+      "label": "A proposal must earn authority. Validate the holder or request attempt. 25,500 ms remaining / margin 500 ms. Claims are volatile: owner restart fencing remains unimplemented."
+    },
+    {
+      "chapter": "resources",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "25,500 ms remaining / margin 500 ms",
+      "label": "A proposal must earn authority. Check time or resource versions. 25,500 ms remaining / margin 500 ms. Claims are volatile: owner restart fencing remains unimplemented."
+    },
+    {
+      "chapter": "resources",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "25,500 ms remaining / margin 500 ms",
+      "label": "A proposal must earn authority. A failed condition must not grant a partial plan. 25,500 ms remaining / margin 500 ms. Claims are volatile: owner restart fencing remains unimplemented."
+    },
+    {
+      "chapter": "resources",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "25,500 ms remaining / margin 500 ms",
+      "label": "A proposal must earn authority. Make the remaining guarantee explicit. 25,500 ms remaining / margin 500 ms. Claims are volatile: owner restart fencing remains unimplemented. Explore next: retain the ordered outcome and recover state."
+    },
+    {
+      "chapter": "wal",
+      "phase": 1,
+      "model_time": 1.4,
+      "value": "Disk ticket pending \u00b7 ACK held",
+      "label": "A reply waits at the disk boundary. Writing bytes starts the disk operation. Disk ticket pending \u00b7 ACK held. A path illustration is not installation evidence. SIGKILL does not establish power-loss durability."
+    },
+    {
+      "chapter": "wal",
+      "phase": 2,
+      "model_time": 4.4,
+      "value": "Disk ticket pending \u00b7 ACK held",
+      "label": "A reply waits at the disk boundary. The corresponding ticket must finish. Disk ticket pending \u00b7 ACK held. A path illustration is not installation evidence. SIGKILL does not establish power-loss durability."
+    },
+    {
+      "chapter": "wal",
+      "phase": 3,
+      "model_time": 7.4,
+      "value": "180 > max(120, 240) \u2192 not proven",
+      "label": "A reply waits at the disk boundary. Applied state differs from highest seen. 180 > max(120, 240) \u2192 not proven. A path illustration is not installation evidence. SIGKILL does not establish power-loss durability."
+    },
+    {
+      "chapter": "wal",
+      "phase": 4,
+      "model_time": 10.4,
+      "value": "180 > max(120, 240) \u2192 not proven",
+      "label": "A reply waits at the disk boundary. Compaction decides which recovery path is usable. 180 > max(120, 240) \u2192 not proven. A path illustration is not installation evidence. SIGKILL does not establish power-loss durability."
+    },
+    {
+      "chapter": "wal",
+      "phase": 5,
+      "model_time": 13.4,
+      "value": "180 > max(120, 240) \u2192 not proven",
+      "label": "A reply waits at the disk boundary. A forced snapshot needs the highest-seen fence. 180 > max(120, 240) \u2192 not proven. A path illustration is not installation evidence. SIGKILL does not establish power-loss durability."
+    },
+    {
+      "chapter": "wal",
+      "phase": 6,
+      "model_time": 16.4,
+      "value": "Contiguous state \u2192 matching fingerprints \u2192 ready",
+      "label": "A reply waits at the disk boundary. Install state, catch up, then become ready. Contiguous state \u2192 matching fingerprints \u2192 ready. A path illustration is not installation evidence. SIGKILL does not establish power-loss durability. Replay with a failure, or change an input and compare."
+    }
+  ],
+  "deterministic_closeups": 54,
+  "layout_checks": [
+    {
+      "width": 1440,
+      "chapter": "app",
+      "phase": 1,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "app",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "app",
+      "phase": 5,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "app",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "middleware",
+      "phase": 1,
+      "bottom": -172.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "middleware",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "middleware",
+      "phase": 5,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "middleware",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "transport",
+      "phase": 1,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "transport",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "transport",
+      "phase": 5,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "transport",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "loop",
+      "phase": 1,
+      "bottom": -158.875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "loop",
+      "phase": 3,
+      "bottom": -158.875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "loop",
+      "phase": 5,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "loop",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "bidding",
+      "phase": 1,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "bidding",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "bidding",
+      "phase": 5,
+      "bottom": -192.46875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "bidding",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "log",
+      "phase": 1,
+      "bottom": -172.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "log",
+      "phase": 3,
+      "bottom": -172.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "log",
+      "phase": 5,
+      "bottom": -172.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "log",
+      "phase": 6,
+      "bottom": -158.875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "planner",
+      "phase": 1,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "planner",
+      "phase": 3,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "planner",
+      "phase": 5,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "planner",
+      "phase": 6,
+      "bottom": -165.875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "resources",
+      "phase": 1,
+      "bottom": -172.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "resources",
+      "phase": 3,
+      "bottom": -172.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "resources",
+      "phase": 5,
+      "bottom": -172.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "resources",
+      "phase": 6,
+      "bottom": -158.875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "wal",
+      "phase": 1,
+      "bottom": -179.171875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "wal",
+      "phase": 3,
+      "bottom": -158.875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "wal",
+      "phase": 5,
+      "bottom": -158.875,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1440,
+      "chapter": "wal",
+      "phase": 6,
+      "bottom": -145.578125,
+      "right": -100.65625,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "app",
+      "phase": 1,
+      "bottom": -192.46875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "app",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "app",
+      "phase": 5,
+      "bottom": -192.46875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "app",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "middleware",
+      "phase": 1,
+      "bottom": -172.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "middleware",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "middleware",
+      "phase": 5,
+      "bottom": -192.46875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "middleware",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "transport",
+      "phase": 1,
+      "bottom": -192.46875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "transport",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "transport",
+      "phase": 5,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "transport",
+      "phase": 6,
+      "bottom": -165.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "loop",
+      "phase": 1,
+      "bottom": -138.578125,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "loop",
+      "phase": 3,
+      "bottom": -138.578125,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "loop",
+      "phase": 5,
+      "bottom": -172.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "loop",
+      "phase": 6,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "bidding",
+      "phase": 1,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "bidding",
+      "phase": 3,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "bidding",
+      "phase": 5,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "bidding",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "log",
+      "phase": 1,
+      "bottom": -172.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "log",
+      "phase": 3,
+      "bottom": -172.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "log",
+      "phase": 5,
+      "bottom": -172.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "log",
+      "phase": 6,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "planner",
+      "phase": 1,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "planner",
+      "phase": 3,
+      "bottom": -179.171875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "planner",
+      "phase": 5,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "planner",
+      "phase": 6,
+      "bottom": -145.578125,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "resources",
+      "phase": 1,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "resources",
+      "phase": 3,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "resources",
+      "phase": 5,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "resources",
+      "phase": 6,
+      "bottom": -145.578125,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "wal",
+      "phase": 1,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "wal",
+      "phase": 3,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "wal",
+      "phase": 5,
+      "bottom": -158.875,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1280,
+      "chapter": "wal",
+      "phase": 6,
+      "bottom": -125.28125,
+      "right": -89.453125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "app",
+      "phase": 1,
+      "bottom": -172.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "app",
+      "phase": 3,
+      "bottom": -179.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "app",
+      "phase": 5,
+      "bottom": -179.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "app",
+      "phase": 6,
+      "bottom": -165.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "middleware",
+      "phase": 1,
+      "bottom": -172.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "middleware",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "middleware",
+      "phase": 5,
+      "bottom": -192.46875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "middleware",
+      "phase": 6,
+      "bottom": -179.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "transport",
+      "phase": 1,
+      "bottom": -192.46875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "transport",
+      "phase": 3,
+      "bottom": -192.46875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "transport",
+      "phase": 5,
+      "bottom": -179.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "transport",
+      "phase": 6,
+      "bottom": -165.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "loop",
+      "phase": 1,
+      "bottom": -138.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "loop",
+      "phase": 3,
+      "bottom": -138.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "loop",
+      "phase": 5,
+      "bottom": -172.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "loop",
+      "phase": 6,
+      "bottom": -145.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "bidding",
+      "phase": 1,
+      "bottom": -179.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "bidding",
+      "phase": 3,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "bidding",
+      "phase": 5,
+      "bottom": -179.171875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "bidding",
+      "phase": 6,
+      "bottom": -165.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "log",
+      "phase": 1,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "log",
+      "phase": 3,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "log",
+      "phase": 5,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "log",
+      "phase": 6,
+      "bottom": -145.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "planner",
+      "phase": 1,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "planner",
+      "phase": 3,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "planner",
+      "phase": 5,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "planner",
+      "phase": 6,
+      "bottom": -145.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "resources",
+      "phase": 1,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "resources",
+      "phase": 3,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "resources",
+      "phase": 5,
+      "bottom": -158.875,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "resources",
+      "phase": 6,
+      "bottom": -145.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "wal",
+      "phase": 1,
+      "bottom": -145.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "wal",
+      "phase": 3,
+      "bottom": -145.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "wal",
+      "phase": 5,
+      "bottom": -145.578125,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "chapter": "wal",
+      "phase": 6,
+      "bottom": -111.984375,
+      "right": -71.53125,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "app",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "app",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "app",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "app",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "middleware",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "middleware",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "middleware",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "middleware",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "transport",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "transport",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "transport",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "transport",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "loop",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "loop",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "loop",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "loop",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "bidding",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "bidding",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "bidding",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "bidding",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "log",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "log",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "log",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "log",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "planner",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "planner",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "planner",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "planner",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "resources",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "resources",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "resources",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "resources",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "wal",
+      "phase": 1,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "wal",
+      "phase": 3,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "wal",
+      "phase": 5,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 768,
+      "chapter": "wal",
+      "phase": 6,
+      "bottom": -48,
+      "right": -28,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "app",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "app",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "app",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "app",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "middleware",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "middleware",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "middleware",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "middleware",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "transport",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "transport",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "transport",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "transport",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "loop",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "loop",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "loop",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "loop",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "bidding",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "bidding",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "bidding",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "bidding",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "log",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "log",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "log",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "log",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "planner",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "planner",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "planner",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "planner",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "resources",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "resources",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "resources",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "resources",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "wal",
+      "phase": 1,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "wal",
+      "phase": 3,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "wal",
+      "phase": 5,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "chapter": "wal",
+      "phase": 6,
+      "bottom": -46,
+      "right": -18,
+      "overlap": false,
+      "captionOverlap": false,
+      "overflow": false
+    }
+  ],
+  "runtime_timings": [
+    {
+      "chapter": "app",
+      "frames": 94,
+      "median_ms": 16.69999999999891,
+      "p95_ms": 16.700000000000728,
+      "long_tasks": [],
+      "crossed_beat": true
+    },
+    {
+      "chapter": "middleware",
+      "frames": 94,
+      "median_ms": 16.69999999999891,
+      "p95_ms": 16.799999999999272,
+      "long_tasks": [],
+      "crossed_beat": true
+    },
+    {
+      "chapter": "transport",
+      "frames": 94,
+      "median_ms": 16.700000000000728,
+      "p95_ms": 16.700000000000728,
+      "long_tasks": [],
+      "crossed_beat": true
+    },
+    {
+      "chapter": "loop",
+      "frames": 94,
+      "median_ms": 16.69999999999709,
+      "p95_ms": 16.799999999999272,
+      "long_tasks": [],
+      "crossed_beat": true
+    },
+    {
+      "chapter": "bidding",
+      "frames": 94,
+      "median_ms": 16.700000000000728,
+      "p95_ms": 16.799999999999272,
+      "long_tasks": [],
+      "crossed_beat": true
+    },
+    {
+      "chapter": "log",
+      "frames": 94,
+      "median_ms": 16.700000000000728,
+      "p95_ms": 16.700000000000728,
+      "long_tasks": [],
+      "crossed_beat": true
+    },
+    {
+      "chapter": "planner",
+      "frames": 94,
+      "median_ms": 16.700000000000728,
+      "p95_ms": 16.700000000000728,
+      "long_tasks": [],
+      "crossed_beat": true
+    },
+    {
+      "chapter": "resources",
+      "frames": 94,
+      "median_ms": 16.700000000000728,
+      "p95_ms": 16.799999999999272,
+      "long_tasks": [],
+      "crossed_beat": true
+    },
+    {
+      "chapter": "wal",
+      "frames": 94,
+      "median_ms": 16.69999999999709,
+      "p95_ms": 16.700000000000728,
+      "long_tasks": [],
+      "crossed_beat": true
+    }
+  ],
+  "fragment_causality": true,
+  "synchronized_arithmetic": true,
+  "edited_quorum": true,
+  "deadline": true,
+  "authored_pacing": true,
+  "authored_headline": true,
+  "shared_request_id": true,
+  "directed_export": true,
+  "cinema_navigation": true,
+  "keyboard": true,
+  "reduced_motion": true,
+  "browser_errors": [],
+  "engine_mutations": []
+}

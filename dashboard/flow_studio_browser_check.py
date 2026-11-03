@@ -4,6 +4,7 @@ Use an existing Chromium via FLOW_BROWSER_EXECUTABLE. This read-only UI check do
 not start a cluster or mutate the engine. --record saves a focused playback montage.
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -47,7 +48,7 @@ def main():
                     assert page.locator('#flow-studio').get_attribute('data-component') == chapter
                     assert page.locator('[data-studio-beat]').count() == 6
                     frames = page.evaluate("""times => times.map(t => {
-                        FlowStudio.seek(t);
+                        FlowStudio.seekModel(t);
                         const stage=document.querySelector('#studio-scene');
                         return {title:document.querySelector('#studio-caption-title').textContent,
                           caption:document.querySelector('#studio-caption-text').textContent,
@@ -60,9 +61,9 @@ def main():
                         checks += 1
                     # A backwards seek must reproduce the exact same SVG state.
                     assert page.evaluate("""() => {
-                        FlowStudio.seek(7.25);
+                        FlowStudio.seekModel(7.25);
                         const before=document.querySelector('#studio-scene').innerHTML;
-                        FlowStudio.seek(15.5);FlowStudio.seek(7.25);
+                        FlowStudio.seekModel(15.5);FlowStudio.seekModel(7.25);
                         return before===document.querySelector('#studio-scene').innerHTML;
                     }"""), (method, scenario, chapter, 'non-deterministic seek')
         page.select_option('#flow-method', 'direct')
@@ -71,7 +72,7 @@ def main():
         for key, value in [('queue', '0'), ('promised', '0'), ('cpu', '0'), ('rtt', '0'), ('service', '0'), ('io', '0'), ('reliability', '100')]:
             page.locator(f'[data-studio-value={key}]').fill(value)
             page.locator(f'[data-studio-value={key}]').press('Tab')
-        page.evaluate('FlowStudio.seek(16)')
+        page.evaluate('FlowStudio.seekModel(16)')
         assert 'Node 2' in page.locator('#studio-caption-formula').text_content()
         assert page.locator('#st-bid-total').text_content() == '0'
         assert page.locator('#st-bid-peerbox2').evaluate("n => getComputedStyle(n).stroke") == 'rgb(117, 223, 197)'
@@ -79,10 +80,13 @@ def main():
         assert 'Node 3' in page.locator('#studio-caption-formula').text_content()
         page.select_option('#studio-policy', 'metric')
         # Timing and narration are editable without changing model calculations.
+        old_time=page.evaluate('FlowStudio.state().time')
+        old_duration=page.evaluate('FlowStudio.state().duration')
+        expected_time=old_time*36/old_duration
         page.click('[data-studio=author]')
         page.locator('#studio-duration').fill('36')
         page.locator('#studio-duration').press('Tab')
-        assert page.evaluate('FlowStudio.state().time') == 32
+        assert abs(page.evaluate('FlowStudio.state().time')-expected_time)<1e-6
         page.locator('[data-studio-narration=title]').fill('Our worker decision')
         page.locator('[data-studio-narration=caption]').fill('This is a saved explanation for the class demonstration.')
         assert page.locator('#studio-caption-title').text_content() == 'Our worker decision'
@@ -98,7 +102,7 @@ def main():
         page.locator('#studio-file').set_input_files(str(example))
         page.wait_for_function("() => document.querySelector('#studio-story-status').textContent.includes('Opened example')")
         assert page.locator('[data-studio-value=queue]').input_value() == '0'
-        assert page.evaluate('FlowStudio.state().time') == 32
+        assert abs(page.evaluate('FlowStudio.state().time')-expected_time)<1e-6
         assert page.locator('#studio-caption-title').text_content() == 'Our worker decision'
         assert page.locator('#studio-duration').input_value() == '36'
         page.click('[data-studio=author]')
@@ -120,40 +124,40 @@ def main():
         page.click('[data-studio-chapter=app]')
         assert page.locator('#st-app-road').evaluate("n => getComputedStyle(n).strokeWidth") == '16px'
         page.click('[data-studio-chapter=planner]')
-        page.evaluate('FlowStudio.seek(13)')
+        page.evaluate('FlowStudio.seekModel(13)')
         assert page.locator('#st-plan-best').evaluate("n => getComputedStyle(n).stroke") == 'rgb(105, 221, 199)'
         assert page.locator('#st-plan-best').evaluate("n => getComputedStyle(n).strokeWidth") == '4px'
         # Packet motion and reassembly are actual geometry changes, with a typed frame.
         page.click('[data-studio-chapter=transport]')
-        page.evaluate('FlowStudio.seek(6.5)')
+        page.evaluate('FlowStudio.seekModel(6.5)')
         a = page.locator('#st-tcp-chunk0').get_attribute('transform')
-        page.evaluate('FlowStudio.seek(7.1)')
+        page.evaluate('FlowStudio.seekModel(7.1)')
         b = page.locator('#st-tcp-chunk0').get_attribute('transform')
         assert a != b
-        page.evaluate('FlowStudio.seek(13.3)')
+        page.evaluate('FlowStudio.seekModel(13.3)')
         assert float(page.locator('#st-tcp-decoded').get_attribute('opacity')) > .99
         assert '304 / 304' in page.locator('#st-tcp-bytes').text_content()
         page.locator('[data-studio-value=bytes]').fill('1024')
         page.locator('[data-studio-value=bytes]').press('Tab')
-        page.evaluate('FlowStudio.seek(13.3)')
+        page.evaluate('FlowStudio.seekModel(13.3)')
         assert '1,028 / 1,028' in page.locator('#st-tcp-bytes').text_content()
         page.locator('[data-studio-value=missingTail]').fill('12')
         page.locator('[data-studio-value=missingTail]').press('Tab')
-        page.evaluate('FlowStudio.seek(16)')
+        page.evaluate('FlowStudio.seekModel(16)')
         assert 'Waiting for tail bytes' in page.locator('#st-tcp-decoded').text_content()
         assert page.locator('#st-tcp-event').get_attribute('opacity') == '0'
         page.locator('[data-studio-value=missingTail]').fill('0')
         page.locator('[data-studio-value=missingTail]').press('Tab')
         page.locator('[data-studio-value=bytes]').fill('0')
         page.locator('[data-studio-value=bytes]').press('Tab')
-        page.evaluate('FlowStudio.seek(16)')
+        page.evaluate('FlowStudio.seekModel(16)')
         assert 'Empty payload / error' in page.locator('#st-tcp-decoded').text_content()
         assert page.locator('#st-tcp-event').get_attribute('opacity') == '0'
         # An exhausted overall deadline returns an error, with no accepted plan.
         page.click('[data-studio-chapter=middleware]')
         page.locator('[data-studio-value=elapsed]').fill('60000')
         page.locator('[data-studio-value=elapsed]').press('Tab')
-        page.evaluate('FlowStudio.seek(16)')
+        page.evaluate('FlowStudio.seekModel(16)')
         assert 'Timeout' in page.locator('#st-mw-result').text_content()
         assert 'timeout' in page.locator('#studio-caption-title').text_content()
         assert page.locator('#st-mw-complete').get_attribute('opacity') == '0'
@@ -162,7 +166,7 @@ def main():
             page.select_option('#flow-method', method)
             page.select_option('#flow-scenario', 'quorum')
             page.click('[data-studio-chapter=log]')
-            page.evaluate('FlowStudio.seek(16)')
+            page.evaluate('FlowStudio.seekModel(16)')
             assert page.locator('#st-agree-count').text_content() == '1 / 2'
             assert page.locator('#st-agree-n3').get_attribute('opacity') == '1'
             assert page.locator('#st-agree-n1').get_attribute('opacity') == '0.42'
@@ -170,23 +174,23 @@ def main():
             assert 'Proposer / Node 3' in page.locator('#studio-scene').text_content() if method != 'raft' else True
             page.locator('#flow-studio').screenshot(path=str(args.out / f'{method}-quorum.png'))
             page.click('[data-studio-chapter=bidding]')
-            page.evaluate('FlowStudio.seek(16)')
+            page.evaluate('FlowStudio.seekModel(16)')
             assert 'Node 3' in page.locator('#studio-caption-formula').text_content()
             assert 'unreachable / excluded' in page.locator('#studio-scene').text_content()
         page.select_option('#flow-method', 'paxos')
         page.select_option('#flow-scenario', 'conflict')
         page.click('[data-studio-chapter=resources]')
-        page.evaluate('FlowStudio.seek(16)')
+        page.evaluate('FlowStudio.seekModel(16)')
         assert 'REJECT / ALLOCATE NOTHING' in page.locator('#st-res-atomic').text_content()
         page.select_option('#flow-method', 'direct')
         page.select_option('#flow-scenario', 'normal')
         page.click('[data-studio-chapter=resources]')
-        page.evaluate('FlowStudio.seek(16)')
+        page.evaluate('FlowStudio.seekModel(16)')
         assert 'volatile' in page.locator('#studio-caption-text').text_content()
         page.click('[data-studio-chapter=wal]')
         page.locator('[data-studio-value=base]').fill('300')
         page.locator('[data-studio-value=base]').press('Tab')
-        page.evaluate('FlowStudio.seek(13)')
+        page.evaluate('FlowStudio.seekModel(13)')
         assert 'frontier crossed' in page.locator('#studio-caption-formula').text_content()
         # Keyboard beat controls, focus mode, zoom and reduced motion.
         page.click('[data-studio=focus]')
@@ -197,6 +201,7 @@ def main():
         assert 'studio-focus' in page.locator('#flow-studio').get_attribute('class')
         page.keyboard.press('Escape')
         assert 'studio-focus' not in page.locator('#flow-studio').get_attribute('class')
+        page.click('[data-studio=director]')
         page.click('[data-studio=in]')
         assert page.evaluate('FlowStudio.state().zoom') > 1
         page.click('[data-studio=fit]')
@@ -212,28 +217,30 @@ def main():
         assert not page.evaluate('FlowStudio.state().playing')
         page.emulate_media(reduced_motion='reduce')
         page.click('[data-studio-chapter=planner]')
-        page.evaluate('FlowStudio.seek(10)')
+        page.evaluate('FlowStudio.seekModel(10)')
         assert page.locator('#studio-svg').get_attribute('viewBox') == '0 0 1000 540'
         assert page.locator('#studio-scene').evaluate("n => getComputedStyle(n).animationName") == 'none'
         page.emulate_media(reduced_motion='no-preference')
         # Automatic chapter progression and leaving the page stop owned clocks.
         page.select_option('#studio-mode', 'sequence')
-        page.evaluate('FlowStudio.seek(17.9); FlowStudio.play()')
+        page.evaluate('FlowStudio.seekModel(17.9); FlowStudio.play()')
         page.wait_for_timeout(450)
         assert page.evaluate('FlowStudio.state().component') == 'resources'
         page.locator('.nav[data-view=overview]').click()
         assert not page.evaluate('FlowStudio.state().playing')
         page.locator('.nav[data-view=flow]').click()
+        if page.evaluate('FlowDirector.state().view') != 'directed':
+            page.click('[data-studio=director]')
         # Screenshot the full stage and representative mechanism frames.
         for chapter, time in [('app',13), ('middleware',12.5), ('transport',10), ('loop',11), ('bidding',13), ('log',10.7), ('planner',13), ('resources',8.5), ('wal',13)]:
             page.click(f'[data-studio-chapter={chapter}]')
-            page.evaluate('time => FlowStudio.seek(time)', time)
+            page.evaluate('time => FlowStudio.seekModel(time)', time)
             page.locator('#flow-studio').screenshot(path=str(args.out / f'{chapter}.png'))
         sizes = []
         for width in [1600, 1440, 1280, 1024, 768, 390]:
             page.set_viewport_size({'width': width, 'height': 1000})
             page.click('[data-studio-chapter=transport]')
-            page.evaluate('FlowStudio.seek(13.2)')
+            page.evaluate('FlowStudio.seekModel(13.2)')
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), width
             assert page.locator('#studio-scrubber').is_visible()
             sizes.append(width)
@@ -253,29 +260,32 @@ def main():
                 # Use the existing system encoder, without installing Playwright's private ffmpeg.
                 recording = browser.new_context(viewport={'width':1440,'height':1000})
                 film = recording.new_page()
+                recorded_sources = {}
+                def source_loaded(response):
+                    name = response.url.rsplit('/',1)[-1]
+                    if name in ['flow-director.js','flow-studio.js','flow-lab.js','flow-studio.css']:
+                        recorded_sources[name] = hashlib.sha256(response.body()).hexdigest()
+                film.on('response',source_loaded)
                 film.goto(args.url + '/#flow', wait_until='networkidle')
                 film.click('[data-studio=focus]')
+                film.click('[data-studio=present]')
                 film.select_option('#studio-speed', '2')
                 film.select_option('#studio-mode', 'hold')
                 destination = args.out / 'flow-studio-playback.webm'
                 with tempfile.TemporaryFile() as encoder_log:
                     process = subprocess.Popen([encoder,'-hide_banner','-loglevel','error','-y',
-                        '-f','image2pipe','-vcodec','png','-framerate','12','-i','pipe:0',
-                        '-c:v','libvpx-vp9','-crf','27','-b:v','0','-threads','2',
+                        '-f','image2pipe','-vcodec','mjpeg','-framerate','12','-i','pipe:0',
+                        '-c:v','libvpx-vp9','-deadline','realtime','-cpu-used','6','-row-mt','1','-crf','27','-b:v','0','-threads','2',
                         '-pix_fmt','yuv420p',str(destination)],stdin=subprocess.PIPE,stderr=encoder_log)
                     try:
                         for chapter, position in [('app',1),('middleware',6),('transport',4),('loop',7),('bidding',3),('log',3),('planner',5),('resources',3),('wal',1)]:
-                            film.click(f'[data-studio-chapter={chapter}]')
-                            film.evaluate('position => {FlowStudio.seek(position); FlowStudio.play();}',position)
-                            start = clock_time.monotonic()
-                            frame_index = 0
-                            while clock_time.monotonic()-start < 3.9:
-                                process.stdin.write(film.screenshot(type='png'))
-                                frame_index += 1
-                                pause = start+frame_index/12-clock_time.monotonic()
-                                if pause > 0:
-                                    clock_time.sleep(pause)
-                            film.evaluate('FlowStudio.stop()')
+                            film.select_option('#studio-chapter-select',chapter)
+                            for frame_index in range(180):
+                                # Each encoded frame has an explicit model timestamp.
+                                # 180 frames / 12 fps = 15 s, covering one full
+                                # 30-second scene at precisely 2x timeline speed.
+                                film.evaluate('t => FlowStudio.seek(t)',frame_index/12*2)
+                                process.stdin.write(film.screenshot(type='jpeg',quality=94))
                     finally:
                         process.stdin.close()
                         code = process.wait(timeout=120)
@@ -284,6 +294,9 @@ def main():
                         encoder_log.seek(0)
                         raise RuntimeError(encoder_log.read().decode(errors='replace')[-2000:])
                 print('Recorded',destination)
+                (args.out/'recording.json').write_text(json.dumps(dict(frames=1620,fps=12,duration_s=135,
+                    timeline_speed=2,method='Explicit timeline timestamp per encoded frame; nine full scenes',
+                    browser_loaded_sha256=recorded_sources),indent=2)+'\n')
         browser.close()
 
 

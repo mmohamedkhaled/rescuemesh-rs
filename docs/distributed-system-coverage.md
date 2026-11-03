@@ -116,3 +116,10 @@ each PC, records source/binary identities, then launches that retest.
 `physical_resilience_verify.py` combines the independent audits, requires every
 planned replacement, checks physical source/test identities and stopped-process
 evidence, and retains the original findings in the final verification.
+## Autonomous 24-hour extension
+
+The [24-hour campaign](physical-audit-2026-11-03/autonomous-24h/README.md) started
+3 November 2026 at 15:35 Africa/Cairo and is scheduled to stop physical load on
+4 November at 15:35. It adds repeated scale/stress/fault matrices and one-hour
+soaks per method. Its running evidence is separate from the completed campaigns
+below; do not count scheduled cases as completed trials.

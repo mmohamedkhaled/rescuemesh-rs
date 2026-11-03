@@ -46,7 +46,7 @@ const FlowWorkbench = typeof document === 'undefined' ? null : (() => {
   const defaults = {
     app:{severity:2,age:12,congestion:3}, middleware:{retry:0,elapsed:0}, transport:{bytes:300,chunk:64,missingTail:0},
     loop:{queued:6,workers:2,service:60}, bidding:{queue:4,promised:1,maxQueue:16,cpu:30,rtt:4,service:60,io:2,reliability:98,bucket:50000,requestSeq:8,requestAttempt:1},
-    log:{reachable:3,durable:2}, planner:{hazard:1,quantity:2}, resources:{lease:30000,elapsed:4500,margin:500,held:0,readVersion:12,actualVersion:12,attempt:1,currentAttempt:1}, wal:{applied:120,base:180,seen:240,durable:0}
+    log:{reachable:3,durable:2}, planner:{hazard:1,quantity:2}, resources:{lease:30000,elapsed:4500,margin:500,held:0,readVersion:12,actualVersion:12,attempt:1,currentAttempt:1}, wal:{applied:120,base:180,seen:240,durable:1}
   };
   let component='middleware', method='direct', scenario='normal', phase=0, timer=null, collapsed=false, context='', studioPolicy='metric', values=structuredClone(defaults);
   const el = sel => document.querySelector(sel);
@@ -187,7 +187,7 @@ const FlowWorkbench = typeof document === 'undefined' ? null : (() => {
     const key=input.dataset.flowValue;stop();render(true);el(`[data-flow-value="${key}"]`)?.focus();if(typeof FlowStudio!=='undefined')FlowStudio.rebuild();
   });
   function snapshot(){return {component,method,scenario,phase,studioPolicy,values:structuredClone(values)};}
-  function edit(key,value){if(Object.hasOwn(values[component],key)&&Number.isFinite(value)){values[component][key]=value;stop();render();}}
+  function edit(key,value){if(Object.hasOwn(values[component],key)&&Number.isFinite(value)){values[component][key]=value;if(component==='bidding'&&key==='requestAttempt')values.resources.attempt=value;if(component==='resources'&&key==='attempt')values.bidding.requestAttempt=value;stop();render();}}
   function resetValues(id=component){if(defaults[id])values[id]={...defaults[id]};render();}
   function restore(incoming){
     if(!incoming||typeof incoming!=='object')return;

@@ -24,6 +24,12 @@ For the interactive local website, run `python dashboard/launcher.py` (or double
 `dashboard/start.cmd`). Open `http://127.0.0.1:8765` to manage client workloads, cloud-peer faults,
 repeated experiments, and result charts. See [the dashboard guide](dashboard/README.md).
 
+Flow Studio now includes directed component animations, cinema view and editable
+beat pacing. See its [review rubric and iteration evidence](docs/animation-review-2026-11-03/iterations.md).
+The separate [autonomous 24-hour physical campaign](docs/physical-audit-2026-11-03/autonomous-24h/README.md)
+is scheduled for 3–4 November 2026, 15:35 Africa/Cairo, with scoped guards and
+automatic post-run analysis. Scheduled cases are not completed measurements.
+
 The [completed local dashboard evaluation](docs/dashboard-audit-2026-10-20/report.md) (of the Raft build, tag `raft-final`) records
 702 verified controlled runs, 9,978,139 measured operations and 90 dedicated protocol trials.
 No request failed or replica divergence was observed. The report includes load scaling,
