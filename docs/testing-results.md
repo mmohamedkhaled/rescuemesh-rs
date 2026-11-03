@@ -5,6 +5,12 @@ Test source and reports are on branch
 The measurements below are separate campaigns; corrected retests and preliminary
 duplicates are not silently pooled into extra independent repetitions.
 
+**Latest lab check: 3 November 2026, 22:59 Africa/Cairo.** All six PCs are
+reachable; no active campaign processes were detected. The 24-hour attempt
+remains aborted at 29 passes and one harness error, with no new trials.
+See the [timestamped status and next required work](physical-audit-2026-11-03/autonomous-24h/current-status.md)
+and [read-only probe evidence](physical-audit-2026-11-03/autonomous-24h/current-status.json).
+
 | Campaign | Published result | Evidence |
 |---|---|---|
 | Initial six-PC comparison | 204 verified trials, plus separately scoped snapshot probes | [Report](physical-audit-2026-11-03/report.md), [verification](physical-audit-2026-11-03/verification.md) |

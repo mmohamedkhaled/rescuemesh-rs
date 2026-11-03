@@ -1,5 +1,9 @@
 # Autonomous 24-hour campaign: stopped early; results published
 
+[Latest status check: 3 November 2026, 22:59 Africa/Cairo](current-status.md):
+all six PCs reachable, no active campaign processes, and no new trials.
+The [probe JSON](current-status.json) records the read-only host and release checks.
+
 **Final status: aborted after 30 scheduled trials — 29 passed, one harness error.**
 The campaign started on **3 November 2026 at 15:35:10 Africa/Cairo** and finished
 cleanup/storage auditing at **16:16:48** the same day (41m 37.7s wall time).
