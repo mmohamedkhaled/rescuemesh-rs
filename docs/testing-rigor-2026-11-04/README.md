@@ -6,7 +6,7 @@ gates are pending. These are **local TCP and process/filesystem-boundary tests**
 separate from the six-PC performance campaigns.
 
 - **249 Rust tests** pass across all targets; [full output](rust-tests.txt).
-- **73 physical-harness regressions** pass; [output](harness-tests.txt).
+- **76 physical-harness regressions** pass; [output](harness-tests.txt).
 - **17 adversarial client-history checks** pass; [output](checker-tests.txt).
 - **36 native histories, 2,304 operations**, three methods × four conditions ×
   three repetitions. All pass the independent completion-register model. Every

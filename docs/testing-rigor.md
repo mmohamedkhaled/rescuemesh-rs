@@ -29,7 +29,7 @@ physical-history, per-rate and sustained-load evidence is still required for 9.
 
 - **Implemented; GitHub validation pending:** CI now gates all Rust targets,
   faulted native histories, owner process recovery and scoped storage-error cases.
-  The local complete suite passes **249 tests**, alongside 73 harness regressions.
+  The local complete suite passes **249 tests**, alongside 76 harness regressions.
 - **Completed locally:** the independent completion-register history checker has
   17 adversarial regressions. **36 native TCP histories / 2,304 operations** cover
   Raft, Paxos and Direct, four conditions and three repetitions, with 36 injected

@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 import tarfile
 import tempfile
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from physical_openloop_publish import archive_assets,publish_assets,sha256
+from physical_openloop_publish import archive_assets,publish_assets,sha256,capture_raw
 
 
 class EvidencePublicationTests(unittest.TestCase):
@@ -78,6 +79,40 @@ class EvidencePublicationTests(unittest.TestCase):
             result,calls=self.publish(root,paths,manifest,no_digest=True)
             self.assertTrue(result['verified'])
             self.assertEqual(sum(c[:3]==['gh','release','download'] for c in calls),len(paths))
+
+    def test_disk_budget_preserves_finished_archive_before_splitting(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);archive=self.archive(root);before=archive.read_bytes()
+            with patch('physical_openloop_publish.shutil.disk_usage',return_value=SimpleNamespace(free=1)):
+                with self.assertRaisesRegex(RuntimeError,'disk headroom'):
+                    archive_assets(archive,root,limit=100)
+            self.assertEqual(archive.read_bytes(),before)
+            self.assertEqual(list(root.glob('*.part*')),[])
+
+    def test_local_stream_export_retains_failed_output_and_bounds_low_disk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);destination=root/'raw.part';config=dict(root='/unused')
+            # Run the real subprocess/pipe path locally; the remote protocol is
+            # replaced, so the test neither contacts SSH nor consumes disk space.
+            with patch('physical_openloop_publish.RAW',''),patch('physical_openloop_publish.ssh',
+                    return_value=[sys.executable,'-c','import sys;sys.stdin.buffer.read();sys.stdout.buffer.write(b"evidence");sys.exit(3)']):
+                with self.assertRaisesRegex(RuntimeError,'Raw export failed'):
+                    capture_raw(config,destination)
+            self.assertEqual(destination.read_bytes(),b'evidence')
+            with patch('physical_openloop_publish.shutil.disk_usage',return_value=SimpleNamespace(free=1)):
+                with self.assertRaisesRegex(RuntimeError,'disk headroom'):
+                    capture_raw(config,destination)
+            self.assertEqual(destination.read_bytes(),b'evidence')
+
+    def test_disk_floor_stops_running_export_without_deleting_originals(self):
+        with tempfile.TemporaryDirectory() as temp:
+            destination=Path(temp)/'raw.part'
+            with patch('physical_openloop_publish.RAW',''),patch('physical_openloop_publish.ssh',
+                    return_value=[sys.executable,'-c','import sys,time;sys.stdin.buffer.read();time.sleep(10)']),\
+                 patch('physical_openloop_publish.shutil.disk_usage',side_effect=[SimpleNamespace(free=2*1024**3),SimpleNamespace(free=1)]):
+                with self.assertRaisesRegex(RuntimeError,'disk safety floor'):
+                    capture_raw(dict(root='/unused'),destination)
+            self.assertTrue(destination.exists())
 
 
 if __name__=='__main__':unittest.main()

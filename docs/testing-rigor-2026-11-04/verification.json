@@ -83,7 +83,7 @@
     "tools/io_fault.c": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
     ".github/workflows/physical-harness.yml": "273ac8c76ba39cfab045ced11c5e5f3e33f962e49accaec7d5889af49c41e809"
   },
-  "harness_regressions": 73,
+  "harness_regressions": 76,
   "history_checker_regressions": 17,
   "owner_churn": {
     "seeds": 200,
@@ -113,5 +113,11 @@
   },
   "updated_at": "2026-11-04T18:06:19.685945+02:00",
   "report_optimization": "sustained-analysis-validation.json",
-  "regression_note": "249 Rust / 17 history-checker tests belong to current_regression_revision; the later Python-only publication and report changes add five harness regressions for a total of 73."
+  "regression_note": "249 Rust / 17 history-checker tests belong to current_regression_revision; later Python-only publication and report changes add eight harness regressions for a total of 76.",
+  "later_python_source_sha256": {
+    "tools/physical_openloop_publish.py": "5e684b7f97d9292ca0b31c0585cbe515b3161a96e8d2dfcb8734afed778aef16",
+    "tools/physical_openloop_report.py": "6b9fc722c2208e65f22f78c8e84d6a64f9f4e126263dba2f79fdb652bab6174d",
+    "tools/test_physical_openloop.py": "42d9d11398a08826742c1278fa5abc2e82ee3637091f29a81860474702963a66",
+    "tools/test_physical_publish.py": "d44084d2806c80b37270aa2157b593f89f5e9c49d07e31460bc7b407ddbdd1cc"
+  }
 }

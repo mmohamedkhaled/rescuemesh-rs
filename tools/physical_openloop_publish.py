@@ -12,6 +12,7 @@ import io
 import json
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import tarfile
 import time
@@ -113,6 +114,8 @@ def archive_assets(archive,state_dir,limit=512*1024**2):
     paths=[]
     if archive.stat().st_size<=limit:paths=[archive]
     else:
+        if shutil.disk_usage(state_dir).free<archive.stat().st_size+512*1024**2:
+            raise RuntimeError('Insufficient publisher disk headroom for archive parts; finished archive and lab originals preserved')
         with archive.open('rb') as stream:
             index=0
             while True:
@@ -164,13 +167,34 @@ def publish_assets(config,state_dir,paths,manifest):
         parts=manifest['parts'],all_assets_verified=True,verified=True)
 
 
+def capture_raw(config,temporary):
+    """Bound export time and disk use without depending on the next cron tick."""
+    if shutil.disk_usage(temporary.parent).free<1024**3:
+        raise RuntimeError('Insufficient publisher disk headroom; lab originals preserved')
+    log=temporary.parent/'raw-export.log'
+    with temporary.open('wb') as output,log.open('wb') as errors:
+        proc=subprocess.Popen(ssh(config)+['python3 -'],stdin=subprocess.PIPE,stdout=output,stderr=errors)
+        try:
+            proc.stdin.write(RAW.replace('ROOT',repr(config['root'])).encode());proc.stdin.close()
+            deadline=time.monotonic()+1800
+            while True:
+                if shutil.disk_usage(temporary.parent).free<512*1024**2:
+                    raise RuntimeError('Publisher disk safety floor reached; partial export and lab originals preserved')
+                if time.monotonic()>deadline:raise RuntimeError('Raw export exceeded 30-minute bound')
+                try:
+                    code=proc.wait(timeout=1);break
+                except subprocess.TimeoutExpired:pass
+            if code:raise RuntimeError('Raw export failed; inspect '+str(log))
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait(timeout=10)
+            if proc.stdin and not proc.stdin.closed:proc.stdin.close()
+
+
 def export_raw(config,state_dir):
     archive=state_dir/'raw-requests.tar.gz'
     if not archive.exists():
         temporary=archive.with_suffix('.part')
-        with temporary.open('wb') as f:
-            p=subprocess.run(ssh(config)+['python3 -'],input=RAW.replace('ROOT',repr(config['root'])).encode(),stdout=f,stderr=subprocess.PIPE,timeout=1800)
-        if p.returncode:raise RuntimeError('Raw export failed: '+p.stderr.decode(errors='replace'))
+        capture_raw(config,temporary)
         temporary.replace(archive)
     paths,manifest=archive_assets(archive,state_dir)
     scope=state_dir/'evidence-scope.json'
