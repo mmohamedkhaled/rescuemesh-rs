@@ -1351,5 +1351,137 @@
     "cleanup_clean": true,
     "collection_complete": true,
     "finished_unix_s": 1793813213.114691
+  },
+  {
+    "id": "0042-direct-10000rps-r3",
+    "engine": "direct",
+    "target_rps": 10000,
+    "repetition": 3,
+    "seed": 51003,
+    "scenario": "openloop-overload-recovery",
+    "policy": "metric",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "baseline_ms": 15000,
+    "load_ms": 20000,
+    "recovery_ms": 120000,
+    "drain_ms": 70000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "900000"
+    ],
+    "status": "performance-findings",
+    "started_unix_s": 1793813218.148616,
+    "convergence_passed": true,
+    "proven_state_conflict": false,
+    "cleanup_clean": true,
+    "collection_complete": true,
+    "finished_unix_s": 1793813454.8123434
+  },
+  {
+    "id": "0043-raft-20000rps-r3",
+    "engine": "raft",
+    "target_rps": 20000,
+    "repetition": 3,
+    "seed": 51003,
+    "scenario": "openloop-overload-recovery",
+    "policy": "metric",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "baseline_ms": 15000,
+    "load_ms": 20000,
+    "recovery_ms": 120000,
+    "drain_ms": 70000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "900000"
+    ],
+    "status": "performance-findings",
+    "started_unix_s": 1793813459.3918023,
+    "convergence_passed": false,
+    "proven_state_conflict": false,
+    "cleanup_clean": true,
+    "collection_complete": true,
+    "finished_unix_s": 1793813802.3832557
+  },
+  {
+    "id": "0044-paxos-20000rps-r3",
+    "engine": "paxos",
+    "target_rps": 20000,
+    "repetition": 3,
+    "seed": 51003,
+    "scenario": "openloop-overload-recovery",
+    "policy": "metric",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "baseline_ms": 15000,
+    "load_ms": 20000,
+    "recovery_ms": 120000,
+    "drain_ms": 70000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "900000"
+    ],
+    "status": "performance-findings",
+    "started_unix_s": 1793813808.6627576,
+    "convergence_passed": true,
+    "proven_state_conflict": false,
+    "cleanup_clean": true,
+    "collection_complete": true,
+    "finished_unix_s": 1793814047.9968169
+  },
+  {
+    "id": "0045-direct-20000rps-r3",
+    "engine": "direct",
+    "target_rps": 20000,
+    "repetition": 3,
+    "seed": 51003,
+    "scenario": "openloop-overload-recovery",
+    "policy": "metric",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "baseline_ms": 15000,
+    "load_ms": 20000,
+    "recovery_ms": 120000,
+    "drain_ms": 70000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "900000"
+    ],
+    "status": "performance-findings",
+    "started_unix_s": 1793814054.9107895,
+    "convergence_passed": true,
+    "proven_state_conflict": false,
+    "cleanup_clean": true,
+    "collection_complete": true,
+    "finished_unix_s": 1793814295.2185853
   }
 ]

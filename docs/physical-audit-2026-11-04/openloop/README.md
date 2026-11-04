@@ -1,8 +1,8 @@
 # Independently paced six-PC overload tests
 
-**Status: running**, captured **2026-11-04T19:27:03.691101+02:00**. Recorded trial results: **41/45**.
+**Status: finalizing**, captured **2026-11-04T19:45:03.287244+02:00**. Recorded trial results: **45/45**.
 
-Current phase: `trial`. See [native controller state](status.json) and [per-trial report](report/report.md).
+Current phase: `finalizing`. See [native controller state](status.json) and [per-trial report](report/report.md).
 
 The plan covers **1,000, 2,000, 5,000, 10,000 and 20,000 aggregate RPC starts per second**, across **Raft, Paxos and Direct**, with **three repetitions** per condition: **45 fresh-cluster trials**. Each uses a **15s/100-rps baseline**, **20s target pulse**, **120s/100-rps recovery probes**, and **70s final drain**. This tests short independently paced overload pulses, not sustained multi-hour 10k/20k capacity.
 

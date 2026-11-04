@@ -1,6 +1,6 @@
 # Independently paced physical overload sweep
 
-Status: **running**. Recorded trial results: **41**. Missing analysis remains explicit through failed full-arrival accounting.
+Status: **running**. Recorded trial results: **45**. Missing analysis remains explicit through failed full-arrival accounting.
 
 Each fresh cluster receives a 15s/100-rps baseline, a 20s target pulse, then 120s/100-rps recovery probes and a 70s drain. Rates are aggregate across three client PCs. Three repetitions are planned per method/rate. Every planned arrival is accounted for, including generator misses.
 
@@ -47,6 +47,10 @@ Each fresh cluster receives a 15s/100-rps baseline, a 20s target pulse, then 120
 | direct | 5000 | 3 | 4999.80 | 764.65 | 81561 | 0 | 56310.22 | n/a | performance-findings |
 | raft | 10000 | 3 | 9999.75 | 378.10 | 192439 | 0 | 7352.15 | n/a | performance-findings |
 | paxos | 10000 | 3 | 9999.70 | 485.55 | 190274 | 0 | 12593.64 | n/a | performance-findings |
+| direct | 10000 | 3 | 9999.75 | 484.55 | 189145 | 0 | 49018.11 | n/a | performance-findings |
+| raft | 20000 | 3 | 19999.40 | 331.05 | 393380 | 0 | 9740.53 | n/a | performance-findings |
+| paxos | 20000 | 3 | 19999.55 | 63.15 | 398739 | 0 | 1320.62 | n/a | performance-findings |
+| direct | 20000 | 3 | 19999.30 | 312.55 | 393745 | 0 | 14891.55 | n/a | performance-findings |
 
 Actual input is application RPC starts, not a server-acceptance count. Middleware multicasts to three peers and retries. Server received-frame counters include retried requests and direct Take/NotTaken messages. Explicit server overload rejection is unobservable; internal rejected-command events are reported separately. Successful-response percentiles exclude failures, whose counts and raw records remain explicit. Recovery requires low-rate probes and sampled server backlog to return to baseline bounds for three consecutive 5s windows; a client timeout alone is not recovery.
 
