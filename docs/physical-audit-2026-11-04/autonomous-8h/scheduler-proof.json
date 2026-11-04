@@ -1,0 +1,170 @@
+{
+  "captured_unix_s": 1793773009.4336233,
+  "supervisor_pid": 785274,
+  "analysis_waiter_pid": 785291,
+  "command": [
+    "python3",
+    "-u",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/physical_24h.py",
+    "--root",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+    "--port",
+    "18101",
+    "--profile",
+    "autonomous",
+    "--hours",
+    "8",
+    "--continue-performance-findings"
+  ],
+  "source_revision": "096ecfa08b649c43d27ebd80819baf4392b3054d",
+  "started_at_cairo": "2026-11-04T08:16:48.898068+02:00",
+  "deadline_at_cairo": "2026-11-04T16:16:48.898068+02:00",
+  "cron_active": true,
+  "cron_entry_verified": true,
+  "monitor_scheduler": {
+    "mechanism": "user crontab; fresh independent check every minute",
+    "hourly_records": "monitor/hourly/00.json through 08.json for an eight-hour campaign",
+    "cron_line": "* * * * * /usr/bin/python3 /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/physical_campaign_monitor.py --root /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01 --once >> /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/monitor/cron.log 2>&1 # RM_MONITOR:rescuemesh-rs-campaign-20261104-autonomous8h01",
+    "installed_unix_s": 1793773009.061346,
+    "preserves_existing_entries": true,
+    "cleanup": "Only this exact cron line is removed after the terminal check"
+  },
+  "initial_monitor": {
+    "checked_unix_s": 1793773009.0962055,
+    "deadline_unix_s": 1793801808.898068,
+    "state": {
+      "status": "running",
+      "phase": "preflight",
+      "completed": 0,
+      "schedule": {
+        "started_unix_s": 1793773008.898068,
+        "deadline_unix_s": 1793801808.898068,
+        "hours": 8.0,
+        "profile": "autonomous",
+        "intended_trials": null,
+        "completion": "repeat rounds until deadline",
+        "storage_audit_timeout_s": 3600,
+        "controller_pid": 785274,
+        "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+        "port": 18101,
+        "source_identities": "source-identities.json",
+        "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/STOP",
+        "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+        "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+        "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
+        "continue_performance_findings": true
+      }
+    },
+    "heartbeat": {
+      "time": 1793773008.8985677,
+      "phase": "preflight"
+    },
+    "processes": {
+      "supervisor": [
+        785274
+      ],
+      "guard": [
+        785275
+      ],
+      "analysis": [
+        785291
+      ]
+    },
+    "hosts": [
+      {
+        "host": "10.7.57.146",
+        "reachable": true,
+        "disk_free_bytes": 449994629120,
+        "available_kb": 13979496,
+        "processes": [],
+        "cpu_busy_ticks": 4777835,
+        "cpu_total_ticks": 3245021881,
+        "loadavg": [
+          "0.00",
+          "0.01",
+          "0.00"
+        ]
+      },
+      {
+        "host": "10.7.57.18",
+        "reachable": true,
+        "disk_free_bytes": 917310652416,
+        "available_kb": 12379300,
+        "processes": [],
+        "cpu_busy_ticks": 6566680,
+        "cpu_total_ticks": 3244923856,
+        "loadavg": [
+          "0.00",
+          "0.00",
+          "0.00"
+        ]
+      },
+      {
+        "host": "10.7.57.72",
+        "reachable": true,
+        "disk_free_bytes": 461329174528,
+        "available_kb": 10793728,
+        "processes": [],
+        "cpu_busy_ticks": 9997094,
+        "cpu_total_ticks": 3247032132,
+        "loadavg": [
+          "0.05",
+          "0.03",
+          "0.00"
+        ]
+      },
+      {
+        "host": "10.7.57.215",
+        "reachable": true,
+        "disk_free_bytes": 466645909504,
+        "available_kb": 13843724,
+        "processes": [],
+        "cpu_busy_ticks": 754215,
+        "cpu_total_ticks": 547346944,
+        "loadavg": [
+          "0.00",
+          "0.00",
+          "0.00"
+        ]
+      },
+      {
+        "host": "10.7.57.225",
+        "reachable": true,
+        "disk_free_bytes": 477123055616,
+        "available_kb": 13601016,
+        "processes": [],
+        "cpu_busy_ticks": 545777,
+        "cpu_total_ticks": 553824713,
+        "loadavg": [
+          "0.06",
+          "0.03",
+          "0.01"
+        ]
+      },
+      {
+        "host": "10.7.57.21",
+        "reachable": true,
+        "disk_free_bytes": 929522638848,
+        "available_kb": 13510148,
+        "processes": [],
+        "cpu_busy_ticks": 811123,
+        "cpu_total_ticks": 545060243,
+        "loadavg": [
+          "0.01",
+          "0.02",
+          "0.00"
+        ]
+      }
+    ],
+    "executions": 0,
+    "passed": 0,
+    "failed": 0,
+    "failed_requests": 0,
+    "continued_findings": 0,
+    "alerts": []
+  },
+  "detached": {
+    "supervisor": true,
+    "analysis": true
+  }
+}

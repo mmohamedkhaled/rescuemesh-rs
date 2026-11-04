@@ -27,7 +27,13 @@ repeated experiments, and result charts. See [the dashboard guide](dashboard/REA
 Flow Studio now includes directed component animations, cinema view and editable
 beat pacing. See its [review rubric and iteration evidence](docs/animation-review-2026-11-03/iterations.md).
 The [test results index](docs/testing-results.md) links test code, physical reports
-and downloadable raw evidence. The [12-hour campaign](docs/physical-audit-2026-11-04/autonomous-12h/README.md)
+and downloadable raw evidence. A fresh [eight-hour campaign](docs/physical-audit-2026-11-04/autonomous-8h/README.md)
+is **running from 08:16:48 to 16:16:48 Cairo on 4 November**, with independent
+minute health checks and recorded hourly checkpoints. Failed stress requests
+remain findings; verified load-only findings can continue after raw arithmetic,
+convergence and acknowledgement checks. Safety and evidence errors still stop
+the run. All 50 harness regressions pass in GitHub CI.
+The [12-hour campaign](docs/physical-audit-2026-11-04/autonomous-12h/README.md)
 stopped at **01:10:44 Cairo on 4 November**: 42 trials passed and a Paxos stress
 trial recorded three failed requests. Its failed records, 43 independent analyses
 and 136 clean retained-store audits are published; the 12-hour window and planned

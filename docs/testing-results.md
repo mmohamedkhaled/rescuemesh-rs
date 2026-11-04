@@ -1,12 +1,17 @@
 # Tests and published results
 
-**Latest status: the 12-hour attempt aborted at 01:10:44 Cairo on 4 November**,
-after 43 trials: **42 passed, one Paxos stress case recorded three failed requests**.
-The [final report and failure evidence](physical-audit-2026-11-04/autonomous-12h/README.md)
-retain 3,272,928 measured completions, all 43 independent analyses and 136 clean
-retained-store audits. All six scoped process probes are empty. No one-hour
-soaks completed, and no new campaign has been started. This is not a completed
-12-hour endurance result.
+**Latest status: a fresh eight-hour campaign is running, 08:16:48–16:16:48 Cairo
+on 4 November.** The [launch record and monitoring policy](physical-audit-2026-11-04/autonomous-8h/README.md)
+include an independently scheduled check every minute and recorded hourly
+checkpoints. Verified load-only request failures stay failed while subsequent
+trials continue; safety, convergence and evidence errors still stop the run.
+This is an active campaign, not a completed eight-hour endurance result.
+
+The previous [12-hour attempt](physical-audit-2026-11-04/autonomous-12h/README.md)
+aborted at 01:10:44 Cairo after **42 passes and one failed Paxos stress case
+with three failed requests**. Its 3,272,928 measured completions, 43 independent
+analyses and 136 clean retained-store audits remain published separately; no
+one-hour soaks completed in that attempt.
 
 Test source and reports are on branch
 [`physical-testing-flow-20261103`](https://github.com/mmohamedkhaled/rescuemesh-rs/tree/physical-testing-flow-20261103).
@@ -23,6 +28,7 @@ aborted run with 29 passes and one harness error.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
+| Autonomous 8-hour campaign | **Running**, 4 November 08:16:48–16:16:48 Cairo; independent minute health checks and hourly records | [Launch, plan and monitoring proof](physical-audit-2026-11-04/autonomous-8h/README.md) |
 | Autonomous 12-hour attempt | **Aborted:** 43 trials, 42 passed, one Paxos stress finding with 3 failed requests; 3,272,928 measured completions; 136 stopped stores verified | [Final report and failed request records](physical-audit-2026-11-04/autonomous-12h/README.md) |
 | Focused replacement: snapshots, scale, stress and recovery | **30/30 passed**, 926,235 completions, 24m 15.7s; 30 independently analysed; 90 storage copies verified | [Report and 265 MB raw download](physical-audit-2026-11-03/focused-30m/README.md), [quantitative verification](physical-audit-2026-11-03/focused-30m/verification.md) |
 | Initial six-PC comparison | 204 verified trials, plus separately scoped snapshot probes | [Report](physical-audit-2026-11-03/report.md), [verification](physical-audit-2026-11-03/verification.md) |

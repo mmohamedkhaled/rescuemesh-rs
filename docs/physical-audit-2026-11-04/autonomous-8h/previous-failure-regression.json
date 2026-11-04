@@ -1,0 +1,42 @@
+{
+  "trial": "0043-paxos-stress-metric-r1",
+  "continue_campaign": true,
+  "time": 1793772978.9742131,
+  "original_status": "failed",
+  "reasons": [
+    "Raw arithmetic, three-peer convergence and acknowledgement checks pass; failed requests remain findings."
+  ],
+  "raw_checks": [
+    {
+      "client": 1,
+      "arithmetic_ok": true,
+      "failed": 0,
+      "late": 1024,
+      "unmet": 0,
+      "incidents": 29784,
+      "detail": "OK  /home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/evidence/0043-paxos-stress-metric-r1/client1: 29784 requests  failed_any_time=0 (summary 0)  answered_after_window=1024  unmet_plans=0/29784",
+      "requests_sha256": "cf293d754af79716a3a7ec79e58301c540351bf520204e4a2708f4a4e75cca76"
+    },
+    {
+      "client": 2,
+      "arithmetic_ok": true,
+      "failed": 2,
+      "late": 1024,
+      "unmet": 0,
+      "incidents": 29877,
+      "detail": "OK  /home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/evidence/0043-paxos-stress-metric-r1/client2: 29877 requests  failed_any_time=2 (summary 2)  answered_after_window=1024  unmet_plans=0/29877",
+      "requests_sha256": "a03389af67095a3a54f508f0fc2261897c8ecc51a5ecee5f2a7e5d6381d76d38"
+    },
+    {
+      "client": 3,
+      "arithmetic_ok": true,
+      "failed": 1,
+      "late": 1024,
+      "unmet": 0,
+      "incidents": 30037,
+      "detail": "OK  /home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/evidence/0043-paxos-stress-metric-r1/client3: 30037 requests  failed_any_time=1 (summary 1)  answered_after_window=1024  unmet_plans=0/30037",
+      "requests_sha256": "691aa2b600bbead6c313e69314a387d4c2dbc06ffe50ab1e5ca21fa3dee3b09b"
+    }
+  ],
+  "classification": "verified-load-request-failures"
+}

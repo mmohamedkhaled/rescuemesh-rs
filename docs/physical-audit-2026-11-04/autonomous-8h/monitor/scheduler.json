@@ -1,0 +1,8 @@
+{
+  "mechanism": "user crontab; fresh independent check every minute",
+  "hourly_records": "monitor/hourly/00.json through 08.json for an eight-hour campaign",
+  "cron_line": "* * * * * /usr/bin/python3 /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/physical_campaign_monitor.py --root /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01 --once >> /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/monitor/cron.log 2>&1 # RM_MONITOR:rescuemesh-rs-campaign-20261104-autonomous8h01",
+  "installed_unix_s": 1793773009.061346,
+  "preserves_existing_entries": true,
+  "cleanup": "Only this exact cron line is removed after the terminal check"
+}

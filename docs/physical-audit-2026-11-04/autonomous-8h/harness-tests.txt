@@ -1,0 +1,107 @@
+test_balanced_round_covers_methods_load_scale_and_real_faults (test_physical_24h.AutonomousCampaignTests.test_balanced_round_covers_methods_load_scale_and_real_faults) ... ok
+test_duration_is_not_completed_until_the_configured_deadline (test_physical_24h.AutonomousCampaignTests.test_duration_is_not_completed_until_the_configured_deadline) ... ok
+test_focused_budget_exhaustion_is_not_a_passing_empty_campaign (test_physical_24h.AutonomousCampaignTests.test_focused_budget_exhaustion_is_not_a_passing_empty_campaign) ... /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/test_physical_24h.py:43: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-xi74y8uc/24h.lock' mode='w' encoding='UTF-8'>
+  self.assertEqual(supervise(args),1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_focused_completion_exits_without_waiting_out_deadline (test_physical_24h.AutonomousCampaignTests.test_focused_completion_exits_without_waiting_out_deadline) ... /usr/lib/python3.12/unittest/mock.py:767: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-xi74y8uc/guard.log' mode='a' encoding='UTF-8'>
+  def __setattr__(self, name, value):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+Starting 0001-raft-forced-snapshot-metric-r1 (0.50 h remaining)
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/test_physical_24h.py:77: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-m_vwidz3/24h.lock' mode='w' encoding='UTF-8'>
+  self.assertEqual(supervise(args),0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_focused_profile_frontloads_snapshot_regression_and_fits_short_budget (test_physical_24h.AutonomousCampaignTests.test_focused_profile_frontloads_snapshot_regression_and_fits_short_budget) ... ok
+test_interrupted_cooling_does_not_certify_twelve_hours (test_physical_24h.AutonomousCampaignTests.test_interrupted_cooling_does_not_certify_twelve_hours) ... ok
+test_preflight_failure_is_finalized_with_diagnostic_and_cleanup (test_physical_24h.AutonomousCampaignTests.test_preflight_failure_is_finalized_with_diagnostic_and_cleanup) ... ok
+test_report_retains_failures_late_and_unmet_separately (test_physical_24h.AutonomousCampaignTests.test_report_retains_failures_late_and_unmet_separately) ... ok
+test_report_uses_twelve_hour_schedule_without_relabeling_twenty_four (test_physical_24h.AutonomousCampaignTests.test_report_uses_twelve_hour_schedule_without_relabeling_twenty_four) ... ok
+test_unreachable_probe_is_a_recorded_failure_not_zero_resources (test_physical_24h.AutonomousCampaignTests.test_unreachable_probe_is_a_recorded_failure_not_zero_resources) ... ok
+test_existing_team_directory_is_rejected_before_remote_actions (test_physical_campaign.PhysicalCampaignTests.test_existing_team_directory_is_rejected_before_remote_actions) ... ok
+test_frontier_includes_unapplied_work_and_requires_explicit_protocol_schema (test_physical_campaign.PhysicalCampaignTests.test_frontier_includes_unapplied_work_and_requires_explicit_protocol_schema) ... ok
+test_partial_parallel_start_retains_every_successful_pid_for_cleanup (test_physical_campaign.PhysicalCampaignTests.test_partial_parallel_start_retains_every_successful_pid_for_cleanup) ... ok
+test_retained_failed_raft_status_uses_last_index_without_paxos_field (test_physical_campaign.PhysicalCampaignTests.test_retained_failed_raft_status_uses_last_index_without_paxos_field) ... ok
+test_cron_install_and_retirement_preserve_unrelated_jobs (test_physical_campaign_monitor.CampaignMonitoringTests.test_cron_install_and_retirement_preserve_unrelated_jobs) ... ok
+test_deadline_guard_race_preserves_full_window_but_other_stops_abort (test_physical_campaign_monitor.CampaignMonitoringTests.test_deadline_guard_race_preserves_full_window_but_other_stops_abort) ... ok
+test_hourly_checks_are_aligned_and_restart_does_not_duplicate (test_physical_campaign_monitor.CampaignMonitoringTests.test_hourly_checks_are_aligned_and_restart_does_not_duplicate) ... ok
+test_load_failures_are_retained_only_with_independent_evidence (test_physical_campaign_monitor.CampaignMonitoringTests.test_load_failures_are_retained_only_with_independent_evidence) ... /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp10afwm_e/client1/summary.json' mode='r' encoding='UTF-8'>
+  s = json.load(open(os.path.join(run_dir, "summary.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp10afwm_e/client1/requests.csv' mode='r' encoding='UTF-8'>
+  rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp10afwm_e/client2/summary.json' mode='r' encoding='UTF-8'>
+  s = json.load(open(os.path.join(run_dir, "summary.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp10afwm_e/client2/requests.csv' mode='r' encoding='UTF-8'>
+  rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp10afwm_e/client3/summary.json' mode='r' encoding='UTF-8'>
+  s = json.load(open(os.path.join(run_dir, "summary.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp10afwm_e/client3/requests.csv' mode='r' encoding='UTF-8'>
+  rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_monitor_distinguishes_hour_soak_from_stalled_supervisor (test_physical_campaign_monitor.CampaignMonitoringTests.test_monitor_distinguishes_hour_soak_from_stalled_supervisor) ... ok
+test_retained_failed_trial_does_not_stop_following_trials_or_skip_deadline (test_physical_campaign_monitor.CampaignMonitoringTests.test_retained_failed_trial_does_not_stop_following_trials_or_skip_deadline) ... Starting 0001-paxos-stress-metric-r1 (8.00 h remaining)
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-wmw38bnh/evidence/0001-paxos-stress-metric-r1/client1/summary.json' mode='r' encoding='UTF-8'>
+  s = json.load(open(os.path.join(run_dir, "summary.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-wmw38bnh/evidence/0001-paxos-stress-metric-r1/client1/requests.csv' mode='r' encoding='UTF-8'>
+  rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-wmw38bnh/evidence/0001-paxos-stress-metric-r1/client2/summary.json' mode='r' encoding='UTF-8'>
+  s = json.load(open(os.path.join(run_dir, "summary.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-wmw38bnh/evidence/0001-paxos-stress-metric-r1/client2/requests.csv' mode='r' encoding='UTF-8'>
+  rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-wmw38bnh/evidence/0001-paxos-stress-metric-r1/client3/summary.json' mode='r' encoding='UTF-8'>
+  s = json.load(open(os.path.join(run_dir, "summary.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-wmw38bnh/evidence/0001-paxos-stress-metric-r1/client3/requests.csv' mode='r' encoding='UTF-8'>
+  rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+Retaining failed trial 0001-paxos-stress-metric-r1; continuing after independent evidence checks
+Starting 0002-paxos-scale-metric-r1 (8.00 h remaining)
+/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/test_physical_campaign_monitor.py:75: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-wmw38bnh/24h.lock' mode='w' encoding='UTF-8'>
+  self.assertEqual(supervise(args),1)  # findings never become a clean exit
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_all_peer_isolation_requires_real_drops_and_stopped_chosen_logs_after_drain (test_physical_performance_report.PerformanceReportTests.test_all_peer_isolation_requires_real_drops_and_stopped_chosen_logs_after_drain) ... ok
+test_ci_uses_independent_trials_and_no_interval_for_a_single_soak (test_physical_performance_report.PerformanceReportTests.test_ci_uses_independent_trials_and_no_interval_for_a_single_soak) ... ok
+test_clock_offset_bounds_are_recomputed_from_raw_exchange_timestamps (test_physical_performance_report.PerformanceReportTests.test_clock_offset_bounds_are_recomputed_from_raw_exchange_timestamps) ... ok
+test_complete_five_peer_inventory_is_required_even_when_common_rows_agree (test_physical_performance_report.PerformanceReportTests.test_complete_five_peer_inventory_is_required_even_when_common_rows_agree) ... ok
+test_cpu_is_differentiated_once_and_restart_reset_interval_is_excluded (test_physical_performance_report.PerformanceReportTests.test_cpu_is_differentiated_once_and_restart_reset_interval_is_excluded) ... ok
+test_distinct_work_regimes_and_membership_do_not_get_pooled (test_physical_performance_report.PerformanceReportTests.test_distinct_work_regimes_and_membership_do_not_get_pooled) ... ok
+test_duplicate_repetition_cannot_masquerade_as_independent_evidence (test_physical_performance_report.PerformanceReportTests.test_duplicate_repetition_cannot_masquerade_as_independent_evidence) ... ok
+test_membership_worker_four_and_five_are_included_from_raw_requests (test_physical_performance_report.PerformanceReportTests.test_membership_worker_four_and_five_are_included_from_raw_requests) ... ok
+test_missing_provenance_hash_or_wrong_source_is_not_verified (test_physical_performance_report.PerformanceReportTests.test_missing_provenance_hash_or_wrong_source_is_not_verified) ... ok
+test_no_completions_never_means_zero_latency_or_instant_recovery (test_physical_performance_report.PerformanceReportTests.test_no_completions_never_means_zero_latency_or_instant_recovery) ... ok
+test_nonconsecutive_or_partial_evidence_does_not_satisfy_three_bins (test_physical_performance_report.PerformanceReportTests.test_nonconsecutive_or_partial_evidence_does_not_satisfy_three_bins) ... ok
+test_optional_future_marker_calibration_subtracts_local_setup_delay (test_physical_performance_report.PerformanceReportTests.test_optional_future_marker_calibration_subtracts_local_setup_delay) ... ok
+test_proxy_actual_rule_change_range_supersedes_dispatch_timestamp (test_physical_performance_report.PerformanceReportTests.test_proxy_actual_rule_change_range_supersedes_dispatch_timestamp) ... ok
+test_recompute_excludes_negative_zero_warmup_and_retains_late_failures (test_physical_performance_report.PerformanceReportTests.test_recompute_excludes_negative_zero_warmup_and_retains_late_failures) ... ok
+test_recovery_requires_three_complete_bins_and_reports_confirmation_end (test_physical_performance_report.PerformanceReportTests.test_recovery_requires_three_complete_bins_and_reports_confirmation_end) ... ok
+test_scale_observations_remain_explicitly_partial_until_all_four_three_repeat_points (test_physical_performance_report.PerformanceReportTests.test_scale_observations_remain_explicitly_partial_until_all_four_three_repeat_points) ... ok
+test_tampered_summary_is_an_audit_finding (test_physical_performance_report.PerformanceReportTests.test_tampered_summary_is_an_audit_finding) ... ok
+test_election_variants_are_not_pooled_into_one_apparent_six_repeat_condition (test_physical_report.PhysicalReportTests.test_election_variants_are_not_pooled_into_one_apparent_six_repeat_condition) ... ok
+test_raft_snapshot_proof_checks_log_tail_not_applied_or_paxos_slot (test_physical_report.PhysicalReportTests.test_raft_snapshot_proof_checks_log_tail_not_applied_or_paxos_slot) ... ok
+test_single_trial_gets_no_confidence_interval (test_physical_report.PhysicalReportTests.test_single_trial_gets_no_confidence_interval) ... ok
+test_snapshot_proof_uses_fenced_highest_slot_including_unapplied_work (test_physical_report.PhysicalReportTests.test_snapshot_proof_uses_fenced_highest_slot_including_unapplied_work) ... ok
+test_auditor_rejects_wrong_graph_missing_injection_and_unhealed_links (test_physical_resilience.ResilienceTests.test_auditor_rejects_wrong_graph_missing_injection_and_unhealed_links) ... ok
+test_convergence_gate_rejects_an_agreeing_intersection (test_physical_resilience.ResilienceTests.test_convergence_gate_rejects_an_agreeing_intersection) ... ok
+test_each_node_uses_its_own_real_port_and_local_routes_for_other_peers (test_physical_resilience.ResilienceTests.test_each_node_uses_its_own_real_port_and_local_routes_for_other_peers) ... ok
+test_matrix_covers_every_minority_and_all_engines_with_independent_seeds (test_physical_resilience.ResilienceTests.test_matrix_covers_every_minority_and_all_engines_with_independent_seeds) ... ok
+test_cleanup_and_source_identity_are_required (test_physical_resilience_verify.FinalVerificationTests.test_cleanup_and_source_identity_are_required) ... ok
+test_qualifying_matrix_keeps_original_diagnostic_findings_explicit (test_physical_resilience_verify.FinalVerificationTests.test_qualifying_matrix_keeps_original_diagnostic_findings_explicit) ... ok
+test_retest_cannot_hide_new_conditions_or_original_safety_failures (test_physical_resilience_verify.FinalVerificationTests.test_retest_cannot_hide_new_conditions_or_original_safety_failures) ... ok
+test_complete_inventory_requires_every_member_and_identical_counts (test_physical_topology.MembershipEvidenceTests.test_complete_inventory_requires_every_member_and_identical_counts) ... ok
+test_four_agreeing_nodes_cannot_certify_a_five_node_cluster (test_physical_topology.MembershipEvidenceTests.test_four_agreeing_nodes_cannot_certify_a_five_node_cluster) ... ok
+
+----------------------------------------------------------------------
+Ran 50 tests in 0.032s
+
+OK

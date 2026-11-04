@@ -1,0 +1,62 @@
+{
+  "status": "running",
+  "generated_unix_s": 1793773288.6990335,
+  "totals": {
+    "completed": 248484,
+    "failed_requests": 0,
+    "answered_late": 1162,
+    "unmet_plans": 14
+  },
+  "executions": 4,
+  "passed": 4,
+  "failed": 0,
+  "schedule": {
+    "started_unix_s": 1793773008.898068,
+    "deadline_unix_s": 1793801808.898068,
+    "hours": 8.0,
+    "profile": "autonomous",
+    "intended_trials": null,
+    "completion": "repeat rounds until deadline",
+    "storage_audit_timeout_s": 3600,
+    "controller_pid": 785274,
+    "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+    "port": 18101,
+    "source_identities": "source-identities.json",
+    "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/STOP",
+    "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+    "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+    "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
+    "continue_performance_findings": true
+  },
+  "conditions": {
+    "raft/forced-snapshot/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1218.5197466814113
+      ]
+    },
+    "paxos/forced-snapshot/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        892.3415170677248
+      ]
+    },
+    "direct/forced-snapshot/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1432.2149313139923
+      ]
+    },
+    "direct/membership-scale/metric/u1024/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1435.629247578072
+      ]
+    }
+  },
+  "scope": "Physical SIGKILL/restart, scoped user-space peer proxies, static membership. No power-loss, disk-full, Byzantine, or dynamic-membership proof. Direct owner restart fencing remains open. Runtime includes startup, collection, audits and cooling intervals."
+}

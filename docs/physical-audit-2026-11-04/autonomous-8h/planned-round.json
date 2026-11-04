@@ -1,0 +1,2021 @@
+[
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "forced-snapshot",
+    "runner": "native"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "forced-snapshot",
+    "runner": "native"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "forced-snapshot",
+    "runner": "native"
+  },
+  {
+    "engine": "direct",
+    "server_count": 3,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "one-way",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "full-restart",
+    "runner": "resilience"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "raft",
+    "server_count": 5,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "cpu",
+    "runner": "native"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "cpu",
+    "runner": "native"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "asymmetric",
+    "runner": "resilience"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "rolling-restart",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "delay-loss-duplicate",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "server_count": 5,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "server_count": 4,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "partition",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "rolling-restart",
+    "runner": "resilience"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "raft",
+    "server_count": 4,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "rolling-restart",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 3000,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 8,
+    "duration": 3600,
+    "scenario": "soak",
+    "all_client_flags": [
+      "--think-ms",
+      "100"
+    ]
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 90,
+    "scenario": "crash-recovery",
+    "fault_at": 20,
+    "fault_duration": 8
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "full-restart",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "one-way",
+    "runner": "resilience"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "one-way",
+    "runner": "resilience"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "chaos",
+    "runner": "native"
+  },
+  {
+    "engine": "direct",
+    "server_count": 4,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 90,
+    "scenario": "quorum-recovery",
+    "fault_at": 20,
+    "fault_duration": 8
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "asymmetric",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 90,
+    "scenario": "quorum-recovery",
+    "fault_at": 20,
+    "fault_duration": 8
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "cpu",
+    "runner": "native"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 90,
+    "scenario": "crash-recovery",
+    "fault_at": 20,
+    "fault_duration": 8
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 1024,
+    "duration": 180,
+    "scenario": "stress"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "delay-loss-duplicate",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "server_count": 3,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "chaos",
+    "runner": "native"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 90,
+    "scenario": "crash-recovery",
+    "fault_at": 20,
+    "fault_duration": 8
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "asymmetric",
+    "runner": "resilience"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "imbalance",
+    "runner": "native"
+  },
+  {
+    "engine": "raft",
+    "server_count": 3,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 3000,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 8,
+    "duration": 3600,
+    "scenario": "soak",
+    "all_client_flags": [
+      "--think-ms",
+      "100"
+    ]
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "imbalance",
+    "runner": "native"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "delay-loss-duplicate",
+    "runner": "resilience"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "partition",
+    "runner": "resilience"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 1024,
+    "duration": 180,
+    "scenario": "stress"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "chaos",
+    "runner": "native"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 90,
+    "scenario": "quorum-recovery",
+    "fault_at": 20,
+    "fault_duration": 8
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "partition",
+    "runner": "resilience"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 1024,
+    "duration": 180,
+    "scenario": "stress"
+  },
+  {
+    "engine": "direct",
+    "server_count": 5,
+    "repetition": 1,
+    "seed": 32001,
+    "scenario": "membership-scale",
+    "client_count": 1,
+    "policy": "metric",
+    "users": 1024,
+    "total_users": 1024,
+    "duration": 25,
+    "warmup": 5,
+    "effort": 300,
+    "workers": 2,
+    "resources": 3000,
+    "lease_ms": 500,
+    "retain_ms": 1800000,
+    "runner": "topology"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "static",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "raft",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 512,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 5,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 90,
+    "scenario": "full-restart",
+    "runner": "resilience"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 128,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 16,
+    "duration": 60,
+    "scenario": "imbalance",
+    "runner": "native"
+  },
+  {
+    "engine": "paxos",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "random",
+    "effort": 300,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 4,
+    "duration": 60,
+    "scenario": "scale"
+  },
+  {
+    "engine": "direct",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "5400000"
+    ],
+    "policy": "metric",
+    "effort": 3000,
+    "warmup": 10,
+    "sample_ms": 1000,
+    "repetition": 1,
+    "seed": 31001,
+    "victim": 1,
+    "users": 8,
+    "duration": 3600,
+    "scenario": "soak",
+    "all_client_flags": [
+      "--think-ms",
+      "100"
+    ]
+  }
+]

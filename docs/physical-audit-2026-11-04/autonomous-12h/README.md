@@ -1,5 +1,9 @@
 # Autonomous 12-hour physical campaign
 
+A separate [eight-hour campaign](../autonomous-8h/README.md) launched at 08:16:48
+Cairo on 4 November, with independent scheduled checks and verified load-finding
+continuation. The aborted attempt described below remains unchanged.
+
 This is the requested **12-hour replacement**, separate from the completed
 30-minute-limit regression campaign and the original aborted 24-hour attempt.
 **Final status: aborted at 01:10:44 Africa/Cairo on 4 November 2026**, after

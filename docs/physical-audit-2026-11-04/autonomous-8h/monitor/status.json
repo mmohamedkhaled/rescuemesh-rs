@@ -1,0 +1,266 @@
+{
+  "checked_unix_s": 1793773261.9269123,
+  "deadline_unix_s": 1793801808.898068,
+  "state": {
+    "status": "running",
+    "schedule": {
+      "started_unix_s": 1793773008.898068,
+      "deadline_unix_s": 1793801808.898068,
+      "hours": 8.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 785274,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18101,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
+      "continue_performance_findings": true
+    },
+    "completed": 3,
+    "current": {
+      "engine": "direct",
+      "server_count": 3,
+      "repetition": 1,
+      "seed": 32001,
+      "scenario": "membership-scale",
+      "client_count": 1,
+      "policy": "metric",
+      "users": 1024,
+      "total_users": 1024,
+      "duration": 25,
+      "warmup": 5,
+      "effort": 300,
+      "workers": 2,
+      "resources": 3000,
+      "lease_ms": 500,
+      "retain_ms": 1800000,
+      "runner": "topology",
+      "id": "0004-direct-membership-scale-metric-r1"
+    }
+  },
+  "heartbeat": {
+    "time": 1793773259.6855273,
+    "phase": "trial",
+    "trial": "0004-direct-membership-scale-metric-r1",
+    "worker_pid": 790740,
+    "worker_deadline_unix_s": 1793773579.6808648
+  },
+  "processes": {
+    "supervisor": [
+      785274
+    ],
+    "guard": [
+      785275
+    ],
+    "analysis": [
+      785291
+    ]
+  },
+  "hosts": [
+    {
+      "host": "10.7.57.146",
+      "reachable": true,
+      "disk_free_bytes": 449936420864,
+      "available_kb": 13900280,
+      "processes": [
+        {
+          "pid": 730214,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "1",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0004-direct-membership-scale-metric-r1/node1",
+            "--workers",
+            "2",
+            "--system-cpu",
+            "--snapshot-every",
+            "2000",
+            "--resources",
+            "directory"
+          ],
+          "rss_kb": 46096,
+          "cpu_centis": 2095,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 4815848,
+      "cpu_total_ticks": 3245626633,
+      "loadavg": [
+        "3.71",
+        "1.90",
+        "0.78"
+      ]
+    },
+    {
+      "host": "10.7.57.18",
+      "reachable": true,
+      "disk_free_bytes": 917252558848,
+      "available_kb": 12293100,
+      "processes": [
+        {
+          "pid": 791950,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "2",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0004-direct-membership-scale-metric-r1/node2",
+            "--workers",
+            "2",
+            "--system-cpu",
+            "--snapshot-every",
+            "2000",
+            "--resources",
+            "directory"
+          ],
+          "rss_kb": 47880,
+          "cpu_centis": 2105,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 6609870,
+      "cpu_total_ticks": 3245528048,
+      "loadavg": [
+        "3.06",
+        "1.77",
+        "0.74"
+      ]
+    },
+    {
+      "host": "10.7.57.72",
+      "reachable": true,
+      "disk_free_bytes": 461271629824,
+      "available_kb": 10732044,
+      "processes": [
+        {
+          "pid": 1855684,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "3",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0004-direct-membership-scale-metric-r1/node3",
+            "--workers",
+            "2",
+            "--system-cpu",
+            "--snapshot-every",
+            "2000",
+            "--resources",
+            "directory"
+          ],
+          "rss_kb": 44144,
+          "cpu_centis": 2077,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 10037403,
+      "cpu_total_ticks": 3247637601,
+      "loadavg": [
+        "3.00",
+        "1.64",
+        "0.68"
+      ]
+    },
+    {
+      "host": "10.7.57.215",
+      "reachable": true,
+      "disk_free_bytes": 466482376704,
+      "available_kb": 13853888,
+      "processes": [],
+      "cpu_busy_ticks": 757633,
+      "cpu_total_ticks": 547952261,
+      "loadavg": [
+        "0.07",
+        "0.03",
+        "0.00"
+      ]
+    },
+    {
+      "host": "10.7.57.225",
+      "reachable": true,
+      "disk_free_bytes": 477119819776,
+      "available_kb": 13604900,
+      "processes": [],
+      "cpu_busy_ticks": 548660,
+      "cpu_total_ticks": 554429664,
+      "loadavg": [
+        "0.15",
+        "0.08",
+        "0.02"
+      ]
+    },
+    {
+      "host": "10.7.57.21",
+      "reachable": true,
+      "disk_free_bytes": 929519423488,
+      "available_kb": 13471764,
+      "processes": [
+        {
+          "pid": 439181,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-load",
+            "--nodes",
+            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
+            "run",
+            "--users",
+            "1024",
+            "--duration",
+            "25",
+            "--warmup",
+            "5",
+            "--resources",
+            "0",
+            "--offer-ratio",
+            "0",
+            "--effort",
+            "300",
+            "--seed",
+            "320011",
+            "--run",
+            "1",
+            "--label",
+            "0004-direct-membership-scale-metric-r1",
+            "--out",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0004-direct-membership-scale-metric-r1/client1",
+            "--sample-ms",
+            "500",
+            "--resource-clients",
+            "3000",
+            "--claims-listen",
+            "0.0.0.0:18102",
+            "--claims-advertise",
+            "10.7.57.21:18102"
+          ],
+          "rss_kb": 30356,
+          "cpu_centis": 265,
+          "threads": 25
+        }
+      ],
+      "cpu_busy_ticks": 814038,
+      "cpu_total_ticks": 545664863,
+      "loadavg": [
+        "0.02",
+        "0.03",
+        "0.00"
+      ]
+    }
+  ],
+  "executions": 3,
+  "passed": 3,
+  "failed": 0,
+  "failed_requests": 0,
+  "continued_findings": 0,
+  "alerts": []
+}
