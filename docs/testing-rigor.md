@@ -65,8 +65,11 @@ physical-history, per-rate and sustained-load evidence is still required for 9.
   [Original preserved attempt](physical-audit-2026-11-04/sustained/README.md).
   A fresh replacement freezes all files before launch, validates them before any
   deployment and waits for its scheduler proof even if its predecessor is idle.
-  Physical owner/storage checks, 36 histories and 18 sustained conditions remain
-  required evidence. A fresh window belongs only to the new campaign; the failed
+  The [fresh replacement](physical-audit-2026-11-05/sustained/README.md) started
+  at 01:12 Cairo on 5 November. Six distinct physical hosts pass their owner
+  process-crash and write/sync EIO/ENOSPC preflights. The 36 histories and 18
+  sustained conditions remain required evidence. A fresh window belongs only
+  to the new campaign; the failed
   attempt and preceding campaign deadlines remain unchanged.
 
 Physical power cuts, Byzantine tolerance, dynamic membership and deployments

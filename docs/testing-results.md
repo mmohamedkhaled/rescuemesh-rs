@@ -13,7 +13,10 @@ The first [sustained follow-up](physical-audit-2026-11-04/sustained/README.md)
 **aborted during deployment at 19:49 Cairo on 4 November, before any rate or
 physical semantic/owner trial**. A queued report optimization differed from the
 frozen harness checksum. The failed attempt is preserved; a separately named
-replacement freezes the optimized report before launch. The earlier overnight
+[replacement](physical-audit-2026-11-05/sustained/README.md) froze the optimized
+report before launch and started at **01:12 Cairo on 5 November**. Its six-host
+deployment and all six physical owner/storage preflights pass; the 36 physical
+histories and 18 sustained conditions remain in progress. The earlier overnight
 finish estimate no longer applies.
 
 **Eight-hour campaign completed: 08:16:48–16:16:48 Cairo on 4 November.**

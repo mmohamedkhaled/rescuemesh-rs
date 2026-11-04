@@ -1,0 +1,13 @@
+{
+  "status": "harness-deployment-failure-before-trials",
+  "failed_at_cairo": "2026-11-04T19:49:52+02:00",
+  "diagnosed_at": "2026-11-05T01:14:00.860733+02:00",
+  "file": "tools/physical_openloop_report.py",
+  "frozen_sha256": "6dc814cd3b35f3f68c1e364adf5c35024643e4a48892c3ce202f3e11e51cf84e",
+  "queued_optimization_sha256": "6b9fc722c2208e65f22f78c8e84d6a64f9f4e126263dba2f79fdb652bab6174d",
+  "cause": "A queued report optimization was copied without rebuilding the immutable harness checksum manifest. Six-host verification correctly refused the modified source; zero physical preflights or sustained trials executed.",
+  "correction_revision": "38a4a86b5d384c93e87f0388eb608a2fa779cfe3",
+  "correction": "Freeze the optimized reporter in a fresh archive and root; verify all harness hashes before any deployment; preserve host stderr; wait for a scheduler-proof completion marker even when the predecessor is already idle.",
+  "replacement_root": "/home/cse1/rescuemesh-rs-campaign-20261105-sustained02",
+  "original_run_preserved": true
+}

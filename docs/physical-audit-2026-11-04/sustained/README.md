@@ -17,3 +17,13 @@ See [per-trial measurements](report/report.md), [controller state](status.json),
 [Download verified raw request evidence](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261104-sustained01). Reconstruct multipart archives in archive-manifest.json order and verify the complete SHA-256. Node WALs/events remain on the controller.
 
 Controller: cse1@10.7.57.215. Dedicated root: /home/cse1/rescuemesh-rs-campaign-20261104-sustained01. These tests do not establish physical power-cut safety, external actuator fencing or general service linearizability.
+
+## Deployment failure and separately recorded replacement
+
+This attempt aborted at **19:49 Cairo on 4 November, before any trial**. The
+queued reporter optimization differed from its original frozen checksum.
+[Diagnosis](deployment-diagnosis.json) records both hashes and the correction.
+No sustained load or physical semantic/owner preflight ran in this attempt.
+The original schedule and evidence remain preserved. The
+[replacement](../../physical-audit-2026-11-05/sustained/README.md)
+uses a fresh frozen archive and a new bounded window.
