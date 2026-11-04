@@ -1,7 +1,34 @@
 {
-  "status": "queued",
-  "phase": "waiting-for-predecessor",
-  "completed": 0,
+  "status": "running",
+  "phase": "trial",
+  "completed": 13,
+  "current": {
+    "id": "0014-direct-20000rps-r1",
+    "engine": "direct",
+    "target_rps": 20000,
+    "repetition": 1,
+    "seed": 51001,
+    "scenario": "openloop-overload-recovery",
+    "policy": "metric",
+    "workers": 2,
+    "seed_resources": 3000,
+    "resource_clients": 1000,
+    "baseline_ms": 15000,
+    "load_ms": 20000,
+    "recovery_ms": 120000,
+    "drain_ms": 70000,
+    "node_flags": [
+      "--snapshot-every",
+      "2000"
+    ],
+    "config_flags": [
+      "--lease-ms",
+      "500",
+      "--retain-ms",
+      "900000"
+    ]
+  },
+  "worker_deadline_unix_s": 1793806313.2701986,
   "schedule": {
     "queued_unix_s": 1793793318.2950344,
     "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",

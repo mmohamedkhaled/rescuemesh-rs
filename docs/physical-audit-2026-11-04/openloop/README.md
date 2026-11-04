@@ -1,8 +1,8 @@
 # Independently paced six-PC overload tests
 
-**Status: queued**, captured **2026-11-04T15:35:03.759799+02:00**. Recorded trial results: **0/45**.
+**Status: running**, captured **2026-11-04T17:20:03.639243+02:00**. Recorded trial results: **13/45**.
 
-This sweep is installed and queued behind the existing eight-hour campaign. It starts only after the preceding workloads, native storage audit and analysis have stopped. The physical rate trials have not run yet.
+Current phase: `trial`. See [native controller state](status.json) and [per-trial report](report/report.md).
 
 The plan covers **1,000, 2,000, 5,000, 10,000 and 20,000 aggregate RPC starts per second**, across **Raft, Paxos and Direct**, with **three repetitions** per condition: **45 fresh-cluster trials**. Each uses a **15s/100-rps baseline**, **20s target pulse**, **120s/100-rps recovery probes**, and **70s final drain**. This tests short independently paced overload pulses, not sustained multi-hour 10k/20k capacity.
 
