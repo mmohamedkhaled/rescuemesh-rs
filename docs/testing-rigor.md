@@ -21,11 +21,15 @@ be renamed a pass to raise the score.
 | Performance, scale and endurance | 6 | Completed monitored endurance window and final audits; qualified fixed-rate sweep; sustained saturation/recovery measurements with explicit targets and repetitions |
 | Automation and regression prevention | 6 | Core and harness CI pass; autonomous monitors/publication verified; known findings retain diagnoses or explicit unresolved status; future runs need no chat session |
 
+Current assessment after the completed eight-hour campaign: **8/10**.
+Current dimension scores are 9, 8, 8, 8, 7 and 8, in table order. The remaining
+physical-history, per-rate and sustained-load evidence is still required for 9.
+
 ## Work and evidence
 
 - **Implemented; GitHub validation pending:** CI now gates all Rust targets,
   faulted native histories, owner process recovery and scoped storage-error cases.
-  The local complete suite passes **246 tests**, alongside 62 harness regressions.
+  The local complete suite passes **249 tests**, alongside 68 harness regressions.
 - **Completed locally:** the independent completion-register history checker has
   17 adversarial regressions. **36 native TCP histories / 2,304 operations** cover
   Raft, Paxos and Direct, four conditions and three repetitions, with 36 injected
@@ -33,20 +37,25 @@ be renamed a pass to raise the score.
   linearizability of every service operation. The initial Raft harness mismatch
   is preserved separately. [Evidence](testing-rigor-2026-11-04/verification.json).
 - **Implemented and locally checked:** the [persistent resource-owner API](persistent-resource-owners.md)
-  preserves valid grants across abrupt process restart. Six new regressions cover
+  preserves valid grants across abrupt process restart. Nine new regressions cover
   checkpoint corruption, missing state, exclusive ownership, replacement errors,
   recovered leases and failed grant persistence. Historical ephemeral load hosts
   retain their original limits; external actuator fencing is not claimed.
 - **Completed locally:** four owner write/sync EIO/ENOSPC injections prove actual
-  fault delivery and no grant response. Four Paxos WAL-error/restart cases retain
+  fault delivery and no grant response. Eight Raft/Paxos WAL-error/restart cases retain
   acknowledged completions while refusing new completions during all-node storage
-  failure. Matching historical Raft storage cases are being checked separately.
-- **Running:** eight-hour physical campaign, 08:16:48–16:16:48 Cairo on 4 November.
-  Its final storage replay and independent analysis must finish before scoring.
-- **Queued:** 45 fixed-rate trials, three methods × five rates × three repetitions.
+  failure. A 200-seed recovery model exercises 10,000 owner restarts with lost,
+  duplicated and delayed messages and real monotonic-clock resets; discarding
+  saved grants is caught as a negative control.
+- **Completed:** the eight-hour campaign, 163/163 trials passing, all 163 independently
+  analysed and all 507 stopped stores audited; four uninterrupted one-hour soaks.
+  [Final evidence](physical-audit-2026-11-04/autonomous-8h/README.md).
+- **Running:** 45 planned fixed-rate trials, three methods × five rates × three repetitions.
   These are 20-second pulses, not sustained capacity measurements.
-- **Pending:** sustained near-saturation and overload/recovery runs, with explicit
-  latency, failure, queue and memory criteria.
+- **Implemented, not yet launched:** physical owner/storage checks on all six PCs,
+  36 physical-server client histories and 18 sustained-load conditions. The plan
+  uses 30min at 1k RPC/s and 5min at 10k, three repetitions per method, with
+  predefined service targets. These do not count as executed evidence.
 
 Physical power cuts, Byzantine tolerance, dynamic membership and deployments
 larger than the available lab are not established by this scope. Simulated power

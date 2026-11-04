@@ -15,7 +15,7 @@ from physical_24h import save,ssh
 from physical_campaign import CLOUD,CLIENTS
 
 
-def prepare(root,origin):
+def prepare(root,origin,port=18201):
     archive=root/'openloop-artifacts.tar.gz'
     expected=json.loads((root/'protocol-identities.json').read_text())
     harness=json.loads((root/'harness-identities.json').read_text())
@@ -42,7 +42,7 @@ if HOST!='10.7.57.215' and root.exists():raise RuntimeError('Unexpected existing
 root.mkdir(exist_ok=True)
 if list((root/'evidence').glob('*/result.json')):raise RuntimeError('Existing trial results; refusing to overwrite')
 ports={int(line.split()[3].rsplit(':',1)[-1]) for line in subprocess.check_output(['ss','-H','-ltn'],text=True).splitlines()}
-assert not ports.intersection(range(18201,18221)), 'campaign ports are occupied'
+assert not ports.intersection(range(PORT,PORT+20)), 'campaign ports are occupied'
 mem=int(next(x.split()[1] for x in pathlib.Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))
 assert mem>=2*1024**2 and shutil.disk_usage(root).free>=30*1024**3,'capacity prerequisite'
 ident={}
@@ -58,7 +58,7 @@ for engine in ['raft','direct']:
 print(json.dumps(dict(host=HOST,available_kb=mem,disk_free_bytes=shutil.disk_usage(root).free,binaries=ident)))
 '''
     def copy_protocol(host):
-        prefix='ROOT='+repr(str(root))+'\nORIGIN='+repr(str(origin))+'\nHOST='+repr(host)+'\nEXPECTED='+repr(expected)+'\n'
+        prefix='ROOT='+repr(str(root))+'\nORIGIN='+repr(str(origin))+'\nHOST='+repr(host)+'\nEXPECTED='+repr(expected)+'\nPORT='+repr(port)+'\n'
         p=subprocess.run(ssh()+[host,'python3 -c '+shlex.quote(prefix+code)],text=True,capture_output=True,check=True,timeout=120)
         return json.loads(p.stdout)
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:records=list(pool.map(copy_protocol,CLOUD+CLIENTS))
@@ -70,6 +70,17 @@ print(json.dumps(dict(host=HOST,available_kb=mem,disk_free_bytes=shutil.disk_usa
             dest=root/engine/'target/release/rm-openloop'
             if host=='10.7.57.215':shutil.copy2(root/'staged-bin'/engine/'rm-openloop',dest)
             else:subprocess.run(['rsync','-az','-e',shlex.join(ssh()),str(root/'staged-bin'/engine/'rm-openloop'),f'{host}:{dest}'],capture_output=True,check=True,timeout=60)
+            if harness.get('history_sha256'):
+                history=root/engine/'target/release/rm-history'
+                if host=='10.7.57.215':shutil.copy2(root/'staged-bin'/engine/'rm-history',history)
+                else:subprocess.run(['rsync','-az','-e',shlex.join(ssh()),str(root/'staged-bin'/engine/'rm-history'),f'{host}:{history}'],check=True,capture_output=True,timeout=60)
+        if harness.get('owner_check_sha256'):
+            dest=root/'durable'
+            if host=='10.7.57.215':
+                dest.mkdir(exist_ok=True);shutil.copy2(root/'staged-bin/durable/rm-owner-check',dest/'rm-owner-check')
+            else:
+                subprocess.run(ssh()+[host,'mkdir -p '+shlex.quote(str(dest))],check=True,capture_output=True,timeout=15)
+                subprocess.run(['rsync','-az','-e',shlex.join(ssh()),str(root/'staged-bin/durable/rm-owner-check'),f'{host}:{dest}/'],check=True,capture_output=True,timeout=60)
         probe='''import pathlib,hashlib,json,subprocess
 root=pathlib.Path(ROOT)
 expected=json.loads((root/'harness-identities.json').read_text())['sha256']
@@ -77,6 +88,16 @@ assert all(hashlib.sha256((root/p).read_bytes()).hexdigest()==v for p,v in expec
 for engine,digest in BINARIES.items():
  p=root/engine/'target/release/rm-openloop'
  assert hashlib.sha256(p.read_bytes()).hexdigest()==digest,'generator differs'
+ subprocess.run([str(p),'--help'],check=True,stdout=subprocess.DEVNULL,timeout=10)
+owner=json.loads((root/'harness-identities.json').read_text()).get('owner_check_sha256')
+if owner:
+ p=root/'durable/rm-owner-check'
+ assert hashlib.sha256(p.read_bytes()).hexdigest()==owner,'persistent owner executable differs'
+ subprocess.run([str(p),'--help'],check=True,stdout=subprocess.DEVNULL,timeout=10)
+histories=json.loads((root/'harness-identities.json').read_text()).get('history_sha256') or {}
+for engine,digest in histories.items():
+ p=root/engine/'target/release/rm-history'
+ assert hashlib.sha256(p.read_bytes()).hexdigest()==digest,'native history recorder differs'
  subprocess.run([str(p),'--help'],check=True,stdout=subprocess.DEVNULL,timeout=10)
 print(json.dumps(dict(host=HOST,harness_files=len(expected),generator_hashes=BINARIES,exec_help_passed=True)))
 '''
@@ -95,7 +116,8 @@ print(json.dumps(dict(host=HOST,harness_files=len(expected),generator_hashes=BIN
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True);p.add_argument('--origin',type=Path,required=True)
+    p.add_argument('--port',type=int,default=18201)
     a=p.parse_args();root=a.root.resolve();origin=a.origin.resolve()
     if not root.name.startswith('rescuemesh-rs-campaign-') or not origin.name.startswith('rescuemesh-rs-campaign-'):p.error('dedicated roots required')
-    prepare(root,origin)
+    prepare(root,origin,a.port)
 if __name__=='__main__':main()

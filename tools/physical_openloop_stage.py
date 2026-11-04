@@ -23,12 +23,17 @@ def main():
     p.add_argument('--root',required=True);p.add_argument('--origin',required=True)
     p.add_argument('--controller',default='cse1@10.7.57.215');p.add_argument('--ssh-key',type=Path,default=Path.home()/'.ssh/flagship_fanout')
     p.add_argument('--out',type=Path,required=True);p.add_argument('--port',type=int,default=18201);p.add_argument('--repeats',type=int,default=3)
+    p.add_argument('--profile',choices=['pulses','sustained'],default='pulses');p.add_argument('--after-root')
+    p.add_argument('--owner-binary',type=Path,default=Path('target/release/rm-owner-check'));p.add_argument('--owner-validation',type=Path)
+    p.add_argument('--history-validation',type=Path)
     a=p.parse_args();repo=Path(__file__).resolve().parents[1];build=a.binary_root.resolve();out=a.out.resolve();out.mkdir(parents=True,exist_ok=True)
     if not Path(a.root).name.startswith('rescuemesh-rs-campaign-') or not Path(a.origin).name.startswith('rescuemesh-rs-campaign-'):p.error('dedicated roots required')
-    if a.port!=18201:p.error('this frozen sweep currently reserves port range 18201..18220')
+    if a.port!=(18301 if a.profile=='sustained' else 18201):p.error('pulses reserve 18201..18220; sustained reserves 18301..18320')
+    predecessor=a.after_root or a.origin
+    if not Path(predecessor).name.startswith('rescuemesh-rs-campaign-'):p.error('dedicated predecessor root required')
     def git(*args):return subprocess.check_output(['git','-C',str(repo),*args],text=True).strip()
     if git('status','--porcelain','--untracked-files=no','--','tools','src/bin/rm-openloop.rs'):raise RuntimeError('Commit the harness before freezing it')
-    revision=git('rev-parse','HEAD');paths=git('ls-files','tools').splitlines();paths=[n for n in paths if n.endswith('.py')]
+    revision=git('rev-parse','HEAD');paths=git('ls-files','tools').splitlines();paths=[n for n in paths if n.endswith(('.py','.c'))]
     identities={n:hashlib.sha256((repo/n).read_bytes()).hexdigest() for n in paths}
     program=(repo/'src/bin/rm-openloop.rs').read_bytes()
     for engine in ['raft','direct']:
@@ -36,6 +41,23 @@ def main():
     validation=json.loads(a.validation.read_text())
     if validation['status']!='passed':raise RuntimeError('Pre-deployment validation is not passing')
     actual_binaries={e:hashlib.sha256((build/e/'target/release/rm-openloop').read_bytes()).hexdigest() for e in ['raft','direct']}
+    owner_hash=None;owner_validation=None
+    if a.profile=='sustained':
+        if not a.owner_validation:p.error('--owner-validation required for sustained physical preflight')
+        owner_validation=json.loads(a.owner_validation.read_text())
+        owner_hash=hashlib.sha256(a.owner_binary.read_bytes()).hexdigest()
+        if owner_validation.get('status')!='passed' or owner_validation.get('binary_sha256')!=owner_hash:
+            raise RuntimeError('Persistent owner validation does not identify this executable')
+        if not a.history_validation:p.error('--history-validation required for sustained physical preflight')
+        history_validation=json.loads(a.history_validation.read_text())
+        if history_validation.get('status')!='passed':raise RuntimeError('Native history compatibility is not passing')
+        for engine in ['raft','direct']:
+            program_history=(repo/'src/bin/rm-history.rs').read_bytes()
+            if (build/engine/'src/bin/rm-history.rs').read_bytes()!=program_history:raise RuntimeError('History recorder source differs')
+            digest=hashlib.sha256((build/engine/'target/release/rm-history').read_bytes()).hexdigest()
+            expected_engines=['raft'] if engine=='raft' else ['paxos','direct']
+            if any(not any(r['engine']==e and r.get('binaries',{}).get('rm-history')==digest for r in history_validation['results']) for e in expected_engines):
+                raise RuntimeError('History validation does not identify both matching native recorder builds')
     if validation['binary_sha256']!=actual_binaries or validation['program_sha256']!=hashlib.sha256(program).hexdigest():
         raise RuntimeError('Validation does not identify these exact compiled generators')
     ssh=['ssh','-i',str(a.ssh_key.resolve()),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=5',a.controller]
@@ -49,9 +71,17 @@ def main():
         for engine in ['raft','direct']:
             binary=build/engine/'target/release/rm-openloop';tar.add(binary,arcname=f'staged-bin/{engine}/rm-openloop')
             for name in ['Cargo.toml','Cargo.lock','src']:tar.add(build/engine/name,arcname=f'build-inputs/{engine}/{name}')
+        if owner_hash:
+            tar.add(a.owner_binary,arcname='staged-bin/durable/rm-owner-check')
+            for name in ['Cargo.toml','Cargo.lock','src']:tar.add(repo/name,arcname=f'build-inputs/durable/{name}')
+            metadata(tar,'owner-local-validation.json',owner_validation)
+            metadata(tar,'history-local-validation.json',history_validation)
+            for engine in ['raft','direct']:tar.add(build/engine/'target/release/rm-history',arcname=f'staged-bin/{engine}/rm-history')
         metadata(tar,'protocol-identities.json',protocol)
         metadata(tar,'harness-identities.json',dict(revision=revision,sha256=identities,program_sha256=hashlib.sha256(program).hexdigest(),
-            generator_sha256={e:hashlib.sha256((build/e/'target/release/rm-openloop').read_bytes()).hexdigest() for e in ['raft','direct']}))
+            generator_sha256={e:hashlib.sha256((build/e/'target/release/rm-openloop').read_bytes()).hexdigest() for e in ['raft','direct']},
+            owner_check_sha256=owner_hash,
+            history_sha256={e:hashlib.sha256((build/e/'target/release/rm-history').read_bytes()).hexdigest() for e in ['raft','direct']} if owner_hash else None))
         metadata(tar,'local-validation.json',validation)
     archive_sha=hashlib.sha256(archive.read_bytes()).hexdigest()
     subprocess.run(ssh+['test ! -e '+shlex.quote(a.root)+' && mkdir '+shlex.quote(a.root)],check=True)
@@ -76,8 +106,9 @@ assert all(hashlib.sha256((root/p).read_bytes()).hexdigest()==value for p,value 
 with (root/'prelaunch-regressions.log').open('w') as log:
  p=subprocess.run(['python3','-m','unittest','discover','-s','tools','-p','test_physical*.py','-v'],cwd=root,env=dict(os.environ,PYTHONPATH=str(root/'tools')),stdout=log,stderr=subprocess.STDOUT)
 assert p.returncode==0,'controller regression check failed'
-original_schedule=(origin/'schedule.json').read_bytes()
-command=['python3','-u',str(root/'tools/physical_openloop.py'),'--root',str(root),'--after-root',str(origin),'--port',str(PORT),'--repeats',str(REPEATS)]
+predecessor=pathlib.Path(PREDECESSOR)
+original_schedule=(predecessor/'schedule.json').read_bytes()
+command=['python3','-u',str(root/'tools/physical_openloop.py'),'--root',str(root),'--after-root',str(predecessor),'--origin',str(origin),'--port',str(PORT),'--repeats',str(REPEATS),'--profile',PROFILE]
 with (root/'controller.log').open('a') as log:
  supervisor=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
 for _ in range(100):
@@ -86,9 +117,9 @@ for _ in range(100):
  time.sleep(.1)
 else:raise RuntimeError('queued supervisor/guard startup did not complete')
 schedule=json.loads((root/'schedule.json').read_text());state=json.loads((root/'status.json').read_text())
-assert schedule['planned_trials']==15*REPEATS
+assert schedule['planned_trials']==(6 if PROFILE=='sustained' else 15)*REPEATS
 assert state['status']=='queued' and state['phase']=='waiting-for-predecessor'
-assert (origin/'schedule.json').read_bytes()==original_schedule,'predecessor schedule changed'
+assert (predecessor/'schedule.json').read_bytes()==original_schedule,'predecessor schedule changed'
 processes=[]
 for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'):
  try:
@@ -101,12 +132,12 @@ prior=json.loads(original_schedule)
 cairo=lambda t:datetime.fromtimestamp(t,timezone.utc).astimezone(ZoneInfo('Africa/Cairo')).isoformat()
 proof=dict(captured_unix_s=time.time(),command=command,status=state,processes=processes,harness_revision=REVISION,
  archive_sha256=ARCHIVE_SHA,predecessor_schedule_sha256=hashlib.sha256(original_schedule).hexdigest(),
- predecessor_deadline_cairo=cairo(prior['deadline_unix_s']),prior_schedule_unchanged=True,
+ predecessor_deadline_cairo=cairo(prior.get('deadline_unix_s',prior.get('absolute_hard_deadline_unix_s'))),prior_schedule_unchanged=True,
  staged_on_controller_only=True,six_host_deployment_deferred=True)
 (root/'scheduler-proof.json').write_text(json.dumps(proof,indent=2)+'\n')
 print(json.dumps(proof))
 '''
-    prefix='ROOT='+repr(a.root)+'\nORIGIN='+repr(a.origin)+'\nARCHIVE_SHA='+repr(archive_sha)+'\nREVISION='+repr(revision)+'\nPORT='+repr(a.port)+'\nREPEATS='+repr(a.repeats)+'\n'
+    prefix='ROOT='+repr(a.root)+'\nORIGIN='+repr(a.origin)+'\nARCHIVE_SHA='+repr(archive_sha)+'\nREVISION='+repr(revision)+'\nPORT='+repr(a.port)+'\nREPEATS='+repr(a.repeats)+'\nPREDECESSOR='+repr(predecessor)+'\nPROFILE='+repr(a.profile)+'\n'
     launched=json.loads(subprocess.check_output(ssh+['python3 -'],input=(prefix+code).encode()))
     (out/'scheduler-proof.json').write_text(json.dumps(launched,indent=2)+'\n')
     print(json.dumps(dict(status=launched['status']['status'],root=a.root,planned_trials=launched['status']['schedule']['planned_trials'],

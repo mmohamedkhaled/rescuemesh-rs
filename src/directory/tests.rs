@@ -698,6 +698,7 @@ struct ClaimSim {
     now: u64,
     rng: SplitMix64,
     owners: BTreeMap<ClientId, (Owner, ClaimTable)>,
+    owner_origin: BTreeMap<ClientId, u64>,
     items: Vec<ResourceRef>,
     claimers: Vec<SimClaimer>,
     /// The current attempt of each request, as the shared log would have it.
@@ -731,6 +732,7 @@ impl ClaimSim {
             now: 0,
             rng: SplitMix64::new(seed),
             owners,
+            owner_origin: (7..=9).map(|id| (id, 0)).collect(),
             items,
             claimers,
             attempt: BTreeMap::new(),
@@ -843,9 +845,10 @@ impl ClaimSim {
         match to {
             End::Owner(id) => {
                 let item = msg.item().item;
+                let origin = self.owner_origin[&id];
                 let (owner, table) = self.owners.get_mut(&id).unwrap();
-                let (before, until) = (table.holder(item), table.lease_until(item));
-                let reply = table.handle(owner, &msg, now);
+                let (before, until) = (table.holder(item), table.lease_until(item).map(|u| u + origin));
+                let reply = table.handle(owner, &msg, now - origin);
                 let after = table.holder(item);
                 check_holder_change(before, until, after, &msg, now);
                 if let Some(r) = reply {
@@ -882,8 +885,8 @@ impl ClaimSim {
             self.drive(i);
         }
         if now % 25 == 0 {
-            for (owner, table) in self.owners.values_mut() {
-                table.expire(owner, now);
+            for (id, (owner, table)) in &mut self.owners {
+                table.expire(owner, now - self.owner_origin[id]);
             }
         }
         self.check_beliefs();
@@ -901,8 +904,12 @@ impl ClaimSim {
     /// attempt's grant must stay its own until it ends).
     fn check_beliefs(&self) {
         for item in &self.items {
-            let holders: BTreeSet<(RequestId, u32)> =
-                self.claimers.iter().flat_map(|c| c.rounds.iter().filter(|(r, _)| r.holds(*item, self.now)).map(|(r, _)| (r.request, r.attempt))).collect();
+            let holders: BTreeSet<(RequestId, u32, usize)> = self
+                .claimers
+                .iter()
+                .enumerate()
+                .flat_map(|(i, c)| c.rounds.iter().filter(|(r, _)| r.holds(*item, self.now)).map(move |(r, _)| (r.request, r.attempt, i)))
+                .collect();
             assert!(holders.len() <= 1, "{item:?} is counted on by {holders:?} at {} ms", self.now);
         }
     }
@@ -920,6 +927,46 @@ impl ClaimSim {
             }
         }
     }
+}
+
+fn durable_owner_churn(seed: u64, forget_saved_grants: bool) {
+    let mut sim = ClaimSim::new(seed);
+    let mut restarts = 0;
+    for step in 0..5_000 {
+        sim.step();
+        if step % 101 == 37 {
+            let id = 7 + sim.rng.below(3);
+            let (owner, table) = &sim.owners[&id];
+            // Round-trip exactly the checkpoint payload, preserving delayed and
+            // duplicated messages already in flight to the previous process.
+            let saved = super::durable::SavedOwner { row: owner.row().clone(), table: table.clone() };
+            let bytes = bincode::serialize(&saved).unwrap();
+            let saved: super::durable::SavedOwner = bincode::deserialize(&bytes).unwrap();
+            let incarnation = saved.row.incarnation + 1;
+            let mut owner = Owner::new(saved.row, incarnation, 2_000);
+            let mut table = if forget_saved_grants { ClaimTable::new(LEASE_MS, 60_000) } else { saved.table };
+            // Every restarted owner really uses a new monotonic clock at zero.
+            table.recover(&mut owner, 0);
+            sim.owner_origin.insert(id, sim.now);
+            sim.owners.insert(id, (owner, table));
+            sim.check_beliefs();
+            restarts += 1;
+        }
+    }
+    assert!(restarts >= 40);
+}
+
+#[test]
+fn durable_owner_restarts_preserve_exclusivity_under_loss_duplication_and_clock_resets() {
+    for seed in 0..200 {
+        durable_owner_churn(seed, false);
+    }
+}
+
+#[test]
+fn forgetting_persisted_grants_is_caught_by_the_churn_model() {
+    let caught = (0..10).any(|seed| std::panic::catch_unwind(|| durable_owner_churn(seed, true)).is_err());
+    assert!(caught, "negative control must expose overlapping live consumers when saved grants are discarded");
 }
 
 /// What may happen to the holder of an item in one message: a free item is taken; a holder releases,

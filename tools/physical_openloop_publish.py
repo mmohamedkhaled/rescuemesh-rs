@@ -25,10 +25,16 @@ root=pathlib.Path(ROOT)
 state=json.loads((root/'status.json').read_text())
 include=['status.json','schedule.json','started.json','preparation.json','source-identities.json','harness-identities.json',
  'scheduler-proof.json','guard-heartbeat.json','guard-result.json','supervisor-error.json','local-validation.json','clock-before.json','clock-final.json','protocol-identities.json','preparation.log','queued-worker-upgrade.json',
- 'evidence/manifest.json','evidence/results.json','report/summary.json','report/report.md','report/conditions.csv','report/storage-audit.json','calibration/qualification.json']
+ 'evidence/manifest.json','evidence/results.json','report/summary.json','report/report.md','report/conditions.csv','report/storage-audit.json','calibration/qualification.json',
+ 'owner-preflight.json','owner-preflight','owner-local-validation.json','history-preflight.json','history-local-validation.json','history-preflight/storage-audit.json']
 for case in (root/'evidence').glob('*'):
  if case.is_dir() and (case/'analysis.json').exists():
-  for name in ['result.json','analysis.json','check.txt','capacity-stop.json','commands.json','nodes-after.json']:
+  for name in ['result.json','analysis.json','check.txt','capacity-stop.json','commands.json','nodes-after.json','service-targets.json']:
+   if (case/name).exists():include.append(str((case/name).relative_to(root)))
+for case in (root/'history-preflight').glob('*'):
+ if case.is_dir():
+  for name in ['result.json','check.txt','command.json','nodes-before.json','restart-before.json','restart-after.json',
+               'killed-processes.json','client/history-check.json','client/negative-control.json','client/summary.json']:
    if (case/name).exists():include.append(str((case/name).relative_to(root)))
 with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as tar:
  for name in include:
@@ -38,7 +44,7 @@ RAW=r'''
 import pathlib,sys,tarfile
 root=pathlib.Path(ROOT)
 with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as tar:
- for name in ['status.json','schedule.json','started.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz','queued-worker-upgrade.json']:
+ for name in ['status.json','schedule.json','started.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz','queued-worker-upgrade.json','owner-preflight.json','owner-preflight','owner-local-validation.json']:
   if (root/name).exists():tar.add(root/name,arcname=name)
  for case in sorted((root/'evidence').iterdir()):
   if not case.is_dir():continue
@@ -48,6 +54,11 @@ with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as tar:
    # Retained WALs and node event logs stay on the controller, explicitly outside this release.
    if len(relative.parts)>1 and relative.parts[0] in ['node1','node2','node3']:continue
    if file.suffix in ['.json','.jsonl','.csv','.txt','.log']:tar.add(file,arcname=str(file.relative_to(root)))
+ for case in (root/'history-preflight').glob('*'):
+  if not case.is_dir():continue
+  for file in case.rglob('*'):
+   if file.is_file() and file.relative_to(case).parts[0] not in ['node1','node2','node3'] and file.suffix in ['.json','.jsonl','.txt','.log']:
+    tar.add(file,arcname=str(file.relative_to(root)))
 '''
 
 
@@ -67,6 +78,8 @@ def capture(config,out):
 
 def readme(out,state,config,release=None):
     schedule=json.loads((out/'schedule.json').read_text())
+    if schedule.get('profile')=='sustained':
+        return sustained_readme(out,state,config,release)
     summary=json.loads((out/'report/summary.json').read_text()) if (out/'report/summary.json').exists() else {}
     rows=summary.get('results',[]);at=datetime.now(timezone.utc).astimezone(ZoneInfo('Africa/Cairo')).isoformat()
     text='# Independently paced six-PC overload tests\n\n'
@@ -104,7 +117,7 @@ def export_raw(config,state_dir):
         includes='Original client requests/timelines, trial metadata, source/binary identities and staged build artifacts',
         excludes='Node WALs and node events remain on the lab controller; this is not a full storage download.'),indent=2)+'\n')
     if archive.stat().st_size>1800*1024**2:raise RuntimeError('Raw archive exceeds bounded single-asset size; preserve locally for explicit split upload')
-    tag='physical-evidence-20261104-openloop01';repo=config['repo']
+    tag=config.get('release_tag','physical-evidence-20261104-openloop01');repo=config['repo']
     p=subprocess.run(['gh','api',f'repos/{repo}/releases/tags/{tag}'],capture_output=True,text=True)
     if p.returncode:
         notes=state_dir/'release-notes.md';notes.write_text('Original request CSVs/timelines and trial metadata for the independently paced physical overload campaign.\n\nArchive SHA-256: `'+hexdigest+'`. Node WALs and node events remain on the controller and are excluded. See the branch report for actual completed coverage and findings.\n')
@@ -135,7 +148,7 @@ script=SCRIPT
 active=[]
 for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'):
  try:
-  if script.encode() in p.read_bytes().split(b'\\0'):active.append(int(p.parent.name))
+  if script.encode() in p.read_bytes().split(bytes([0])):active.append(int(p.parent.name))
  except OSError:pass
 print(json.dumps(not active))
 '''.replace('SCRIPT',repr(config['root']+'/tools/physical_openloop.py'))
@@ -150,12 +163,35 @@ def retire(state_dir):
     subprocess.run(['crontab','-'],input='\n'.join(kept)+'\n',text=True,check=True)
 
 
+def finalized_marker(config,record):
+    if not record.get('terminal_published') or not (record.get('release') or {}).get('verified'):
+        raise RuntimeError('Cannot release the successor before verified final publication')
+    value=json.dumps(record,indent=2)+'\n'
+    code='from pathlib import Path; p=Path('+repr(config['root'])+')/"PUBLISH_FINALIZED.json"; t=p.with_suffix(".tmp"); t.write_text('+repr(value)+'); t.replace(p)'
+    run(ssh(config)+['python3 -c '+shlex.quote(code)])
+
+
+def sustained_readme(out,state,config,release):
+    schedule=json.loads((out/'schedule.json').read_text())
+    text='# Sustained independently paced six-PC campaign\n\n'
+    text+=f"Status: **{state['status']}**, phase {state.get('phase')}, completed **{state.get('completed',0)}/{schedule['planned_trials']}**. Captured {datetime.now(timezone.utc).isoformat()}.\n\n"
+    text+='The plan is three methods × two rates × three repetitions: **18 fresh clusters**. Each 1k-RPC/s condition lasts **30 minutes**; each 10k-RPC/s overload condition lasts **5 minutes**. Each includes a 15s/100-rps baseline, 180s/100-rps recovery period and 70s drain. The nine-hour workload budget is a maximum, not a completed endurance claim.\n\n'
+    text+='It waits for the preceding sweep, final storage audit and verified GitHub evidence publication. Protocol binaries and native request deadlines are preserved; the generator cap is 250,000 outstanding RPCs per client PC. Every planned arrival is accounted for. Actual RPC starts differ from completions and server acceptance; explicit rejection is unobservable.\n\n'
+    text+='Before sustained load it runs owner process-crash/storage-error checks on all six PCs, then 36 client histories against the three physical cloud servers, including full-cluster WAL restart. Those semantic trials have their own recorded preflight results and stopped-store audit; they are not counted as rate trials.\n\n'
+    text+='Predefined RPC targets: at least 99.9% eventual successful target arrivals, at most 0.1% timeouts, conditional successful-response p99 at most 1s, and recovery confirmed within 120s. Generator qualification, full accounting, convergence, resource-plan fulfillment, queue growth and memory are reported separately. Missed targets remain findings; an active or stopped case is never presented as sustained-capacity proof.\n\n'
+    text+='See [per-trial measurements](report/report.md), [controller state](status.json), [immutable schedule](schedule.json) and [plan](evidence/manifest.json). Retained-history storage replay runs after load. Safety or invalid evidence stops the suite; performance findings continue as failed conditions.\n\n'
+    if release:text+=f"[Download verified raw request evidence]({release['url']}). Node WALs/events remain on the controller.\n\n"
+    text+=f"Controller: {config['host']}. Dedicated root: {config['root']}. These tests do not establish physical power-cut safety, external actuator fencing or general service linearizability.\n"
+    (out/'README.md').write_text(text)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--state',type=Path,required=True);p.add_argument('--force',action='store_true');p.add_argument('--capture-only',action='store_true')
     a=p.parse_args();state_dir=a.state.resolve();config=json.loads((state_dir/'config.json').read_text())
     lock=(state_dir/'publisher.lock').open('w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     last_path=state_dir/'last-publication.json';last=json.loads(last_path.read_text()) if last_path.exists() else {}
     if last.get('terminal_published'):
+        finalized_marker(config,last)
         retire(state_dir);return
     code='import pathlib,json; print((pathlib.Path('+repr(config['root'])+')/"status.json").read_text())'
     state=json.loads(run(ssh(config)+['python3 -c '+shlex.quote(code)]))
@@ -165,7 +201,7 @@ def main():
     clone=state_dir/'checkout'
     run(['git','-C',str(clone),'fetch','origin',config['branch']])
     run(['git','-C',str(clone),'merge','--ff-only','origin/'+config['branch']])
-    out=clone/DOC;state=capture(config,out)
+    doc=config.get('doc_path',DOC);out=clone/doc;state=capture(config,out)
     if a.capture_only:
         print(json.dumps(dict(status=state['status'],directory=str(out))));return
     release=None
@@ -173,7 +209,7 @@ def main():
         release=export_raw(config,state_dir)
         (out/'raw-evidence-release.json').write_text(json.dumps(release,indent=2)+'\n')
     readme(out,state,config,release)
-    run(['git','-C',str(clone),'add',DOC])
+    run(['git','-C',str(clone),'add',doc])
     if run(['git','-C',str(clone),'diff','--cached','--name-only']):
         run(['git','-C',str(clone),'commit','-m',f"Publish physical overload checkpoint: {state['status']}, {state.get('completed',0)} trials"])
         push=subprocess.run(['git','-C',str(clone),'push','origin',config['branch']],capture_output=True,text=True)
@@ -186,7 +222,9 @@ def main():
     if remote!=commit:raise RuntimeError('GitHub branch does not match the published checkpoint')
     record=dict(published_unix_s=time.time(),commit=commit,campaign_status=state['status'],completed=state.get('completed',0),terminal_published=state['status'] in FINAL,release=release)
     last_path.write_text(json.dumps(record,indent=2)+'\n')
-    if record['terminal_published']:retire(state_dir)
+    if record['terminal_published']:
+        finalized_marker(config,record)
+        retire(state_dir)
     print(json.dumps(record))
 
 if __name__=='__main__':main()

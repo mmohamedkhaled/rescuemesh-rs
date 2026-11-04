@@ -233,10 +233,12 @@ def report(root):
             issues=['Independent analysis is missing'],resources=dict(peak_queue=None,peak_log_gap=None,replica_rejected_command_events=None))
         records.append((r,a))
     status=json.loads((root/'status.json').read_text())
+    profile=status.get('schedule',{}).get('profile','pulses')
     rows=[]
     for result,a in records:
         target=next((s for s in a['stages'] if s['name']=='target'),{})
         rows.append(dict(trial=result['id'],engine=result['engine'],target_rps=result['target_rps'],repetition=result['repetition'],status=result['status'],
+            target_duration_s=result.get('load_ms',20000)/1000,
             full_arrival_accounting=a['full_arrival_accounting'],pacing_qualified=target.get('pacing_qualified'),actual_rpc_start_rps=target.get('actual_rpc_start_rps'),
             completion_rps=target.get('completion_rps'),planned=target.get('planned'),dispatched=target.get('dispatched'),generator_misses=target.get('generator_misses'),
             timeouts=target.get('timeouts'),p95_ms=target.get('response_latency_ms',{}).get('p95'),p99_ms=target.get('response_latency_ms',{}).get('p99'),
@@ -247,19 +249,24 @@ def report(root):
     save(out/'summary.json',dict(status=status,executions=len(rows),results=rows,
         totals=dict(planned=sum(r.get('planned') or 0 for r in rows),dispatched=sum(r.get('dispatched') or 0 for r in rows),
                     timeouts=sum(r.get('timeouts') or 0 for r in rows),generator_misses=sum(r.get('generator_misses') or 0 for r in rows)),
-        limitations='Short 20-second independently paced overload pulses, not sustained multi-hour capacity. Single-thread/transport/client limits remain visible. Missing or partial evidence never qualifies a rate. Explicit server overload rejection is not exposed by this protocol. Histories do not establish general linearizability.'))
+        profile=profile,
+        limitations=('Finite 30-minute 1k and 5-minute 10k independently paced conditions; not multi-day endurance. ' if profile=='sustained' else 'Short 20-second independently paced overload pulses, not sustained multi-hour capacity. ')+
+            'Single-thread/transport/client limits remain visible. Missing or partial evidence never qualifies a rate. Explicit server overload rejection is not exposed by this protocol. Histories do not establish general linearizability.'))
     if rows:
         with (out/'conditions.csv').open('w') as f:
             writer=csv.DictWriter(f,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
     md='# Independently paced physical overload sweep\n\n'
     md+=f"Status: **{status['status']}**. Recorded trial results: **{len(rows)}**. Missing analysis remains explicit through failed full-arrival accounting.\n\n"
-    md+='Each fresh cluster receives a 15s/100-rps baseline, a 20s target pulse, then 120s/100-rps recovery probes and a 70s drain. Rates are aggregate across three client PCs. Three repetitions are planned per method/rate. Every planned arrival is accounted for, including generator misses.\n\n'
+    if profile=='sustained':
+        md+='Each fresh cluster receives a 15s/100-rps baseline, 30min at 1k RPC/s or 5min at 10k RPC/s, then 180s/100-rps recovery probes and a 70s drain. RPC targets are >=99.9% eventual successful target arrivals, <=0.1% timeouts, conditional response p99 <=1s and recovery confirmed <=120s. Service target checks are retained per trial. This is finite sustained-load coverage, not multi-day capacity proof.\n\n'
+    else:
+        md+='Each fresh cluster receives a 15s/100-rps baseline, a 20s target pulse, then 120s/100-rps recovery probes and a 70s drain. Rates are aggregate across three client PCs. Three repetitions are planned per method/rate. Every planned arrival is accounted for, including generator misses.\n\n'
     md+='| Method | Target RPC/s | Rep | Actual RPC starts/s | Completions/s during pulse | Target timeouts | Generator misses | p99 response ms | Recovery confirmed s | Status |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---|\n'
     def fmt(v):return 'n/a' if v is None else f'{v:.2f}' if isinstance(v,float) else str(v)
     for r in rows:
         md+='| '+' | '.join(fmt(r[k]) for k in ['engine','target_rps','repetition','actual_rpc_start_rps','completion_rps','timeouts','generator_misses','p99_ms','recovery_confirmed_s','status'])+' |\n'
     md+='\nActual input is application RPC starts, not a server-acceptance count. Middleware multicasts to three peers and retries. Server received-frame counters include retried requests and direct Take/NotTaken messages. Explicit server overload rejection is unobservable; internal rejected-command events are reported separately. Successful-response percentiles exclude failures, whose counts and raw records remain explicit. Recovery requires low-rate probes and sampled server backlog to return to baseline bounds for three consecutive 5s windows; a client timeout alone is not recovery.\n\n'
-    md+='Full arrival accounting and pacing qualification are separate from performance success. Raw CSVs, source/binary identities, sample times, missed observations, faults/guard stops, final convergence checks and stopped stores remain on the controller. The short pulses do not establish sustained 10k/20k capacity, power-loss safety, Byzantine behavior or general history linearizability.\n'
+    md+='Full arrival accounting and pacing qualification are separate from performance success. Raw CSVs, source/binary identities, sample times, missed observations, faults/guard stops, final convergence checks and stopped stores remain on the controller. Only completed conditions qualify their recorded duration; no physical power-loss, Byzantine or general history-linearizability claim is made.\n'
     (out/'report.md').write_text(md)
     return rows
 

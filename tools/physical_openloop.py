@@ -28,18 +28,49 @@ HOSTS=CLOUD+CLIENTS
 TERMINAL={'completed','completed-with-findings','aborted','cancelled'}
 
 
-def matrix(repeats=3):
+def matrix(repeats=3,profile='pulses'):
     plan=[]
     for rep in range(1,repeats+1):
         engines=['raft','paxos','direct'];engines=engines[rep%3:]+engines[:rep%3]
-        for rate in [1000,2000,5000,10000,20000]:
+        for rate in ([1000,10000] if profile=='sustained' else [1000,2000,5000,10000,20000]):
             for engine in engines:
                 plan.append(dict(id=f'{len(plan)+1:04d}-{engine}-{rate}rps-r{rep}',engine=engine,target_rps=rate,
                     repetition=rep,seed=51000+rep,scenario='openloop-overload-recovery',policy='metric',
                     workers=2,seed_resources=3000,resource_clients=1000,
                     baseline_ms=15000,load_ms=20000,recovery_ms=120000,drain_ms=70000,
                     node_flags=['--snapshot-every','2000'],config_flags=['--lease-ms','500','--retain-ms','900000']))
+                if profile=='sustained':
+                    plan[-1].update(scenario='sustained-openloop-recovery',load_ms=1_800_000 if rate==1000 else 300_000,
+                        recovery_ms=180000,max_inflight=250000,
+                        service_targets=dict(p99_ms=1000,maximum_timeout_fraction=.001,recovery_confirmed_s=120))
     return plan
+
+
+def generator_bound(trial):
+    return max(400,sum(trial[k] for k in ['baseline_ms','load_ms','recovery_ms','drain_ms'])/1000+120)
+
+
+def trial_bound(trial):
+    return max(900,generator_bound(trial)+450)
+
+
+def service_target_check(trial,analysis):
+    targets=trial.get('service_targets')
+    if not targets:return None
+    target=analysis['stages'][1];planned=target['planned']
+    latency=target.get('response_latency_ms',{}).get('p99')
+    recovery=(analysis.get('recovery') or {}).get('recovery') or {}
+    recovered=recovery.get('confirmed_after_s')
+    fraction=target['timeouts']/planned if planned else None
+    success=target['successful_eventually']/planned if planned else None
+    checks=dict(qualified_input=bool(target['pacing_qualified']),
+        successful_fraction=success is not None and success>=1-targets['maximum_timeout_fraction'],
+        timeout_fraction=fraction is not None and fraction<=targets['maximum_timeout_fraction'],
+        p99_ms=latency is not None and latency<=targets['p99_ms'],
+        recovery=recovered is not None and recovered<=targets['recovery_confirmed_s'])
+    return dict(passed=all(checks.values()),checks=checks,targets=targets,
+        observed=dict(successful_fraction=success,timeout_fraction=fraction,p99_ms=latency,recovery_confirmed_s=recovered),
+        scope='RPC availability and latency. Successful-response p99 is conditional; misses/timeouts are independently counted. Resource-plan fulfillment is reported separately.')
 
 
 def same_index_conflict(check):
@@ -131,6 +162,18 @@ def verify_capacity(root):
     return samples
 
 
+def predecessor_ready(root,require_publication=False):
+    if not prior_ready(root):return False
+    if not require_publication:return True
+    marker=root/'PUBLISH_FINALIZED.json'
+    if not marker.exists():return False
+    try:
+        record=json.loads(marker.read_text())
+        return bool(record.get('terminal_published') and (record.get('release') or {}).get('verified'))
+    except (OSError,ValueError):
+        return False
+
+
 def fetch(c,trial,path):
     def one(item):
         kind,index,host=item
@@ -149,7 +192,7 @@ def command(c,trial,index,host,calibrate=False):
     args=[c.binary(trial['engine'],'rm-openloop'),'--nodes',c.nodes,'--target-rps',str(trial['target_rps']),
         '--client-index',str(index-1),'--clients','3','--seed',str(trial['seed']*10+index),'--out',str(out),'--go-file',str(out/'go.json'),
         '--baseline-ms',str(trial['baseline_ms']),'--load-ms',str(trial['load_ms']),'--recovery-ms',str(trial['recovery_ms']),
-        '--drain-ms',str(trial['drain_ms']),'--transports','16','--max-inflight','150000','--max-lag-us','20000']
+        '--drain-ms',str(trial['drain_ms']),'--transports','16','--max-inflight',str(trial.get('max_inflight',150000)),'--max-lag-us','20000']
     if calibrate:args+=['--calibrate','--synthetic-latency-ms','1000']
     elif trial['engine']=='direct':args+=['--directory','--resource-clients',str(trial['resource_clients']),
         '--claims-listen',f'0.0.0.0:{c.args.port+index}','--claims-advertise',f'{host}:{c.args.port+index}']
@@ -225,7 +268,7 @@ def worker(args):
             processes.append(subprocess.Popen(c.ssh+[host,shlex.join(argv)],stdout=log,stderr=subprocess.STDOUT,start_new_session=True))
         save(path/'commands.json',commands)
         gate(c,trial,processes,logs,path)
-        deadline=time.monotonic()+400
+        deadline=time.monotonic()+generator_bound(trial)
         while any(p.poll() is None for p in processes):
             if any((root/name).exists() for name in ['STOP','GUARD_STOP.json','TRIAL_STOP.json']):raise RuntimeError('Recorded supervisor/guard stop during load')
             if time.monotonic()>deadline:raise RuntimeError('Generators exceeded completion bound')
@@ -250,6 +293,8 @@ def worker(args):
         partial=result['status']=='aborted-capacity'
         try:
             a=analyse(path,partial=partial);save(path/'analysis.json',a)
+            service=service_target_check(trial,a)
+            if service is not None:save(path/'service-targets.json',service)
             if result.get('proven_state_conflict') or a['resources'].get('max_accept_conflicts',0):result['status']='safety-finding'
             elif result['status']=='pending-analysis':
                 if not a['full_arrival_accounting']:result['status']='invalid'
@@ -259,6 +304,7 @@ def worker(args):
                     findings=bool(target['timeouts'] or target['successful_within_stage']<.99*target['planned'] or
                         target['outcomes'].get('unexpected_response') or not a['recovery']['recovered'] or
                         not result.get('convergence_passed') or a['take_unacked'])
+                    findings=findings or service is not None and not service['passed']
                     result['status']='performance-findings' if findings else 'passed'
             if not collected or not clean['clean']:result['status']='invalid'
         except Exception as error:result.update(status='invalid',analysis_error=repr(error))
@@ -304,11 +350,15 @@ def supervise(args):
     root=args.root;lock=(root/'campaign.lock').open('w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if (root/'schedule.json').exists():raise RuntimeError('Existing immutable schedule; refusing silent restart')
     predecessor=args.after_root;prior=json.loads((predecessor/'schedule.json').read_text())
-    plan=matrix(args.repeats);queued=time.time()
-    schedule=dict(queued_unix_s=queued,predecessor=str(predecessor),latest_start_unix_s=prior['deadline_unix_s']+7200,
-                  max_workload_hours=5,absolute_hard_deadline_unix_s=prior['deadline_unix_s']+7*3600,
+    profile=getattr(args,'profile','pulses');plan=matrix(args.repeats,profile);queued=time.time()
+    prior_deadline=prior.get('deadline_unix_s',prior.get('absolute_hard_deadline_unix_s'))
+    if prior_deadline is None:raise RuntimeError('Predecessor has no bounded deadline')
+    hours=9 if profile=='sustained' else 5
+    origin=getattr(args,'origin',None) or predecessor
+    schedule=dict(queued_unix_s=queued,predecessor=str(predecessor),protocol_origin=str(origin),profile=profile,latest_start_unix_s=prior_deadline+7200,
+                  max_workload_hours=hours,absolute_hard_deadline_unix_s=prior_deadline+(hours+2)*3600,
                   controller_pid=os.getpid(),port=args.port,planned_trials=len(plan),repeats=args.repeats,
-                  rate_targets=[1000,2000,5000,10000,20000],arrival_semantics='aggregate unique application RPC starts across three physical client PCs')
+                  rate_targets=sorted({t['target_rps'] for t in plan}),arrival_semantics='aggregate unique application RPC starts across three physical client PCs')
     save(root/'schedule.json',schedule);save(root/'evidence/manifest.json',dict(kind='physical-openloop',plan=plan,cloud=CLOUD,clients=CLIENTS,schedule=schedule))
     save(root/'status.json',dict(status='queued',phase='waiting-for-predecessor',completed=0,schedule=schedule))
     guardian=start_guard(root);restarts=0
@@ -322,7 +372,7 @@ def supervise(args):
     report(root)
     outcome='completed';results=[];began=False
     try:
-        while not prior_ready(predecessor):
+        while not predecessor_ready(predecessor,profile=='sustained'):
             ensure_guard()
             if (root/'STOP').exists():outcome='cancelled';return 1
             if (root/'GUARD_STOP.json').exists():raise RuntimeError('Guard stopped queued work')
@@ -332,10 +382,17 @@ def supervise(args):
         if prior_state.get('storage_audit_returncode')!=0:raise RuntimeError('Predecessor storage audit has findings; investigate before new load')
         save(root/'status.json',dict(status='running',phase='preparing',completed=0,schedule=schedule))
         with (root/'preparation.log').open('w') as log:
-            subprocess.run([sys.executable,str(root/'tools/physical_openloop_prepare.py'),'--root',str(root),'--origin',str(predecessor)],check=True,timeout=600,stdout=log,stderr=subprocess.STDOUT)
+            subprocess.run([sys.executable,str(root/'tools/physical_openloop_prepare.py'),'--root',str(root),'--origin',str(origin),'--port',str(args.port)],check=True,timeout=600,stdout=log,stderr=subprocess.STDOUT)
         samples=verify_capacity(root)
-        started=time.time();deadline=min(started+5*3600,schedule['absolute_hard_deadline_unix_s']);began=True
+        started=time.time();deadline=min(started+hours*3600,schedule['absolute_hard_deadline_unix_s']);began=True
         save(root/'started.json',dict(started_unix_s=started,deadline_unix_s=deadline,predecessor_final_state=prior_state,capacity=samples))
+        if profile=='sustained':
+            save(root/'status.json',dict(status='running',phase='owner-recovery-preflight',completed=0,schedule=schedule))
+            with (root/'owner-preflight.log').open('w') as log:
+                subprocess.run([sys.executable,str(root/'tools/physical_owner_preflight.py'),'--root',str(root)],check=True,timeout=600,stdout=log,stderr=subprocess.STDOUT)
+            save(root/'status.json',dict(status='running',phase='history-preflight',completed=0,schedule=schedule))
+            with (root/'history-preflight.log').open('w') as log:
+                subprocess.run([sys.executable,str(root/'tools/physical_history_preflight.py'),'--root',str(root),'--port',str(args.port)],check=True,timeout=3600,stdout=log,stderr=subprocess.STDOUT)
         save(root/'status.json',dict(status='running',phase='calibration',completed=0,schedule=schedule))
         subprocess.run([sys.executable,str(root/'tools/physical_clock_audit.py'),'--out',str(root/'clock-before.json')],check=True,timeout=120,capture_output=True)
         calibrate(root,args.port)
@@ -344,11 +401,11 @@ def supervise(args):
             ensure_guard()
             if (root/'STOP').exists():outcome='cancelled';break
             if (root/'GUARD_STOP.json').exists():raise RuntimeError('Independent guard stop')
-            if time.time()+900>deadline:raise RuntimeError('Remaining budget cannot admit a complete bounded trial')
+            if time.time()+trial_bound(trial)>deadline:raise RuntimeError('Remaining budget cannot admit a complete bounded trial')
             samples=verify_capacity(root)
             if (root/'TRIAL_STOP.json').exists():(root/'TRIAL_STOP.json').unlink()
             path=root/'evidence'/trial['id'];path.mkdir();save(path/'scheduled-trial.json',trial)
-            timeout=min(deadline,time.time()+900)
+            timeout=min(deadline,time.time()+trial_bound(trial))
             save(root/'status.json',dict(status='running',phase='trial',completed=len(results),current=trial,worker_deadline_unix_s=timeout,schedule=schedule))
             print('Starting '+trial['id'],flush=True)
             with (path/'worker.log').open('w') as log:
@@ -406,6 +463,7 @@ def supervise(args):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True);p.add_argument('--after-root',type=Path)
     p.add_argument('--port',type=int,default=18201);p.add_argument('--repeats',type=int,default=3)
+    p.add_argument('--profile',choices=['pulses','sustained'],default='pulses');p.add_argument('--origin',type=Path)
     p.add_argument('--trial',type=Path);p.add_argument('--guard',action='store_true');p.add_argument('--controller-pid',type=int)
     a=p.parse_args();a.root=a.root.resolve()
     if not a.root.name.startswith('rescuemesh-rs-campaign-') or not 1<=a.repeats<=5 or not 1024<=a.port<=65520:p.error('dedicated root, bounded repeats and valid port required')

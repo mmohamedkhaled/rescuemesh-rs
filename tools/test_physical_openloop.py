@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from physical_24h import save
-from physical_openloop import matrix,same_index_conflict
+from physical_openloop import matrix,same_index_conflict,generator_bound,trial_bound,service_target_check
 from physical_openloop_report import client,recovery,stage_metrics
 
 
@@ -49,6 +49,31 @@ class OpenLoopTests(unittest.TestCase):
             self.assertEqual({(t['target_rps'],t['repetition']) for t in plan if t['engine']==engine},
                              {(r,n) for r in [1000,2000,5000,10000,20000] for n in [1,2,3]})
         self.assertTrue(all(t['baseline_ms']==15000 and t['load_ms']==20000 and t['recovery_ms']==120000 and t['drain_ms']>=70000 for t in plan))
+
+    def test_sustained_conditions_have_matching_generator_and_controller_bounds(self):
+        plan=matrix(3,'sustained');self.assertEqual(len(plan),18)
+        self.assertEqual(len({t['id'] for t in plan}),18)
+        for engine in ['raft','paxos','direct']:
+            self.assertEqual({(t['target_rps'],t['repetition']) for t in plan if t['engine']==engine},
+                             {(r,n) for r in [1000,10000] for n in [1,2,3]})
+        for t in plan:
+            self.assertEqual(t['load_ms'],1800000 if t['target_rps']==1000 else 300000)
+            total=sum(t[k] for k in ['baseline_ms','load_ms','recovery_ms','drain_ms'])/1000
+            self.assertGreater(generator_bound(t),total)
+            self.assertGreater(trial_bound(t),generator_bound(t))
+            self.assertEqual(t['max_inflight'],250000)
+
+    def test_sustained_service_targets_require_real_input_success_and_recovery(self):
+        import copy
+        trial=matrix(1,'sustained')[0]
+        a=dict(stages=[{},dict(planned=10000,pacing_qualified=True,timeouts=0,successful_eventually=10000,
+            response_latency_ms=dict(p99=100))],recovery=dict(recovery=dict(confirmed_after_s=30)))
+        self.assertTrue(service_target_check(trial,a)['passed'])
+        for field,value in [('timeouts',100),('pacing_qualified',False),('successful_eventually',9800),('response_latency_ms',dict(p99=None))]:
+            bad=copy.deepcopy(a);bad['stages'][1][field]=value
+            self.assertFalse(service_target_check(trial,bad)['passed'],field)
+        bad=copy.deepcopy(a);bad['recovery']['recovery']=None
+        self.assertFalse(service_target_check(trial,bad)['passed'])
 
     def test_csv_accounting_rejects_missing_duplicates_tampering_and_native_disagreement(self):
         with tempfile.TemporaryDirectory() as temp:
