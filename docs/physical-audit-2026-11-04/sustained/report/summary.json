@@ -1,0 +1,35 @@
+{
+  "status": {
+    "status": "queued",
+    "phase": "waiting-for-predecessor",
+    "completed": 0,
+    "schedule": {
+      "queued_unix_s": 1793803080.904573,
+      "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+      "protocol_origin": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+      "profile": "sustained",
+      "latest_start_unix_s": 1793834208.898068,
+      "max_workload_hours": 9,
+      "absolute_hard_deadline_unix_s": 1793866608.898068,
+      "controller_pid": 1484381,
+      "port": 18301,
+      "planned_trials": 18,
+      "repeats": 3,
+      "rate_targets": [
+        1000,
+        10000
+      ],
+      "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
+    }
+  },
+  "executions": 0,
+  "results": [],
+  "totals": {
+    "planned": 0,
+    "dispatched": 0,
+    "timeouts": 0,
+    "generator_misses": 0
+  },
+  "profile": "sustained",
+  "limitations": "Finite 30-minute 1k and 5-minute 10k independently paced conditions; not multi-day endurance. Single-thread/transport/client limits remain visible. Missing or partial evidence never qualifies a rate. Explicit server overload rejection is not exposed by this protocol. Histories do not establish general linearizability."
+}
