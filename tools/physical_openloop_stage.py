@@ -26,6 +26,7 @@ def main():
     p.add_argument('--profile',choices=['pulses','sustained'],default='pulses');p.add_argument('--after-root')
     p.add_argument('--owner-binary',type=Path,default=Path('target/release/rm-owner-check'));p.add_argument('--owner-validation',type=Path)
     p.add_argument('--history-validation',type=Path)
+    p.add_argument('--fresh-window',action='store_true',help='Use a new bounded window for a separately recorded replacement campaign')
     a=p.parse_args();repo=Path(__file__).resolve().parents[1];build=a.binary_root.resolve();out=a.out.resolve();out.mkdir(parents=True,exist_ok=True)
     if not Path(a.root).name.startswith('rescuemesh-rs-campaign-') or not Path(a.origin).name.startswith('rescuemesh-rs-campaign-'):p.error('dedicated roots required')
     if a.port!=(18301 if a.profile=='sustained' else 18201):p.error('pulses reserve 18201..18220; sustained reserves 18301..18320')
@@ -108,7 +109,8 @@ with (root/'prelaunch-regressions.log').open('w') as log:
 assert p.returncode==0,'controller regression check failed'
 predecessor=pathlib.Path(PREDECESSOR)
 original_schedule=(predecessor/'schedule.json').read_bytes()
-command=['python3','-u',str(root/'tools/physical_openloop.py'),'--root',str(root),'--after-root',str(predecessor),'--origin',str(origin),'--port',str(PORT),'--repeats',str(REPEATS),'--profile',PROFILE]
+command=['python3','-u',str(root/'tools/physical_openloop.py'),'--root',str(root),'--after-root',str(predecessor),'--origin',str(origin),'--port',str(PORT),'--repeats',str(REPEATS),'--profile',PROFILE,'--wait-for-staging']
+if FRESH_WINDOW:command.append('--fresh-window')
 with (root/'controller.log').open('a') as log:
  supervisor=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
 for _ in range(100):
@@ -135,9 +137,12 @@ proof=dict(captured_unix_s=time.time(),command=command,status=state,processes=pr
  predecessor_deadline_cairo=cairo(prior.get('deadline_unix_s',prior.get('absolute_hard_deadline_unix_s'))),prior_schedule_unchanged=True,
  staged_on_controller_only=True,six_host_deployment_deferred=True)
 (root/'scheduler-proof.json').write_text(json.dumps(proof,indent=2)+'\n')
+marker=dict(scheduler_proof_sha256=hashlib.sha256((root/'scheduler-proof.json').read_bytes()).hexdigest(),
+ completed_unix_s=time.time(),note='Scheduler proof and frozen artifact checks completed before six-host deployment may begin.')
+temporary=root/'STAGING_COMPLETE.tmp';temporary.write_text(json.dumps(marker,indent=2)+'\n');temporary.replace(root/'STAGING_COMPLETE.json')
 print(json.dumps(proof))
 '''
-    prefix='ROOT='+repr(a.root)+'\nORIGIN='+repr(a.origin)+'\nARCHIVE_SHA='+repr(archive_sha)+'\nREVISION='+repr(revision)+'\nPORT='+repr(a.port)+'\nREPEATS='+repr(a.repeats)+'\nPREDECESSOR='+repr(predecessor)+'\nPROFILE='+repr(a.profile)+'\n'
+    prefix='ROOT='+repr(a.root)+'\nORIGIN='+repr(a.origin)+'\nARCHIVE_SHA='+repr(archive_sha)+'\nREVISION='+repr(revision)+'\nPORT='+repr(a.port)+'\nREPEATS='+repr(a.repeats)+'\nPREDECESSOR='+repr(predecessor)+'\nPROFILE='+repr(a.profile)+'\nFRESH_WINDOW='+repr(a.fresh_window)+'\n'
     launched=json.loads(subprocess.check_output(ssh+['python3 -'],input=(prefix+code).encode()))
     (out/'scheduler-proof.json').write_text(json.dumps(launched,indent=2)+'\n')
     print(json.dumps(dict(status=launched['status']['status'],root=a.root,planned_trials=launched['status']['schedule']['planned_trials'],

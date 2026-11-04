@@ -29,7 +29,7 @@ physical-history, per-rate and sustained-load evidence is still required for 9.
 
 - **Core foundation validated in GitHub:** CI gates all Rust targets,
   faulted native histories, owner process recovery and scoped storage-error cases.
-  The complete Rust suite passes **249 tests**; the local harness passes 77 regressions.
+  The complete Rust suite passes **249 tests**; the local harness passes 81 regressions.
   [Successful foundation CI](https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41864956251)
   covers the protocol/storage/history changes and 73 harness checks; the later
   publisher-only additions have separate pending CI runs.
@@ -53,15 +53,21 @@ physical-history, per-rate and sustained-load evidence is still required for 9.
 - **Completed:** the eight-hour campaign, 163/163 trials passing, all 163 independently
   analysed and all 507 stopped stores audited; four uninterrupted one-hour soaks.
   [Final evidence](physical-audit-2026-11-04/autonomous-8h/README.md).
-- **Running:** 45 planned fixed-rate trials, three methods × five rates × three repetitions.
-  These are 20-second pulses, not sustained capacity measurements.
-- **Queued autonomously; not yet executed:** physical owner/storage checks on all six PCs,
-  36 physical-server client histories and 18 sustained-load conditions. The plan
-  uses 30min at 1k RPC/s and 5min at 10k, three repetitions per method, with
-  predefined service targets. The supervisor and guard are detached; the run waits
-  for the pulse campaign, its final audits and verified evidence publication.
-  [Schedule and live checkpoints](physical-audit-2026-11-04/sustained/README.md).
-  These do not count as executed evidence.
+- **Completed:** 45 fixed-rate trials, three methods × five rates × three repetitions:
+  9 passes, 36 performance findings; all input rates qualify and all 135 stopped
+  stores are audited, with six explicitly retained full-replay refusals resolved
+  through separately verified applied prefixes.
+  [Final sweep](physical-audit-2026-11-04/openloop/README.md). These are 20-second
+  pulses, not sustained capacity measurements.
+- **Sustained attempt aborted before trials:** the queued report optimization
+  failed its original frozen checksum at six-host deployment. This is a harness
+  failure; no capacity, physical history or owner-recovery condition executed.
+  [Original preserved attempt](physical-audit-2026-11-04/sustained/README.md).
+  A fresh replacement freezes all files before launch, validates them before any
+  deployment and waits for its scheduler proof even if its predecessor is idle.
+  Physical owner/storage checks, 36 histories and 18 sustained conditions remain
+  required evidence. A fresh window belongs only to the new campaign; the failed
+  attempt and preceding campaign deadlines remain unchanged.
 
 Physical power cuts, Byzantine tolerance, dynamic membership and deployments
 larger than the available lab are not established by this scope. Simulated power
