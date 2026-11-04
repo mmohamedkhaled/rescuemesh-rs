@@ -1,0 +1,33 @@
+{
+  "id": "0037-raft-5000rps-r3",
+  "engine": "raft",
+  "target_rps": 5000,
+  "repetition": 3,
+  "seed": 51003,
+  "scenario": "openloop-overload-recovery",
+  "policy": "metric",
+  "workers": 2,
+  "seed_resources": 3000,
+  "resource_clients": 1000,
+  "baseline_ms": 15000,
+  "load_ms": 20000,
+  "recovery_ms": 120000,
+  "drain_ms": 70000,
+  "node_flags": [
+    "--snapshot-every",
+    "2000"
+  ],
+  "config_flags": [
+    "--lease-ms",
+    "500",
+    "--retain-ms",
+    "900000"
+  ],
+  "status": "performance-findings",
+  "started_unix_s": 1793811695.9167597,
+  "convergence_passed": false,
+  "proven_state_conflict": false,
+  "cleanup_clean": true,
+  "collection_complete": true,
+  "finished_unix_s": 1793812033.7851648
+}
