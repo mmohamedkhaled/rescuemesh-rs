@@ -5,8 +5,13 @@ It starts no servers. Point it at three running `rm-node` processes (started wit
 
     python3 dashboard/live.py --nodes 127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003
 
-and open http://127.0.0.1:8770. On the lab machines, run it on a client machine and add
-`--advertise <this machine>:7400`, so that the servers can reach the resources it hosts.
+and open http://127.0.0.1:8770. Without `--machine`, one computer plays all six machines.
+
+In the lab, run it on each of the six machines, which then opens on its own tab:
+
+    python3 dashboard/live.py --machine S1  --nodes ...                                # the servers
+    python3 dashboard/live.py --machine PC4 --nodes ... --advertise <this machine>:7400  # the clients
+
 Python standard library only; everything shown comes from the servers through `rm-dashboard-bridge`.
 """
 from __future__ import annotations
@@ -16,12 +21,15 @@ import collections
 import json
 import os
 from pathlib import Path
+import platform
 import random
+import socket
 import signal
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -36,12 +44,15 @@ TRACED = 5040
 KEEP_EVENTS = 60000
 # The parts of a server's status the page draws. The rest would only make each poll larger.
 FIELDS = ['id', 'silent', 'ready', 'applied', 'chosen_upto', 'max_slot_seen', 'queue_len', 'cost', 'components', 'jobs_done',
-          'takes', 'recoveries', 'last_recovery_ms', 'rebids_after_suspicion', 'wrong_suspicions', 'late_bids', 'not_taken_in', 'eligible', 'proposals', 'slots_lost']
+          'takes', 'cpu_centis', 'rss_kb', 'recoveries', 'last_recovery_ms', 'rebids_after_suspicion', 'wrong_suspicions', 'late_bids', 'not_taken_in', 'eligible', 'proposals', 'slots_lost']
 
 
 class Live:
     def __init__(self, args):
         self.nodes = args.nodes.split(',')
+        self.machine = args.machine
+        # The top byte of a client ID names its machine: PC4, PC5 or PC6. Alone, this computer plays all three.
+        self.tags = [int(args.machine[2:])] if args.machine and args.machine.startswith('PC') else [] if args.machine else [4, 5, 6]
         if len(self.nodes) != 3:
             raise SystemExit('--nodes needs three addresses')
         self.bin = Path(args.bin)
@@ -60,7 +71,8 @@ class Live:
         self.check = None
         RUNTIME.mkdir(parents=True, exist_ok=True)
         atexit.register(self.close)
-        self.host = self.spawn_load(1, 86400, label='resources', think_ms=60000, warmup=0, resources=self.resources)
+        if self.tags:
+            self.host = self.spawn_load(1, 86400, label='resources', think_ms=60000, warmup=0, resources=self.resources, tag=self.tags[0])
         threading.Thread(target=self.poll, daemon=True).start()
 
     def bridge(self, action, timeout=30, **kwargs):
@@ -78,8 +90,8 @@ class Live:
         while True:
             started = time.time()
             try:
-                sample = self.bridge('sample', timeout=10)['nodes']
-                trace = self.bridge('trace', timeout=10, after=self.after)['nodes']
+                data = self.bridge('live', timeout=10, after=self.after)
+                sample, trace = data['nodes'], data['trace']
                 with self.lock:
                     self.error = None
                     self.status = [{k: s.get(k) for k in FIELDS} if s else None for s in sample]
@@ -94,7 +106,7 @@ class Live:
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 with self.lock:
                     self.error = str(exc)
-            time.sleep(max(.05, .4 - (time.time() - started)))
+            time.sleep(max(.1, .7 - (time.time() - started)))
 
     def measure(self, now):
         """Plans taken per second: every server hears each `Take`, so the highest count is the true one."""
@@ -119,7 +131,7 @@ class Live:
             events = list(self.events)[start:start + 8000] if start < len(self.events) else []
             for load in self.loads:
                 self.finish(load)
-            return dict(nodes=self.status, enabled=self.enabled, error=self.error, rate=round(self.rate, 1), total=self.total, shares=self.shares,
+            return dict(machine=machine_info(self.machine), nodes=self.status, enabled=self.enabled, error=self.error, rate=round(self.rate, 1), total=self.total, shares=self.shares,
                         events=events, next=self.first + start + len(events),
                         loads=[{k: v for k, v in l.items() if not k.startswith('_')} for l in self.loads[-6:]], check=self.check, now=time.time() * 1000)
 
@@ -135,11 +147,11 @@ class Live:
         except (OSError, ValueError, KeyError):
             pass
 
-    def spawn_load(self, users, seconds, label, think_ms=0, warmup=1, resources=None):
-        directory = RUNTIME / f'{label}-{int(time.time() * 1000)}'
+    def spawn_load(self, users, seconds, label, think_ms=0, warmup=1, resources=None, tag=0):
+        directory = RUNTIME / f'{label}-{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}'
         directory.mkdir(parents=True)
         args = [str(self.bin / ('rm-load' + EXT)), '--nodes', ','.join(self.nodes), 'run', '--users', str(users), '--duration', str(seconds), '--warmup', str(warmup),
-                '--think-ms', str(think_ms), '--resource-clients', str(resources if resources is not None else self.resources), '--label', label, '--out', str(directory)]
+                '--think-ms', str(think_ms), '--resource-clients', str(resources if resources is not None else self.resources), '--label', label, '--out', str(directory), '--client-tag', str(tag)]
         if self.advertise:
             # Each load needs its own port on this machine; the resource host keeps the given one.
             host, port = self.advertise.rsplit(':', 1)
@@ -151,12 +163,17 @@ class Live:
         return proc, directory
 
     def start_load(self, data):
-        users, seconds = int(data.get('users', 16)), int(data.get('seconds', 30))
-        if not (1 <= users <= 2048 and 3 <= seconds <= 600):
-            raise ValueError('users must be 1 to 2048, seconds 3 to 600')
-        proc, directory = self.spawn_load(users, seconds, 'load')
-        with self.lock:
-            self.loads.append(dict(users=users, seconds=seconds, started=time.time(), status='running', _proc=proc, _dir=directory))
+        users, seconds, think_ms = int(data.get('users', 16)), int(data.get('seconds', 30)), int(data.get('think_ms', 0))
+        if not (1 <= users <= 2048 and 3 <= seconds <= 600 and 0 <= think_ms <= 60000):
+            raise ValueError('users must be 1 to 2048, seconds 3 to 600, pause 0 to 60000 ms')
+        if not self.tags:
+            raise ValueError('a server machine sends no load; start it from a client machine')
+        for tag in self.tags:
+            # Alone, this computer plays three client machines: they share the users.
+            share = max(1, users // len(self.tags))
+            proc, directory = self.spawn_load(share, seconds, 'load', think_ms=think_ms, resources=100, tag=tag)
+            with self.lock:
+                self.loads.append(dict(machine=f'PC{tag}', users=share, seconds=seconds, started=time.time(), status='running', _proc=proc, _dir=directory))
         return {'ok': True}
 
     def fire(self, data):
@@ -169,9 +186,13 @@ class Live:
         with self.lock:
             self.sequence += 1
             seq = self.sequence * TRACED
-        spec = dict(reporter=7, category=category, zone=zone, severity=severity, created_ms=int(time.time() * 1000), ttl_ms=600000)
-        result = self.bridge('request', id=dict(client=7, seq=seq), op=dict(SubmitIncident=spec), timeout=40)
-        return dict(request=f'7:{seq}', latency_ms=result.get('latency_ms'), retries=result.get('retries'), replied_by=result.get('replied_by'))
+            tag = random.choice(self.tags) if self.tags else 0
+        if not tag:
+            raise ValueError('a server machine sends no requests; send it from a client machine')
+        client = (tag << 56) | 7
+        spec = dict(reporter=client, category=category, zone=zone, severity=severity, created_ms=int(time.time() * 1000), ttl_ms=600000)
+        result = self.bridge('request', id=dict(client=client, seq=seq), op=dict(SubmitIncident=spec), timeout=40)
+        return dict(request=f'{client:x}:{seq}', latency_ms=result.get('latency_ms'), retries=result.get('retries'), replied_by=result.get('replied_by'))
 
     def control(self, data):
         action, node, ms = data.get('action'), int(data.get('node', 0)), int(data.get('ms', 8000))
@@ -207,6 +228,15 @@ class Live:
                 proc.terminate()
 
 
+def machine_info(machine):
+    """This computer's own details. Each machine can only report its own."""
+    try:
+        memory = round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**30, 1)
+    except (ValueError, OSError, AttributeError):
+        memory = None
+    return dict(name=machine, host=socket.gethostname(), system=f'{platform.system()} {platform.machine()}', cores=os.cpu_count(), memory_gb=memory)
+
+
 class Handler(BaseHTTPRequestHandler):
     live: Live
 
@@ -222,7 +252,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the tab was closed or reloaded
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -256,6 +289,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description='Watch a running RescueMesh cloud.')
     parser.add_argument('--nodes', required=True, help='host:port of the three servers, comma-separated')
+    parser.add_argument('--machine', choices=['S1', 'S2', 'S3', 'PC4', 'PC5', 'PC6'], help='which of the six lab machines this is')
     parser.add_argument('--port', type=int, default=8770)
     parser.add_argument('--bin', default=str(ROOT / 'target' / 'release'), help='folder with rm-load and rm-dashboard-bridge')
     parser.add_argument('--advertise', help='host:port the servers use to reach resources on this machine (lab only)')

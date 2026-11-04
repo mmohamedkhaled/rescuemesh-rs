@@ -9,33 +9,34 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="mark"></span><div><strong>RescueMesh</strong><small>live view</small></div></div>
+  <div class="brand"><span class="mark"></span><div><strong>RescueMesh</strong><small id="this-machine">live view</small></div></div>
+  <nav class="tabs" id="tabs" aria-label="Machines"></nav>
   <div class="kpis">
-    <div class="kpi"><span id="k-rate">0</span><small>plans taken / s</small></div>
+    <div class="kpi"><span id="k-rate">0</span><small>plans / s</small></div>
     <div class="kpi"><span id="k-total">0</span><small>plans taken</small></div>
-    <div class="kpi"><span id="k-traced">0</span><small>requests traced</small></div>
     <div class="kpi" id="k-load-box"><span id="k-failed">–</span><small>failed, last load</small></div>
-    <button class="kpi check" id="b-check"><span id="k-check">Check</span><small>data on all 3 servers</small></button>
+    <button class="kpi check" id="b-check"><span id="k-check">Check</span><small>data on all 3</small></button>
   </div>
-  <div class="status" id="status" role="status"></div>
 </header>
 
 <main id="stage">
+  <canvas id="lanes" aria-hidden="true"></canvas>
   <canvas id="flow" aria-hidden="true"></canvas>
   <section class="col clients" id="clients" aria-label="Client machines"></section>
   <section class="middle">
     <div class="legend">
-      <span><i class="d bright"></i>a traced request: click it</span>
-      <span><i class="d dim"></i>the crowd, drawn at the real rate</span>
+      <span><i class="d bright"></i>a real request: click it</span>
+      <span><i class="d dim"></i>the crowd</span>
       <span id="crowd-note"></span>
     </div>
   </section>
   <section class="col servers" id="servers" aria-label="Servers"></section>
 </main>
+<main id="page" class="page" hidden></main>
 
 <footer class="dock">
   <div class="controls">
-    <div class="group">
+    <div class="group" id="g-fire">
       <label for="c-cat">Report</label>
       <select id="c-cat">
         <option value="LabIncident">Lab fire</option>
@@ -48,13 +49,13 @@
       </select>
       <button class="primary" id="b-fire">Send request</button>
     </div>
-    <div class="group">
-      <label for="c-users">Load</label>
-      <select id="c-users">
-        <option value="16">16 users</option>
-        <option value="64">64 users</option>
-        <option value="128">128 users</option>
-        <option value="512">512 users</option>
+    <div class="group" id="g-load">
+      <label for="c-pace">Load</label>
+      <select id="c-pace">
+        <option value="16,150">Light: about 100 / s</option>
+        <option value="64,150">Medium: about 400 / s</option>
+        <option value="128,0">Heavy: all it can</option>
+        <option value="512,0">Very heavy: 512 users</option>
       </select>
       <select id="c-secs" aria-label="How long">
         <option value="30">30 s</option>
@@ -64,11 +65,12 @@
       <button id="b-load">Start</button>
     </div>
     <div class="group">
-      <button id="b-pause" aria-pressed="false">Pause drawing</button>
+      <button id="b-freeze" aria-pressed="false" title="Stop the screen so you can read it. The system keeps running. Shortcut: space bar.">Freeze screen</button>
+      <span class="status" id="status" role="status"></span>
     </div>
   </div>
   <div class="ribbon-wrap">
-    <div class="ribbon-title">Newest traced requests</div>
+    <div class="ribbon-title">Finished requests<small>hover to hold</small></div>
     <div class="ribbon" id="ribbon"></div>
   </div>
 </footer>

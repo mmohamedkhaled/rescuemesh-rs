@@ -171,28 +171,42 @@ assets and mobile layout, then prints `report.pdf` using optional Playwright/Chr
 ## Live view
 
 A separate page that watches three running servers and shows requests moving between them. It starts no servers
-of its own, so the same page works on one machine and on the lab machines. Click a bright dot, or a request in the
-bottom row: it grows into a card with that request's real bids, plan, `Take` messages and shared-log slots.
+of its own, so the same page works on one computer and on the six lab machines.
 
-On this machine:
+- **Overview tab:** all six machines. Bright dots are real requests. Click one, or a request in the bottom row: it
+  grows into a card with that request's real bids, plan, `Take` messages and shared-log slots.
+- **S1, S2, S3 tabs:** one server's bid measurements, counters, planned requests and copy of the log.
+- **PC4, PC5, PC6 tabs:** one client machine's traced requests, answer times and which servers answered.
+- **Freeze screen** (or the space bar) stops the screen so that it can be read; the system keeps running. The mouse
+  on a list of requests holds that list still.
+
+On one computer, which then plays all six machines:
 
 ```bash
 scripts/live-demo.sh      # then open http://127.0.0.1:8770; Ctrl-C stops everything
 ```
 
-On the lab machines, start the servers with the trace, then run the page on a client machine:
+On the six lab machines (not yet tried there), start the servers with the trace from any one of them, then run the
+page on each machine. Each opens on its own tab.
 
 ```bash
-scripts/ssh-cluster.sh start --resources directory --trace-every 4
-python3 dashboard/live.py --nodes host1:7001,host2:7001,host3:7001 --advertise <this machine>:7400
+scripts/ssh-cluster.sh deploy            # builds everything on every machine; deploy-bin copies only rm-node and rm-ctl
+scripts/ssh-cluster.sh start --resources directory --trace-every 16
+
+python3 dashboard/live.py --machine S1  --nodes host1:7001,host2:7001,host3:7001       # also S2, S3
+python3 dashboard/live.py --machine PC4 --nodes host1:7001,host2:7001,host3:7001 --advertise <this machine>:7400   # also PC5, PC6
 ```
+
+Then open http://127.0.0.1:8770 on that machine.
 
 What is real and what is drawn:
 
 - **Real:** every number and card comes from the servers. `--trace-every N` makes each server record every N-th
   request (`src/node/trace.rs`), read through the control channel. Requests sent from the page are always traced.
-- **Drawn:** the dots are slowed down so that eyes can follow them, and bright dots start a moment after the real
-  request. Each card shows the real times. Dim dots stand for the real rate and carry no data. A request's client
-  machine is not reported, so its lane comes from its user ID.
+  A client machine's requests carry its number in their client ID (`rm-load --client-tag`).
+- **Drawn:** only some requests are drawn, one after another, and slowly, so that they can be followed and clicked. Dim dots
+  stand for the crowd and carry no data. Each card shows the real times. The counters always show the real totals.
 - **Measure with the trace off.** It is off unless `--trace-every` is given, and its cost has not been measured.
+- A machine's hardware shows only on that machine's own page. Server CPU and memory are read from Linux, so another
+  system says "not reported".
 - `failed` in the top bar comes from `rm-load`'s summary, when a load started from the page finishes.

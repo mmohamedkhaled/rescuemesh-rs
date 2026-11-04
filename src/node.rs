@@ -1019,9 +1019,7 @@ impl Node {
             Apply::Entry(e) => e,
         };
         let outcome = self.sm.apply(e.index, &e.cmd);
-        if let Some((request, what)) = trace::about(&e.cmd.kind) {
-            self.trace_log(request, TraceKind::LogApplied { position: e.index, origin: e.cmd.origin, what: what.to_string() });
-        }
+        self.trace_applied(e.index, e.cmd.origin, &e.cmd.kind);
         let mine = e.cmd.origin == self.id();
         if mine {
             self.pending.remove(&e.cmd.seq);
@@ -2100,7 +2098,7 @@ impl Node {
                 }
             }
             AdminReq::Confirmed => AdminResp::Confirmed(self.confirmed_rows()),
-            AdminReq::Trace { after } => match &self.trace {
+            AdminReq::Trace { after } => match &mut self.trace {
                 Some(t) => {
                     let (next, events) = t.read(after);
                     AdminResp::Trace { enabled: true, next, events }

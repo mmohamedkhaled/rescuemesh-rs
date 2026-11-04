@@ -404,7 +404,7 @@ async fn the_trace_tells_a_requests_story_and_is_off_by_default() {
         for addr in &c.addrs {
             let AdminResp::Trace { events, .. } = rescuemesh::client::admin(addr, AdminReq::Trace { after: 0 }).await.unwrap() else { panic!("no trace") };
             let mine: Vec<&TraceEvent> = events.iter().filter(|e| e.request == id).collect();
-            assert!(events.iter().filter(|e| e.request.seq == 43).all(|e| matches!(e.kind, TraceKind::LogApplied { .. })), "only log entries of an untraced request");
+            assert!(events.iter().all(|e| e.request.seq != 43), "an untraced request has no events of its own");
             positions.push(mine.iter().filter(|e| matches!(&e.kind, TraceKind::LogApplied { what, .. } if what == "Taken")).filter_map(|e| if let TraceKind::LogApplied { position, .. } = e.kind { Some(position) } else { None }).collect::<Vec<_>>());
         }
         if positions.iter().all(|p| p.len() == 1) {
@@ -422,6 +422,8 @@ async fn the_trace_tells_a_requests_story_and_is_off_by_default() {
         assert!(mine.iter().any(|e| matches!(e.kind, TraceKind::TakeIn { .. })), "server {} got the Take", i + 1);
         let sent = mine.iter().any(|e| matches!(e.kind, TraceKind::PlanSent { .. }));
         assert_eq!(sent, i + 1 == worker as usize, "only the planning server sent the plan");
+        let counted: u32 = events.iter().map(|e| if let TraceKind::LogSlot { started, taken, .. } = e.kind { started + taken } else { 0 }).sum();
+        assert!(counted >= 2, "the log's records are counted, the untraced request's too: {counted}");
     }
     host.shutdown();
     c.stop().await;

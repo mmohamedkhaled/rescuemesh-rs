@@ -627,8 +627,11 @@ pub enum TraceKind {
     NotTakenIn { worker: NodeId, attempt: u32 },
     /// This server asked for a record in the shared log.
     LogProposed { what: String },
-    /// A record reached this server's copy of the log, at this position.
+    /// A traced request's record reached this server's copy of the log, at this position.
     LogApplied { position: Index, origin: NodeId, what: String },
+    /// How many records of each kind one slot of the log has held on this server, since the last
+    /// such event for that slot. Not about one request.
+    LogSlot { position: Index, started: u32, taken: u32, other: u32 },
 }
 
 /// One request a server knows the outcome of: which plan the client took. `plan_hash` stands for the

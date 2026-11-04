@@ -37,6 +37,22 @@ async fn statuses(nodes: &[String], full: bool) -> Vec<Option<Box<NodeStatus>>> 
     out
 }
 
+/// Trace events from each node. Request IDs go out as text: a client ID does not fit a JavaScript number.
+async fn traces(nodes: &[String], after: Vec<u64>) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (i, addr) in nodes.iter().enumerate() {
+        let from = after.get(i).copied().unwrap_or(0);
+        out.push(match admin(addr, AdminReq::Trace { after: from }).await {
+            Ok(AdminResp::Trace { enabled, next, events }) => {
+                let events: Vec<Value> = events.iter().map(|e| json!({"t": e.t_ms, "node": i + 1, "request": e.request.to_string(), "kind": e.kind})).collect();
+                json!({"enabled": enabled, "next": next, "events": events})
+            }
+            _ => json!({"enabled": false, "next": from, "events": [], "unreachable": true}),
+        });
+    }
+    out
+}
+
 async fn execute(input: Input) -> Result<Value, String> {
     if input.nodes.len() != 3 {
         return Err("exactly three cloud endpoints are required".into());
@@ -89,21 +105,11 @@ async fn execute(input: Input) -> Result<Value, String> {
             }
             Err(last)
         }
-        // Request IDs go out as text: a client ID does not fit a JavaScript number.
-        "trace" => {
-            let after = input.after.unwrap_or_else(|| vec![0; 3]);
-            let mut out = Vec::new();
-            for (i, addr) in input.nodes.iter().enumerate() {
-                let from = after.get(i).copied().unwrap_or(0);
-                out.push(match admin(addr, AdminReq::Trace { after: from }).await {
-                    Ok(AdminResp::Trace { enabled, next, events }) => {
-                        let events: Vec<Value> = events.iter().map(|e| json!({"t": e.t_ms, "node": i + 1, "request": e.request.to_string(), "kind": e.kind})).collect();
-                        json!({"enabled": enabled, "next": next, "events": events})
-                    }
-                    _ => json!({"enabled": false, "next": from, "events": [], "unreachable": true}),
-                });
-            }
-            Ok(json!({"nodes": out}))
+        // One call for the live view: every server's numbers and its new trace events.
+        "live" => {
+            let nodes = statuses(&input.nodes, false).await;
+            let traces = traces(&input.nodes, input.after.unwrap_or_else(|| vec![0; 3])).await;
+            Ok(json!({"nodes": nodes, "trace": traces}))
         }
         _ => Err("unknown bridge action".into()),
     }

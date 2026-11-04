@@ -43,6 +43,7 @@ run / sweep options:
   --out DIR            where to write results (default results/<label>)
   --label NAME
   --timeout-ms MS      client retry timeout (default 1000)
+  --client-tag N       1 to 255: put N in the top byte of this run's client IDs (default 0: none)
 fault and load injection during a run (times are seconds after the warm-up):
   --silence-at S --silence-node N|worker|any --silence-ms MS
                        worker: the peer holding the most work; any: a peer chosen from --seed
@@ -69,6 +70,7 @@ struct Params {
     offer_ratio: f64,
     resources: u64,
     transports: usize,
+    client_tag: u64,
     seed: u64,
     timeout_ms: u64,
     out: PathBuf,
@@ -406,7 +408,9 @@ async fn start_directory(p: &Params, d: &DirLoad, run_nonce: u64) -> ClientHost 
 
 async fn run_once(p: &Params) -> RunSummary {
     wait_for_cluster(&p.nodes).await;
+    // With --client-tag, the top byte of every client ID names this machine (the live view reads it).
     let run_nonce = SplitMix64::from_time(p.seed).next_u64() & 0xFFFF_FFFF_0000_0000;
+    let run_nonce = if p.client_tag > 0 { (run_nonce & 0x00FF_FFFF_0000_0000) | (p.client_tag << 56) } else { run_nonce };
     let host = match &p.dir {
         Some(d) => Some(start_directory(p, d, run_nonce).await),
         None => {
@@ -988,6 +992,7 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
         offer_ratio,
         resources: args.num("resources", 4_000),
         transports: args.num("transports", 8),
+        client_tag: args.num("client-tag", 0),
         seed: args.num("seed", 1),
         timeout_ms: args.num("timeout-ms", 1_000),
         out: PathBuf::from(args.string("out", &format!("results/{label}"))),
