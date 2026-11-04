@@ -6,16 +6,25 @@
 completed endurance result. Startup, warm-up, collection and cooling count toward
 the window; heavy storage replay and independent analysis run after load stops.
 
-The [timestamped launch check](launch-status-check.json) and [native summary](report/summary.json)
+The [timestamped status check](launch-status-check.json) and [native summary](report/summary.json)
 record completed work so far. These GitHub files are captured checkpoints;
 the controller's files continue updating during the run.
 
-At **08:21:36 Cairo**, **4/4 executed trials passed**, with
-0 failed requests. All six hosts are reachable;
-the independent scheduler has recorded 6 checks with no current alerts.
+At **10:57:53 Cairo**, **52/52 executed physical trials passed**,
+with **4,380,283 measured completions and 0 failed requests**.
+Raft's uninterrupted one-hour soak passed; Paxos's one-hour soak is currently running.
+The first two hourly checks completed at **09:17:01** and **10:17:01**,
+with no alerts. All six hosts remain reachable, the supervisor and independent
+guard are running, and the deadline remains **16:16:48 Cairo**.
+
+The campaign also records **25,404 successful late replies** and
+**7,731 plans with unmet needs**, separately from failed requests.
+Passing a trial does not mean every request met a latency target or every plan
+fulfilled its resource needs. Final retained-store replay and independent analysis
+are pending until load stops. See the [hour-one](monitor/hourly/01.json) and
+[hour-two](monitor/hourly/02.json) checks and [latest sampled status](monitor/status.json).
 The native snapshot-install events and compacted-frontier proofs are retained in
-[the launch snapshot evidence](launch-snapshot-events.json). This is an early
-checkpoint within the running campaign.
+[the snapshot evidence](launch-snapshot-events.json).
 
 ## Independent scheduled checks
 
