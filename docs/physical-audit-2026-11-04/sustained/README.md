@@ -1,6 +1,6 @@
 # Sustained independently paced six-PC campaign
 
-Status: **queued**, phase waiting-for-predecessor, completed **0/18**. Captured 2026-11-04T16:26:59.205369+00:00.
+Status: **queued**, phase waiting-for-predecessor, completed **0/18**. Captured 2026-11-04T17:27:35.864334+00:00.
 
 The plan is three methods × two rates × three repetitions: **18 fresh clusters**. Each 1k-RPC/s condition lasts **30 minutes**; each 10k-RPC/s overload condition lasts **5 minutes**. Each includes a 15s/100-rps baseline, 180s/100-rps recovery period and 70s drain. The nine-hour workload budget is a maximum, not a completed endurance claim.
 
