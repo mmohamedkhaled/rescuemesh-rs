@@ -1,0 +1,611 @@
+{
+  "kind": "physical-openloop",
+  "plan": [
+    {
+      "id": "0001-paxos-1000rps-r1",
+      "engine": "paxos",
+      "target_rps": 1000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0002-direct-1000rps-r1",
+      "engine": "direct",
+      "target_rps": 1000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0003-raft-1000rps-r1",
+      "engine": "raft",
+      "target_rps": 1000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0004-paxos-10000rps-r1",
+      "engine": "paxos",
+      "target_rps": 10000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0005-direct-10000rps-r1",
+      "engine": "direct",
+      "target_rps": 10000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0006-raft-10000rps-r1",
+      "engine": "raft",
+      "target_rps": 10000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0007-direct-1000rps-r2",
+      "engine": "direct",
+      "target_rps": 1000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0008-raft-1000rps-r2",
+      "engine": "raft",
+      "target_rps": 1000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0009-paxos-1000rps-r2",
+      "engine": "paxos",
+      "target_rps": 1000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0010-direct-10000rps-r2",
+      "engine": "direct",
+      "target_rps": 10000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0011-raft-10000rps-r2",
+      "engine": "raft",
+      "target_rps": 10000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0012-paxos-10000rps-r2",
+      "engine": "paxos",
+      "target_rps": 10000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0013-raft-1000rps-r3",
+      "engine": "raft",
+      "target_rps": 1000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0014-paxos-1000rps-r3",
+      "engine": "paxos",
+      "target_rps": 1000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0015-direct-1000rps-r3",
+      "engine": "direct",
+      "target_rps": 1000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 1800000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0016-raft-10000rps-r3",
+      "engine": "raft",
+      "target_rps": 10000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0017-paxos-10000rps-r3",
+      "engine": "paxos",
+      "target_rps": 10000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    },
+    {
+      "id": "0018-direct-10000rps-r3",
+      "engine": "direct",
+      "target_rps": 10000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "sustained-openloop-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 300000,
+      "recovery_ms": 180000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ],
+      "max_inflight": 250000,
+      "service_targets": {
+        "p99_ms": 1000,
+        "maximum_timeout_fraction": 0.001,
+        "recovery_confirmed_s": 120
+      }
+    }
+  ],
+  "cloud": [
+    "10.7.57.146",
+    "10.7.57.18",
+    "10.7.57.72"
+  ],
+  "clients": [
+    "10.7.57.215",
+    "10.7.57.225",
+    "10.7.57.21"
+  ],
+  "schedule": {
+    "queued_unix_s": 1793833953.4222424,
+    "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+    "protocol_origin": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+    "profile": "sustained",
+    "latest_start_unix_s": 1793841153.4222424,
+    "absolute_hard_deadline_unix_s": 1793873553.4222424,
+    "window_anchor": "new-campaign-queue-time",
+    "max_workload_hours": 9,
+    "wait_for_staging": true,
+    "controller_pid": 1685284,
+    "port": 18301,
+    "planned_trials": 18,
+    "repeats": 3,
+    "rate_targets": [
+      1000,
+      10000
+    ],
+    "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
+  }
+}

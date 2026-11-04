@@ -1,0 +1,25 @@
+{
+  "status": "running",
+  "phase": "owner-recovery-preflight",
+  "completed": 0,
+  "schedule": {
+    "queued_unix_s": 1793833953.4222424,
+    "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+    "protocol_origin": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+    "profile": "sustained",
+    "latest_start_unix_s": 1793841153.4222424,
+    "absolute_hard_deadline_unix_s": 1793873553.4222424,
+    "window_anchor": "new-campaign-queue-time",
+    "max_workload_hours": 9,
+    "wait_for_staging": true,
+    "controller_pid": 1685284,
+    "port": 18301,
+    "planned_trials": 18,
+    "repeats": 3,
+    "rate_targets": [
+      1000,
+      10000
+    ],
+    "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
+  }
+}
