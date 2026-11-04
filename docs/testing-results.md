@@ -1,11 +1,12 @@
 # Tests and published results
 
-**Running: 12-hour campaign**, 4 November 2026, **00:07:52–12:07:52 Cairo**.
-The [new autonomous run](physical-audit-2026-11-04/autonomous-12h/README.md)
-repeats the broad six-PC matrix, starts each round with snapshot recovery, and
-includes one-hour soaks for each method as the budget allows. Native evidence
-collection, deadline/capacity guarding, final storage replay and independent
-analysis are detached from SSH. Its planned cases are not completed results.
+**Latest status: the 12-hour attempt aborted at 01:10:44 Cairo on 4 November**,
+after 43 trials: **42 passed, one Paxos stress case recorded three failed requests**.
+The [final report and failure evidence](physical-audit-2026-11-04/autonomous-12h/README.md)
+retain 3,272,928 measured completions, all 43 independent analyses and 136 clean
+retained-store audits. All six scoped process probes are empty. No one-hour
+soaks completed, and no new campaign has been started. This is not a completed
+12-hour endurance result.
 
 Test source and reports are on branch
 [`physical-testing-flow-20261103`](https://github.com/mmohamedkhaled/rescuemesh-rs/tree/physical-testing-flow-20261103).
@@ -22,6 +23,7 @@ aborted run with 29 passes and one harness error.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
+| Autonomous 12-hour attempt | **Aborted:** 43 trials, 42 passed, one Paxos stress finding with 3 failed requests; 3,272,928 measured completions; 136 stopped stores verified | [Final report and failed request records](physical-audit-2026-11-04/autonomous-12h/README.md) |
 | Focused replacement: snapshots, scale, stress and recovery | **30/30 passed**, 926,235 completions, 24m 15.7s; 30 independently analysed; 90 storage copies verified | [Report and 265 MB raw download](physical-audit-2026-11-03/focused-30m/README.md), [quantitative verification](physical-audit-2026-11-03/focused-30m/verification.md) |
 | Initial six-PC comparison | 204 verified trials, plus separately scoped snapshot probes | [Report](physical-audit-2026-11-03/report.md), [verification](physical-audit-2026-11-03/verification.md) |
 | Directed resilience extension | 108 original/retest executions; qualifying 81-case matrix; original findings retained | [Report](physical-audit-2026-11-03/resilience/report.md), [verification](physical-audit-2026-11-03/resilience/verification.md) |

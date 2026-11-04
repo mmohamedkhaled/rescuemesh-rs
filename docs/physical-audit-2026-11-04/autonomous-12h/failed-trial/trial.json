@@ -1,0 +1,27 @@
+{
+  "engine": "paxos",
+  "workers": 2,
+  "seed_resources": 3000,
+  "resource_clients": 1000,
+  "node_flags": [
+    "--snapshot-every",
+    "2000"
+  ],
+  "config_flags": [
+    "--lease-ms",
+    "500",
+    "--retain-ms",
+    "5400000"
+  ],
+  "policy": "metric",
+  "effort": 300,
+  "warmup": 10,
+  "sample_ms": 1000,
+  "repetition": 1,
+  "seed": 31001,
+  "victim": 1,
+  "users": 1024,
+  "duration": 180,
+  "scenario": "stress",
+  "id": "0043-paxos-stress-metric-r1"
+}

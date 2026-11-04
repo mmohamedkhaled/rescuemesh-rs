@@ -1,0 +1,143 @@
+{
+  "checked_at_cairo": "2026-11-04T07:59:18+02:00",
+  "controller_status": {
+    "status": "aborted",
+    "completed": 43,
+    "schedule": {
+      "started_unix_s": 1793743672.281394,
+      "deadline_unix_s": 1793786872.281394,
+      "hours": 12.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 683991,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18001,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+    },
+    "finished_unix_s": 1793747444.93504,
+    "storage_audit_returncode": 0
+  },
+  "executions": 43,
+  "passed": 42,
+  "failed": 1,
+  "native_totals": {
+    "completed": 3272928,
+    "failed_requests": 3,
+    "answered_late": 21240,
+    "unmet_plans": 5709
+  },
+  "completed_soaks": 0,
+  "hosts_clean": [
+    {
+      "host": "10.7.57.146",
+      "reachable": true,
+      "disk_free_bytes": 450171514880,
+      "available_kb": 13983376,
+      "processes": [],
+      "cpu_busy_ticks": 4777280,
+      "cpu_total_ticks": 3242499849,
+      "loadavg": [
+        "0.00",
+        "0.00",
+        "0.00"
+      ]
+    },
+    {
+      "host": "10.7.57.18",
+      "reachable": true,
+      "disk_free_bytes": 917487906816,
+      "available_kb": 12391564,
+      "processes": [],
+      "cpu_busy_ticks": 6564548,
+      "cpu_total_ticks": 3242402190,
+      "loadavg": [
+        "0.00",
+        "0.00",
+        "0.00"
+      ]
+    },
+    {
+      "host": "10.7.57.72",
+      "reachable": true,
+      "disk_free_bytes": 461507203072,
+      "available_kb": 10828088,
+      "processes": [],
+      "cpu_busy_ticks": 9995045,
+      "cpu_total_ticks": 3244510835,
+      "loadavg": [
+        "0.01",
+        "0.04",
+        "0.01"
+      ]
+    },
+    {
+      "host": "10.7.57.215",
+      "reachable": true,
+      "disk_free_bytes": 466823671808,
+      "available_kb": 13898340,
+      "processes": [],
+      "cpu_busy_ticks": 753330,
+      "cpu_total_ticks": 544824768,
+      "loadavg": [
+        "0.02",
+        "0.01",
+        "0.00"
+      ]
+    },
+    {
+      "host": "10.7.57.225",
+      "reachable": true,
+      "disk_free_bytes": 477299916800,
+      "available_kb": 13597652,
+      "processes": [],
+      "cpu_busy_ticks": 545242,
+      "cpu_total_ticks": 551302450,
+      "loadavg": [
+        "0.00",
+        "0.00",
+        "0.00"
+      ]
+    },
+    {
+      "host": "10.7.57.21",
+      "reachable": true,
+      "disk_free_bytes": 929699495936,
+      "available_kb": 13475404,
+      "processes": [],
+      "cpu_busy_ticks": 808646,
+      "cpu_total_ticks": 542539184,
+      "loadavg": [
+        "0.00",
+        "0.00",
+        "0.00"
+      ]
+    }
+  ],
+  "independent_analysis": {
+    "analysed": 43,
+    "unanalysed": [],
+    "findings": [
+      {
+        "trial": "0043-paxos-stress-metric-r1",
+        "problems": [
+          "Native trial runner did not pass: failed"
+        ]
+      }
+    ],
+    "scope": "Independent raw arithmetic, calibrated timestamps, all-peer final state / inventory, recovery windows and sampled process resources."
+  },
+  "storage_audit": {
+    "stopped_nodes": 136,
+    "full_replay_refusals": 0,
+    "verified_applied_prefixes": 0,
+    "unresolved_failures": 0,
+    "scope": "Native retained-history replay; compacted history is outside the audit. Full replay refusals remain explicit even if a separately observed applied prefix is verified."
+  },
+  "scope": "Read-only final status refresh. Original results and raw request/WAL evidence unchanged. Campaign was not restarted."
+}

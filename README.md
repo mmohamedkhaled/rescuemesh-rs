@@ -28,8 +28,10 @@ Flow Studio now includes directed component animations, cinema view and editable
 beat pacing. See its [review rubric and iteration evidence](docs/animation-review-2026-11-03/iterations.md).
 The [test results index](docs/testing-results.md) links test code, physical reports
 and downloadable raw evidence. The [12-hour campaign](docs/physical-audit-2026-11-04/autonomous-12h/README.md)
-is running from **00:07:52 to 12:07:52 Cairo on 4 November**, with snapshot-first
-rounds, one-hour soaks, an independent guard and automatic final analysis.
+stopped at **01:10:44 Cairo on 4 November**: 42 trials passed and a Paxos stress
+trial recorded three failed requests. Its failed records, 43 independent analyses
+and 136 clean retained-store audits are published; the 12-hour window and planned
+one-hour soaks were not completed.
 The [24-hour attempt](docs/physical-audit-2026-11-03/autonomous-24h/README.md)
 stopped early after 29 passing trials and one Raft snapshot-harness error; its
 failed case and incomplete coverage remain explicit.
