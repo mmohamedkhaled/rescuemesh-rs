@@ -1,0 +1,8 @@
+{
+  "cron_line": "* * * * * /usr/bin/timeout --kill-after=30s 3600 /usr/bin/python3 /home/mohab/.local/state/rescuemesh-sustained-20261105-02/publisher.py --state /home/mohab/.local/state/rescuemesh-sustained-20261105-02 >> /home/mohab/.local/state/rescuemesh-sustained-20261105-02/publisher.log 2>&1 # RM_PUBLISH:rescuemesh-sustained-20261105-02",
+  "installed_at": "2026-11-05T01:12:54.114747+02:00",
+  "publisher_sha256": "f617cf067c3eb74a6a8c0c3262a7b11b966b9743631f3c36563159a99db3cab3",
+  "source_revision": "38a4a86b5d384c93e87f0388eb608a2fa779cfe3",
+  "mechanism": "Cron checks once per minute, publishes status changes/hourly and final verified request archive",
+  "prior_failed_attempt": "rescuemesh-rs-campaign-20261104-sustained01 retained without edits"
+}

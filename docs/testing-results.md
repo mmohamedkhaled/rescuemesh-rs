@@ -49,6 +49,8 @@ aborted run with 29 passes and one harness error.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
+| Sustained follow-up, 5 November | **Running:** 18 planned sustained conditions after physical owner/storage and 36 client-history preflights | [Live status and evidence](physical-audit-2026-11-05/sustained/README.md) |
+| First sustained attempt, 4 November | **Aborted before trials:** frozen reporter checksum mismatch during deployment; preserved separately | [Original evidence and diagnosis](physical-audit-2026-11-04/sustained/README.md) |
 | Independently paced overload follow-up | **45/45 executed:** 9 passes, 36 performance findings; all input rates qualified; 135 stopped-store audits, zero unresolved failures | [Status, qualifications and raw evidence](physical-audit-2026-11-04/openloop/README.md), [method](physical-openloop.md) |
 | Autonomous 8-hour campaign | **Completed:** 163/163 passing trials, 14,273,762 completions, 163 independent analyses and 507 stopped-store audits; four one-hour soaks | [Launch, plan and monitoring proof](physical-audit-2026-11-04/autonomous-8h/README.md) |
 | Autonomous 12-hour attempt | **Aborted:** 43 trials, 42 passed, one Paxos stress finding with 3 failed requests; 3,272,928 measured completions; 136 stopped stores verified | [Final report and failed request records](physical-audit-2026-11-04/autonomous-12h/README.md) |

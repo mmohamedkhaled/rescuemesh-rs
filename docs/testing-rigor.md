@@ -23,7 +23,7 @@ be renamed a pass to raise the score.
 
 Current assessment after the completed eight-hour campaign: **8/10**.
 Current dimension scores are 9, 8, 8, 8, 7 and 8, in table order. The remaining
-physical-history, per-rate and sustained-load evidence is still required for 9.
+physical-history and sustained-load evidence is still required for 9.
 
 ## Work and evidence
 
