@@ -24,7 +24,7 @@ import json,pathlib,sys,tarfile,time
 root=pathlib.Path(ROOT)
 state=json.loads((root/'status.json').read_text())
 include=['status.json','schedule.json','started.json','preparation.json','source-identities.json','harness-identities.json',
- 'scheduler-proof.json','guard-heartbeat.json','guard-result.json','supervisor-error.json','local-validation.json','clock-before.json','clock-final.json','protocol-identities.json','preparation.log',
+ 'scheduler-proof.json','guard-heartbeat.json','guard-result.json','supervisor-error.json','local-validation.json','clock-before.json','clock-final.json','protocol-identities.json','preparation.log','queued-worker-upgrade.json',
  'evidence/manifest.json','evidence/results.json','report/summary.json','report/report.md','report/conditions.csv','report/storage-audit.json','calibration/qualification.json']
 for case in (root/'evidence').glob('*'):
  if case.is_dir() and (case/'analysis.json').exists():
@@ -38,7 +38,7 @@ RAW=r'''
 import pathlib,sys,tarfile
 root=pathlib.Path(ROOT)
 with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as tar:
- for name in ['status.json','schedule.json','started.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz']:
+ for name in ['status.json','schedule.json','started.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz','queued-worker-upgrade.json']:
   if (root/name).exists():tar.add(root/name,arcname=name)
  for case in sorted((root/'evidence').iterdir()):
   if not case.is_dir():continue
@@ -77,6 +77,7 @@ def readme(out,state,config,release=None):
     text+='A slow response never delays the next scheduled arrival. The three generators split one strided schedule exactly. Every planned arrival is accounted for as dispatched, late-generator miss or in-flight-cap miss. Actual application RPC starts are measured from raw timestamps. Middleware multicast and retries produce additional wire traffic; these rates do not imply server acceptance. Every physical condition is independently checked for >=99% of target arrivals starting within its target window. A synthetic slow-response calibration on the physical generators must first sustain the highest rate.\n\n'
     text+='Recorded metrics include actual starts, successful completions, native request timeouts, generator misses, retries, p50/p95/p99 and scheduled-to-response delay, server queue/log backlog, process memory, internal rejected-command events and post-load recovery. **The protocol exposes no explicit overload-rejection response**; server rejection counts are **unobservable**, rather than reported as zero or inferred from internal rejected commands. Successful-response percentiles are conditional on success; failed/timed-out requests remain explicit.\n\n'
     text+='Recovery requires three consecutive 5s windows with >=99% low-rate probes completing by window end, p95 <= max(2x baseline p95,20ms), no outstanding target RPCs, and sampled server queues/log gaps back within baseline bounds. Missing samples cannot establish recovery. A client timeout alone is not server recovery. An unrecovered case is reported as not recovered within 120 seconds. Final convergence and stopped-store replay are recorded separately.\n\n'
+    if (out/'queued-worker-upgrade.json').exists():text+='A [recorded worker correction](queued-worker-upgrade.json) was applied while queued, before any physical rate trial. Original supervisor/guard behavior and the preceding eight-hour schedule are preserved. Post-overload admin timeouts remain recorded availability findings.\n\n'
     text+='The new suite has its own exact-root guard, a five-hour maximum workload budget and scoped cleanup. It preserves all performance findings, generator-limited cases and controlled capacity stops. Demonstrated conflicting replica state, invalid accounting, unreachable hosts or failed cleanup stop the sweep. Protocol binaries and existing request deadlines are unchanged. The preceding eight-hour schedule is not restarted or extended.\n\n'
     text+=f"Controller: `{config['host']}`. Root: `{config['root']}`. GitHub checkpoints are published from a separate clone using existing local authentication; no lab password or GitHub token is copied to the lab. Source/binary hashes, the complete plan and launch proof are retained in [schedule](schedule.json), [preparation](preparation.json), [frozen source and generator hashes](harness-identities.json) and [scheduler proof](scheduler-proof.json).\n\n"
     if release:

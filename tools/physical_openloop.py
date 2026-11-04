@@ -185,6 +185,28 @@ def gate(c,trial,processes,logs,path,calibrate=False):
     return start_ms/1000
 
 
+def final_convergence(c,path,engine,seconds=90):
+    """A saturated admin endpoint is an availability finding, not bad CSV data."""
+    deadline=time.monotonic()+seconds;last='';consistent=conflict=False
+    while time.monotonic()<deadline:
+        observation=dict(time=time.time())
+        try:
+            last=c.ctl('check',check=False);observation['check']=last
+            conflict=same_index_conflict(last)
+            if not conflict and complete_check(last,engine=='direct'):
+                raw=c.ctl('json',check=False);observation['admin_response']=raw
+                states=json.loads(raw);save(path/'nodes-after.json',states)
+                consistent=isinstance(states,list) and len(states)==3 and all(isinstance(n,dict) and n.get('ready') is True and not n.get('silent',True) and set(n.get('eligible') or [])=={1,2,3} for n in states)
+                if not consistent:observation['availability_error']='Incomplete or unready peer status response'
+        except (subprocess.TimeoutExpired,json.JSONDecodeError) as error:
+            observation['availability_error']=repr(error)
+        with (path/'convergence-observations.jsonl').open('a') as f:f.write(json.dumps(observation)+'\n')
+        if consistent or conflict:break
+        time.sleep(2)
+    (path/'check.txt').write_text(last or 'No complete admin convergence response within the observation window.\n')
+    return consistent,conflict
+
+
 def worker(args):
     trial=json.loads(args.trial.read_text());root=args.root;path=root/'evidence'/trial['id']
     env=SimpleNamespace(root=str(root),port=args.port,total=1,repeats=1)
@@ -209,19 +231,8 @@ def worker(args):
             if time.monotonic()>deadline:raise RuntimeError('Generators exceeded completion bound')
             time.sleep(.5)
         if any(p.returncode for p in processes):raise RuntimeError('Generator exited unsuccessfully; inspect native logs')
-        end=time.monotonic()+90;last='';consistent=False
-        while time.monotonic()<end:
-            last=c.ctl('check',check=False)
-            with (path/'convergence-observations.jsonl').open('a') as f:f.write(json.dumps(dict(time=time.time(),check=last))+'\n')
-            if same_index_conflict(last):
-                result['proven_state_conflict']=True;break
-            if complete_check(last,trial['engine']=='direct'):
-                states=json.loads(c.ctl('json',check=False));save(path/'nodes-after.json',states)
-                consistent=len(states)==3 and all(n and n['ready'] and not n['silent'] for n in states)
-                if consistent:break
-            time.sleep(2)
-        (path/'check.txt').write_text(last)
-        result.update(convergence_passed=consistent,status='pending-analysis')
+        consistent,conflict=final_convergence(c,path,trial['engine'])
+        result.update(convergence_passed=consistent,proven_state_conflict=conflict,status='pending-analysis')
     except Exception as error:
         result.update(status='aborted-capacity' if (root/'TRIAL_STOP.json').exists() else 'invalid',error=repr(error))
     finally:

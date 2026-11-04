@@ -77,6 +77,29 @@ class OpenLoopTests(unittest.TestCase):
         self.assertEqual((value['successful_eventually'],value['successful_within_stage'],value['timeouts']),(1,0,1))
         self.assertTrue(value['pacing_qualified']);self.assertEqual(value['completion_rps'],0)
 
+    def test_overloaded_admin_timeouts_are_recorded_without_discarding_request_data(self):
+        from unittest.mock import Mock,patch
+        import subprocess
+        from physical_openloop import final_convergence
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)
+            check=''.join(f'node {n} applied 10 hash aa\n' for n in [1,2,3])+'CONSISTENT\n'
+            states=[dict(ready=True,silent=False,eligible=[1,2,3])]*3
+            c=Mock();c.ctl.side_effect=[subprocess.TimeoutExpired('rm-ctl',25),check,'not-json',check,json.dumps(states)]
+            with patch('physical_openloop.time.sleep'):
+                self.assertEqual(final_convergence(c,path,'paxos'),(True,False))
+            observations=[json.loads(line) for line in (path/'convergence-observations.jsonl').read_text().splitlines()]
+            self.assertEqual(sum('availability_error' in o for o in observations),2)
+
+    def test_admin_unavailability_does_not_prove_convergence_or_conflicting_state(self):
+        from unittest.mock import Mock,patch
+        import subprocess
+        from physical_openloop import final_convergence
+        with tempfile.TemporaryDirectory() as temp:
+            c=Mock();c.ctl.side_effect=subprocess.TimeoutExpired('rm-ctl',25)
+            with patch('physical_openloop.time.monotonic',side_effect=[0,0,100]),patch('physical_openloop.time.sleep'):
+                self.assertEqual(final_convergence(c,Path(temp),'paxos'),(False,False))
+
     def test_equal_index_conflicting_hash_is_distinct_from_catchup_lag(self):
         self.assertFalse(same_index_conflict('node 1 applied 10 hash aa\nnode 2 applied 11 hash bb'))
         self.assertTrue(same_index_conflict('node 1 applied 10 hash aa\nnode 2 applied 10 hash bb'))
