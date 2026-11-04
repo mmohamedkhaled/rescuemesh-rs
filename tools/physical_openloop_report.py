@@ -106,11 +106,14 @@ def stage_metrics(rows,stage_index,stage,start_us):
     during=[r for r in rows if r['outcome'] in SUCCESS and start_us<=r['finished_us']<end_us]
     in_window=[r for r in sent if start_us<=r['dispatch_us']<end_us]
     planned=stage['rate_rps']*stage['duration_ms']//1000;seconds=stage['duration_ms']/1000
-    bins=[]
-    for second in range(math.ceil(seconds)):
-        low=start_us+second*1_000_000;high=min(end_us,low+1_000_000)
-        bins.append(dict(second=second,dispatched=sum(low<=r['dispatch_us']<high for r in sent),
-                         completed=sum(low<=r['finished_us']<high for r in during)))
+    # Assign each observation once. Scanning every arrival for every second is
+    # quadratic in the duration of a fixed-rate run (billions of comparisons for
+    # a 30-minute condition), even though the bin definition is unchanged.
+    bins=[dict(second=second,dispatched=0,completed=0) for second in range(math.ceil(seconds))]
+    for row in in_window:
+        bins[(row['dispatch_us']-start_us)//1_000_000]['dispatched']+=1
+    for row in during:
+        bins[(row['finished_us']-start_us)//1_000_000]['completed']+=1
     lags=[(r['dispatch_us']-r['scheduled_us'])/1000 for r in sent]
     latencies=[(r['finished_us']-r['dispatch_us'])/1000 for r in ok]
     end_to_end=[(r['finished_us']-r['scheduled_us'])/1000 for r in ok]

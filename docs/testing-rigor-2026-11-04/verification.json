@@ -83,7 +83,7 @@
     "tools/io_fault.c": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
     ".github/workflows/physical-harness.yml": "273ac8c76ba39cfab045ced11c5e5f3e33f962e49accaec7d5889af49c41e809"
   },
-  "harness_regressions": 68,
+  "harness_regressions": 73,
   "history_checker_regressions": 17,
   "owner_churn": {
     "seeds": 200,
@@ -111,5 +111,7 @@
     "tools/verify_protocol_storage_faults.py": "cd1132a9cde5140f341ee8e1656371d83e76f83fb58362099196a59a5ba002ff",
     "tools/verify_storage_faults.py": "c160a75eb2a4598e417d325fbe82a340c71e0c811c09fe22c365db6822121d07"
   },
-  "updated_at": "2026-11-04T18:06:19.685945+02:00"
+  "updated_at": "2026-11-04T18:06:19.685945+02:00",
+  "report_optimization": "sustained-analysis-validation.json",
+  "regression_note": "249 Rust / 17 history-checker tests belong to current_regression_revision; the later Python-only publication and report changes add five harness regressions for a total of 73."
 }

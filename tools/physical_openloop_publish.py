@@ -24,9 +24,9 @@ import json,pathlib,sys,tarfile,time
 root=pathlib.Path(ROOT)
 state=json.loads((root/'status.json').read_text())
 include=['status.json','schedule.json','started.json','preparation.json','source-identities.json','harness-identities.json',
- 'scheduler-proof.json','guard-heartbeat.json','guard-result.json','supervisor-error.json','local-validation.json','clock-before.json','clock-final.json','protocol-identities.json','preparation.log','queued-worker-upgrade.json',
+ 'scheduler-proof.json','guard-heartbeat.json','guard-result.json','supervisor-error.json','local-validation.json','clock-before.json','clock-final.json','protocol-identities.json','preparation.log','queued-worker-upgrade.json','queued-report-upgrade.json',
  'evidence/manifest.json','evidence/results.json','report/summary.json','report/report.md','report/conditions.csv','report/storage-audit.json','calibration/qualification.json',
- 'owner-preflight.json','owner-preflight','owner-local-validation.json','history-preflight.json','history-local-validation.json','history-preflight/storage-audit.json']
+ 'owner-preflight.json','owner-preflight','owner-local-validation.json','history-preflight.json','history-local-validation.json','history-preflight/storage-audit.json','report-upgrade']
 for case in (root/'evidence').glob('*'):
  if case.is_dir() and (case/'analysis.json').exists():
   for name in ['result.json','analysis.json','check.txt','capacity-stop.json','commands.json','nodes-after.json','service-targets.json']:
@@ -44,7 +44,7 @@ RAW=r'''
 import pathlib,sys,tarfile
 root=pathlib.Path(ROOT)
 with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as tar:
- for name in ['status.json','schedule.json','started.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz','queued-worker-upgrade.json','owner-preflight.json','owner-preflight','owner-local-validation.json']:
+ for name in ['status.json','schedule.json','started.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz','queued-worker-upgrade.json','queued-report-upgrade.json','report-upgrade','owner-preflight.json','owner-preflight','owner-local-validation.json','history-preflight.json','history-preflight/manifest.json','history-preflight/storage-audit.json','report']:
   if (root/name).exists():tar.add(root/name,arcname=name)
  for case in sorted((root/'evidence').iterdir()):
   if not case.is_dir():continue
@@ -94,10 +94,74 @@ def readme(out,state,config,release=None):
     text+='The new suite has its own exact-root guard, a five-hour maximum workload budget and scoped cleanup. It preserves all performance findings, generator-limited cases and controlled capacity stops. Demonstrated conflicting replica state, invalid accounting, unreachable hosts or failed cleanup stop the sweep. Protocol binaries and existing request deadlines are unchanged. The preceding eight-hour schedule is not restarted or extended.\n\n'
     text+=f"Controller: `{config['host']}`. Root: `{config['root']}`. GitHub checkpoints are published from a separate clone using existing local authentication; no lab password or GitHub token is copied to the lab. Source/binary hashes, the complete plan and launch proof are retained in [schedule](schedule.json), [preparation](preparation.json), [frozen source and generator hashes](harness-identities.json) and [scheduler proof](scheduler-proof.json).\n\n"
     if release:
-        text+=f"[Download raw request evidence]({release['url']}). The release contains original client CSVs/timelines, trial metadata and staged source/build artifacts in a SHA-256-verified archive. Node WALs/events remain on the controller and are outside this downloadable archive.\n\n"
+        text+=f"[Download raw request evidence]({release['url']}). The release contains original client CSVs/timelines, trial metadata and staged source/build artifacts in a SHA-256-verified archive. Follow archive-manifest.json to concatenate parts in order when multipart. Node WALs/events remain on the controller and are outside this downloadable archive.\n\n"
     else:text+='Raw client traces and stopped WALs are retained on the controller. Downloadable raw request evidence is published after finalization; an active run is not a completed overload result.\n\n'
     if (out/'local-validation.json').exists():text+='[Pre-deployment validation](local-validation.json) records the native 1k→20k slow-response scheduler check, explicit generator-cap accounting and local protocol compatibility smoke. These checks are separate from physical server-capacity results.\n'
     (out/'README.md').write_text(text)
+
+
+def sha256(path):
+    digest=hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda:stream.read(1024*1024),b''):digest.update(block)
+    return digest.hexdigest()
+
+
+def archive_assets(archive,state_dir,limit=512*1024**2):
+    """Split a finished archive without changing it; retries retain exact bytes."""
+    if limit<=0:raise ValueError('Asset size limit must be positive')
+    paths=[]
+    if archive.stat().st_size<=limit:paths=[archive]
+    else:
+        with archive.open('rb') as stream:
+            index=0
+            while True:
+                block=stream.read(limit)
+                if not block:break
+                index+=1;path=state_dir/(archive.name+f'.part{index:03d}')
+                expected=hashlib.sha256(block).hexdigest()
+                if path.exists():
+                    if sha256(path)!=expected:raise RuntimeError('Retained archive part has different bytes')
+                else:
+                    temporary=path.with_suffix(path.suffix+'.tmp')
+                    temporary.write_bytes(block);temporary.replace(path)
+                paths.append(path)
+    manifest=dict(archive=archive.name,archive_sha256=sha256(archive),bytes=archive.stat().st_size,
+        parts=[dict(name=p.name,bytes=p.stat().st_size,sha256=sha256(p)) for p in paths],
+        reconstruction='If multipart, concatenate the listed parts in manifest order into the archive, verify its SHA-256, then extract with tar -xzf.')
+    manifest_path=state_dir/'archive-manifest.json';manifest_path.write_text(json.dumps(manifest,indent=2)+'\n')
+    checksum=state_dir/'raw-requests.sha256'
+    checksum.write_text(manifest['archive_sha256']+'  '+archive.name+'\n')
+    return paths+[manifest_path,checksum],manifest
+
+
+def publish_assets(config,state_dir,paths,manifest):
+    tag=config.get('release_tag','physical-evidence-20261104-openloop01');repo=config['repo']
+    query=['gh','api',f'repos/{repo}/releases/tags/{tag}']
+    p=subprocess.run(query,capture_output=True,text=True)
+    if p.returncode:
+        notes=state_dir/'release-notes.md'
+        notes.write_text('Original request CSVs/timelines and trial metadata for the independently paced physical campaign.\n\n'
+            'Use archive-manifest.json for ordered parts, reconstruction and SHA-256 verification. Archive SHA-256: `'+manifest['archive_sha256']+'`. '
+            'Node WALs and node events remain on the controller and are excluded. See the branch report for actual completed coverage and findings.\n')
+        run(['gh','release','create',tag,'--repo',repo,'--target',config['branch'],'--title','Physical request evidence — 4 November 2026','--notes-file',str(notes),'--prerelease'])
+    release=json.loads(run(query));existing={asset['name']:asset for asset in release['assets']}
+    for path in paths:
+        asset=existing.get(path.name)
+        if asset and asset['size']!=path.stat().st_size:raise RuntimeError('Existing immutable evidence asset has a different size')
+        if not asset:run(['gh','release','upload',tag,str(path),'--repo',repo])
+    release=json.loads(run(query));existing={asset['name']:asset for asset in release['assets']}
+    for path in paths:
+        asset=existing[path.name];expected=sha256(path)
+        if asset['size']!=path.stat().st_size:raise RuntimeError('GitHub evidence asset size differs')
+        if asset.get('digest'):
+            if asset['digest']!='sha256:'+expected:raise RuntimeError('GitHub evidence asset digest differs: '+path.name)
+        else:
+            verify=state_dir/'download-verification';verify.mkdir(exist_ok=True)
+            run(['gh','release','download',tag,'--repo',repo,'--pattern',path.name,'--dir',str(verify),'--clobber'])
+            if sha256(verify/path.name)!=expected:raise RuntimeError('Downloaded evidence asset digest differs: '+path.name)
+    return dict(url=release['html_url'],tag=tag,archive_sha256=manifest['archive_sha256'],bytes=manifest['bytes'],
+        parts=manifest['parts'],all_assets_verified=True,verified=True)
 
 
 def export_raw(config,state_dir):
@@ -108,38 +172,12 @@ def export_raw(config,state_dir):
             p=subprocess.run(ssh(config)+['python3 -'],input=RAW.replace('ROOT',repr(config['root'])).encode(),stdout=f,stderr=subprocess.PIPE,timeout=1800)
         if p.returncode:raise RuntimeError('Raw export failed: '+p.stderr.decode(errors='replace'))
         temporary.replace(archive)
-    digest=hashlib.sha256()
-    with archive.open('rb') as f:
-        for block in iter(lambda:f.read(1024*1024),b''):digest.update(block)
-    hexdigest=digest.hexdigest();checksum=state_dir/'raw-requests.sha256';checksum.write_text(hexdigest+'  '+archive.name+'\n')
+    paths,manifest=archive_assets(archive,state_dir)
     scope=state_dir/'evidence-scope.json'
-    scope.write_text(json.dumps(dict(root=config['root'],archive_sha256=hexdigest,bytes=archive.stat().st_size,
+    scope.write_text(json.dumps(dict(root=config['root'],archive_sha256=manifest['archive_sha256'],bytes=manifest['bytes'],
         includes='Original client requests/timelines, trial metadata, source/binary identities and staged build artifacts',
         excludes='Node WALs and node events remain on the lab controller; this is not a full storage download.'),indent=2)+'\n')
-    if archive.stat().st_size>1800*1024**2:raise RuntimeError('Raw archive exceeds bounded single-asset size; preserve locally for explicit split upload')
-    tag=config.get('release_tag','physical-evidence-20261104-openloop01');repo=config['repo']
-    p=subprocess.run(['gh','api',f'repos/{repo}/releases/tags/{tag}'],capture_output=True,text=True)
-    if p.returncode:
-        notes=state_dir/'release-notes.md';notes.write_text('Original request CSVs/timelines and trial metadata for the independently paced physical overload campaign.\n\nArchive SHA-256: `'+hexdigest+'`. Node WALs and node events remain on the controller and are excluded. See the branch report for actual completed coverage and findings.\n')
-        run(['gh','release','create',tag,'--repo',repo,'--target',config['branch'],'--title','Physical overload request evidence — 4 November 2026','--notes-file',str(notes),'--prerelease'])
-    release=json.loads(run(['gh','api',f'repos/{repo}/releases/tags/{tag}']))
-    existing={asset['name']:asset for asset in release['assets']}
-    for path in [archive,checksum,scope]:
-        if path.name in existing:
-            if existing[path.name]['size']!=path.stat().st_size:raise RuntimeError('Existing immutable evidence asset has a different size')
-        else:run(['gh','release','upload',tag,str(path),'--repo',repo])
-    release=json.loads(run(['gh','api',f'repos/{repo}/releases/tags/{tag}']))
-    asset=next(a for a in release['assets'] if a['name']==archive.name)
-    if asset.get('digest'):
-        if asset['digest']!='sha256:'+hexdigest:raise RuntimeError('GitHub raw archive digest differs')
-    else:
-        verify=state_dir/'download-verification';verify.mkdir(exist_ok=True)
-        run(['gh','release','download',tag,'--repo',repo,'--pattern',archive.name,'--dir',str(verify),'--clobber'])
-        h=hashlib.sha256()
-        with (verify/archive.name).open('rb') as f:
-            for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
-        if h.hexdigest()!=hexdigest:raise RuntimeError('Downloaded archive digest differs')
-    return dict(url=release['html_url'],tag=tag,archive_sha256=hexdigest,bytes=archive.stat().st_size,verified=True)
+    return publish_assets(config,state_dir,paths+[scope],manifest)
 
 
 def quiescent(config):
@@ -178,9 +216,11 @@ def sustained_readme(out,state,config,release):
     text+='The plan is three methods × two rates × three repetitions: **18 fresh clusters**. Each 1k-RPC/s condition lasts **30 minutes**; each 10k-RPC/s overload condition lasts **5 minutes**. Each includes a 15s/100-rps baseline, 180s/100-rps recovery period and 70s drain. The nine-hour workload budget is a maximum, not a completed endurance claim.\n\n'
     text+='It waits for the preceding sweep, final storage audit and verified GitHub evidence publication. Protocol binaries and native request deadlines are preserved; the generator cap is 250,000 outstanding RPCs per client PC. Every planned arrival is accounted for. Actual RPC starts differ from completions and server acceptance; explicit rejection is unobservable.\n\n'
     text+='Before sustained load it runs owner process-crash/storage-error checks on all six PCs, then 36 client histories against the three physical cloud servers, including full-cluster WAL restart. Those semantic trials have their own recorded preflight results and stopped-store audit; they are not counted as rate trials.\n\n'
+    if (out/'queued-report-upgrade.json').exists():
+        text+='A [recorded report-only optimization](queued-report-upgrade.json) was applied while queued. It assigns arrivals to time bins in one pass, preserving every measured field and the original frozen source; no protocol, load schedule, request deadline, service target or supervisor behavior changes.\n\n'
     text+='Predefined RPC targets: at least 99.9% eventual successful target arrivals, at most 0.1% timeouts, conditional successful-response p99 at most 1s, and recovery confirmed within 120s. Generator qualification, full accounting, convergence, resource-plan fulfillment, queue growth and memory are reported separately. Missed targets remain findings; an active or stopped case is never presented as sustained-capacity proof.\n\n'
     text+='See [per-trial measurements](report/report.md), [controller state](status.json), [immutable schedule](schedule.json) and [plan](evidence/manifest.json). Retained-history storage replay runs after load. Safety or invalid evidence stops the suite; performance findings continue as failed conditions.\n\n'
-    if release:text+=f"[Download verified raw request evidence]({release['url']}). Node WALs/events remain on the controller.\n\n"
+    if release:text+=f"[Download verified raw request evidence]({release['url']}). Reconstruct multipart archives in archive-manifest.json order and verify the complete SHA-256. Node WALs/events remain on the controller.\n\n"
     text+=f"Controller: {config['host']}. Dedicated root: {config['root']}. These tests do not establish physical power-cut safety, external actuator fencing or general service linearizability.\n"
     (out/'README.md').write_text(text)
 

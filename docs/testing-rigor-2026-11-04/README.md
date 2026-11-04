@@ -6,7 +6,7 @@ gates are pending. These are **local TCP and process/filesystem-boundary tests**
 separate from the six-PC performance campaigns.
 
 - **249 Rust tests** pass across all targets; [full output](rust-tests.txt).
-- **68 physical-harness regressions** pass; [output](harness-tests.txt).
+- **73 physical-harness regressions** pass; [output](harness-tests.txt).
 - **17 adversarial client-history checks** pass; [output](checker-tests.txt).
 - **36 native histories, 2,304 operations**, three methods × four conditions ×
   three repetitions. All pass the independent completion-register model. Every
@@ -60,3 +60,7 @@ target/release/rm-owner-check --out results/owner-crash-check
 python3 tools/verify_storage_faults.py --out results/owner-storage-check
 PYTHONPATH=tools python3 tools/verify_protocol_storage_faults.py --out results/protocol-storage-check
 ```
+
+The [report computation check](sustained-analysis-validation.json) verifies exact
+output equivalence to the frozen reporter and a full 1.8-million-arrival synthetic
+case. This is local report computation evidence, not server-capacity evidence.

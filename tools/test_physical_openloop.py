@@ -102,6 +102,26 @@ class OpenLoopTests(unittest.TestCase):
         self.assertEqual((value['successful_eventually'],value['successful_within_stage'],value['timeouts']),(1,0,1))
         self.assertTrue(value['pacing_qualified']);self.assertEqual(value['completion_rps'],0)
 
+    def test_time_bins_match_independent_scan_at_boundaries_and_partial_seconds(self):
+        import random
+        rng=random.Random(41864157238)
+        start=15_000_000;duration=3_250_000;end=start+duration
+        rows=[]
+        # Include late baseline replies, replies after the target window,
+        # unsent arrivals and every exact boundary of the last partial bin.
+        for timestamp in [start-1,start,start+999999,start+1000000,end-1,end,end+1]+[rng.randrange(start-2_000_000,end+2_000_000) for _ in range(1000)]:
+            stage=rng.choice([0,1,2]);outcome=rng.choice(['ok','request_timeout','generator_late'])
+            rows.append(dict(stage=stage,scheduled_us=timestamp,dispatch_us=-1 if outcome=='generator_late' else timestamp,
+                finished_us=timestamp+rng.randrange(0,2_000_001),outcome=outcome,unmet=0,retries=0))
+        actual=stage_metrics(rows,1,dict(name='target',rate_rps=100,duration_ms=3250),start)['per_second']
+        expected=[]
+        for second in range(4):
+            low=start+second*1_000_000;high=min(end,low+1_000_000)
+            expected.append(dict(second=second,
+                dispatched=sum(r['stage']==1 and r['dispatch_us']>=0 and low<=r['dispatch_us']<high for r in rows),
+                completed=sum(r['outcome']=='ok' and low<=r['finished_us']<high for r in rows)))
+        self.assertEqual(actual,expected)
+
     def test_overloaded_admin_timeouts_are_recorded_without_discarding_request_data(self):
         from unittest.mock import Mock,patch
         import subprocess

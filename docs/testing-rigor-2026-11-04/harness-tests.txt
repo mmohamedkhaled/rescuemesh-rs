@@ -1,11 +1,18 @@
+Starting 0001-raft-forced-snapshot-metric-r1 (0.50 h remaining)
+Starting 0001-paxos-stress-metric-r1 (8.00 h remaining)
+Retaining failed trial 0001-paxos-stress-metric-r1; continuing after independent evidence checks
+Starting 0002-paxos-scale-metric-r1 (8.00 h remaining)
+Starting 0001-paxos-1000rps-r1
+Starting 0001-paxos-1000rps-r1
+Starting 0001-paxos-1000rps-r1
+Starting 0002-direct-1000rps-r1
 test_balanced_round_covers_methods_load_scale_and_real_faults (test_physical_24h.AutonomousCampaignTests.test_balanced_round_covers_methods_load_scale_and_real_faults) ... ok
 test_duration_is_not_completed_until_the_configured_deadline (test_physical_24h.AutonomousCampaignTests.test_duration_is_not_completed_until_the_configured_deadline) ... ok
-test_focused_budget_exhaustion_is_not_a_passing_empty_campaign (test_physical_24h.AutonomousCampaignTests.test_focused_budget_exhaustion_is_not_a_passing_empty_campaign) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_24h.py:43: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-d_iv3vwg/24h.lock' mode='w' encoding='UTF-8'>
+test_focused_budget_exhaustion_is_not_a_passing_empty_campaign (test_physical_24h.AutonomousCampaignTests.test_focused_budget_exhaustion_is_not_a_passing_empty_campaign) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_24h.py:43: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-uj00add0/24h.lock' mode='w' encoding='UTF-8'>
   self.assertEqual(supervise(args),1)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
-test_focused_completion_exits_without_waiting_out_deadline (test_physical_24h.AutonomousCampaignTests.test_focused_completion_exits_without_waiting_out_deadline) ... Starting 0001-raft-forced-snapshot-metric-r1 (0.50 h remaining)
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_24h.py:77: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-vsht55k3/24h.lock' mode='w' encoding='UTF-8'>
+test_focused_completion_exits_without_waiting_out_deadline (test_physical_24h.AutonomousCampaignTests.test_focused_completion_exits_without_waiting_out_deadline) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_24h.py:77: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-8lutpwfn/24h.lock' mode='w' encoding='UTF-8'>
   self.assertEqual(supervise(args),0)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
@@ -22,79 +29,75 @@ test_retained_failed_raft_status_uses_last_index_without_paxos_field (test_physi
 test_cron_install_and_retirement_preserve_unrelated_jobs (test_physical_campaign_monitor.CampaignMonitoringTests.test_cron_install_and_retirement_preserve_unrelated_jobs) ... ok
 test_deadline_guard_race_preserves_full_window_but_other_stops_abort (test_physical_campaign_monitor.CampaignMonitoringTests.test_deadline_guard_race_preserves_full_window_but_other_stops_abort) ... ok
 test_hourly_checks_are_aligned_and_restart_does_not_duplicate (test_physical_campaign_monitor.CampaignMonitoringTests.test_hourly_checks_are_aligned_and_restart_does_not_duplicate) ... ok
-test_load_failures_are_retained_only_with_independent_evidence (test_physical_campaign_monitor.CampaignMonitoringTests.test_load_failures_are_retained_only_with_independent_evidence) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpoflrruws/client1/summary.json' mode='r' encoding='UTF-8'>
+test_load_failures_are_retained_only_with_independent_evidence (test_physical_campaign_monitor.CampaignMonitoringTests.test_load_failures_are_retained_only_with_independent_evidence) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpxsinpmi5/client1/summary.json' mode='r' encoding='UTF-8'>
   s = json.load(open(os.path.join(run_dir, "summary.json")))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpoflrruws/client1/requests.csv' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpxsinpmi5/client1/requests.csv' mode='r' encoding='UTF-8'>
   rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpoflrruws/client2/summary.json' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpxsinpmi5/client2/summary.json' mode='r' encoding='UTF-8'>
   s = json.load(open(os.path.join(run_dir, "summary.json")))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpoflrruws/client2/requests.csv' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpxsinpmi5/client2/requests.csv' mode='r' encoding='UTF-8'>
   rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpoflrruws/client3/summary.json' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpxsinpmi5/client3/summary.json' mode='r' encoding='UTF-8'>
   s = json.load(open(os.path.join(run_dir, "summary.json")))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpoflrruws/client3/requests.csv' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpxsinpmi5/client3/requests.csv' mode='r' encoding='UTF-8'>
   rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
 test_monitor_distinguishes_hour_soak_from_stalled_supervisor (test_physical_campaign_monitor.CampaignMonitoringTests.test_monitor_distinguishes_hour_soak_from_stalled_supervisor) ... ok
-test_retained_failed_trial_does_not_stop_following_trials_or_skip_deadline (test_physical_campaign_monitor.CampaignMonitoringTests.test_retained_failed_trial_does_not_stop_following_trials_or_skip_deadline) ... Starting 0001-paxos-stress-metric-r1 (8.00 h remaining)
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-18khf66z/evidence/0001-paxos-stress-metric-r1/client1/summary.json' mode='r' encoding='UTF-8'>
+test_retained_failed_trial_does_not_stop_following_trials_or_skip_deadline (test_physical_campaign_monitor.CampaignMonitoringTests.test_retained_failed_trial_does_not_stop_following_trials_or_skip_deadline) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-2q2lbm8o/evidence/0001-paxos-stress-metric-r1/client1/summary.json' mode='r' encoding='UTF-8'>
   s = json.load(open(os.path.join(run_dir, "summary.json")))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-18khf66z/evidence/0001-paxos-stress-metric-r1/client1/requests.csv' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-2q2lbm8o/evidence/0001-paxos-stress-metric-r1/client1/requests.csv' mode='r' encoding='UTF-8'>
   rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-18khf66z/evidence/0001-paxos-stress-metric-r1/client2/summary.json' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-2q2lbm8o/evidence/0001-paxos-stress-metric-r1/client2/summary.json' mode='r' encoding='UTF-8'>
   s = json.load(open(os.path.join(run_dir, "summary.json")))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-18khf66z/evidence/0001-paxos-stress-metric-r1/client2/requests.csv' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-2q2lbm8o/evidence/0001-paxos-stress-metric-r1/client2/requests.csv' mode='r' encoding='UTF-8'>
   rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-18khf66z/evidence/0001-paxos-stress-metric-r1/client3/summary.json' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-2q2lbm8o/evidence/0001-paxos-stress-metric-r1/client3/summary.json' mode='r' encoding='UTF-8'>
   s = json.load(open(os.path.join(run_dir, "summary.json")))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-18khf66z/evidence/0001-paxos-stress-metric-r1/client3/requests.csv' mode='r' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_run.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-2q2lbm8o/evidence/0001-paxos-stress-metric-r1/client3/requests.csv' mode='r' encoding='UTF-8'>
   rows = list(csv.DictReader(open(os.path.join(run_dir, "requests.csv"))))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-Retaining failed trial 0001-paxos-stress-metric-r1; continuing after independent evidence checks
-Starting 0002-paxos-scale-metric-r1 (8.00 h remaining)
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_campaign_monitor.py:75: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-18khf66z/24h.lock' mode='w' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_campaign_monitor.py:75: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-2q2lbm8o/24h.lock' mode='w' encoding='UTF-8'>
   self.assertEqual(supervise(args),1)  # findings never become a clean exit
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
-test_invalid_evidence_or_safety_finding_stops_new_rate_trials (test_physical_openloop.OpenLoopLifecycleTests.test_invalid_evidence_or_safety_finding_stops_new_rate_trials) ... /usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-vsht55k3/guard.log' mode='a' encoding='UTF-8'>
+test_invalid_evidence_or_safety_finding_stops_new_rate_trials (test_physical_openloop.OpenLoopLifecycleTests.test_invalid_evidence_or_safety_finding_stops_new_rate_trials) ... /usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-uj00add0/guard.log' mode='a' encoding='UTF-8'>
   def __init__(self, name, parent):
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-rn9ytlv4/24h.lock' mode='w' encoding='UTF-8'>
+/usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-8lutpwfn/guard.log' mode='a' encoding='UTF-8'>
   def __init__(self, name, parent):
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-rn9ytlv4/guard.log' mode='a' encoding='UTF-8'>
+/usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-tfpng4bg/24h.lock' mode='w' encoding='UTF-8'>
   def __init__(self, name, parent):
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-/usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-18khf66z/guard.log' mode='a' encoding='UTF-8'>
+/usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-focused-test-tfpng4bg/guard.log' mode='a' encoding='UTF-8'>
   def __init__(self, name, parent):
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-Starting 0001-paxos-1000rps-r1
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_openloop.py:168: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-openloop-test-yyk1j__w/campaign.lock' mode='w' encoding='UTF-8'>
+/usr/lib/python3.12/unittest/mock.py:2188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-test-2q2lbm8o/guard.log' mode='a' encoding='UTF-8'>
+  def __init__(self, name, parent):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_openloop.py:188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-openloop-test-j5akrgn1/campaign.lock' mode='w' encoding='UTF-8'>
   code=supervise(args)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-Starting 0001-paxos-1000rps-r1
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_openloop.py:168: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-openloop-test-ladlnr6m/campaign.lock' mode='w' encoding='UTF-8'>
-  code=supervise(args)
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-ok
-test_performance_findings_do_not_abort_the_remaining_rate_conditions (test_physical_openloop.OpenLoopLifecycleTests.test_performance_findings_do_not_abort_the_remaining_rate_conditions) ... Starting 0001-paxos-1000rps-r1
-Starting 0002-direct-1000rps-r1
-/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_openloop.py:168: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-openloop-test-zo_2r4vm/campaign.lock' mode='w' encoding='UTF-8'>
+/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_openloop.py:188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-openloop-test-zk_0k_q1/campaign.lock' mode='w' encoding='UTF-8'>
   code=supervise(args)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
-test_predecessor_storage_failure_prevents_any_new_load (test_physical_openloop.OpenLoopLifecycleTests.test_predecessor_storage_failure_prevents_any_new_load) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_openloop.py:168: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-openloop-test-hrzhymak/campaign.lock' mode='w' encoding='UTF-8'>
+test_performance_findings_do_not_abort_the_remaining_rate_conditions (test_physical_openloop.OpenLoopLifecycleTests.test_performance_findings_do_not_abort_the_remaining_rate_conditions) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_openloop.py:188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-openloop-test-m39oe3wa/campaign.lock' mode='w' encoding='UTF-8'>
+  code=supervise(args)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_predecessor_storage_failure_prevents_any_new_load (test_physical_openloop.OpenLoopLifecycleTests.test_predecessor_storage_failure_prevents_any_new_load) ... /home/mohab/Downloads/nnfff/rescuemesh-rs/tools/test_physical_openloop.py:188: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/rescuemesh-rs-campaign-openloop-test-utj4zexk/campaign.lock' mode='w' encoding='UTF-8'>
   code=supervise(args)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
@@ -109,6 +112,7 @@ test_overloaded_admin_timeouts_are_recorded_without_discarding_request_data (tes
 test_plan_covers_all_rates_methods_and_independent_repetitions (test_physical_openloop.OpenLoopTests.test_plan_covers_all_rates_methods_and_independent_repetitions) ... ok
 test_sustained_conditions_have_matching_generator_and_controller_bounds (test_physical_openloop.OpenLoopTests.test_sustained_conditions_have_matching_generator_and_controller_bounds) ... ok
 test_sustained_service_targets_require_real_input_success_and_recovery (test_physical_openloop.OpenLoopTests.test_sustained_service_targets_require_real_input_success_and_recovery) ... ok
+test_time_bins_match_independent_scan_at_boundaries_and_partial_seconds (test_physical_openloop.OpenLoopTests.test_time_bins_match_independent_scan_at_boundaries_and_partial_seconds) ... ok
 test_all_peer_isolation_requires_real_drops_and_stopped_chosen_logs_after_drain (test_physical_performance_report.PerformanceReportTests.test_all_peer_isolation_requires_real_drops_and_stopped_chosen_logs_after_drain) ... ok
 test_ci_uses_independent_trials_and_no_interval_for_a_single_soak (test_physical_performance_report.PerformanceReportTests.test_ci_uses_independent_trials_and_no_interval_for_a_single_soak) ... ok
 test_clock_offset_bounds_are_recomputed_from_raw_exchange_timestamps (test_physical_performance_report.PerformanceReportTests.test_clock_offset_bounds_are_recomputed_from_raw_exchange_timestamps) ... ok
@@ -130,6 +134,10 @@ test_actual_nul_separated_process_arguments_prevent_premature_archival (test_phy
 test_only_verified_final_publication_can_release_the_next_campaign (test_physical_publication.PublicationTests.test_only_verified_final_publication_can_release_the_next_campaign) ... ok
 test_successor_waits_for_verified_publication_not_just_stopped_load (test_physical_publication.PublicationTests.test_successor_waits_for_verified_publication_not_just_stopped_load) ... ok
 test_sustained_report_does_not_describe_twenty_second_pulses (test_physical_publication.PublicationTests.test_sustained_report_does_not_describe_twenty_second_pulses) ... ok
+test_all_existing_assets_are_digest_verified_including_manifest (test_physical_publish.EvidencePublicationTests.test_all_existing_assets_are_digest_verified_including_manifest) ... ok
+test_digest_unavailable_requires_download_verification_for_each_asset (test_physical_publish.EvidencePublicationTests.test_digest_unavailable_requires_download_verification_for_each_asset) ... ok
+test_multipart_roundtrip_and_retry_preserve_original_archive (test_physical_publish.EvidencePublicationTests.test_multipart_roundtrip_and_retry_preserve_original_archive) ... ok
+test_single_asset_and_existing_corrupt_part_fail_closed (test_physical_publish.EvidencePublicationTests.test_single_asset_and_existing_corrupt_part_fail_closed) ... ok
 test_election_variants_are_not_pooled_into_one_apparent_six_repeat_condition (test_physical_report.PhysicalReportTests.test_election_variants_are_not_pooled_into_one_apparent_six_repeat_condition) ... ok
 test_raft_snapshot_proof_checks_log_tail_not_applied_or_paxos_slot (test_physical_report.PhysicalReportTests.test_raft_snapshot_proof_checks_log_tail_not_applied_or_paxos_slot) ... ok
 test_single_trial_gets_no_confidence_interval (test_physical_report.PhysicalReportTests.test_single_trial_gets_no_confidence_interval) ... ok
@@ -145,6 +153,6 @@ test_complete_inventory_requires_every_member_and_identical_counts (test_physica
 test_four_agreeing_nodes_cannot_certify_a_five_node_cluster (test_physical_topology.MembershipEvidenceTests.test_four_agreeing_nodes_cannot_certify_a_five_node_cluster) ... ok
 
 ----------------------------------------------------------------------
-Ran 68 tests in 0.141s
+Ran 73 tests in 0.165s
 
 OK
