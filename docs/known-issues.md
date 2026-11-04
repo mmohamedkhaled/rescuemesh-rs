@@ -101,11 +101,14 @@ The directory and claims (D77-D83):
   candidates; a stale copy costs at most a refused claim.
 - A lost `Leave` leaves the row in place until it expires (6 s).
 - A resource must be online to be claimed.
-- **Resource-owner restarts do not preserve grants.** Claim tables are volatile. A new
+- **Ephemeral resource-owner restarts do not preserve grants.** With `ClientHost::start`, claim tables are volatile. A new
   directory incarnation does not fence an old external consumer, so restarting an owner
   before its previous leases end can permit overlapping beliefs of ownership. The explicit
   characterization test is `owner_restart_changes_incarnation_but_does_not_persist_claim_holders`;
   physical cloud-peer restarts must not be presented as crash-safe resource-owner leases.
+  The [persistent owner API](persistent-resource-owners.md) adds synchronized
+  checkpoints and conservative lease recovery. Historical ephemeral campaigns
+  are not reclassified; external actuator fencing remains outside its contract.
 - One `rm-load` process may host many simulated clients behind one listener and route claims by
   client ID (the simulation shortcut, D79); their rows share `host:port`.
 - In directory mode a lease starts when the resource grants it, not when the log accepts the plan.

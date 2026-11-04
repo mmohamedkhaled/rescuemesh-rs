@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,6 +24,7 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
 use super::claim::{ClaimRound, ClaimStats, ClaimTable, RoundConfig, RoundState};
+use super::durable::{DurableStore, SavedOwner};
 use super::msg::*;
 use super::owner::Owner;
 use crate::client::Client;
@@ -178,6 +180,8 @@ struct HostState {
     granted: BTreeSet<(ResourceRef, RequestId, u32)>,
     /// Every hold that began and every hold a release ended, in order, if `record_grants` is set.
     holds: Vec<HoldEvent>,
+    store: Option<DurableStore>,
+    storage_error: Option<String>,
 }
 
 /// A hold beginning at an owner (a new grant, not a repeated one) or ended by its holder's release.
@@ -193,8 +197,27 @@ pub struct HoldEvent {
 }
 
 impl HostState {
+    /// Never acknowledge a change the recovered owner could forget. An I/O
+    /// error fences this host until it is reopened from its durable checkpoint.
+    fn persist(&mut self) -> io::Result<()> {
+        if let Some(error) = &self.storage_error {
+            return Err(io::Error::new(io::ErrorKind::Other, error.clone()));
+        }
+        if let Some(store) = &mut self.store {
+            let owners: Vec<SavedOwner> = self.clients.values().map(|h| SavedOwner { row: h.owner.row().clone(), table: h.table.clone() }).collect();
+            if let Err(error) = store.save(&owners) {
+                self.storage_error = Some(error.to_string());
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     /// Answer one claim or release. Returns the answer and the owner's new row, if it changed.
     fn handle(&mut self, msg: &ClaimMsg) -> (Option<ClaimMsg>, Option<Update>) {
+        if self.storage_error.is_some() {
+            return (None, None);
+        }
         let now = self.clock.ms();
         let item = msg.item();
         let Some(h) = self.clients.get_mut(&item.owner) else {
@@ -215,6 +238,11 @@ impl HostState {
         h.table.expire(&mut h.owner, now);
         let before = h.table.holder_of(item.item);
         let answer = h.table.handle(&mut h.owner, msg, now);
+        let released = before.is_some() && h.table.holder(item.item).is_none();
+        let update = h.owner.poll(now);
+        if self.persist().is_err() {
+            return (None, None);
+        }
         if self.cfg.record_grants {
             let event = |request, attempt, claimer, granted| HoldEvent { item, request, attempt, claimer, granted };
             match (msg, &answer) {
@@ -224,24 +252,31 @@ impl HostState {
                         self.holds.push(event(request, attempt, claimer, true));
                     }
                 }
-                (&ClaimMsg::Release { request, attempt, claimer, .. }, _) if before == Some((request, attempt, claimer)) && h.table.holder(item.item).is_none() => {
+                (&ClaimMsg::Release { request, attempt, claimer, .. }, _) if before == Some((request, attempt, claimer)) && released => {
                     self.holds.push(event(request, attempt, claimer, false));
                 }
                 _ => {}
             }
         }
-        (answer, h.owner.poll(now))
+        (answer, update)
     }
 
     /// Leases that ran out, and every row that is due: changed, or a heartbeat.
     fn due(&mut self) -> Vec<Update> {
+        if self.storage_error.is_some() {
+            return Vec::new();
+        }
         let now = self.clock.ms();
         let mut out = Vec::new();
         for h in self.clients.values_mut().filter(|h| !h.stopped) {
             h.table.expire(&mut h.owner, now);
             out.extend(h.owner.poll(now));
         }
-        out
+        if self.persist().is_err() {
+            Vec::new()
+        } else {
+            out
+        }
     }
 }
 
@@ -257,24 +292,61 @@ pub struct ClientHost {
 impl ClientHost {
     /// Listen on `listen`. Rows carry `advertise` as the address claims go to, or the address bound
     /// if it is `None`. Rows are sent to the servers `servers` is connected to.
+    /// This constructor is ephemeral for simulations. Use `start_persistent`
+    /// when stable resource IDs must survive an owner-process restart.
     pub async fn start(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig) -> io::Result<ClientHost> {
+        Self::start_internal(listen, advertise, servers, cfg, None).await
+    }
+
+    /// Persist grants before replying and preserve holders across owner restart.
+    /// Recovered leases are kept for their full original length on the new
+    /// monotonic clock. The state directory must survive restart and belongs to
+    /// one host at a time. Corruption refuses startup; write/sync failure fences
+    /// all future grants. Consumers must still respect lease expiry; this is not
+    /// a fencing token enforced by an external physical actuator.
+    pub async fn start_persistent(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig, state_dir: &Path) -> io::Result<ClientHost> {
+        Self::start_internal(listen, advertise, servers, cfg, Some(DurableStore::open(state_dir)?)).await
+    }
+
+    async fn start_internal(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig, store: Option<DurableStore>) -> io::Result<ClientHost> {
         let listener = TcpListener::bind(listen).await?;
         let addr = advertise.map_or(listener.local_addr()?.to_string(), |a| a.to_string());
         if addr.len() > MAX_ADDR {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "address too long for a row"));
         }
         let tick = Duration::from_millis((cfg.heartbeat_ms / 10).clamp(10, 100));
-        let state = Arc::new(Mutex::new(HostState { clients: BTreeMap::new(), clock: Clock::new(), cfg, granted: BTreeSet::new(), holds: Vec::new() }));
+        let saved = store.as_ref().map(DurableStore::load).transpose()?.unwrap_or_default();
+        let clock = Clock::new();
+        let mut clients = BTreeMap::new();
+        for saved in saved {
+            let mut row = saved.row;
+            let incarnation = row.incarnation.checked_add(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "owner incarnation exhausted"))?.max(now_ms());
+            row.addr = addr.clone();
+            let mut owner = Owner::new(row, incarnation, cfg.heartbeat_ms);
+            let mut table = saved.table;
+            table.recover(&mut owner, clock.ms());
+            table.set_lease_ms(cfg.lease_ms);
+            clients.insert(owner.id(), Hosted { owner, table, stopped: false });
+        }
+        let mut initial = HostState { clients, clock, cfg, granted: BTreeSet::new(), holds: Vec::new(), store, storage_error: None };
+        initial.persist()?;
+        let state = Arc::new(Mutex::new(initial));
         let mut tasks = Vec::new();
         let (st, srv) = (state.clone(), servers.clone());
         tasks.push(tokio::spawn(async move {
+            let mut sessions = tokio::task::JoinSet::new();
             loop {
-                let Ok((stream, _)) = listener.accept().await else {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                    continue;
-                };
-                let _ = stream.set_nodelay(true);
-                tokio::spawn(serve_claims(stream, st.clone(), srv.clone()));
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let Ok((stream, _)) = accepted else {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                            continue;
+                        };
+                        let _ = stream.set_nodelay(true);
+                        sessions.spawn(serve_claims(stream, st.clone(), srv.clone()));
+                    }
+                    _ = sessions.join_next(), if !sessions.is_empty() => {}
+                }
             }
         }));
         let (st, srv) = (state.clone(), servers.clone());
@@ -305,11 +377,29 @@ impl ClientHost {
         let update = {
             let mut st = self.state.lock().unwrap();
             let (hb, lease, retain) = (st.cfg.heartbeat_ms, st.cfg.lease_ms, st.cfg.retain_ms);
+            if st.store.is_some() && st.clients.contains_key(&id) {
+                let now = st.clock.ms();
+                let h = st.clients.get_mut(&id).unwrap();
+                h.stopped = false;
+                h.owner.change(|old| *old = row);
+                let held: Vec<u32> = h.owner.row().resources.iter().filter(|it| h.table.holder(it.item).is_some()).map(|it| it.item).collect();
+                for item in held {
+                    h.owner.set_available(item, false);
+                }
+                let update = h.owner.poll(now);
+                st.persist().expect("persistent owner add failed; host fenced");
+                drop(st);
+                if let Some(u) = update {
+                    self.servers.dir_send(&u);
+                }
+                return id;
+            }
             let incarnation = now_ms().max(st.clients.get(&id).map_or(0, |h| h.owner.row().incarnation + 1));
             let mut owner = Owner::new(row, incarnation, hb);
             let now = st.clock.ms();
             let first = owner.poll(now);
             st.clients.insert(id, Hosted { owner, table: ClaimTable::new(lease, retain), stopped: false });
+            st.persist().expect("persistent owner add failed; host fenced");
             first
         };
         if let Some(u) = update {
@@ -323,10 +413,12 @@ impl ClientHost {
         let update = {
             let mut st = self.state.lock().unwrap();
             let now = st.clock.ms();
-            st.clients.get_mut(&id).filter(|h| !h.stopped).and_then(|h| {
+            let update = st.clients.get_mut(&id).filter(|h| !h.stopped).and_then(|h| {
                 h.owner.change(f);
                 h.owner.poll(now)
-            })
+            });
+            st.persist().expect("persistent owner change failed; host fenced");
+            update
         };
         if let Some(u) = update {
             self.servers.dir_send(&u);
@@ -335,7 +427,21 @@ impl ClientHost {
 
     /// The client says it is going offline, and is removed from this host.
     pub fn leave(&self, id: ClientId) {
-        let update = self.state.lock().unwrap().clients.remove(&id).filter(|h| !h.stopped).map(|mut h| h.owner.leave());
+        let update = {
+            let mut st = self.state.lock().unwrap();
+            let update = if st.store.is_some() {
+                // Retain holders even when this resource leaves: reusing the ID
+                // or restarting must not revoke a lease already in use.
+                st.clients.get_mut(&id).filter(|h| !h.stopped).map(|h| {
+                    h.stopped = true;
+                    h.owner.leave()
+                })
+            } else {
+                st.clients.remove(&id).filter(|h| !h.stopped).map(|mut h| h.owner.leave())
+            };
+            st.persist().expect("persistent owner leave failed; host fenced");
+            update
+        };
         if let Some(u) = update {
             self.servers.dir_send(&u);
         }
@@ -366,7 +472,9 @@ impl ClientHost {
         let now = st.clock.ms();
         let h = st.clients.get_mut(&item.owner)?;
         h.table.expire(&mut h.owner, now);
-        h.table.holder(item.item)
+        let holder = h.table.holder(item.item);
+        st.persist().expect("persistent owner expiry failed; host fenced");
+        holder
     }
 
     /// Every grant made so far (only with `record_grants`).
@@ -407,6 +515,12 @@ impl ClientHost {
         for h in st.clients.values_mut() {
             h.table.set_lease_ms(lease_ms);
         }
+        st.persist().expect("persistent owner configuration failed; host fenced");
+    }
+
+    /// An I/O failure stops heartbeats and grants until recovery from disk.
+    pub fn storage_error(&self) -> Option<String> {
+        self.state.lock().unwrap().storage_error.clone()
     }
 
     /// Every hosted client leaves, then the listener closes.
@@ -530,6 +644,76 @@ mod tests {
     use super::*;
     use crate::client::ClientConfig;
     use crate::types::ResourceKind;
+    use std::sync::atomic::AtomicUsize;
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    fn state_dir() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("rm-persistent-host-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
+    }
+
+    async fn persistent(path: &Path, cfg: HostConfig) -> ClientHost {
+        // Aborting listener tasks releases their connection tasks and OS lock
+        // on the next scheduler turn, rather than leaking live claim sessions.
+        for _ in 0..100 {
+            match ClientHost::start_persistent("127.0.0.1:0", None, Client::connect(&[], ClientConfig::default()), cfg.clone(), path).await {
+                Ok(host) => return host,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => tokio::time::sleep(Duration::from_millis(5)).await,
+                Err(e) => panic!("persistent owner startup: {e}"),
+            }
+        }
+        panic!("old persistent owner did not release its OS lock");
+    }
+
+    #[tokio::test]
+    async fn persistent_owner_restart_preserves_a_grant_even_with_shorter_new_leases() {
+        let path = state_dir();
+        let cfg = HostConfig { lease_ms: 2_000, ..HostConfig::default() };
+        let host = persistent(&path, cfg).await;
+        host.add(resource(40, ResourceKind::Pump));
+        let item = ResourceRef { owner: 40, item: 0 };
+        let r1 = RequestId { client: 1, seq: 1 };
+        let r2 = RequestId { client: 2, seq: 1 };
+        let first = DirectClaim::run(1, r1, 1, &[(item, host.addr().to_string())], RoundConfig::default()).await;
+        assert!(first.holds_all());
+        let old_incarnation = host.row(40).unwrap().incarnation;
+        drop(host);
+        let recovered = persistent(&path, HostConfig { lease_ms: 10, ..HostConfig::default() }).await;
+        assert!(recovered.row(40).unwrap().incarnation > old_incarnation);
+        assert_eq!(recovered.holder(item), Some((r1, 1)));
+        // Re-adding a row or leaving/rejoining cannot erase an outstanding hold.
+        recovered.leave(40);
+        recovered.add(resource(40, ResourceKind::Pump));
+        assert!(!recovered.row(40).unwrap().resources[0].available);
+        let other = DirectClaim::run(2, r2, 1, &[(item, recovered.addr().to_string())], RoundConfig::default()).await;
+        assert_eq!(other.round.state(), RoundState::Failed);
+        assert!(first.holds_all(), "old consumer's valid lease still exists");
+        drop(other);
+        drop(recovered);
+        drop(first);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn persistent_write_failure_returns_no_grant_and_fences_following_claims() {
+        let path = state_dir();
+        let host = persistent(&path, HostConfig::default()).await;
+        host.add(resource(41, ResourceKind::Medic));
+        // A real filesystem create failure, without mocks or changing other data.
+        std::fs::create_dir(path.join("owners.next")).unwrap();
+        let item = ResourceRef { owner: 41, item: 0 };
+        let cfg = RoundConfig { retry_ms: 10, tries: 2 };
+        let claim = DirectClaim::run(1, RequestId { client: 1, seq: 1 }, 1, &[(item, host.addr().to_string())], cfg).await;
+        assert_eq!(claim.round.state(), RoundState::Failed);
+        assert!(claim.round.refusals().is_empty(), "no successful response may precede durability");
+        assert!(host.storage_error().is_some());
+        let durable = host.state.lock().unwrap().store.as_ref().unwrap().load().unwrap();
+        assert!(durable[0].table.holder(0).is_none(), "unacknowledged hold was not in the old checkpoint");
+        drop(claim);
+        drop(host);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     fn resource(id: ClientId, kind: ResourceKind) -> Row {
         let item = ResourceItem { item: 0, kind, quantity: 1, available: true };

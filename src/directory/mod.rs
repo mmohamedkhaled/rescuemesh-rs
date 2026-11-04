@@ -21,6 +21,7 @@
 //! D77-D83).
 
 pub mod claim;
+mod durable;
 pub mod msg;
 pub mod net;
 pub mod owner;

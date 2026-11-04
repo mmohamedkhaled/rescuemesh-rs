@@ -19,12 +19,13 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::msg::{ClaimMsg, Claimer, RefuseReason, ResourceRef};
 use super::owner::Owner;
 use crate::types::RequestId;
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Holder {
     request: RequestId,
     attempt: u32,
@@ -38,7 +39,7 @@ struct Holder {
     version: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimStats {
     pub granted: u64,
     /// Claims answered with a grant the requester already had.
@@ -57,6 +58,7 @@ pub struct ClaimStats {
 }
 
 /// The owner's record of who holds each of its items.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ClaimTable {
     lease_ms: u64,
     /// How long the highest attempt seen for a request is remembered.
@@ -68,6 +70,21 @@ pub struct ClaimTable {
 }
 
 impl ClaimTable {
+    /// A recovered owner's monotonic clock starts afresh. Conservatively keep
+    /// every saved holder for its whole original grant length; never trust a
+    /// wall clock or shorten an old grant because the configuration changed.
+    pub(crate) fn recover(&mut self, owner: &mut Owner, now_ms: u64) {
+        for (item, h) in &mut self.holders {
+            let duration = h.until_ms.saturating_sub(h.since_ms).max(1);
+            h.since_ms = now_ms;
+            h.until_ms = now_ms.saturating_add(duration);
+            owner.set_available(*item, false);
+        }
+        for (_, seen_ms) in self.attempts.values_mut() {
+            *seen_ms = now_ms;
+        }
+    }
+
     /// `lease_ms` comes from the shared configuration (`SharedConfig::lease_ms`); `retain_ms` should be
     /// at least as long as a request can be retried (`SharedConfig::retain_ms`).
     pub fn new(lease_ms: u64, retain_ms: u64) -> Self {
