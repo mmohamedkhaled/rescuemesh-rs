@@ -1,6 +1,6 @@
 # Independently paced six-PC overload tests
 
-**Status: queued**, captured **2026-11-04T14:02:44.133398+02:00**. Recorded trial results: **0/45**.
+**Status: queued**, captured **2026-11-04T14:34:53.749534+02:00**. Recorded trial results: **0/45**.
 
 This sweep is installed and queued behind the existing eight-hour campaign. It starts only after the preceding workloads, native storage audit and analysis have stopped. The physical rate trials have not run yet.
 
@@ -11,6 +11,8 @@ A slow response never delays the next scheduled arrival. The three generators sp
 Recorded metrics include actual starts, successful completions, native request timeouts, generator misses, retries, p50/p95/p99 and scheduled-to-response delay, server queue/log backlog, process memory, internal rejected-command events and post-load recovery. **The protocol exposes no explicit overload-rejection response**; server rejection counts are **unobservable**, rather than reported as zero or inferred from internal rejected commands. Successful-response percentiles are conditional on success; failed/timed-out requests remain explicit.
 
 Recovery requires three consecutive 5s windows with >=99% low-rate probes completing by window end, p95 <= max(2x baseline p95,20ms), no outstanding target RPCs, and sampled server queues/log gaps back within baseline bounds. Missing samples cannot establish recovery. A client timeout alone is not server recovery. An unrecovered case is reported as not recovered within 120 seconds. Final convergence and stopped-store replay are recorded separately.
+
+A [recorded worker correction](queued-worker-upgrade.json) was applied while queued, before any physical rate trial. Original supervisor/guard behavior and the preceding eight-hour schedule are preserved. Post-overload admin timeouts remain recorded availability findings.
 
 The new suite has its own exact-root guard, a five-hour maximum workload budget and scoped cleanup. It preserves all performance findings, generator-limited cases and controlled capacity stops. Demonstrated conflicting replica state, invalid accounting, unreachable hosts or failed cleanup stop the sweep. Protocol binaries and existing request deadlines are unchanged. The preceding eight-hour schedule is not restarted or extended.
 

@@ -1,5 +1,5 @@
 {
-  "revision": "96824b1a240801768aa11707330033f8f7edcdad",
+  "revision": "e44467957d951efae9ace8e0c9c89bc130c93f05",
   "sha256": {
     "tools/compare_summ.py": "a5d9a4985508308b1fd216bed6b3e8c3af275f35e8c1049a18e67d89c1fe440a",
     "tools/direct_summ.py": "88ba767f39c035a9a2268bc69457a7c076e9a2e060d34d8966f13b2995de2659",
@@ -19,11 +19,12 @@
     "tools/physical_clock_audit.py": "b04ae5d297efe65823732827cf2a5dce5ed692304e4ffd3dfb83e52778efebba",
     "tools/physical_followup.py": "8a78a8659c0f6cbbd85a8f2187642063871fffb446b94333f67e20a2c7263830",
     "tools/physical_inventory_retest.py": "f02f33399b1d9a66ba02874a3b46c7ceb06b69ec6c5d18acd8a352d3371b34f6",
-    "tools/physical_openloop.py": "05569137a53b1ca2b8342bd4c81325f2db98639e69b95578c564c09fc0b953bb",
+    "tools/physical_openloop.py": "4f90c70a5238b780eff46f0db45bf64cb4b82e67de7c6d79c48e7c9eedd79716",
     "tools/physical_openloop_prepare.py": "ac3b5809ab33306388e4aa2749562c947c07771d007df35ea03067f52e730103",
-    "tools/physical_openloop_publish.py": "1fcab2c427e2fe47ea212b899a3233bf7a4792fd5bf287658f3beae6e86b169a",
+    "tools/physical_openloop_publish.py": "c70363acb4af3b449d22754aed8eb50a3dc80dac0d1a3480e0341e204ca7d0dc",
     "tools/physical_openloop_report.py": "a9b3fde6c921ea72d8493f0bc5465b470d43ee9d06b632a94023377bdb1ada4f",
     "tools/physical_openloop_stage.py": "ed03301f9212d2890c134184e4f5203e3843eab721b40279f9206809547b0be1",
+    "tools/physical_openloop_upgrade_queued.py": "b0f554348bbbcee4dbd1b83e1ce9096129cae2d3f08e15b54dbcd7b600309349",
     "tools/physical_performance.py": "0ab86228b52bbce872b88074f4a363727769b7b4e43f81315116a4d16de135b0",
     "tools/physical_performance_collect.py": "eeb4e4c829c7244af56a36f25e975e33f84c895072c0cd92685b7ca6c148f7fa",
     "tools/physical_performance_copy.py": "4795e2c6e62f70cec6c6c3214dcb59481fdba32b7a73010a4c3f990b3d086ef5",
@@ -48,7 +49,7 @@
     "tools/test_physical_24h.py": "d0f18d78a5a6c7eb7035bd87ab2544283e93af00aba28d1c09f600e4bcaced40",
     "tools/test_physical_campaign.py": "f4a580c43f4aa11e7964d1dda066d44e30d0cde5c8b23821cc5cc0418c31b44b",
     "tools/test_physical_campaign_monitor.py": "bafd5383404ae8f07a7210cfc597ba37cc903be122b648200f897888c4f743a8",
-    "tools/test_physical_openloop.py": "fed7f418350d94215c21d882ed4bbe60e65539ed9c9455bc504634b30443d491",
+    "tools/test_physical_openloop.py": "c8e968be877e30038bfd0320d035bf60d8b8894469c1fa11148a3b7986b76231",
     "tools/test_physical_performance_report.py": "be0b1f8c9778f71a60491f617d5782d33b452b157885e379d1dd3f3e08b1388f",
     "tools/test_physical_report.py": "2df9060730bd99b3ca5f00bf6a78b24d26e5a90501012161f9165fbdf6cfd81e",
     "tools/test_physical_resilience.py": "94337c9a4f88f6ef87ea3e1d9bf373ff69eb31ff3df3e0f9fe5b9b9b34d2fe9f",
@@ -63,5 +64,7 @@
   "generator_sha256": {
     "raft": "8b5efea27dba6f567cf7f68359f72cdf8ab9db30c3d7cb06c940be64320bd61a",
     "direct": "9d03635fb1ea554dfcebb5844ca126181fd25e35bd084413dccf06a961bb7ab2"
-  }
+  },
+  "supervisor_revision": "96824b1a240801768aa11707330033f8f7edcdad",
+  "queued_worker_revision": "e44467957d951efae9ace8e0c9c89bc130c93f05"
 }

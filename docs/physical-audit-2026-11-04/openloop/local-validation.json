@@ -286,8 +286,7 @@
     ]
   },
   "python_regressions": {
-    "passed": 60,
-    "log_sha256": "add6fad7a2560ab23b70a93134cf56b5ab2ff68ec1921cab7aa57b718b56f499"
+    "passed": 62
   },
   "rust_allocation_test": {
     "passed": true,
@@ -298,5 +297,17 @@
     "raft": "8b5efea27dba6f567cf7f68359f72cdf8ab9db30c3d7cb06c940be64320bd61a",
     "direct": "9d03635fb1ea554dfcebb5844ca126181fd25e35bd084413dccf06a961bb7ab2"
   },
-  "harness_revision": "96824b1a240801768aa11707330033f8f7edcdad"
+  "harness_revision": "96824b1a240801768aa11707330033f8f7edcdad",
+  "queued_worker_correction": {
+    "previous_revision": "96824b1a240801768aa11707330033f8f7edcdad",
+    "worker_revision": "e44467957d951efae9ace8e0c9c89bc130c93f05",
+    "unchanged_supervisor_guard_ast": true,
+    "native_inputs_unchanged": true,
+    "actual_native_admin_reply_replays": [
+      "raft",
+      "paxos",
+      "direct"
+    ],
+    "regression": "Post-overload admin timeouts/malformed status are recorded availability findings; raw arithmetic and proven conflicting-state checks remain strict."
+  }
 }
