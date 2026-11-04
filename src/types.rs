@@ -581,6 +581,10 @@ pub enum AdminReq {
     },
     /// Directory mode: this server's own records of confirmed requests, for `rm-ctl check`.
     Confirmed,
+    /// Trace events after this position (`--trace-every`).
+    Trace {
+        after: u64,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -589,6 +593,42 @@ pub enum AdminResp {
     Ok,
     Err(String),
     Confirmed(Vec<ConfirmedRow>),
+    /// `enabled` is false if this node was started without `--trace-every`.
+    Trace {
+        enabled: bool,
+        next: u64,
+        events: Vec<TraceEvent>,
+    },
+}
+
+/// One step of one request on one server, for the live view (`node/trace.rs`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TraceEvent {
+    pub seq: u64,
+    pub t_ms: u64,
+    pub request: RequestId,
+    pub kind: TraceKind,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum TraceKind {
+    /// The client's request reached this server. `retry`: this server had it already.
+    RequestIn { retry: bool, incident: IncidentSpec },
+    /// This server's own bid, and the six normalized measurements behind it.
+    BidOut { attempt: u32, cost: u32, components: [u32; 6] },
+    BidIn { attempt: u32, from: NodeId, cost: u32 },
+    /// This server's decision from the bids it holds. `late`: a bid after the decision changed it.
+    Decided { attempt: u32, winner: Option<NodeId>, bids: Vec<(NodeId, u32)>, late: bool },
+    PlanStart { attempt: u32 },
+    /// A resource's owner answered this server's claim.
+    ClaimAnswer { attempt: u32, owner: u64, item: u32, granted: bool, reason: Option<String> },
+    PlanSent { attempt: u32, plan: Plan },
+    TakeIn { worker: NodeId, attempt: u32 },
+    NotTakenIn { worker: NodeId, attempt: u32 },
+    /// This server asked for a record in the shared log.
+    LogProposed { what: String },
+    /// A record reached this server's copy of the log, at this position.
+    LogApplied { position: Index, origin: NodeId, what: String },
 }
 
 /// One request a server knows the outcome of: which plan the client took. `plan_hash` stands for the

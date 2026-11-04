@@ -174,6 +174,10 @@ impl Node {
     /// a retry of one whose plan this server has sent gets that plan again; otherwise this server waits
     /// with the client and takes part in the bidding.
     pub(super) fn d_submit(&mut self, id: RequestId, spec: IncidentSpec, reply: ReplyTx) {
+        if self.tracing(id) {
+            let retry = self.dreqs.get(&id).is_some_and(|d| d.spec.is_some());
+            self.trace(id, TraceKind::RequestIn { retry, incident: spec.clone() });
+        }
         if let Some((worker, attempt, plan)) = self.d_outcome(id) {
             self.send_reply(&reply, id, OpResult::Plan { plan, worker, attempt });
             return;
@@ -210,6 +214,10 @@ impl Node {
         }
         let policy = self.sm.config.policy;
         let bid = (policy == Policy::Metric && self.can_bid(exclude)).then(|| self.make_bid());
+        if let Some(entry) = bid.as_ref().filter(|_| self.tracing(request)) {
+            let (cost, components) = (entry.cost, self.mon.components(&self.sm.config, 0));
+            self.trace(request, TraceKind::BidOut { attempt, cost, components });
+        }
         let (now, me, window) = (self.clock.ms(), self.id(), self.cfg.bid_window_ms);
         let d = self.dreqs.get_mut(&request).unwrap();
         let r = d.attempts.entry(attempt).or_insert_with(|| DRound::new(exclude));
@@ -244,6 +252,7 @@ impl Node {
         }
         let now = self.clock.ms();
         let (request, attempt) = (bid.request, bid.attempt);
+        self.trace(request, TraceKind::BidIn { attempt, from, cost: bid.entry.cost });
         let d = self.dreqs.entry(request).or_insert_with(|| DReq::new(now));
         let newest = d.attempts.keys().next_back().map_or(true, |a| attempt >= *a);
         let has_spec = d.spec.is_some();
@@ -299,6 +308,8 @@ impl Node {
         r.decided_at = Some(now);
         r.winner = winner;
         let bid_at = r.bid_at;
+        let bids = counted.iter().map(|(n, b)| (*n, b.cost)).collect();
+        self.trace(request, TraceKind::Decided { attempt, winner, bids, late: false });
         if winner == Some(me) && self.can_serve() {
             self.d_start(request, attempt, bid_at);
         }
@@ -321,6 +332,8 @@ impl Node {
         r.winner = new;
         // The new winner has only just started: its time for overdue work counts from now.
         r.decided_at = Some(now);
+        let bids = counted.iter().map(|(n, b)| (*n, b.cost)).collect();
+        self.trace(request, TraceKind::Decided { attempt, winner: new, bids, late: true });
         if old == Some(me) && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_none()) {
             self.counters.late_bid_stops += 1;
             self.log.write("late_bid_stop", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "winner": new }));
@@ -337,6 +350,7 @@ impl Node {
             }
             self.d_stop(request, "replaced");
         }
+        self.trace(request, TraceKind::PlanStart { attempt });
         self.enqueue(request, attempt, bid_at);
         if self.cfg.record == RecordMode::Background {
             if let Some(incident) = self.incident_spec(request) {
@@ -379,6 +393,7 @@ impl Node {
         let me = self.id();
         let Some(job) = self.my_jobs.get_mut(&request).filter(|j| j.attempt == attempt) else { return };
         job.sent = Some((plan.clone(), claimed));
+        self.trace(request, TraceKind::PlanSent { attempt, plan: plan.clone() });
         let result = OpResult::Plan { plan, worker: me, attempt };
         if let Some(w) = self.waiters.get(&request) {
             for r in &w.replies {

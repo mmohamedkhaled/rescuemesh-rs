@@ -167,3 +167,32 @@ The evidence root contains subdirectories with the campaign runner's `audit.json
 With the updated dashboard running, `python -B dashboard/audit_browser_check.py` checks the
 actual 30-repeat durability variants, condition-preserving CSV export, chart colors, report
 assets and mobile layout, then prints `report.pdf` using optional Playwright/Chromium.
+
+## Live view
+
+A separate page that watches three running servers and shows requests moving between them. It starts no servers
+of its own, so the same page works on one machine and on the lab machines. Click a bright dot, or a request in the
+bottom row: it grows into a card with that request's real bids, plan, `Take` messages and shared-log slots.
+
+On this machine:
+
+```bash
+scripts/live-demo.sh      # then open http://127.0.0.1:8770; Ctrl-C stops everything
+```
+
+On the lab machines, start the servers with the trace, then run the page on a client machine:
+
+```bash
+scripts/ssh-cluster.sh start --resources directory --trace-every 4
+python3 dashboard/live.py --nodes host1:7001,host2:7001,host3:7001 --advertise <this machine>:7400
+```
+
+What is real and what is drawn:
+
+- **Real:** every number and card comes from the servers. `--trace-every N` makes each server record every N-th
+  request (`src/node/trace.rs`), read through the control channel. Requests sent from the page are always traced.
+- **Drawn:** the dots are slowed down so that eyes can follow them, and bright dots start a moment after the real
+  request. Each card shows the real times. Dim dots stand for the real rate and carry no data. A request's client
+  machine is not reported, so its lane comes from its user ID.
+- **Measure with the trace off.** It is off unless `--trace-every` is given, and its cost has not been measured.
+- `failed` in the top bar comes from `rm-load`'s summary, when a load started from the page finishes.

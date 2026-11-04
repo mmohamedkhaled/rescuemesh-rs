@@ -44,6 +44,7 @@ use crate::types::*;
 use crate::util::{now_ms, now_us, Clock, FirstSeen, SplitMix64};
 
 mod direct;
+mod trace;
 use direct::{Confirmed, DReq};
 
 /// How often an unapplied command is sent again, and how many times.
@@ -159,6 +160,8 @@ pub struct NodeConfig {
     pub claim_margin_ms: u64,
     /// Directory mode: record `Started` and `Taken` in the shared log, or not (D84-).
     pub record: RecordMode,
+    /// Keep a trace of every N-th request for the live view; 0: no trace (`node/trace.rs`).
+    pub trace_every: u64,
 }
 
 impl NodeConfig {
@@ -181,6 +184,7 @@ impl NodeConfig {
             dir_expiry_ms: 6_000,
             claim_margin_ms: 500,
             record: RecordMode::Background,
+            trace_every: 0,
         }
     }
 }
@@ -400,6 +404,7 @@ pub struct Node {
     job_tx: std::sync::mpsc::Sender<Job>,
     slow: Slowdown,
 
+    trace: Option<trace::Trace>,
     next_seq: u64,
     pending: HashMap<u64, PendingCmd>,
     rounds: HashMap<RequestId, Round>,
@@ -618,6 +623,7 @@ impl Node {
         let answers = events_tx.clone();
         let claim_net = ClaimNet::new(Arc::new(move |m| drop(answers.send(Event::Claim(m)))), silent.clone(), stats.clone());
         let dir = Directory::new(DirConfig { heartbeat_ms: cfg.dir_heartbeat_ms, expiry_ms: cfg.dir_expiry_ms, ..DirConfig::default() }, now);
+        let trace = (cfg.trace_every > 0).then(|| trace::Trace::new(cfg.trace_every));
         let node = Node {
             mon: LoadMon::new(cfg.workers as u32, cfg.system_cpu),
             rng: SplitMix64::from_time(cfg.id as u64),
@@ -633,6 +639,7 @@ impl Node {
             net,
             silent,
             chaos,
+            trace,
             stats,
             job_tx,
             slow,
@@ -896,12 +903,14 @@ impl Node {
                 self.counters.takes += 1;
                 self.stats.add(MsgClass::ClientOut, 0);
                 let _ = reply.send(NodeReply::TakeAck { request });
+                self.trace(request, TraceKind::TakeIn { worker, attempt });
                 if self.direct() {
                     self.d_confirm(request, worker, attempt, plan, direct::Source::Client);
                 }
             }
             Event::NotTaken { request, worker, attempt, plan } => {
                 self.counters.not_taken_in += 1;
+                self.trace(request, TraceKind::NotTakenIn { worker, attempt });
                 if self.direct() {
                     self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
                 }
@@ -944,6 +953,9 @@ impl Node {
     /// Send a command to the shared log and keep retrying until this node sees it applied.
     /// Every command is conditional, so a duplicate caused by a retry is harmless.
     fn submit(&mut self, kind: CmdKind) -> u64 {
+        if let Some((request, what)) = trace::about(&kind) {
+            self.trace(request, TraceKind::LogProposed { what: what.to_string() });
+        }
         self.next_seq += 1;
         let seq = self.next_seq;
         let cmd = Command { origin: self.id(), seq, ts_ms: now_ms(), kind };
@@ -1007,6 +1019,9 @@ impl Node {
             Apply::Entry(e) => e,
         };
         let outcome = self.sm.apply(e.index, &e.cmd);
+        if let Some((request, what)) = trace::about(&e.cmd.kind) {
+            self.trace_log(request, TraceKind::LogApplied { position: e.index, origin: e.cmd.origin, what: what.to_string() });
+        }
         let mine = e.cmd.origin == self.id();
         if mine {
             self.pending.remove(&e.cmd.seq);
@@ -1677,6 +1692,14 @@ impl Node {
             ClaimMsg::Granted { request, attempt, plan, .. } | ClaimMsg::Refused { request, attempt, plan, .. } => (*request, *attempt, *plan),
             ClaimMsg::Claim { .. } | ClaimMsg::Release { .. } => return,
         };
+        if self.tracing(request) {
+            let (granted, reason) = match &msg {
+                ClaimMsg::Refused { reason, .. } => (false, Some(format!("{reason:?}"))),
+                _ => (true, None),
+            };
+            let item = msg.item();
+            self.trace(request, TraceKind::ClaimAnswer { attempt, owner: item.owner, item: item.item, granted, reason });
+        }
         let of = |r: &ClaimRound| (r.request, r.attempt, r.plan) == (request, attempt, plan);
         let releases = if let Some(c) = self.claiming.get_mut(&request).filter(|c| of(&c.round)) {
             c.round.on_answer(&msg)
@@ -2077,6 +2100,13 @@ impl Node {
                 }
             }
             AdminReq::Confirmed => AdminResp::Confirmed(self.confirmed_rows()),
+            AdminReq::Trace { after } => match &self.trace {
+                Some(t) => {
+                    let (next, events) = t.read(after);
+                    AdminResp::Trace { enabled: true, next, events }
+                }
+                None => AdminResp::Trace { enabled: false, next: after, events: Vec::new() },
+            },
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {

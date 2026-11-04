@@ -15,6 +15,8 @@ struct Input {
     admin: Option<AdminReq>,
     id: Option<RequestId>,
     op: Option<ClientOp>,
+    /// For `trace`: the position to read from on each node.
+    after: Option<Vec<u64>>,
 }
 
 async fn statuses(nodes: &[String], full: bool) -> Vec<Option<Box<NodeStatus>>> {
@@ -86,6 +88,22 @@ async fn execute(input: Input) -> Result<Value, String> {
                 }
             }
             Err(last)
+        }
+        // Request IDs go out as text: a client ID does not fit a JavaScript number.
+        "trace" => {
+            let after = input.after.unwrap_or_else(|| vec![0; 3]);
+            let mut out = Vec::new();
+            for (i, addr) in input.nodes.iter().enumerate() {
+                let from = after.get(i).copied().unwrap_or(0);
+                out.push(match admin(addr, AdminReq::Trace { after: from }).await {
+                    Ok(AdminResp::Trace { enabled, next, events }) => {
+                        let events: Vec<Value> = events.iter().map(|e| json!({"t": e.t_ms, "node": i + 1, "request": e.request.to_string(), "kind": e.kind})).collect();
+                        json!({"enabled": enabled, "next": next, "events": events})
+                    }
+                    _ => json!({"enabled": false, "next": from, "events": [], "unreachable": true}),
+                });
+            }
+            Ok(json!({"nodes": out}))
         }
         _ => Err("unknown bridge action".into()),
     }
