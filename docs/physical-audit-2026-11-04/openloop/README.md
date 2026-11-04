@@ -1,6 +1,6 @@
 # Independently paced six-PC overload tests
 
-**Status: running**, captured **2026-11-04T17:20:03.639243+02:00**. Recorded trial results: **13/45**.
+**Status: running**, captured **2026-11-04T18:07:17.144947+02:00**. Recorded trial results: **24/45**.
 
 Current phase: `trial`. See [native controller state](status.json) and [per-trial report](report/report.md).
 

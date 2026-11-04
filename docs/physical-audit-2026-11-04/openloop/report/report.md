@@ -1,6 +1,6 @@
 # Independently paced physical overload sweep
 
-Status: **running**. Recorded trial results: **13**. Missing analysis remains explicit through failed full-arrival accounting.
+Status: **running**. Recorded trial results: **24**. Missing analysis remains explicit through failed full-arrival accounting.
 
 Each fresh cluster receives a 15s/100-rps baseline, a 20s target pulse, then 120s/100-rps recovery probes and a 70s drain. Rates are aggregate across three client PCs. Three repetitions are planned per method/rate. Every planned arrival is accounted for, including generator misses.
 
@@ -19,6 +19,17 @@ Each fresh cluster receives a 15s/100-rps baseline, a 20s target pulse, then 120
 | direct | 10000 | 1 | 9999.60 | 483.05 | 189163 | 0 | 44089.68 | n/a | performance-findings |
 | raft | 10000 | 1 | 9999.70 | 565.20 | 188697 | 0 | 10825.67 | n/a | performance-findings |
 | paxos | 20000 | 1 | 19999.40 | 223.45 | 395533 | 0 | 9356.53 | n/a | performance-findings |
+| direct | 20000 | 1 | 19999.65 | 308.30 | 393828 | 0 | 15612.68 | n/a | performance-findings |
+| raft | 20000 | 1 | 19999.70 | 352.70 | 392946 | 0 | 5922.94 | n/a | performance-findings |
+| direct | 1000 | 2 | 999.95 | 999.75 | 0 | 0 | 37.87 | 15.00 | passed |
+| raft | 1000 | 2 | 999.95 | 999.45 | 0 | 0 | 34.01 | 15.00 | passed |
+| paxos | 1000 | 2 | 1000.00 | 997.35 | 0 | 0 | 1062.27 | 15.00 | passed |
+| direct | 2000 | 2 | 1999.95 | 1470.00 | 0 | 0 | 14336.58 | 25.00 | performance-findings |
+| raft | 2000 | 2 | 1999.85 | 1481.20 | 0 | 0 | 16796.12 | 25.00 | performance-findings |
+| paxos | 2000 | 2 | 2000.00 | 852.30 | 18608 | 0 | 18617.81 | n/a | performance-findings |
+| direct | 5000 | 2 | 4999.85 | 771.45 | 81248 | 0 | 57207.68 | n/a | performance-findings |
+| raft | 5000 | 2 | 4999.80 | 644.35 | 86974 | 0 | 15462.99 | n/a | performance-findings |
+| paxos | 5000 | 2 | 4999.95 | 628.55 | 87432 | 0 | 14716.67 | n/a | performance-findings |
 
 Actual input is application RPC starts, not a server-acceptance count. Middleware multicasts to three peers and retries. Server received-frame counters include retried requests and direct Take/NotTaken messages. Explicit server overload rejection is unobservable; internal rejected-command events are reported separately. Successful-response percentiles exclude failures, whose counts and raw records remain explicit. Recovery requires low-rate probes and sampled server backlog to return to baseline bounds for three consecutive 5s windows; a client timeout alone is not recovery.
 
