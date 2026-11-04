@@ -27,7 +27,17 @@ pub(crate) struct DurableStore {
 
 impl DurableStore {
     pub fn open(dir: &Path) -> io::Result<Self> {
+        // Persist newly created directory entries before any grant can depend
+        // on this path surviving a crash. Syncing only the final directory does
+        // not persist the entry that names it in its parent.
+        #[cfg(unix)]
+        let created: Vec<PathBuf> = dir.ancestors().take_while(|p| !p.as_os_str().is_empty() && !p.exists()).map(Path::to_path_buf).collect();
         fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        for path in created.iter().rev() {
+            let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+            File::open(parent)?.sync_all()?;
+        }
         let existed = dir.join("owner.lock").exists();
         let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("owner.lock"))?;
         lock.try_lock_exclusive()?;
@@ -35,7 +45,7 @@ impl DurableStore {
         if existed && !dir.join("owners.bin").exists() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "owner checkpoint is missing; refusing to assume grants were empty"));
         }
-        if !existed {
+        if !dir.join("owners.bin").exists() {
             store.save(&[])?;
         }
         Ok(store)
@@ -150,6 +160,18 @@ mod tests {
         drop(store);
         fs::remove_file(path.join("owners.bin")).unwrap();
         assert!(DurableStore::open(&path).is_err());
+        fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn a_recreated_lock_file_does_not_erase_an_existing_checkpoint() {
+        let path = fixture();
+        let mut store = DurableStore::open(&path).unwrap();
+        store.save(&[owner(7)]).unwrap();
+        drop(store);
+        fs::remove_file(path.join("owner.lock")).unwrap();
+        let recovered = DurableStore::open(&path).unwrap();
+        assert_eq!(recovered.load().unwrap()[0].row.id, 7);
+        drop(recovered);
         fs::remove_dir_all(path).unwrap();
     }
 }
