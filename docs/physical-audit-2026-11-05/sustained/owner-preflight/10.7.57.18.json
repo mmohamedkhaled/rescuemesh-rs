@@ -1,0 +1,51 @@
+{
+  "host": "10.7.57.18",
+  "hostname": "cse-p07-2167-29",
+  "machine_id_sha256": "0dc1609f81394becc51ccb758cbb1fe2854f54988268aa807a4d090304cc9f01",
+  "status": "passed",
+  "binary_sha256": "04b902f1c77618edf98ff77d43fd70797c78960ea00fca97c7dcfcf7870e0bd6",
+  "process_crash": {
+    "abrupt_process_restart": true,
+    "availability_after_conservative_expiry": true,
+    "old_valid_lease_prevented_overlapping_grant": true,
+    "scope": "Real child-process kill and persistent owner recovery. Not a physical power cut or external actuator fencing.",
+    "smaller_new_lease_did_not_shorten_old_hold": true,
+    "status": "passed"
+  },
+  "storage_errors": {
+    "status": "passed",
+    "results": [
+      {
+        "errno": "EIO",
+        "injected_events": 1,
+        "no_grant_after_storage_error": true,
+        "operation": "write",
+        "status": "passed"
+      },
+      {
+        "errno": "ENOSPC",
+        "injected_events": 1,
+        "no_grant_after_storage_error": true,
+        "operation": "write",
+        "status": "passed"
+      },
+      {
+        "errno": "EIO",
+        "injected_events": 1,
+        "no_grant_after_storage_error": true,
+        "operation": "sync",
+        "status": "passed"
+      },
+      {
+        "errno": "ENOSPC",
+        "injected_events": 1,
+        "no_grant_after_storage_error": true,
+        "operation": "sync",
+        "status": "passed"
+      }
+    ],
+    "source_sha256": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
+    "binary_sha256": "04b902f1c77618edf98ff77d43fd70797c78960ea00fca97c7dcfcf7870e0bd6",
+    "scope": "Scoped Linux write/sync EIO and ENOSPC returns with delivered-event proof and no successful grant. No real disk filled or physical power cut."
+  }
+}

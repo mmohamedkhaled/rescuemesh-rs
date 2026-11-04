@@ -1,6 +1,6 @@
 # Sustained independently paced six-PC campaign
 
-Status: **running**, phase owner-recovery-preflight, completed **0/18**. Captured 2026-11-04T23:13:03.300536+00:00.
+Status: **running**, phase history-preflight, completed **0/18**. Captured 2026-11-04T23:13:30.138148+00:00.
 
 The plan is three methods × two rates × three repetitions: **18 fresh clusters**. Each 1k-RPC/s condition lasts **30 minutes**; each 10k-RPC/s overload condition lasts **5 minutes**. Each includes a 15s/100-rps baseline, 180s/100-rps recovery period and 70s drain. The nine-hour workload budget is a maximum, not a completed endurance claim.
 

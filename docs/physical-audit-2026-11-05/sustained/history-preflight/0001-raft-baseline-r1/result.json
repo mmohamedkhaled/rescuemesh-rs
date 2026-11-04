@@ -1,0 +1,13 @@
+{
+  "id": "0001-raft-baseline-r1",
+  "engine": "raft",
+  "condition": "baseline",
+  "repetition": 1,
+  "scenario": "semantic-history",
+  "workers": 2,
+  "node_flags": [
+    "--snapshot-every",
+    "100"
+  ],
+  "status": "running"
+}
