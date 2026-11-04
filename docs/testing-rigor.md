@@ -27,9 +27,12 @@ physical-history, per-rate and sustained-load evidence is still required for 9.
 
 ## Work and evidence
 
-- **Implemented; GitHub validation pending:** CI now gates all Rust targets,
+- **Core foundation validated in GitHub:** CI gates all Rust targets,
   faulted native histories, owner process recovery and scoped storage-error cases.
-  The local complete suite passes **249 tests**, alongside 77 harness regressions.
+  The complete Rust suite passes **249 tests**; the local harness passes 77 regressions.
+  [Successful foundation CI](https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41864956251)
+  covers the protocol/storage/history changes and 73 harness checks; the later
+  publisher-only additions have separate pending CI runs.
 - **Completed locally:** the independent completion-register history checker has
   17 adversarial regressions. **36 native TCP histories / 2,304 operations** cover
   Raft, Paxos and Direct, four conditions and three repetitions, with 36 injected
