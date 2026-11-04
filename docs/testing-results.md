@@ -15,9 +15,12 @@ physical semantic/owner trial**. A queued report optimization differed from the
 frozen harness checksum. The failed attempt is preserved; a separately named
 [replacement](physical-audit-2026-11-05/sustained/README.md) froze the optimized
 report before launch and started at **01:12 Cairo on 5 November**. Its six-host
-deployment and all six physical owner/storage preflights pass; the 36 physical
-histories and 18 sustained conditions remain in progress. The earlier overnight
-finish estimate no longer applies.
+deployment and all six physical owner/storage preflights passed. It then
+**stopped at 01:16 Cairo on 5 November**: 17 histories passed and one Direct
+status-read history violated the strict completion-register model. All 54
+collected stores pass a supplemental audit. **Zero sustained-rate trials ran**;
+[the original trace and contract context](physical-audit-2026-11-05/sustained/direct-status-finding.json)
+are preserved. Both earlier finish estimates are withdrawn.
 
 **Eight-hour campaign completed: 08:16:48–16:16:48 Cairo on 4 November.**
 [Final evidence](physical-audit-2026-11-04/autonomous-8h/README.md) records
@@ -49,7 +52,7 @@ aborted run with 29 passes and one harness error.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
-| Sustained follow-up, 5 November | **Running:** 18 planned sustained conditions after physical owner/storage and 36 client-history preflights | [Live status and evidence](physical-audit-2026-11-05/sustained/README.md) |
+| Sustained follow-up, 5 November | **Stopped before load:** six-host owner/storage preflights pass; 17 histories pass, one strict Direct-model finding; 54 stores pass replay; zero sustained cases | [Live status and evidence](physical-audit-2026-11-05/sustained/README.md) |
 | First sustained attempt, 4 November | **Aborted before trials:** frozen reporter checksum mismatch during deployment; preserved separately | [Original evidence and diagnosis](physical-audit-2026-11-04/sustained/README.md) |
 | Independently paced overload follow-up | **45/45 executed:** 9 passes, 36 performance findings; all input rates qualified; 135 stopped-store audits, zero unresolved failures | [Status, qualifications and raw evidence](physical-audit-2026-11-04/openloop/README.md), [method](physical-openloop.md) |
 | Autonomous 8-hour campaign | **Completed:** 163/163 passing trials, 14,273,762 completions, 163 independent analyses and 507 stopped-store audits; four one-hour soaks | [Launch, plan and monitoring proof](physical-audit-2026-11-04/autonomous-8h/README.md) |

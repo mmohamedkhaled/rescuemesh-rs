@@ -15,3 +15,26 @@ See [per-trial measurements](report/report.md), [controller state](status.json),
 [Download verified raw request evidence](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261105-sustained02). Reconstruct multipart archives in archive-manifest.json order and verify the complete SHA-256. Node WALs/events remain on the controller.
 
 Controller: cse1@10.7.57.215. Dedicated root: /home/cse1/rescuemesh-rs-campaign-20261105-sustained02. These tests do not establish physical power-cut safety, external actuator fencing or general service linearizability.
+
+## Physical preflight stopped before sustained load
+
+At **01:16 Cairo on 5 November**, this replacement stopped on its 18th physical
+history: **17 pass and one Direct silence case violates the strict completion-register
+model**. All six physical owner/storage preflights passed; **zero sustained-rate
+trials ran**. The earlier 8–10 AM estimate is withdrawn.
+
+The [finding and exact failing operations](direct-status-finding.json),
+[original history](history-preflight/0018-direct-silence-r2/client/history.jsonl) and
+[independent checker result](history-preflight/0018-direct-silence-r2/client/history-check.json)
+are preserved. The client received its plan, then one peer returned Assigned while
+the next two returned matching Completed results. Direct sends Take before
+returning the plan and retries its acknowledgments in the background (design
+log D86/D90); immediate globally consistent read-after-reply behavior is not
+established by this contract. The strong-model failure remains explicit. No
+conflicting taken plan or consensus-safety violation is inferred from this trace.
+
+A [separate post-stop storage audit](history-preflight/storage-audit-supplement.json)
+passes all 54 collected stores with no full-replay refusal. This supplemental
+audit was created after the immutable raw release, so it is provided here
+separately. Contract-aware Direct visibility qualification and the full sustained
+load campaign remain incomplete; no reliable new completion estimate is assigned.

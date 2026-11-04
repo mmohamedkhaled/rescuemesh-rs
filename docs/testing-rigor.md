@@ -67,8 +67,13 @@ physical-history and sustained-load evidence is still required for 9.
   deployment and waits for its scheduler proof even if its predecessor is idle.
   The [fresh replacement](physical-audit-2026-11-05/sustained/README.md) started
   at 01:12 Cairo on 5 November. Six distinct physical hosts pass their owner
-  process-crash and write/sync EIO/ENOSPC preflights. The 36 histories and 18
-  sustained conditions remain required evidence. A fresh window belongs only
+  process-crash and write/sync EIO/ENOSPC preflights. The replacement then stopped
+  on history 18: 17 pass, one Direct status-read trace violates the strict
+  completion-register model; all 54 collected stores pass a post-stop audit.
+  [Finding and documented contract context](physical-audit-2026-11-05/sustained/direct-status-finding.json).
+  Zero sustained-rate trials ran. Direct visibility qualification and the
+  sustained matrix remain required evidence; no 9/10 claim is made.
+  A fresh window belongs only
   to the new campaign; the failed
   attempt and preceding campaign deadlines remain unchanged.
 
