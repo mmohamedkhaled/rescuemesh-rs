@@ -66,7 +66,7 @@ class AutonomousCampaignTests(unittest.TestCase):
                     scheduled=Path(argv[argv.index('--trial')+1])
                     value=json.loads(scheduled.read_text())
                     save(scheduled.parent/'result.json',dict(value,status='passed'))
-                return Mock(poll=Mock(return_value=0))
+                return Mock(pid=12345,poll=Mock(return_value=0))
             args=SimpleNamespace(root=root,profile='focused',hours=.5,port=17941)
             with patch('physical_24h.focused_block',return_value=[trial]), \
                  patch('physical_24h.Performance.preflight'), \

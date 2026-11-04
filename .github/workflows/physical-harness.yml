@@ -28,7 +28,7 @@ jobs:
       - name: Check harness syntax
         run: >-
           python3 -m py_compile tools/physical_campaign.py tools/physical_report.py
-          tools/physical_24h.py tools/physical_24h_analysis.py
+          tools/physical_24h.py tools/physical_24h_analysis.py tools/physical_campaign_monitor.py
       - name: Run physical harness regressions without lab access
         env:
           PYTHONPATH: tools

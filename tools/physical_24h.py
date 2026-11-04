@@ -20,7 +20,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from physical_campaign import Campaign, CLOUD, CLIENTS
+from physical_campaign import Campaign, CLOUD, CLIENTS, complete_check
 from physical_performance import Performance
 from physical_resilience import Resilience
 from physical_topology import Topology, matrix as topology_matrix
@@ -34,6 +34,10 @@ def save(path, value):
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, indent=2) + '\n')
     temporary.replace(path)
+
+
+def heartbeat(root, phase, **extra):
+    save(root/'heartbeat.json',dict(time=time.time(),phase=phase,**extra))
 
 
 def block(repetition):
@@ -67,8 +71,57 @@ def block(repetition):
     # Exercise the protocol-specific snapshot contract before the longer matrix.
     snapshots = [next(t for t in cases if t['scenario']=='forced-snapshot' and t['engine']==engine)
                  for engine in ['raft','paxos','direct']]
-    return (snapshots + [t for t in cases if t['scenario'] not in ['forced-snapshot','soak']] +
-            [t for t in cases if t['scenario']=='soak'])
+    other = [t for t in cases if t['scenario'] not in ['forced-snapshot','soak']]
+    soaks = [next(t for t in cases if t['scenario']=='soak' and t['engine']==engine)
+             for engine in ['raft','paxos','direct']]
+    # Spread sustained load across the round instead of postponing every soak
+    # until after all stress/fault cases. Preserve every condition exactly once.
+    ordered = list(snapshots)
+    for i, soak in enumerate(soaks):
+        ordered.extend(other[i*len(other)//3:(i+1)*len(other)//3])
+        ordered.append(soak)
+    return ordered
+
+
+def performance_finding(path, result):
+    """Fail closed: only independently verified load-request failures can continue.
+
+    This does not infer the client error type from latency. The request remains
+    failed, and its deadline is unchanged. Safety, evidence and runner errors stop.
+    """
+    decision = dict(trial=result.get('id'), continue_campaign=False, time=time.time(),
+                    original_status=result.get('status'), reasons=[], raw_checks=[])
+    try:
+        assert result['status']=='failed', 'not a failed trial'
+        assert result['scenario'] in ['stress','scale','soak'], 'not a load-only condition'
+        assert result.get('runner') is None, 'specialized runner requires investigation'
+        assert not result.get('error') and not result.get('collection_error'), 'runner or collection error'
+        assert result.get('failed_requests',0)>0, 'no request-failure finding'
+        assert result.get('verification_error') == 'Raw arithmetic, request failure, or direct-outcome acknowledgement check failed', 'unrecognized verification failure'
+        nodes = json.loads((path/'nodes-after.json').read_text())
+        assert len(nodes)==3 and all(n and n['ready'] and not n['silent'] for n in nodes), 'peers not ready/unfenced'
+        assert all(set(n['eligible'])=={1,2,3} for n in nodes), 'complete eligibility missing'
+        assert complete_check((path/'check.txt').read_text(),result['engine']=='direct'), 'convergence/outcome check failed'
+        # Recompute from CSV rather than trusting the generic failed-result label.
+        import contextlib
+        import io
+        from verify_run import check
+        for client in range(1,4):
+            directory = path/f'client{client}'
+            summary = json.loads((directory/'summary.json').read_text())
+            assert summary.get('accept_conflicts')==0 and summary.get('take_unacked')==0, 'outcome conflict or missing acknowledgement'
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                valid, failed, late, unmet, incidents = check(str(directory))
+            decision['raw_checks'].append(dict(client=client, arithmetic_ok=valid, failed=failed,
+                                              late=late, unmet=unmet, incidents=incidents, detail=output.getvalue().strip(),
+                                              requests_sha256=hashlib.sha256((directory/'requests.csv').read_bytes()).hexdigest()))
+            assert valid, 'raw arithmetic disagrees'
+        assert sum(c['failed'] for c in decision['raw_checks'])==result['failed_requests'], 'failed-count mismatch'
+        decision.update(continue_campaign=True, classification='verified-load-request-failures',
+                        reasons=['Raw arithmetic, three-peer convergence and acknowledgement checks pass; failed requests remain findings.'])
+    except Exception as error:
+        decision['reasons'].append(str(error))
+    return decision
 
 
 def focused_block():
@@ -201,7 +254,9 @@ def guard(args):
             reason = 'three-consecutive-host-probe-failures'
         if (root/'STOP').exists():
             reason = 'operator-stop'
-        if time.time() >= schedule['deadline_unix_s']:
+        if (root/'guard-stop.json').exists():
+            reason = reason or json.loads((root/'guard-stop.json').read_text()).get('reason')
+        if time.time() >= schedule['deadline_unix_s'] and reason is None:
             reason = 'deadline'
         parent = Path(f'/proc/{args.controller_pid}/cmdline')
         alive = parent.exists() and str(root).encode() in parent.read_bytes()
@@ -235,6 +290,12 @@ def wait_for_deadline(root, deadline):
         if (root/'STOP').exists():
             return 'cancelled'
         if (root/'guard-stop.json').exists():
+            try:
+                reason=json.loads((root/'guard-stop.json').read_text()).get('reason')
+                if reason=='deadline' and time.time()>=deadline:
+                    return 'completed'
+            except (OSError,ValueError):
+                pass
             return 'aborted'
         if time.time() >= deadline:
             return 'completed'
@@ -260,6 +321,7 @@ def supervise(args):
                     stop_command='touch '+str(root/'STOP'), mechanism='detached setsid supervisor + independent deadline/capacity guard',
                     stop_on='safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline',
                     continuation='fresh case IDs and clusters; no failed case is retried or hidden')
+    schedule['continue_performance_findings'] = getattr(args,'continue_performance_findings',False)
     save(root/'schedule.json', schedule)
     env = SimpleNamespace(root=str(root), port=args.port, repeats=1)
     save(root/'status.json',dict(status='running',phase='preflight',completed=0,schedule=schedule))
@@ -275,6 +337,7 @@ def supervise(args):
     sequence = 0
     final = 'completed'
     try:
+        heartbeat(root,'preflight')
         Performance(env).preflight()
         round_no = 0
         while time.time() < schedule['deadline_unix_s']-180:
@@ -299,7 +362,12 @@ def supervise(args):
                 with (path/'worker.log').open('w') as log:
                     p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--root', str(root), '--port', str(args.port), '--trial', str(path/'scheduled-trial.json')], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                     timeout = min(schedule['deadline_unix_s'], time.time()+t['duration']+t.get('warmup',0)+300)
+                    heartbeat(root,'trial',trial=t['id'],worker_pid=p.pid,worker_deadline_unix_s=timeout)
+                    last_pulse=time.time()
                     while p.poll() is None and time.time()<timeout and not (root/'guard-stop.json').exists() and not (root/'STOP').exists():
+                        if time.time()-last_pulse>=10:
+                            heartbeat(root,'trial',trial=t['id'],worker_pid=p.pid,worker_deadline_unix_s=timeout)
+                            last_pulse=time.time()
                         time.sleep(1)
                     if p.poll() is None:
                         os.killpg(p.pid, signal.SIGTERM)
@@ -312,9 +380,16 @@ def supervise(args):
                 results.append(r)
                 save(root/'evidence/results.json', results)
                 report(root, 'running')
+                heartbeat(root,'collection',trial=t['id'])
                 clean = cleanup(root)
                 if r['status']!='passed' or not clean['clean']:
-                    final = 'completed-with-findings' if clean['clean'] else 'aborted'
+                    if clean['clean'] and schedule['continue_performance_findings']:
+                        decision = performance_finding(path,r)
+                        save(path/'continuation-decision.json',decision)
+                        if decision['continue_campaign']:
+                            print(f"Retaining failed trial {t['id']}; continuing after independent evidence checks",flush=True)
+                            continue
+                    final = 'aborted'
                     break
             else:
                 if focused or not admitted:
@@ -331,11 +406,14 @@ def supervise(args):
         if final=='completed' and not focused:
             save(root/'status.json',dict(status='running',phase='deadline-cooling',completed=len(results),schedule=schedule))
             final=wait_for_deadline(root,schedule['deadline_unix_s'])
+        if final=='completed' and any(r['status']!='passed' for r in results):
+            final='completed-with-findings'
     except Exception as error:
         final='aborted'
         save(root/'supervisor-error.json',dict(error=repr(error),time=time.time()))
     finally:
         save(root/'status.json',dict(status='finalizing',outcome=final,completed=len(results),schedule=schedule))
+        heartbeat(root,'finalizing')
         cleanup(root)
         # Heavy read-only replay runs after all physical load stops.
         audit_code = 1
@@ -359,6 +437,7 @@ def main():
     p.add_argument('--root',type=Path,required=True);p.add_argument('--port',type=int,default=17901)
     p.add_argument('--profile',choices=['autonomous','focused'],default='autonomous')
     p.add_argument('--hours',type=float);p.add_argument('--trial');p.add_argument('--guard',action='store_true');p.add_argument('--controller-pid',type=int)
+    p.add_argument('--continue-performance-findings',action='store_true',help='Retain failed load cases and continue only after independent CSV, convergence and acknowledgement checks')
     a=p.parse_args();a.root=a.root.resolve()
     if a.hours is None:a.hours=.5 if a.profile=='focused' else 24
     if not a.root.name.startswith('rescuemesh-rs-campaign-') or not 0<a.hours<=24 or not 1024<=a.port<=65520:p.error('dedicated root, hours in (0,24], valid port required')
