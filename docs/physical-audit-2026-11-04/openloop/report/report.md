@@ -1,6 +1,6 @@
 # Independently paced physical overload sweep
 
-Status: **running**. Recorded trial results: **45**. Missing analysis remains explicit through failed full-arrival accounting.
+Status: **completed-with-findings**. Recorded trial results: **45**. Missing analysis remains explicit through failed full-arrival accounting.
 
 Each fresh cluster receives a 15s/100-rps baseline, a 20s target pulse, then 120s/100-rps recovery probes and a 70s drain. Rates are aggregate across three client PCs. Three repetitions are planned per method/rate. Every planned arrival is accounted for, including generator misses.
 

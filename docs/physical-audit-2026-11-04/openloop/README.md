@@ -1,8 +1,8 @@
 # Independently paced six-PC overload tests
 
-**Status: finalizing**, captured **2026-11-04T19:45:03.287244+02:00**. Recorded trial results: **45/45**.
+**Status: completed-with-findings**, captured **2026-11-04T19:49:34.980210+02:00**. Recorded trial results: **45/45**.
 
-Current phase: `finalizing`. See [native controller state](status.json) and [per-trial report](report/report.md).
+Current phase: `finished`. See [native controller state](status.json) and [per-trial report](report/report.md).
 
 The plan covers **1,000, 2,000, 5,000, 10,000 and 20,000 aggregate RPC starts per second**, across **Raft, Paxos and Direct**, with **three repetitions** per condition: **45 fresh-cluster trials**. Each uses a **15s/100-rps baseline**, **20s target pulse**, **120s/100-rps recovery probes**, and **70s final drain**. This tests short independently paced overload pulses, not sustained multi-hour 10k/20k capacity.
 
@@ -18,6 +18,6 @@ The new suite has its own exact-root guard, a five-hour maximum workload budget 
 
 Controller: `cse1@10.7.57.215`. Root: `/home/cse1/rescuemesh-rs-campaign-20261104-openloop01`. GitHub checkpoints are published from a separate clone using existing local authentication; no lab password or GitHub token is copied to the lab. Source/binary hashes, the complete plan and launch proof are retained in [schedule](schedule.json), [preparation](preparation.json), [frozen source and generator hashes](harness-identities.json) and [scheduler proof](scheduler-proof.json).
 
-Raw client traces and stopped WALs are retained on the controller. Downloadable raw request evidence is published after finalization; an active run is not a completed overload result.
+[Download raw request evidence](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261104-openloop01). The release contains original client CSVs/timelines, trial metadata and staged source/build artifacts in a SHA-256-verified archive. Follow archive-manifest.json to concatenate parts in order when multipart. Node WALs/events remain on the controller and are outside this downloadable archive.
 
 [Pre-deployment validation](local-validation.json) records the native 1k→20k slow-response scheduler check, explicit generator-cap accounting and local protocol compatibility smoke. These checks are separate from physical server-capacity results.
