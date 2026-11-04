@@ -1,0 +1,81 @@
+{
+  "captured_unix_s": 1793793318.3809187,
+  "command": [
+    "python3",
+    "-u",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/tools/physical_openloop.py",
+    "--root",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+    "--after-root",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+    "--port",
+    "18201",
+    "--repeats",
+    "3"
+  ],
+  "status": {
+    "status": "queued",
+    "phase": "waiting-for-predecessor",
+    "completed": 0,
+    "schedule": {
+      "queued_unix_s": 1793793318.2950344,
+      "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+      "latest_start_unix_s": 1793809008.898068,
+      "max_workload_hours": 5,
+      "absolute_hard_deadline_unix_s": 1793827008.898068,
+      "controller_pid": 1249750,
+      "port": 18201,
+      "planned_trials": 45,
+      "repeats": 3,
+      "rate_targets": [
+        1000,
+        2000,
+        5000,
+        10000,
+        20000
+      ],
+      "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
+    }
+  },
+  "processes": [
+    {
+      "pid": 1249750,
+      "argv": [
+        "python3",
+        "-u",
+        "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/tools/physical_openloop.py",
+        "--root",
+        "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+        "--after-root",
+        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+        "--port",
+        "18201",
+        "--repeats",
+        "3"
+      ],
+      "session_id": 1249750,
+      "process_group": 1249750
+    },
+    {
+      "pid": 1249751,
+      "argv": [
+        "/usr/bin/python3",
+        "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/tools/physical_openloop.py",
+        "--root",
+        "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+        "--guard",
+        "--controller-pid",
+        "1249750"
+      ],
+      "session_id": 1249751,
+      "process_group": 1249751
+    }
+  ],
+  "harness_revision": "96824b1a240801768aa11707330033f8f7edcdad",
+  "archive_sha256": "0b554847526d56c950f5528ac805fd6900310ddedd4f26f5388c11baa5d48a94",
+  "predecessor_schedule_sha256": "1a3846866950ca0f677105be8a2e366e413bf57a8194389380c9a31170a3cf00",
+  "predecessor_deadline_cairo": "2026-11-04T16:16:48.898068+02:00",
+  "prior_schedule_unchanged": true,
+  "staged_on_controller_only": true,
+  "six_host_deployment_deferred": true
+}
