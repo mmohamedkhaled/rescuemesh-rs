@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Publish queued/running/final overload checkpoints from an isolated clone.
+
+Installed in a stable local state directory and invoked by cron. GitHub and SSH
+use the user's existing authentication; no keys/tokens are copied to lab hosts.
+"""
+import argparse
+from datetime import datetime,timezone
+import fcntl
+import hashlib
+import io
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import tarfile
+import time
+from zoneinfo import ZoneInfo
+
+FINAL={'completed','completed-with-findings','aborted','cancelled'}
+DOC='docs/physical-audit-2026-11-04/openloop'
+REMOTE=r'''
+import json,pathlib,sys,tarfile,time
+root=pathlib.Path(ROOT)
+state=json.loads((root/'status.json').read_text())
+include=['status.json','schedule.json','started.json','preparation.json','source-identities.json','harness-identities.json',
+ 'scheduler-proof.json','guard-heartbeat.json','guard-result.json','supervisor-error.json','local-validation.json','clock-before.json','clock-final.json','protocol-identities.json','preparation.log',
+ 'evidence/manifest.json','evidence/results.json','report/summary.json','report/report.md','report/conditions.csv','report/storage-audit.json','calibration/qualification.json']
+for case in (root/'evidence').glob('*'):
+ if case.is_dir() and (case/'analysis.json').exists():
+  for name in ['result.json','analysis.json','check.txt','capacity-stop.json','commands.json','nodes-after.json']:
+   if (case/name).exists():include.append(str((case/name).relative_to(root)))
+with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as tar:
+ for name in include:
+  if (root/name).exists():tar.add(root/name,arcname=name)
+'''
+RAW=r'''
+import pathlib,sys,tarfile
+root=pathlib.Path(ROOT)
+with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as tar:
+ for name in ['status.json','schedule.json','started.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz']:
+  if (root/name).exists():tar.add(root/name,arcname=name)
+ for case in sorted((root/'evidence').iterdir()):
+  if not case.is_dir():continue
+  for file in sorted(case.rglob('*')):
+   if not file.is_file():continue
+   relative=file.relative_to(case)
+   # Retained WALs and node event logs stay on the controller, explicitly outside this release.
+   if len(relative.parts)>1 and relative.parts[0] in ['node1','node2','node3']:continue
+   if file.suffix in ['.json','.jsonl','.csv','.txt','.log']:tar.add(file,arcname=str(file.relative_to(root)))
+'''
+
+
+def run(args,**kwargs):return subprocess.run(args,check=True,text=True,capture_output=True,**kwargs).stdout.strip()
+
+
+def ssh(config):return ['ssh','-i',config['ssh_key'],'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=8',config['host']]
+
+
+def capture(config,out):
+    code=REMOTE.replace('ROOT',repr(config['root']))
+    proc=subprocess.run(ssh(config)+['python3 -'],input=code.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=90,check=True)
+    out.mkdir(parents=True,exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout),mode='r:gz') as tar:tar.extractall(out,filter='data')
+    return json.loads((out/'status.json').read_text())
+
+
+def readme(out,state,config,release=None):
+    schedule=json.loads((out/'schedule.json').read_text())
+    summary=json.loads((out/'report/summary.json').read_text()) if (out/'report/summary.json').exists() else {}
+    rows=summary.get('results',[]);at=datetime.now(timezone.utc).astimezone(ZoneInfo('Africa/Cairo')).isoformat()
+    text='# Independently paced six-PC overload tests\n\n'
+    text+=f"**Status: {state['status']}**, captured **{at}**. Recorded trial results: **{len(rows)}/{schedule['planned_trials']}**.\n\n"
+    if state['status']=='queued':text+='This sweep is installed and queued behind the existing eight-hour campaign. It starts only after the preceding workloads, native storage audit and analysis have stopped. The physical rate trials have not run yet.\n\n'
+    else:text+=f"Current phase: `{state.get('phase')}`. See [native controller state](status.json) and [per-trial report](report/report.md).\n\n"
+    text+='The plan covers **1,000, 2,000, 5,000, 10,000 and 20,000 aggregate RPC starts per second**, across **Raft, Paxos and Direct**, with **three repetitions** per condition: **45 fresh-cluster trials**. Each uses a **15s/100-rps baseline**, **20s target pulse**, **120s/100-rps recovery probes**, and **70s final drain**. This tests short independently paced overload pulses, not sustained multi-hour 10k/20k capacity.\n\n'
+    text+='A slow response never delays the next scheduled arrival. The three generators split one strided schedule exactly. Every planned arrival is accounted for as dispatched, late-generator miss or in-flight-cap miss. Actual application RPC starts are measured from raw timestamps. Middleware multicast and retries produce additional wire traffic; these rates do not imply server acceptance. Every physical condition is independently checked for >=99% of target arrivals starting within its target window. A synthetic slow-response calibration on the physical generators must first sustain the highest rate.\n\n'
+    text+='Recorded metrics include actual starts, successful completions, native request timeouts, generator misses, retries, p50/p95/p99 and scheduled-to-response delay, server queue/log backlog, process memory, internal rejected-command events and post-load recovery. **The protocol exposes no explicit overload-rejection response**; server rejection counts are **unobservable**, rather than reported as zero or inferred from internal rejected commands. Successful-response percentiles are conditional on success; failed/timed-out requests remain explicit.\n\n'
+    text+='Recovery requires three consecutive 5s windows with >=99% low-rate probes completing by window end, p95 <= max(2x baseline p95,20ms), no outstanding target RPCs, and sampled server queues/log gaps back within baseline bounds. Missing samples cannot establish recovery. A client timeout alone is not server recovery. An unrecovered case is reported as not recovered within 120 seconds. Final convergence and stopped-store replay are recorded separately.\n\n'
+    text+='The new suite has its own exact-root guard, a five-hour maximum workload budget and scoped cleanup. It preserves all performance findings, generator-limited cases and controlled capacity stops. Demonstrated conflicting replica state, invalid accounting, unreachable hosts or failed cleanup stop the sweep. Protocol binaries and existing request deadlines are unchanged. The preceding eight-hour schedule is not restarted or extended.\n\n'
+    text+=f"Controller: `{config['host']}`. Root: `{config['root']}`. GitHub checkpoints are published from a separate clone using existing local authentication; no lab password or GitHub token is copied to the lab. Source/binary hashes, the complete plan and launch proof are retained in [schedule](schedule.json), [preparation](preparation.json), [frozen source and generator hashes](harness-identities.json) and [scheduler proof](scheduler-proof.json).\n\n"
+    if release:
+        text+=f"[Download raw request evidence]({release['url']}). The release contains original client CSVs/timelines, trial metadata and staged source/build artifacts in a SHA-256-verified archive. Node WALs/events remain on the controller and are outside this downloadable archive.\n\n"
+    else:text+='Raw client traces and stopped WALs are retained on the controller. Downloadable raw request evidence is published after finalization; an active run is not a completed overload result.\n\n'
+    if (out/'local-validation.json').exists():text+='[Pre-deployment validation](local-validation.json) records the native 1k→20k slow-response scheduler check, explicit generator-cap accounting and local protocol compatibility smoke. These checks are separate from physical server-capacity results.\n'
+    (out/'README.md').write_text(text)
+
+
+def export_raw(config,state_dir):
+    archive=state_dir/'raw-requests.tar.gz'
+    if not archive.exists():
+        temporary=archive.with_suffix('.part')
+        with temporary.open('wb') as f:
+            p=subprocess.run(ssh(config)+['python3 -'],input=RAW.replace('ROOT',repr(config['root'])).encode(),stdout=f,stderr=subprocess.PIPE,timeout=1800)
+        if p.returncode:raise RuntimeError('Raw export failed: '+p.stderr.decode(errors='replace'))
+        temporary.replace(archive)
+    digest=hashlib.sha256()
+    with archive.open('rb') as f:
+        for block in iter(lambda:f.read(1024*1024),b''):digest.update(block)
+    hexdigest=digest.hexdigest();checksum=state_dir/'raw-requests.sha256';checksum.write_text(hexdigest+'  '+archive.name+'\n')
+    scope=state_dir/'evidence-scope.json'
+    scope.write_text(json.dumps(dict(root=config['root'],archive_sha256=hexdigest,bytes=archive.stat().st_size,
+        includes='Original client requests/timelines, trial metadata, source/binary identities and staged build artifacts',
+        excludes='Node WALs and node events remain on the lab controller; this is not a full storage download.'),indent=2)+'\n')
+    if archive.stat().st_size>1800*1024**2:raise RuntimeError('Raw archive exceeds bounded single-asset size; preserve locally for explicit split upload')
+    tag='physical-evidence-20261104-openloop01';repo=config['repo']
+    p=subprocess.run(['gh','api',f'repos/{repo}/releases/tags/{tag}'],capture_output=True,text=True)
+    if p.returncode:
+        notes=state_dir/'release-notes.md';notes.write_text('Original request CSVs/timelines and trial metadata for the independently paced physical overload campaign.\n\nArchive SHA-256: `'+hexdigest+'`. Node WALs and node events remain on the controller and are excluded. See the branch report for actual completed coverage and findings.\n')
+        run(['gh','release','create',tag,'--repo',repo,'--target',config['branch'],'--title','Physical overload request evidence — 4 November 2026','--notes-file',str(notes),'--prerelease'])
+    release=json.loads(run(['gh','api',f'repos/{repo}/releases/tags/{tag}']))
+    existing={asset['name']:asset for asset in release['assets']}
+    for path in [archive,checksum,scope]:
+        if path.name in existing:
+            if existing[path.name]['size']!=path.stat().st_size:raise RuntimeError('Existing immutable evidence asset has a different size')
+        else:run(['gh','release','upload',tag,str(path),'--repo',repo])
+    release=json.loads(run(['gh','api',f'repos/{repo}/releases/tags/{tag}']))
+    asset=next(a for a in release['assets'] if a['name']==archive.name)
+    if asset.get('digest'):
+        if asset['digest']!='sha256:'+hexdigest:raise RuntimeError('GitHub raw archive digest differs')
+    else:
+        verify=state_dir/'download-verification';verify.mkdir(exist_ok=True)
+        run(['gh','release','download',tag,'--repo',repo,'--pattern',archive.name,'--dir',str(verify),'--clobber'])
+        h=hashlib.sha256()
+        with (verify/archive.name).open('rb') as f:
+            for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
+        if h.hexdigest()!=hexdigest:raise RuntimeError('Downloaded archive digest differs')
+    return dict(url=release['html_url'],tag=tag,archive_sha256=hexdigest,bytes=archive.stat().st_size,verified=True)
+
+
+def quiescent(config):
+    code='''import pathlib,json
+script=SCRIPT
+active=[]
+for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'):
+ try:
+  if script.encode() in p.read_bytes().split(b'\\0'):active.append(int(p.parent.name))
+ except OSError:pass
+print(json.dumps(not active))
+'''.replace('SCRIPT',repr(config['root']+'/tools/physical_openloop.py'))
+    return json.loads(run(ssh(config)+['python3 -c '+shlex.quote(code)]))
+
+
+def retire(state_dir):
+    record=state_dir/'scheduler.json'
+    if not record.exists():return
+    line=json.loads(record.read_text())['cron_line']
+    current=run(['crontab','-l']);kept=[s for s in current.splitlines() if s!=line]
+    subprocess.run(['crontab','-'],input='\n'.join(kept)+'\n',text=True,check=True)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--state',type=Path,required=True);p.add_argument('--force',action='store_true');p.add_argument('--capture-only',action='store_true')
+    a=p.parse_args();state_dir=a.state.resolve();config=json.loads((state_dir/'config.json').read_text())
+    lock=(state_dir/'publisher.lock').open('w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    last_path=state_dir/'last-publication.json';last=json.loads(last_path.read_text()) if last_path.exists() else {}
+    if last.get('terminal_published'):
+        retire(state_dir);return
+    code='import pathlib,json; print((pathlib.Path('+repr(config['root'])+')/"status.json").read_text())'
+    state=json.loads(run(ssh(config)+['python3 -c '+shlex.quote(code)]))
+    if state['status'] in FINAL and not quiescent(config):return
+    changed=state['status']!=last.get('campaign_status')
+    if not a.force and not changed and time.time()-last.get('published_unix_s',0)<3600:return
+    clone=state_dir/'checkout'
+    run(['git','-C',str(clone),'fetch','origin',config['branch']])
+    run(['git','-C',str(clone),'merge','--ff-only','origin/'+config['branch']])
+    out=clone/DOC;state=capture(config,out)
+    if a.capture_only:
+        print(json.dumps(dict(status=state['status'],directory=str(out))));return
+    release=None
+    if state['status'] in FINAL:
+        release=export_raw(config,state_dir)
+        (out/'raw-evidence-release.json').write_text(json.dumps(release,indent=2)+'\n')
+    readme(out,state,config,release)
+    run(['git','-C',str(clone),'add',DOC])
+    if run(['git','-C',str(clone),'diff','--cached','--name-only']):
+        run(['git','-C',str(clone),'commit','-m',f"Publish physical overload checkpoint: {state['status']}, {state.get('completed',0)} trials"])
+        push=subprocess.run(['git','-C',str(clone),'push','origin',config['branch']],capture_output=True,text=True)
+        if push.returncode:
+            run(['git','-C',str(clone),'fetch','origin',config['branch']])
+            run(['git','-C',str(clone),'rebase','origin/'+config['branch']])
+            run(['git','-C',str(clone),'push','origin',config['branch']])
+    commit=run(['git','-C',str(clone),'rev-parse','HEAD'])
+    remote=run(['git','-C',str(clone),'ls-remote','origin','refs/heads/'+config['branch']]).split()[0]
+    if remote!=commit:raise RuntimeError('GitHub branch does not match the published checkpoint')
+    record=dict(published_unix_s=time.time(),commit=commit,campaign_status=state['status'],completed=state.get('completed',0),terminal_published=state['status'] in FINAL,release=release)
+    last_path.write_text(json.dumps(record,indent=2)+'\n')
+    if record['terminal_published']:retire(state_dir)
+    print(json.dumps(record))
+
+if __name__=='__main__':main()

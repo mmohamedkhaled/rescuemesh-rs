@@ -18,7 +18,7 @@ for p in pathlib.Path('/proc').iterdir():
  if not p.name.isdigit():continue
  try:
   a=(p/'cmdline').read_bytes().split(b'\\0');a=[x.decode(errors='replace') for x in a if x]
-  native=a and a[0].startswith(root+'/') and pathlib.Path(a[0]).name in ['rm-node','rm-load']
+  native=a and a[0].startswith(root+'/') and pathlib.Path(a[0]).name in ['rm-node','rm-load','rm-openloop']
   proxy=len(a)>1 and a[1]==root+'/tools/frame_proxy.py'
   if native or proxy:
    st={k:v.strip() for k,v in (x.split(':',1) for x in (p/'status').read_text().splitlines() if ':' in x)}

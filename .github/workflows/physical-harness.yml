@@ -4,11 +4,17 @@ on:
   push:
     paths:
       - 'tools/**'
+      - 'src/bin/rm-openloop.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'docs/physical-audit-2026-11-03/autonomous-24h/failed-trial/nodes-before.json'
       - '.github/workflows/physical-harness.yml'
   pull_request:
     paths:
       - 'tools/**'
+      - 'src/bin/rm-openloop.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'docs/physical-audit-2026-11-03/autonomous-24h/failed-trial/nodes-before.json'
       - '.github/workflows/physical-harness.yml'
   workflow_dispatch:
@@ -28,8 +34,25 @@ jobs:
       - name: Check harness syntax
         run: >-
           python3 -m py_compile tools/physical_campaign.py tools/physical_report.py
-          tools/physical_24h.py tools/physical_24h_analysis.py tools/physical_campaign_monitor.py
+          tools/physical_24h.py tools/physical_24h_analysis.py tools/physical_campaign_monitor.py tools/physical_openloop.py tools/physical_openloop_report.py
       - name: Run physical harness regressions without lab access
         env:
           PYTHONPATH: tools
         run: python3 -m unittest discover -s tools -p 'test_physical*.py' -v
+
+  openloop:
+    name: Native independent-arrival generator
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test exact strided arrival allocation
+        run: cargo test --locked --release --bin rm-openloop
+      - name: Build native generator
+        run: cargo build --locked --release --bin rm-openloop
+      - name: Verify 1k through 20k arrivals with slow replies and explicit cap accounting
+        env:
+          PYTHONPATH: tools
+        run: python3 tools/verify_openloop_generator.py --binary target/release/rm-openloop --out results/openloop-generator-validation

@@ -17,6 +17,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 
@@ -31,9 +32,16 @@ HOSTS = CLOUD + CLIENTS
 
 def save(path, value):
     path = Path(path)
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, indent=2) + '\n')
-    temporary.replace(path)
+    # The independent guard and supervisor may publish the same cleanup record.
+    # A shared .tmp name can disappear under the other writer's rename.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w',dir=path.parent,prefix=path.name+'.',suffix='.tmp',delete=False) as stream:
+            temporary=Path(stream.name)
+            stream.write(json.dumps(value,indent=2)+'\n')
+        temporary.replace(path)
+    finally:
+        if temporary is not None:temporary.unlink(missing_ok=True)
 
 
 def heartbeat(root, phase, **extra):

@@ -1,0 +1,143 @@
+import csv
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from physical_24h import save
+from physical_openloop import matrix,same_index_conflict
+from physical_openloop_report import client,recovery,stage_metrics
+
+
+class OpenLoopTests(unittest.TestCase):
+    def fixture(self,path):
+        params=dict(stages=[dict(name='baseline',rate_rps=3,duration_ms=1000),dict(name='target',rate_rps=6,duration_ms=1000),dict(name='recovery',rate_rps=3,duration_ms=1000)],
+                    clients=3,client_index=0,calibrate=True,max_lag_us=20000,max_inflight=100,journal_version=1)
+        rows=[];seq_base=0;base_us=0
+        for i,s in enumerate(params['stages']):
+            count=s['rate_rps']*s['duration_ms']//1000
+            for slot in range(0,count,3):
+                scheduled=base_us+slot*1_000_000//s['rate_rps']
+                rows.append(dict(seq=seq_base+slot,stage=i,scheduled_us=scheduled,dispatch_us=scheduled+100,finished_us=scheduled+1000000,
+                                 outcome='calibration_ok',retries=0,worker=0,attempt=0,replied_by=0,unmet=0))
+            seq_base+=count;base_us+=s['duration_ms']*1000
+        self.write_rows(path,rows);save(path/'params.json',params)
+        with (path/'dispatches.csv').open('w') as f:
+            writer=csv.DictWriter(f,fieldnames=['seq','stage','scheduled_us','dispatch_us']);writer.writeheader()
+            writer.writerows({k:r[k] for k in writer.fieldnames} for r in rows if r['dispatch_us']>=0)
+        save(path/'summary.json',dict(rows=len(rows),dispatched=len(rows),outcomes=dict(calibration_ok=len(rows)),generator_dropped=0,timed_out=0,peak_inflight=3))
+        return params,rows
+
+    def write_rows(self,path,rows):
+        with (path/'requests.csv').open('w') as f:
+            w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+
+    def test_guard_and_supervisor_can_publish_the_same_record_concurrently(self):
+        import concurrent.futures
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'cleanup.json'
+            def publish(i):
+                save(path,dict(writer=i,payload='x'*2000))
+                self.assertIn(json.loads(path.read_text())['writer'],range(128))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(publish,range(128)))
+            self.assertEqual(list(Path(temp).glob('*.tmp')),[])
+
+    def test_plan_covers_all_rates_methods_and_independent_repetitions(self):
+        plan=matrix(3);self.assertEqual(len(plan),45);self.assertEqual(len({t['id'] for t in plan}),45)
+        for engine in ['raft','paxos','direct']:
+            self.assertEqual({(t['target_rps'],t['repetition']) for t in plan if t['engine']==engine},
+                             {(r,n) for r in [1000,2000,5000,10000,20000] for n in [1,2,3]})
+        self.assertTrue(all(t['baseline_ms']==15000 and t['load_ms']==20000 and t['recovery_ms']==120000 and t['drain_ms']>=70000 for t in plan))
+
+    def test_csv_accounting_rejects_missing_duplicates_tampering_and_native_disagreement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp);params,rows=self.fixture(path)
+            checked,_=client(path);self.assertFalse(checked['issues'])
+            for bad in [rows[:-1],rows+[rows[0]],[dict(rows[0],scheduled_us=999)]+rows[1:],
+                        [dict(rows[0],dispatch_us=30000)]+rows[1:],[dict(rows[0],stage=-1)]+rows[1:]]:
+                self.write_rows(path,bad);self.assertTrue(client(path)[0]['issues'])
+            self.write_rows(path,rows)
+            summary=json.loads((path/'summary.json').read_text());save(path/'summary.json',dict(summary,dispatched=99))
+            self.assertIn('native summary differs from raw CSV: dispatched',client(path)[0]['issues'])
+
+    def test_generator_misses_are_not_server_rejections_or_successful_arrivals(self):
+        s=dict(name='target',rate_rps=2,duration_ms=1000)
+        rows=[dict(stage=1,scheduled_us=0,dispatch_us=100,finished_us=1000,outcome='ok',unmet=0,retries=0),
+              dict(stage=1,scheduled_us=500000,dispatch_us=-1,finished_us=500500,outcome='generator_inflight_limit',unmet=0,retries=0)]
+        value=stage_metrics(rows,1,s,0)
+        self.assertEqual((value['planned'],value['dispatched'],value['generator_misses']),(2,1,1))
+        self.assertFalse(value['pacing_qualified']);self.assertIsNone(value['explicit_server_rejections'])
+
+    def test_late_replies_and_timeouts_remain_outcomes_outside_pulse(self):
+        s=dict(name='target',rate_rps=2,duration_ms=1000)
+        rows=[dict(stage=1,scheduled_us=0,dispatch_us=100,finished_us=2000000,outcome='ok',unmet=0,retries=0),
+              dict(stage=1,scheduled_us=500000,dispatch_us=500100,finished_us=62000000,outcome='request_timeout',unmet=0,retries=6)]
+        value=stage_metrics(rows,1,s,0)
+        self.assertEqual((value['successful_eventually'],value['successful_within_stage'],value['timeouts']),(1,0,1))
+        self.assertTrue(value['pacing_qualified']);self.assertEqual(value['completion_rps'],0)
+
+    def test_equal_index_conflicting_hash_is_distinct_from_catchup_lag(self):
+        self.assertFalse(same_index_conflict('node 1 applied 10 hash aa\nnode 2 applied 11 hash bb'))
+        self.assertTrue(same_index_conflict('node 1 applied 10 hash aa\nnode 2 applied 10 hash bb'))
+        self.assertTrue(same_index_conflict('outcomes known: recorded differently 1'))
+
+    def test_expired_clients_do_not_prove_server_recovery(self):
+        stages=[dict(duration_ms=10000,rate_rps=100),dict(duration_ms=1000,rate_rps=1000),dict(duration_ms=20000,rate_rps=1)]
+        rows=[dict(stage=0,dispatch_us=5000000,scheduled_us=5000000,finished_us=5001000,outcome='ok')]
+        for second in range(20):
+            at=11000000+second*1000000
+            rows.append(dict(stage=2,dispatch_us=at,scheduled_us=at,finished_us=at+1000,outcome='ok'))
+        baseline=[dict(complete=True,elapsed_us=6000000,queue=0,max_log_gap=0)]
+        overloaded=baseline+[dict(complete=True,elapsed_us=(12+s)*1000000,queue=1000,max_log_gap=100000) for s in range(20)]
+        value=recovery(rows,stages,overloaded);self.assertFalse(value['recovered'])
+        healthy=baseline+[dict(complete=True,elapsed_us=(12+s)*1000000,queue=0,max_log_gap=0) for s in range(20)]
+        value=recovery(rows,stages,healthy);self.assertTrue(value['recovered']);self.assertEqual(value['recovery']['confirmed_after_s'],15)
+
+
+class OpenLoopLifecycleTests(unittest.TestCase):
+    def campaign(self,terminal_status='performance-findings',audit=0):
+        from types import SimpleNamespace
+        from unittest.mock import Mock,patch
+        from physical_openloop import supervise
+        with tempfile.TemporaryDirectory(prefix='rescuemesh-rs-campaign-openloop-test-') as temp:
+            root=Path(temp);(root/'evidence').mkdir();(root/'report').mkdir();prior=root/'prior';prior.mkdir()
+            import time
+            save(prior/'schedule.json',dict(deadline_unix_s=time.time()))
+            save(prior/'status.json',dict(status='completed',storage_audit_returncode=audit))
+            plan=[dict(matrix(1)[0]),dict(matrix(1)[1])]
+            def launch(argv,**kwargs):
+                if '--trial' in argv:
+                    path=Path(argv[argv.index('--trial')+1]);trial=json.loads(path.read_text())
+                    save(path.parent/'result.json',dict(trial,status=terminal_status))
+                    return Mock(pid=1234,poll=Mock(return_value=0))
+                return Mock(pid=5678,poll=Mock(return_value=None))
+            args=SimpleNamespace(root=root,after_root=prior,repeats=1,port=18201)
+            with patch('physical_openloop.matrix',return_value=plan),patch('physical_openloop.prior_ready',return_value=True),\
+                 patch('physical_openloop.verify_capacity',return_value=[]),patch('physical_openloop.calibrate'),\
+                 patch('physical_openloop.Campaign.preflight'),patch('physical_openloop.cleanup',return_value=dict(clean=True)),\
+                 patch('physical_openloop.subprocess.Popen',side_effect=launch),patch('physical_openloop.subprocess.run',return_value=Mock(returncode=0)):
+                code=supervise(args)
+            state=json.loads((root/'status.json').read_text());summary=json.loads((root/'report/summary.json').read_text())
+            return code,state,summary
+
+    def test_performance_findings_do_not_abort_the_remaining_rate_conditions(self):
+        code,state,summary=self.campaign()
+        self.assertEqual((code,state['status'],state['completed']),(1,'completed-with-findings',2))
+        self.assertEqual(len(summary['results']),2)
+        self.assertTrue(all(r['status']=='performance-findings' for r in summary['results']))
+
+    def test_invalid_evidence_or_safety_finding_stops_new_rate_trials(self):
+        for status in ['invalid','safety-finding']:
+            with self.subTest(status=status):
+                _,state,summary=self.campaign(status)
+                self.assertEqual((state['status'],state['completed']),('aborted',1))
+                self.assertEqual(summary['results'][0]['status'],status)
+
+    def test_predecessor_storage_failure_prevents_any_new_load(self):
+        _,state,summary=self.campaign(audit=1)
+        self.assertEqual((state['status'],state['completed']),('aborted',0))
+        self.assertEqual(summary['results'],[])
+
+
+if __name__=='__main__':unittest.main()
