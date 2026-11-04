@@ -1,6 +1,6 @@
 # Independently paced physical overload sweep
 
-Status: **queued**. Recorded trial results: **0**. Missing analysis remains explicit through failed full-arrival accounting.
+Status: **aborted**. Recorded trial results: **0**. Missing analysis remains explicit through failed full-arrival accounting.
 
 Each fresh cluster receives a 15s/100-rps baseline, 30min at 1k RPC/s or 5min at 10k RPC/s, then 180s/100-rps recovery probes and a 70s drain. RPC targets are >=99.9% eventual successful target arrivals, <=0.1% timeouts, conditional response p99 <=1s and recovery confirmed <=120s. Service target checks are retained per trial. This is finite sustained-load coverage, not multi-day capacity proof.
 

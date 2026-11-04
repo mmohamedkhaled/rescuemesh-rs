@@ -9,5 +9,10 @@
     "--snapshot-every",
     "100"
   ],
-  "status": "running"
+  "status": "passed",
+  "operations": 56,
+  "negative_control_caught": true,
+  "read_routing": "multicast",
+  "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+  "cleanup_clean": true
 }

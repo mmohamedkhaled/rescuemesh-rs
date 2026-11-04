@@ -1,0 +1,18 @@
+{
+  "id": "0013-raft-baseline-r2",
+  "engine": "raft",
+  "condition": "baseline",
+  "repetition": 2,
+  "scenario": "semantic-history",
+  "workers": 2,
+  "node_flags": [
+    "--snapshot-every",
+    "100"
+  ],
+  "status": "passed",
+  "operations": 56,
+  "negative_control_caught": true,
+  "read_routing": "multicast",
+  "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+  "cleanup_clean": true
+}

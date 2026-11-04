@@ -1,0 +1,18 @@
+{
+  "id": "0009-direct-chaos-r1",
+  "engine": "direct",
+  "condition": "chaos",
+  "repetition": 1,
+  "scenario": "semantic-history",
+  "workers": 2,
+  "node_flags": [
+    "--snapshot-every",
+    "100"
+  ],
+  "status": "passed",
+  "operations": 56,
+  "negative_control_caught": true,
+  "read_routing": "single-peer",
+  "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+  "cleanup_clean": true
+}
