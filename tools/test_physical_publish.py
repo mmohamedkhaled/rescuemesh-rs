@@ -114,5 +114,21 @@ class EvidencePublicationTests(unittest.TestCase):
                     capture_raw(dict(root='/unused'),destination)
             self.assertTrue(destination.exists())
 
+    def test_real_archive_stream_includes_raw_requests_and_excludes_node_stores(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);case=root/'evidence/0001-paxos';(case/'client1').mkdir(parents=True)
+            (case/'client1/requests.csv').write_text('seq,outcome\n1,ok\n')
+            (case/'node1/paxos').mkdir(parents=True);(case/'node1/paxos/log.bin').write_bytes(b'original WAL')
+            (case/'node1/events.jsonl').write_text('{"event":"retained"}\n')
+            (root/'status.json').write_text('{"status":"completed"}\n')
+            destination=root/'request-export.part'
+            with patch('physical_openloop_publish.ssh',return_value=[sys.executable,'-c','exec(__import__("sys").stdin.read())']):
+                capture_raw(dict(root=str(root)),destination)
+            with tarfile.open(destination) as archive:
+                self.assertIn('evidence/0001-paxos/client1/requests.csv',archive.getnames())
+                self.assertFalse(any('node1' in name for name in archive.getnames()))
+                self.assertEqual(archive.extractfile('evidence/0001-paxos/client1/requests.csv').read(),b'seq,outcome\n1,ok\n')
+            self.assertEqual((case/'node1/paxos/log.bin').read_bytes(),b'original WAL')
+
 
 if __name__=='__main__':unittest.main()

@@ -62,6 +62,14 @@ CPU/RSS counters and rejected-command/conflict counters. A separate exact-root
 guard samples all six hosts and enforces available memory, disk, host reachability,
 worker time bounds and the campaign's hard deadline.
 
+The sampled queue is the native outstanding planning-job counter, including
+waiting and executing jobs. It does not measure client TCP sender queues or
+every node ingress/event queue. Combined queue/log gaps and memory provide
+backlog evidence; a small planning queue alone does not establish spare capacity.
+The current middleware and node event paths include unbounded channels, so a
+qualified application-arrival rate must not be presented as a measured wire rate
+or an admission-control guarantee.
+
 Recovery requires **three consecutive five-second windows** with:
 
 - At least 99% of scheduled low-rate probes completed by window end.
@@ -133,3 +141,13 @@ checkpoints from a separate local clone using existing SSH/GitHub authentication
 It records running status hourly and publishes the final request archive with
 SHA-256 verification. Node WALs/events remain on the controller, outside that
 request archive. No GitHub token or private SSH key is copied to the lab.
+Large archives use ordered, individually verified parts with a complete-archive
+SHA-256 manifest. The publisher enforces local disk headroom, preserves interrupted
+exports and refuses to release a successor before final evidence publication.
+
+The [sustained follow-up](physical-audit-2026-11-04/sustained/README.md) is a separate
+18-condition plan: three methods × two rates × three repetitions, with 30 minutes
+at 1k RPC/s and five minutes at 10k. It includes physical owner/storage and client
+history preflights, predefined service targets and a 180-second recovery window.
+It waits for this sweep's final audits and verified publication. Queued conditions
+do not count as executed measurements.
