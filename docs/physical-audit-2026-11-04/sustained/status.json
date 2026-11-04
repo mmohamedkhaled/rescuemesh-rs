@@ -1,6 +1,6 @@
 {
-  "status": "queued",
-  "phase": "waiting-for-predecessor",
+  "status": "aborted",
+  "phase": "finished",
   "completed": 0,
   "schedule": {
     "queued_unix_s": 1793803080.904573,
@@ -19,5 +19,7 @@
       10000
     ],
     "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
-  }
+  },
+  "finished_unix_s": 1793814592.5238557,
+  "storage_audit_returncode": null
 }
