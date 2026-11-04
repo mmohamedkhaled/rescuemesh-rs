@@ -1,0 +1,135 @@
+{
+  "conclusion": "success",
+  "databaseId": 41824835678,
+  "headSha": "96824b1a240801768aa11707330033f8f7edcdad",
+  "jobs": [
+    {
+      "completedAt": "2026-11-04T11:56:48Z",
+      "conclusion": "success",
+      "databaseId": 126556800470,
+      "name": "Native independent-arrival generator",
+      "startedAt": "2026-11-04T11:55:18Z",
+      "status": "completed",
+      "steps": [
+        {
+          "completedAt": "2026-11-04T11:55:20Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-04T11:55:19Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:55:21Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 2,
+          "startedAt": "2026-11-04T11:55:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:56:12Z",
+          "conclusion": "success",
+          "name": "Test exact strided arrival allocation",
+          "number": 3,
+          "startedAt": "2026-11-04T11:55:21Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:56:19Z",
+          "conclusion": "success",
+          "name": "Build native generator",
+          "number": 4,
+          "startedAt": "2026-11-04T11:56:12Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:56:46Z",
+          "conclusion": "success",
+          "name": "Verify 1k through 20k arrivals with slow replies and explicit cap accounting",
+          "number": 5,
+          "startedAt": "2026-11-04T11:56:19Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:56:46Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 10,
+          "startedAt": "2026-11-04T11:56:46Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:56:46Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 11,
+          "startedAt": "2026-11-04T11:56:46Z",
+          "status": "completed"
+        }
+      ],
+      "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41824835678/job/126556800470"
+    },
+    {
+      "completedAt": "2026-11-04T11:55:21Z",
+      "conclusion": "success",
+      "databaseId": 126556800554,
+      "name": "Snapshot schema and campaign lifecycle regression",
+      "startedAt": "2026-11-04T11:55:15Z",
+      "status": "completed",
+      "steps": [
+        {
+          "completedAt": "2026-11-04T11:55:16Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-04T11:55:16Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:55:18Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 2,
+          "startedAt": "2026-11-04T11:55:16Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:55:18Z",
+          "conclusion": "success",
+          "name": "Check harness syntax",
+          "number": 3,
+          "startedAt": "2026-11-04T11:55:18Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:55:19Z",
+          "conclusion": "success",
+          "name": "Run physical harness regressions without lab access",
+          "number": 4,
+          "startedAt": "2026-11-04T11:55:18Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:55:19Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 8,
+          "startedAt": "2026-11-04T11:55:19Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T11:55:19Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-04T11:55:19Z",
+          "status": "completed"
+        }
+      ],
+      "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41824835678/job/126556800554"
+    }
+  ],
+  "status": "completed",
+  "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41824835678"
+}

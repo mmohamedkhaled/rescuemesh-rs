@@ -1,6 +1,15 @@
 # Tests and published results
 
-**Latest status: a fresh eight-hour campaign is running, 08:16:48–16:16:48 Cairo
+The [independently paced overload follow-up](physical-audit-2026-11-04/openloop/README.md)
+is installed to run after the eight-hour campaign and its final audits. It covers
+**1k, 2k, 5k, 10k and 20k aggregate RPC starts/s**, three methods and three
+repetitions: **45 planned physical trials**. Every condition includes a 20-second
+pulse and 120-second recovery period. The linked report automatically publishes
+actual executed coverage, generator qualifications and findings. The native
+scheduler, interrupted-start journal and complete loopback workers are validated;
+these are separate from the pending six-PC fixed-rate results.
+
+**Eight-hour campaign checkpoint: 08:16:48–16:16:48 Cairo
 on 4 November.** The [launch record and monitoring policy](physical-audit-2026-11-04/autonomous-8h/README.md)
 include an independently scheduled check every minute and recorded hourly
 checkpoints. Verified load-only request failures stay failed while subsequent
@@ -31,6 +40,7 @@ aborted run with 29 passes and one harness error.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
+| Independently paced overload follow-up | **45 planned physical trials:** 1k→2k→5k→10k→20k aggregate RPC/s; three methods × three repetitions; actual coverage in the automatic report | [Status, qualifications and raw evidence](physical-audit-2026-11-04/openloop/README.md), [method](physical-openloop.md) |
 | Autonomous 8-hour campaign | **Running**, 4 November 08:16:48–16:16:48 Cairo; independent minute health checks and hourly records | [Launch, plan and monitoring proof](physical-audit-2026-11-04/autonomous-8h/README.md) |
 | Autonomous 12-hour attempt | **Aborted:** 43 trials, 42 passed, one Paxos stress finding with 3 failed requests; 3,272,928 measured completions; 136 stopped stores verified | [Final report and failed request records](physical-audit-2026-11-04/autonomous-12h/README.md) |
 | Focused replacement: snapshots, scale, stress and recovery | **30/30 passed**, 926,235 completions, 24m 15.7s; 30 independently analysed; 90 storage copies verified | [Report and 265 MB raw download](physical-audit-2026-11-03/focused-30m/README.md), [quantitative verification](physical-audit-2026-11-03/focused-30m/verification.md) |

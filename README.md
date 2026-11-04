@@ -28,11 +28,19 @@ Flow Studio now includes directed component animations, cinema view and editable
 beat pacing. See its [review rubric and iteration evidence](docs/animation-review-2026-11-03/iterations.md).
 The [test results index](docs/testing-results.md) links test code, physical reports
 and downloadable raw evidence. A fresh [eight-hour campaign](docs/physical-audit-2026-11-04/autonomous-8h/README.md)
-is **running from 08:16:48 to 16:16:48 Cairo on 4 November**, with independent
+has an **08:16:48–16:16:48 Cairo workload window on 4 November**, with independent
 minute health checks and recorded hourly checkpoints. Failed stress requests
 remain findings; verified load-only findings can continue after raw arithmetic,
 convergence and acknowledgement checks. Safety and evidence errors still stop
 the run. All 50 harness regressions pass in GitHub CI.
+The [fixed-rate overload follow-up](docs/physical-audit-2026-11-04/openloop/README.md)
+automatically follows that campaign and its audits. It schedules **45 fresh-cluster
+trials** at **1k, 2k, 5k, 10k and 20k aggregate RPC starts/s**, across Raft, Paxos
+and Direct with three repetitions. Each uses a 20-second target pulse and
+120-second recovery probes. The [method and generator validation](docs/physical-openloop.md)
+separate generated traffic, completions, timeouts, generator misses and
+unobservable explicit server rejections. Actual coverage and findings are
+published automatically in the linked report.
 The [12-hour campaign](docs/physical-audit-2026-11-04/autonomous-12h/README.md)
 stopped at **01:10:44 Cairo on 4 November**: 42 trials passed and a Paxos stress
 trial recorded three failed requests. Its failed records, 43 independent analyses
