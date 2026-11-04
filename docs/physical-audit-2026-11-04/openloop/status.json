@@ -1,11 +1,11 @@
 {
   "status": "running",
   "phase": "trial",
-  "completed": 24,
+  "completed": 28,
   "current": {
-    "id": "0025-direct-10000rps-r2",
-    "engine": "direct",
-    "target_rps": 10000,
+    "id": "0029-raft-20000rps-r2",
+    "engine": "raft",
+    "target_rps": 20000,
     "repetition": 2,
     "seed": 51002,
     "scenario": "openloop-overload-recovery",
@@ -28,7 +28,7 @@
       "900000"
     ]
   },
-  "worker_deadline_unix_s": 1793809273.0485303,
+  "worker_deadline_unix_s": 1793810457.9815354,
   "schedule": {
     "queued_unix_s": 1793793318.2950344,
     "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",

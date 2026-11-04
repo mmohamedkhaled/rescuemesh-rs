@@ -1,0 +1,33 @@
+{
+  "id": "0027-paxos-10000rps-r2",
+  "engine": "paxos",
+  "target_rps": 10000,
+  "repetition": 2,
+  "seed": 51002,
+  "scenario": "openloop-overload-recovery",
+  "policy": "metric",
+  "workers": 2,
+  "seed_resources": 3000,
+  "resource_clients": 1000,
+  "baseline_ms": 15000,
+  "load_ms": 20000,
+  "recovery_ms": 120000,
+  "drain_ms": 70000,
+  "node_flags": [
+    "--snapshot-every",
+    "2000"
+  ],
+  "config_flags": [
+    "--lease-ms",
+    "500",
+    "--retain-ms",
+    "900000"
+  ],
+  "status": "performance-findings",
+  "started_unix_s": 1793808961.5542586,
+  "convergence_passed": false,
+  "proven_state_conflict": false,
+  "cleanup_clean": true,
+  "collection_complete": true,
+  "finished_unix_s": 1793809306.838182
+}
