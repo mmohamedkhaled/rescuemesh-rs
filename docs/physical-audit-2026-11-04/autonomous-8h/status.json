@@ -1,5 +1,6 @@
 {
-  "status": "running",
+  "status": "completed",
+  "completed": 163,
   "schedule": {
     "started_unix_s": 1793773008.898068,
     "deadline_unix_s": 1793801808.898068,
@@ -18,36 +19,6 @@
     "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
     "continue_performance_findings": true
   },
-  "completed": 52,
-  "current": {
-    "engine": "paxos",
-    "workers": 2,
-    "seed_resources": 3000,
-    "resource_clients": 1000,
-    "node_flags": [
-      "--snapshot-every",
-      "2000"
-    ],
-    "config_flags": [
-      "--lease-ms",
-      "500",
-      "--retain-ms",
-      "5400000"
-    ],
-    "policy": "metric",
-    "effort": 3000,
-    "warmup": 10,
-    "sample_ms": 1000,
-    "repetition": 1,
-    "seed": 31001,
-    "victim": 1,
-    "users": 8,
-    "duration": 3600,
-    "scenario": "soak",
-    "all_client_flags": [
-      "--think-ms",
-      "100"
-    ],
-    "id": "0053-paxos-soak-metric-r1"
-  }
+  "finished_unix_s": 1793801843.8561,
+  "storage_audit_returncode": 0
 }

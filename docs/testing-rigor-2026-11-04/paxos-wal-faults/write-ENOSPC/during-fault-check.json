@@ -1,0 +1,27 @@
+{
+  "status": "passed",
+  "keys": {
+    "81012:0": {
+      "status": "passed",
+      "states_searched": 2,
+      "witness": [
+        {
+          "op_id": 1,
+          "state": null
+        },
+        {
+          "op_id": 2,
+          "state": null
+        }
+      ]
+    }
+  },
+  "operations": 7,
+  "raw_inputs_verified": true,
+  "successful_submits": 0,
+  "successful_reads": 0,
+  "uncertain_submits": 2,
+  "pending_operations": 0,
+  "model": "Immutable per-request completion register and identical duplicate-submit results; Unknown/Assigned mean not completed.",
+  "limitations": "One monotonic recorder; no expiry inside the history. Does not verify resource allocation, assigned-state identity, directory freshness, or general service linearizability. Uncertain writes may take effect or not."
+}

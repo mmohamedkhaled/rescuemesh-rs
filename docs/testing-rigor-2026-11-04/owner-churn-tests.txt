@@ -1,0 +1,42 @@
+   Compiling rescuemesh v0.1.0 (/home/mohab/Downloads/nnfff/rescuemesh-rs)
+    Finished `release` profile [optimized + debuginfo] target(s) in 6.74s
+     Running unittests src/lib.rs (target/release/deps/rescuemesh-b4a3ad27adf8cba9)
+
+running 34 tests
+test directory::tests::a_copy_that_missed_everything_restores_from_a_peer ... ok
+test directory::tests::a_duplicate_registration_is_counted_and_the_higher_incarnation_kept ... ok
+test directory::tests::a_higher_attempt_does_not_take_over_and_a_lower_one_is_refused ... ok
+test directory::tests::a_free_item_is_granted_and_a_second_request_refused ... ok
+test directory::tests::a_lease_ends_on_the_owners_clock ... ok
+test directory::tests::a_repeated_claim_gets_the_same_grant_with_what_is_left_of_it ... ok
+test directory::tests::a_restarted_client_replaces_its_old_row ... ok
+test directory::tests::a_round_holds_everything_or_releases_what_it_got ... ok
+test directory::tests::a_round_that_hears_nothing_gives_up_and_releases_everything ... ok
+test directory::tests::a_zone_move_shows_in_queries_and_to_subscribers ... ok
+test directory::tests::an_update_older_than_a_leave_does_not_bring_the_row_back ... ok
+test directory::tests::expiry_and_claim_exclusivity_are_invariant_to_local_clock_offsets ... ok
+test directory::tests::only_the_holder_releases_and_an_older_plan_cannot_undo_a_newer_one ... ok
+test directory::tests::free_resources_list_only_available_items_with_the_row_version ... ok
+test directory::tests::owner_restart_changes_incarnation_but_does_not_persist_claim_holders ... ok
+test directory::tests::rows_expire_after_three_missed_heartbeats_and_return_with_the_same_version ... ok
+test directory::tests::rows_from_clients_are_checked_before_they_are_stored ... ok
+test directory::tests::the_hash_covers_only_the_live_rows ... ok
+test directory::tests::forgetting_persisted_grants_is_caught_by_the_churn_model ... ok
+test directory::tests::the_worked_example_a_missed_update_is_repaired_by_the_next_heartbeat ... ok
+test directory::tests::two_servers_on_one_attempt_do_not_share_a_grant ... ok
+test directory::tests::a_subscriber_that_does_not_read_loses_the_oldest_changes_and_is_told ... ok
+test directory::durable::tests::only_one_process_can_own_the_checkpoint_and_drop_releases_it ... ok
+test directory::durable::tests::a_missing_checkpoint_is_not_mistaken_for_a_fresh_owner ... ok
+test directory::durable::tests::a_recreated_lock_file_does_not_erase_an_existing_checkpoint ... ok
+test directory::durable::tests::a_failed_replacement_keeps_the_previous_checkpoint ... ok
+test directory::net::tests::two_claimers_for_one_resource_over_tcp ... ok
+test directory::durable::tests::every_truncation_and_byte_corruption_refuses_to_forget_saved_owners ... ok
+test directory::net::tests::persistent_owner_restart_preserves_a_grant_even_with_shorter_new_leases ... ok
+test directory::net::tests::persistent_write_failure_returns_no_grant_and_fences_following_claims ... ok
+test directory::net::tests::unknown_and_stopped_owners ... ok
+test directory::tests::copies_never_go_back_lose_stopped_clients_and_match_after_a_heartbeat ... ok
+test directory::tests::durable_owner_restarts_preserve_exclusivity_under_loss_duplication_and_clock_resets ... ok
+test directory::tests::claims_never_give_one_item_to_two_requests_and_rounds_end_with_all_or_none ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 167 filtered out; finished in 1.31s
+

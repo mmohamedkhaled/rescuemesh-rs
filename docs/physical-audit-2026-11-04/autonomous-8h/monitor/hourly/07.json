@@ -1,0 +1,229 @@
+{
+  "checked_unix_s": 1793798221.6735296,
+  "deadline_unix_s": 1793801808.898068,
+  "state": {
+    "status": "running",
+    "schedule": {
+      "started_unix_s": 1793773008.898068,
+      "deadline_unix_s": 1793801808.898068,
+      "hours": 8.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 785274,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18101,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
+      "continue_performance_findings": true
+    },
+    "completed": 125,
+    "current": {
+      "engine": "paxos",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "5400000"
+      ],
+      "policy": "metric",
+      "effort": 300,
+      "warmup": 10,
+      "sample_ms": 1000,
+      "repetition": 2,
+      "seed": 31002,
+      "victim": 2,
+      "users": 128,
+      "duration": 60,
+      "scenario": "scale",
+      "id": "0126-paxos-scale-metric-r2"
+    }
+  },
+  "heartbeat": {
+    "time": 1793798216.6503587,
+    "phase": "trial",
+    "trial": "0126-paxos-scale-metric-r2",
+    "worker_pid": 1362566,
+    "worker_deadline_unix_s": 1793798516.613229
+  },
+  "processes": {
+    "supervisor": [
+      785274
+    ],
+    "guard": [
+      785275
+    ],
+    "analysis": [
+      785291
+    ]
+  },
+  "hosts": [
+    {
+      "host": "10.7.57.146",
+      "reachable": true,
+      "disk_free_bytes": 447104335872,
+      "available_kb": 13746628,
+      "processes": [
+        {
+          "pid": 1150231,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "1",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0126-paxos-scale-metric-r2/node1",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 152528,
+          "cpu_centis": 9518,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 9157174,
+      "cpu_total_ticks": 3305384158,
+      "loadavg": [
+        "2.73",
+        "2.98",
+        "3.03"
+      ]
+    },
+    {
+      "host": "10.7.57.18",
+      "reachable": true,
+      "disk_free_bytes": 914397896704,
+      "available_kb": 12062432,
+      "processes": [
+        {
+          "pid": 1290059,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "2",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0126-paxos-scale-metric-r2/node2",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 163652,
+          "cpu_centis": 11888,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 11052400,
+      "cpu_total_ticks": 3305249109,
+      "loadavg": [
+        "3.25",
+        "3.19",
+        "3.13"
+      ]
+    },
+    {
+      "host": "10.7.57.72",
+      "reachable": true,
+      "disk_free_bytes": 458414358528,
+      "available_kb": 10592772,
+      "processes": [
+        {
+          "pid": 2283191,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "3",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0126-paxos-scale-metric-r2/node3",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 142836,
+          "cpu_centis": 14725,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 14727692,
+      "cpu_total_ticks": 3307444176,
+      "loadavg": [
+        "3.67",
+        "3.60",
+        "3.41"
+      ]
+    },
+    {
+      "host": "10.7.57.215",
+      "reachable": true,
+      "disk_free_bytes": 457070190592,
+      "available_kb": 13792480,
+      "processes": [],
+      "cpu_busy_ticks": 1230981,
+      "cpu_total_ticks": 607729608,
+      "loadavg": [
+        "0.02",
+        "0.09",
+        "0.18"
+      ]
+    },
+    {
+      "host": "10.7.57.225",
+      "reachable": true,
+      "disk_free_bytes": 476897550336,
+      "available_kb": 13537196,
+      "processes": [],
+      "cpu_busy_ticks": 845731,
+      "cpu_total_ticks": 614176726,
+      "loadavg": [
+        "0.07",
+        "0.05",
+        "0.09"
+      ]
+    },
+    {
+      "host": "10.7.57.21",
+      "reachable": true,
+      "disk_free_bytes": 929223659520,
+      "available_kb": 13405436,
+      "processes": [],
+      "cpu_busy_ticks": 1064059,
+      "cpu_total_ticks": 605396403,
+      "loadavg": [
+        "0.13",
+        "0.08",
+        "0.08"
+      ]
+    }
+  ],
+  "executions": 125,
+  "passed": 125,
+  "failed": 0,
+  "failed_requests": 0,
+  "continued_findings": 0,
+  "alerts": [],
+  "hour": 7,
+  "scheduled_unix_s": 1793798208.898068,
+  "delay_s": 12.775461673736572
+}

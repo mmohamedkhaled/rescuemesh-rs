@@ -1,30 +1,32 @@
 # Eight-hour physical campaign, 4 November 2026
 
-**Running: 08:16:48–16:16:48 Africa/Cairo on 4 November 2026.** This is a fresh
-28,800-second workload window on all six physical PCs. It is separate from the
-[aborted 12-hour attempt](../autonomous-12h/README.md). An active run is not a
-completed endurance result. Startup, warm-up, collection and cooling count toward
-the window; heavy storage replay and independent analysis run after load stops.
+**Completed: 08:16:48–16:16:48 Africa/Cairo on 4 November 2026.** The full
+28,800-second window finished; final storage audit and independent analysis also
+completed. This is separate from the earlier aborted 12-hour attempt. Startup,
+warm-up, collection and cooling count toward the window.
 
-The [timestamped status check](launch-status-check.json) and [native summary](report/summary.json)
-record completed work so far. These GitHub files are captured checkpoints;
-the controller's files continue updating during the run.
+**163/163 executed physical trials passed**, with **14,273,762 measured
+completions and zero failed requests**. Independent analysis covers **all 163**,
+with zero unanalysed cases and zero findings. All **507 stopped storage copies**
+pass retained-history replay, with zero full-replay refusals or unresolved failures.
+The monitor recorded **483 checks and all eight hourly checkpoints**, with no
+alerts. Its campaign-specific cron entry retired after final verification.
 
-At **10:57:53 Cairo**, **52/52 executed physical trials passed**,
-with **4,380,283 measured completions and 0 failed requests**.
-Raft's uninterrupted one-hour soak passed; Paxos's one-hour soak is currently running.
-The first two hourly checks completed at **09:17:01** and **10:17:01**,
-with no alerts. All six hosts remain reachable, the supervisor and independent
-guard are running, and the deadline remains **16:16:48 Cairo**.
+Four uninterrupted one-hour soaks completed: Raft twice, Paxos once and Direct
+once. This was not eight uninterrupted hours at a fixed request rate. The native
+closed-loop workload also records **85,317 late successful replies** and **17,816
+plans with unmet needs**, separately from failed requests. Passing does not imply
+that every request met a latency target or every plan fulfilled its resource needs.
 
-The campaign also records **25,404 successful late replies** and
-**7,731 plans with unmet needs**, separately from failed requests.
-Passing a trial does not mean every request met a latency target or every plan
-fulfilled its resource needs. Final retained-store replay and independent analysis
-are pending until load stops. See the [hour-one](monitor/hourly/01.json) and
-[hour-two](monitor/hourly/02.json) checks and [latest sampled status](monitor/status.json).
-The native snapshot-install events and compacted-frontier proofs are retained in
-[the snapshot evidence](launch-snapshot-events.json).
+See [final state](status.json), [native summary](report/summary.json),
+[independent report](report/analysis/report.md), [analysis audit](report/analysis/audit.json),
+[storage audit](report/storage-audit.json), and [final monitor record](monitor/final.json).
+Raw requests and stopped WALs remain under the dedicated controller root. These
+metadata reports do not claim a complete raw-data download.
+
+The [independently paced rate sweep](../openloop/README.md) started after this
+campaign and its audits stopped. The earlier monitor policy and launch evidence
+below describe how this completed run was supervised.
 
 ## Independent scheduled checks
 

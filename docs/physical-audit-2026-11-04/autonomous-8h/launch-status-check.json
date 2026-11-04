@@ -1,7 +1,8 @@
 {
-  "captured_unix_s": 1793782673.799555,
+  "captured_unix_s": 1793802042.3747873,
   "state": {
-    "status": "running",
+    "status": "completed",
+    "completed": 163,
     "schedule": {
       "started_unix_s": 1793773008.898068,
       "deadline_unix_s": 1793801808.898068,
@@ -20,320 +21,110 @@
       "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
       "continue_performance_findings": true
     },
-    "completed": 52,
-    "current": {
-      "engine": "paxos",
-      "workers": 2,
-      "seed_resources": 3000,
-      "resource_clients": 1000,
-      "node_flags": [
-        "--snapshot-every",
-        "2000"
-      ],
-      "config_flags": [
-        "--lease-ms",
-        "500",
-        "--retain-ms",
-        "5400000"
-      ],
-      "policy": "metric",
-      "effort": 3000,
-      "warmup": 10,
-      "sample_ms": 1000,
-      "repetition": 1,
-      "seed": 31001,
-      "victim": 1,
-      "users": 8,
-      "duration": 3600,
-      "scenario": "soak",
-      "all_client_flags": [
-        "--think-ms",
-        "100"
-      ],
-      "id": "0053-paxos-soak-metric-r1"
-    }
+    "finished_unix_s": 1793801843.8561,
+    "storage_audit_returncode": 0
   },
   "hosts": [
     {
       "host": "10.7.57.146",
       "reachable": true,
-      "disk_free_bytes": 448764067840,
-      "available_kb": 13793224,
-      "processes": [
-        {
-          "pid": 861757,
-          "argv": [
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
-            "--id",
-            "1",
-            "--cluster",
-            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
-            "--data",
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0053-paxos-soak-metric-r1/node1",
-            "--system-cpu",
-            "--workers",
-            "2",
-            "--snapshot-every",
-            "2000"
-          ],
-          "rss_kb": 143340,
-          "cpu_centis": 298865,
-          "threads": 29
-        }
-      ],
-      "cpu_busy_ticks": 6423675,
-      "cpu_total_ticks": 3268158978,
+      "disk_free_bytes": 445862948864,
+      "available_kb": 13907652,
+      "processes": [],
+      "cpu_busy_ticks": 9662881,
+      "cpu_total_ticks": 3314528923,
       "loadavg": [
-        "4.00",
-        "3.84",
-        "3.68"
+        "1.68",
+        "1.39",
+        "2.17"
       ]
     },
     {
       "host": "10.7.57.18",
       "reachable": true,
-      "disk_free_bytes": 916072972288,
-      "available_kb": 12016216,
-      "processes": [
-        {
-          "pid": 948393,
-          "argv": [
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
-            "--id",
-            "2",
-            "--cluster",
-            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
-            "--data",
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0053-paxos-soak-metric-r1/node2",
-            "--system-cpu",
-            "--workers",
-            "2",
-            "--snapshot-every",
-            "2000"
-          ],
-          "rss_kb": 144068,
-          "cpu_centis": 288849,
-          "threads": 29
-        }
-      ],
-      "cpu_busy_ticks": 8266441,
-      "cpu_total_ticks": 3268047157,
+      "disk_free_bytes": 913434902528,
+      "available_kb": 12128932,
+      "processes": [],
+      "cpu_busy_ticks": 11588783,
+      "cpu_total_ticks": 3314386757,
       "loadavg": [
-        "3.59",
-        "3.68",
-        "3.64"
+        "1.32",
+        "1.23",
+        "2.16"
       ]
     },
     {
       "host": "10.7.57.72",
       "reachable": true,
-      "disk_free_bytes": 460083302400,
-      "available_kb": 10575652,
-      "processes": [
-        {
-          "pid": 1989370,
-          "argv": [
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
-            "--id",
-            "3",
-            "--cluster",
-            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
-            "--data",
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0053-paxos-soak-metric-r1/node3",
-            "--system-cpu",
-            "--workers",
-            "2",
-            "--snapshot-every",
-            "2000"
-          ],
-          "rss_kb": 143928,
-          "cpu_centis": 278369,
-          "threads": 29
-        }
-      ],
-      "cpu_busy_ticks": 11767638,
-      "cpu_total_ticks": 3270187211,
+      "disk_free_bytes": 457463140352,
+      "available_kb": 10677132,
+      "processes": [],
+      "cpu_busy_ticks": 15383784,
+      "cpu_total_ticks": 3316595636,
       "loadavg": [
-        "3.66",
-        "3.64",
-        "3.57"
+        "1.60",
+        "1.43",
+        "2.42"
       ]
     },
     {
       "host": "10.7.57.215",
       "reachable": true,
-      "disk_free_bytes": 462587645952,
-      "available_kb": 13800380,
-      "processes": [
-        {
-          "pid": 978486,
-          "argv": [
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-load",
-            "--nodes",
-            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
-            "run",
-            "--users",
-            "8",
-            "--duration",
-            "3600",
-            "--warmup",
-            "10",
-            "--resources",
-            "0",
-            "--offer-ratio",
-            "0",
-            "--effort",
-            "3000",
-            "--seed",
-            "310011",
-            "--run",
-            "1",
-            "--label",
-            "0053-paxos-soak-metric-r1-c1",
-            "--out",
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0053-paxos-soak-metric-r1/client1",
-            "--sample-ms",
-            "1000",
-            "--think-ms",
-            "100"
-          ],
-          "rss_kb": 16016,
-          "cpu_centis": 1836,
-          "threads": 25
-        }
-      ],
-      "cpu_busy_ticks": 939964,
-      "cpu_total_ticks": 570494688,
+      "disk_free_bytes": 454300016640,
+      "available_kb": 13765348,
+      "processes": [],
+      "cpu_busy_ticks": 1321607,
+      "cpu_total_ticks": 616878927,
       "loadavg": [
-        "0.09",
-        "0.14",
-        "0.15"
+        "0.18",
+        "0.31",
+        "0.23"
       ]
     },
     {
       "host": "10.7.57.225",
       "reachable": true,
-      "disk_free_bytes": 477003161600,
-      "available_kb": 13572860,
-      "processes": [
-        {
-          "pid": 542676,
-          "argv": [
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-load",
-            "--nodes",
-            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
-            "run",
-            "--users",
-            "8",
-            "--duration",
-            "3600",
-            "--warmup",
-            "10",
-            "--resources",
-            "0",
-            "--offer-ratio",
-            "0",
-            "--effort",
-            "3000",
-            "--seed",
-            "310012",
-            "--run",
-            "1",
-            "--label",
-            "0053-paxos-soak-metric-r1-c2",
-            "--out",
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0053-paxos-soak-metric-r1/client2",
-            "--sample-ms",
-            "1000",
-            "--think-ms",
-            "100"
-          ],
-          "rss_kb": 14976,
-          "cpu_centis": 3670,
-          "threads": 25
-        }
-      ],
-      "cpu_busy_ticks": 651610,
-      "cpu_total_ticks": 576963024,
+      "disk_free_bytes": 476614488064,
+      "available_kb": 13537680,
+      "processes": [],
+      "cpu_busy_ticks": 900338,
+      "cpu_total_ticks": 623320868,
       "loadavg": [
-        "0.17",
-        "0.13",
-        "0.10"
+        "0.08",
+        "0.12",
+        "0.15"
       ]
     },
     {
       "host": "10.7.57.21",
       "reachable": true,
-      "disk_free_bytes": 929418858496,
-      "available_kb": 13429180,
-      "processes": [
-        {
-          "pid": 566143,
-          "argv": [
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-load",
-            "--nodes",
-            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
-            "run",
-            "--users",
-            "8",
-            "--duration",
-            "3600",
-            "--warmup",
-            "10",
-            "--resources",
-            "0",
-            "--offer-ratio",
-            "0",
-            "--effort",
-            "3000",
-            "--seed",
-            "310013",
-            "--run",
-            "1",
-            "--label",
-            "0053-paxos-soak-metric-r1-c3",
-            "--out",
-            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0053-paxos-soak-metric-r1/client3",
-            "--sample-ms",
-            "1000",
-            "--think-ms",
-            "100"
-          ],
-          "rss_kb": 18232,
-          "cpu_centis": 2420,
-          "threads": 25
-        }
-      ],
-      "cpu_busy_ticks": 900775,
-      "cpu_total_ticks": 568191999,
+      "disk_free_bytes": 928937918464,
+      "available_kb": 13393476,
+      "processes": [],
+      "cpu_busy_ticks": 1107666,
+      "cpu_total_ticks": 614537427,
       "loadavg": [
         "0.01",
-        "0.10",
-        "0.10"
+        "0.06",
+        "0.08"
       ]
     }
   ],
   "roles": {
-    "supervisor": [
-      785274
-    ],
-    "guard": [
-      785275
-    ],
-    "analysis": [
-      785291
-    ]
+    "supervisor": [],
+    "guard": [],
+    "analysis": []
   },
-  "executed": 52,
-  "passed": 52,
+  "executed": 163,
+  "passed": 163,
   "failed": 0,
   "totals": {
-    "completed": 4380283,
+    "completed": 14273762,
     "failed_requests": 0,
-    "answered_late": 25404,
-    "unmet_plans": 7731
+    "answered_late": 85317,
+    "unmet_plans": 17816
   },
   "guard_stop": false,
-  "monitor_checks": 162,
+  "monitor_checks": 483,
   "monitor_latest_alerts": []
 }

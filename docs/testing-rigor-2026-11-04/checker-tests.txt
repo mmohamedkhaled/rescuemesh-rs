@@ -1,0 +1,22 @@
+test_acknowledged_write_then_matching_read (test_client_history.CompletionHistoryTests.test_acknowledged_write_then_matching_read) ... ok
+test_completed_read_without_any_submit_is_rejected (test_client_history.CompletionHistoryTests.test_completed_read_without_any_submit_is_rejected) ... ok
+test_independent_keys_do_not_share_state (test_client_history.CompletionHistoryTests.test_independent_keys_do_not_share_state) ... ok
+test_missing_observation_or_wrong_schema_is_invalid (test_client_history.CompletionHistoryTests.test_missing_observation_or_wrong_schema_is_invalid) ... ok
+test_missing_reply_is_uncertain_not_an_ack (test_client_history.CompletionHistoryTests.test_missing_reply_is_uncertain_not_an_ack) ... ok
+test_native_payload_and_result_are_independently_recomputed (test_client_history.CompletionHistoryTests.test_native_payload_and_result_are_independently_recomputed) ... ok
+test_orphan_duplicate_and_reversed_events_are_invalid (test_client_history.CompletionHistoryTests.test_orphan_duplicate_and_reversed_events_are_invalid) ... ok
+test_reusing_id_with_different_input_is_invalid_workload (test_client_history.CompletionHistoryTests.test_reusing_id_with_different_input_is_invalid_workload) ... ok
+test_search_budget_never_yields_a_pass (test_client_history.CompletionHistoryTests.test_search_budget_never_yields_a_pass) ... ok
+test_stale_read_after_ack_is_a_violation (test_client_history.CompletionHistoryTests.test_stale_read_after_ack_is_a_violation) ... ok
+test_stale_read_overlapping_write_can_precede_write (test_client_history.CompletionHistoryTests.test_stale_read_overlapping_write_can_precede_write) ... ok
+test_timed_out_write_can_become_visible_later (test_client_history.CompletionHistoryTests.test_timed_out_write_can_become_visible_later) ... ok
+test_timed_out_write_can_have_no_effect (test_client_history.CompletionHistoryTests.test_timed_out_write_can_have_no_effect) ... ok
+test_two_concurrent_duplicate_results_cannot_disagree (test_client_history.CompletionHistoryTests.test_two_concurrent_duplicate_results_cannot_disagree) ... ok
+test_unknown_before_any_write_and_duplicate_ack (test_client_history.CompletionHistoryTests.test_unknown_before_any_write_and_duplicate_ack) ... ok
+test_unrelated_monotonic_clocks_cannot_be_combined (test_client_history.CompletionHistoryTests.test_unrelated_monotonic_clocks_cannot_be_combined) ... ok
+test_worker_change_after_completion_is_rejected (test_client_history.CompletionHistoryTests.test_worker_change_after_completion_is_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.001s
+
+OK

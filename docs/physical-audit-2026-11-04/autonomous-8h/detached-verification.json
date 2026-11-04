@@ -1,7 +1,8 @@
 {
-  "captured_unix_s": 1793782673.505174,
+  "captured_unix_s": 1793802042.089025,
   "state": {
-    "status": "running",
+    "status": "completed",
+    "completed": 163,
     "schedule": {
       "started_unix_s": 1793773008.898068,
       "deadline_unix_s": 1793801808.898068,
@@ -20,106 +21,14 @@
       "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
       "continue_performance_findings": true
     },
-    "completed": 52,
-    "current": {
-      "engine": "paxos",
-      "workers": 2,
-      "seed_resources": 3000,
-      "resource_clients": 1000,
-      "node_flags": [
-        "--snapshot-every",
-        "2000"
-      ],
-      "config_flags": [
-        "--lease-ms",
-        "500",
-        "--retain-ms",
-        "5400000"
-      ],
-      "policy": "metric",
-      "effort": 3000,
-      "warmup": 10,
-      "sample_ms": 1000,
-      "repetition": 1,
-      "seed": 31001,
-      "victim": 1,
-      "users": 8,
-      "duration": 3600,
-      "scenario": "soak",
-      "all_client_flags": [
-        "--think-ms",
-        "100"
-      ],
-      "id": "0053-paxos-soak-metric-r1"
-    }
+    "finished_unix_s": 1793801843.8561,
+    "storage_audit_returncode": 0
   },
-  "processes": [
-    {
-      "pid": 785274,
-      "session_id": 785274,
-      "process_group": 785274,
-      "argv": [
-        "python3",
-        "-u",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/physical_24h.py",
-        "--root",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
-        "--port",
-        "18101",
-        "--profile",
-        "autonomous",
-        "--hours",
-        "8",
-        "--continue-performance-findings"
-      ]
-    },
-    {
-      "pid": 785275,
-      "session_id": 785275,
-      "process_group": 785275,
-      "argv": [
-        "/usr/bin/python3",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/physical_24h.py",
-        "--root",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
-        "--guard",
-        "--controller-pid",
-        "785274"
-      ]
-    },
-    {
-      "pid": 785291,
-      "session_id": 785291,
-      "process_group": 785291,
-      "argv": [
-        "python3",
-        "-u",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/physical_24h_analysis.py",
-        "--root",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
-        "--wait"
-      ]
-    },
-    {
-      "pid": 978292,
-      "session_id": 978292,
-      "process_group": 978292,
-      "argv": [
-        "/usr/bin/python3",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/tools/physical_24h.py",
-        "--root",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
-        "--port",
-        "18101",
-        "--trial",
-        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/evidence/0053-paxos-soak-metric-r1/scheduled-trial.json"
-      ]
-    }
-  ],
-  "cron_entry_still_present": true,
-  "cron_checks": 162,
+  "processes": [],
+  "cron_entry_still_present": false,
+  "cron_checks": 483,
   "initial_check_unix_s": 1793773009.0962055,
-  "latest_check_unix_s": 1793782621.8397126,
+  "latest_check_unix_s": 1793801881.5149696,
   "latest_alerts": [],
   "independent_cron_execution_proved": true
 }

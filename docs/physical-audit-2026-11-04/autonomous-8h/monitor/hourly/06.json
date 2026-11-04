@@ -1,0 +1,344 @@
+{
+  "checked_unix_s": 1793794621.8335357,
+  "deadline_unix_s": 1793801808.898068,
+  "state": {
+    "status": "running",
+    "schedule": {
+      "started_unix_s": 1793773008.898068,
+      "deadline_unix_s": 1793801808.898068,
+      "hours": 8.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 785274,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18101,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
+      "continue_performance_findings": true
+    },
+    "completed": 105,
+    "current": {
+      "engine": "raft",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "5400000"
+      ],
+      "policy": "metric",
+      "effort": 3000,
+      "warmup": 10,
+      "sample_ms": 1000,
+      "repetition": 2,
+      "seed": 31002,
+      "victim": 2,
+      "users": 8,
+      "duration": 3600,
+      "scenario": "soak",
+      "all_client_flags": [
+        "--think-ms",
+        "100"
+      ],
+      "id": "0106-raft-soak-metric-r2"
+    }
+  },
+  "heartbeat": {
+    "time": 1793794612.4146204,
+    "phase": "trial",
+    "trial": "0106-raft-soak-metric-r2",
+    "worker_pid": 1241085,
+    "worker_deadline_unix_s": 1793796831.8171804
+  },
+  "processes": {
+    "supervisor": [
+      785274
+    ],
+    "guard": [
+      785275
+    ],
+    "analysis": [
+      785291
+    ]
+  },
+  "hosts": [
+    {
+      "host": "10.7.57.146",
+      "reachable": true,
+      "disk_free_bytes": 447503237120,
+      "available_kb": 13702332,
+      "processes": [
+        {
+          "pid": 1061632,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/raft/target/release/rm-node",
+            "--id",
+            "1",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0106-raft-soak-metric-r2/node1",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 145052,
+          "cpu_centis": 314002,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 8555412,
+      "cpu_total_ticks": 3296764794,
+      "loadavg": [
+        "2.57",
+        "2.75",
+        "2.91"
+      ]
+    },
+    {
+      "host": "10.7.57.18",
+      "reachable": true,
+      "disk_free_bytes": 914818809856,
+      "available_kb": 12042700,
+      "processes": [
+        {
+          "pid": 1185113,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/raft/target/release/rm-node",
+            "--id",
+            "2",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0106-raft-soak-metric-r2/node2",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 147292,
+          "cpu_centis": 325865,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 10430851,
+      "cpu_total_ticks": 3296636402,
+      "loadavg": [
+        "3.35",
+        "3.14",
+        "3.11"
+      ]
+    },
+    {
+      "host": "10.7.57.72",
+      "reachable": true,
+      "disk_free_bytes": 458826272768,
+      "available_kb": 10582784,
+      "processes": [
+        {
+          "pid": 2192837,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/raft/target/release/rm-node",
+            "--id",
+            "3",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0106-raft-soak-metric-r2/node3",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 145444,
+          "cpu_centis": 316561,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 14058532,
+      "cpu_total_ticks": 3298817868,
+      "loadavg": [
+        "3.14",
+        "2.90",
+        "2.98"
+      ]
+    },
+    {
+      "host": "10.7.57.215",
+      "reachable": true,
+      "disk_free_bytes": 458523742208,
+      "available_kb": 13775276,
+      "processes": [
+        {
+          "pid": 1241284,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/raft/target/release/rm-load",
+            "--nodes",
+            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
+            "run",
+            "--users",
+            "8",
+            "--duration",
+            "3600",
+            "--warmup",
+            "10",
+            "--resources",
+            "0",
+            "--offer-ratio",
+            "0",
+            "--effort",
+            "3000",
+            "--seed",
+            "310021",
+            "--run",
+            "2",
+            "--label",
+            "0106-raft-soak-metric-r2-c1",
+            "--out",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0106-raft-soak-metric-r2/client1",
+            "--sample-ms",
+            "1000",
+            "--think-ms",
+            "100"
+          ],
+          "rss_kb": 9604,
+          "cpu_centis": 1765,
+          "threads": 25
+        }
+      ],
+      "cpu_busy_ticks": 1163609,
+      "cpu_total_ticks": 599106873,
+      "loadavg": [
+        "0.35",
+        "0.36",
+        "0.25"
+      ]
+    },
+    {
+      "host": "10.7.57.225",
+      "reachable": true,
+      "disk_free_bytes": 476851040256,
+      "available_kb": 13547112,
+      "processes": [
+        {
+          "pid": 743042,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/raft/target/release/rm-load",
+            "--nodes",
+            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
+            "run",
+            "--users",
+            "8",
+            "--duration",
+            "3600",
+            "--warmup",
+            "10",
+            "--resources",
+            "0",
+            "--offer-ratio",
+            "0",
+            "--effort",
+            "3000",
+            "--seed",
+            "310022",
+            "--run",
+            "2",
+            "--label",
+            "0106-raft-soak-metric-r2-c2",
+            "--out",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0106-raft-soak-metric-r2/client2",
+            "--sample-ms",
+            "1000",
+            "--think-ms",
+            "100"
+          ],
+          "rss_kb": 9352,
+          "cpu_centis": 2806,
+          "threads": 25
+        }
+      ],
+      "cpu_busy_ticks": 800932,
+      "cpu_total_ticks": 605558150,
+      "loadavg": [
+        "0.08",
+        "0.09",
+        "0.12"
+      ]
+    },
+    {
+      "host": "10.7.57.21",
+      "reachable": true,
+      "disk_free_bytes": 929264058368,
+      "available_kb": 13394168,
+      "processes": [
+        {
+          "pid": 767846,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/raft/target/release/rm-load",
+            "--nodes",
+            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
+            "run",
+            "--users",
+            "8",
+            "--duration",
+            "3600",
+            "--warmup",
+            "10",
+            "--resources",
+            "0",
+            "--offer-ratio",
+            "0",
+            "--effort",
+            "3000",
+            "--seed",
+            "310023",
+            "--run",
+            "2",
+            "--label",
+            "0106-raft-soak-metric-r2-c3",
+            "--out",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0106-raft-soak-metric-r2/client3",
+            "--sample-ms",
+            "1000",
+            "--think-ms",
+            "100"
+          ],
+          "rss_kb": 11628,
+          "cpu_centis": 2107,
+          "threads": 25
+        }
+      ],
+      "cpu_busy_ticks": 1028506,
+      "cpu_total_ticks": 596779690,
+      "loadavg": [
+        "0.10",
+        "0.06",
+        "0.09"
+      ]
+    }
+  ],
+  "executions": 105,
+  "passed": 105,
+  "failed": 0,
+  "failed_requests": 0,
+  "continued_findings": 0,
+  "alerts": [],
+  "hour": 6,
+  "scheduled_unix_s": 1793794608.898068,
+  "delay_s": 12.935467720031738
+}

@@ -1,23 +1,24 @@
 # Tests and published results
 
 The [independently paced overload follow-up](physical-audit-2026-11-04/openloop/README.md)
-is installed to run after the eight-hour campaign and its final audits. It covers
+is running after the eight-hour campaign and its final audits. It covers
 **1k, 2k, 5k, 10k and 20k aggregate RPC starts/s**, three methods and three
 repetitions: **45 planned physical trials**. Every condition includes a 20-second
 pulse and 120-second recovery period. The linked report automatically publishes
 actual executed coverage, generator qualifications and findings. The native
 scheduler, interrupted-start journal and complete loopback workers are validated;
-these are separate from the pending six-PC fixed-rate results.
+these are separate from the actual six-PC fixed-rate measurements. Completed
+high-rate conditions already expose timeouts and incomplete recovery; the live
+report preserves those findings.
 
-**Eight-hour campaign checkpoint: 08:16:48–16:16:48 Cairo
-on 4 November.** The [launch record and monitoring policy](physical-audit-2026-11-04/autonomous-8h/README.md)
-include an independently scheduled check every minute and recorded hourly
-checkpoints. Verified load-only request failures stay failed while subsequent
-trials continue; safety, convergence and evidence errors still stop the run.
-At 10:57:53 Cairo, **52/52 physical trials passed**, with 4,380,283
-measured completions and zero failed requests. Raft's one-hour soak passed;
-Paxos's soak is running. Both elapsed hourly checkpoints have no alerts.
-This is an active campaign, not a completed eight-hour endurance result.
+**Eight-hour campaign completed: 08:16:48–16:16:48 Cairo on 4 November.**
+[Final evidence](physical-audit-2026-11-04/autonomous-8h/README.md) records
+**163/163 passing trials, 14,273,762 measured completions and zero failed
+requests**. All 163 independent analyses and 507 stopped-store audits pass.
+Four one-hour soaks completed; 483 monitor checks recorded no alerts. The run
+also records 85,317 late successful replies and 17,816 unmet plans separately.
+The independently paced follow-up is now running; completed per-rate results
+remain in its automatic report.
 
 The previous [12-hour attempt](physical-audit-2026-11-04/autonomous-12h/README.md)
 aborted at 01:10:44 Cairo after **42 passes and one failed Paxos stress case
@@ -30,7 +31,7 @@ Test source and reports are on branch
 The measurements below are separate campaigns; corrected retests and preliminary
 duplicates are not silently pooled into extra independent repetitions.
 
-**Latest completed campaign: 3 November 2026, 23:39 Africa/Cairo.** The snapshot
+**Earlier completed regression campaign: 3 November 2026, 23:39 Africa/Cairo.** The snapshot
 status mismatch is repaired. The [focused replacement](physical-audit-2026-11-03/focused-30m/README.md)
 passed all 30 physical trials in **24m 15.7s**, within its 30-minute workload limit.
 Independent analysis covered all 30 with no findings; all 90 stopped stores
@@ -41,7 +42,7 @@ aborted run with 29 passes and one harness error.
 | Campaign | Published result | Evidence |
 |---|---|---|
 | Independently paced overload follow-up | **45 planned physical trials:** 1k→2k→5k→10k→20k aggregate RPC/s; three methods × three repetitions; actual coverage in the automatic report | [Status, qualifications and raw evidence](physical-audit-2026-11-04/openloop/README.md), [method](physical-openloop.md) |
-| Autonomous 8-hour campaign | **Running**, 4 November 08:16:48–16:16:48 Cairo; independent minute health checks and hourly records | [Launch, plan and monitoring proof](physical-audit-2026-11-04/autonomous-8h/README.md) |
+| Autonomous 8-hour campaign | **Completed:** 163/163 passing trials, 14,273,762 completions, 163 independent analyses and 507 stopped-store audits; four one-hour soaks | [Launch, plan and monitoring proof](physical-audit-2026-11-04/autonomous-8h/README.md) |
 | Autonomous 12-hour attempt | **Aborted:** 43 trials, 42 passed, one Paxos stress finding with 3 failed requests; 3,272,928 measured completions; 136 stopped stores verified | [Final report and failed request records](physical-audit-2026-11-04/autonomous-12h/README.md) |
 | Focused replacement: snapshots, scale, stress and recovery | **30/30 passed**, 926,235 completions, 24m 15.7s; 30 independently analysed; 90 storage copies verified | [Report and 265 MB raw download](physical-audit-2026-11-03/focused-30m/README.md), [quantitative verification](physical-audit-2026-11-03/focused-30m/verification.md) |
 | Initial six-PC comparison | 204 verified trials, plus separately scoped snapshot probes | [Report](physical-audit-2026-11-03/report.md), [verification](physical-audit-2026-11-03/verification.md) |
@@ -49,6 +50,11 @@ aborted run with 29 passes and one harness error.
 | Scale, stress, recovery, membership | 171 executions; 5,578,317 in-window completions; historical diagnostic findings and all six corrected Raft retests retained | [Verification](physical-audit-2026-11-03/performance/verification.md), [analysis](physical-audit-2026-11-03/performance/report.md) |
 | Autonomous 24-hour attempt | **Aborted early:** 30 trials, 29 passed, one harness error; 2,228,398 native measured completions; planned long soaks did not run | [Final report and raw download](physical-audit-2026-11-03/autonomous-24h/README.md), [independent analysis](physical-audit-2026-11-03/autonomous-24h/report/analysis/report.md) |
 | Flow Studio / execution explanations | 189 scenes, 1,323 sampled frames, 54 deterministic close-ups, 180 layout checks; separate runtime, keyboard, reduced-motion and authoring checks | [Review evidence](animation-review-2026-11-03/iterations.md), [browser results](animation-review-2026-11-03/studio-browser-check.json) |
+
+The [testing rigor record](testing-rigor.md) distinguishes completed evidence from
+the queued [sustained-load and physical recovery checks](physical-audit-2026-11-04/sustained/README.md).
+The [correctness foundation](testing-rigor-2026-11-04/README.md) publishes independent
+client histories, owner crash recovery, storage-error injections and regression outputs.
 
 ## Test source
 

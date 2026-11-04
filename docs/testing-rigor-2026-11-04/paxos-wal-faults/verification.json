@@ -1,0 +1,51 @@
+{
+  "status": "passed",
+  "results": [
+    {
+      "status": "passed",
+      "operation": "write",
+      "errno": "EIO",
+      "fault_events": 3,
+      "faulted_nodes": 3,
+      "successful_new_submits_during_all_node_storage_failure": 0,
+      "acknowledged_result_survived": true,
+      "scope": "Local native Paxos nodes, scoped injected storage syscall errors and actual original-WAL process restart. Not power loss."
+    },
+    {
+      "status": "passed",
+      "operation": "write",
+      "errno": "ENOSPC",
+      "fault_events": 3,
+      "faulted_nodes": 3,
+      "successful_new_submits_during_all_node_storage_failure": 0,
+      "acknowledged_result_survived": true,
+      "scope": "Local native Paxos nodes, scoped injected storage syscall errors and actual original-WAL process restart. Not power loss."
+    },
+    {
+      "status": "passed",
+      "operation": "sync",
+      "errno": "EIO",
+      "fault_events": 3,
+      "faulted_nodes": 3,
+      "successful_new_submits_during_all_node_storage_failure": 0,
+      "acknowledged_result_survived": true,
+      "scope": "Local native Paxos nodes, scoped injected storage syscall errors and actual original-WAL process restart. Not power loss."
+    },
+    {
+      "status": "passed",
+      "operation": "sync",
+      "errno": "ENOSPC",
+      "fault_events": 3,
+      "faulted_nodes": 3,
+      "successful_new_submits_during_all_node_storage_failure": 0,
+      "acknowledged_result_survived": true,
+      "scope": "Local native Paxos nodes, scoped injected storage syscall errors and actual original-WAL process restart. Not power loss."
+    }
+  ],
+  "source_sha256": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
+  "binary_sha256": {
+    "rm-node": "b0c7e81d3ea7d9a0a5ca04329af9195a7fb851a75326faf4f6c8f9de8b1b7237",
+    "rm-history": "6ddefc077bf4786e698e2ab7d8264826b5621b63bcb14b4e4437cc9c99a77160",
+    "rm-ctl": "4f817d74ea9d82f7fd7bae57e49f90a52cc9fe07e335a363a2c5843b96825fa2"
+  }
+}

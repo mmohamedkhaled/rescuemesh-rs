@@ -52,10 +52,13 @@ physical-history, per-rate and sustained-load evidence is still required for 9.
   [Final evidence](physical-audit-2026-11-04/autonomous-8h/README.md).
 - **Running:** 45 planned fixed-rate trials, three methods × five rates × three repetitions.
   These are 20-second pulses, not sustained capacity measurements.
-- **Implemented, not yet launched:** physical owner/storage checks on all six PCs,
+- **Queued autonomously; not yet executed:** physical owner/storage checks on all six PCs,
   36 physical-server client histories and 18 sustained-load conditions. The plan
   uses 30min at 1k RPC/s and 5min at 10k, three repetitions per method, with
-  predefined service targets. These do not count as executed evidence.
+  predefined service targets. The supervisor and guard are detached; the run waits
+  for the pulse campaign, its final audits and verified evidence publication.
+  [Schedule and live checkpoints](physical-audit-2026-11-04/sustained/README.md).
+  These do not count as executed evidence.
 
 Physical power cuts, Byzantine tolerance, dynamic membership and deployments
 larger than the available lab are not established by this scope. Simulated power

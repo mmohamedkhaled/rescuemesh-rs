@@ -1,0 +1,392 @@
+warning: unused variable: `quantity`
+   --> src/bin/rm-openloop.rs:158:13
+    |
+158 |         let quantity = 1 + rng.below(4) as u32;
+    |             ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_quantity`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rescuemesh` (bin "rm-openloop" test) generated 1 warning
+warning: `rescuemesh` (bin "rm-openloop") generated 1 warning (1 duplicate)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.01s
+     Running unittests src/lib.rs (target/release/deps/rescuemesh-b4a3ad27adf8cba9)
+
+running 201 tests
+test baseline::tests::a_returning_bully_leader_takes_over_without_catching_up ... ok
+test baseline::tests::a_slow_bully_leader_gives_two_leaders ... ok
+test baseline::tests::bully_message_counts_match_the_survey ... ok
+test baseline::tests::concurrent_ring_elections_agree ... ok
+test baseline::tests::the_ring_elects_the_highest_live_identifier ... ok
+test client::tests::a_later_plan_gets_not_taken ... ok
+test client::tests::a_request_past_its_deadline_fails_and_leaves_nothing_behind ... ok
+test client::tests::a_request_the_caller_gives_up_on_leaves_nothing_behind ... ok
+test client::tests::take_is_resent_until_acknowledged ... ok
+test client::tests::take_stops_at_the_deadline ... ok
+test client::tests::the_first_plan_is_returned_and_take_sent_before_it ... ok
+test client::tests::two_callers_of_one_request_both_wait_for_it ... ok
+test directory::durable::tests::a_failed_replacement_keeps_the_previous_checkpoint ... ok
+test directory::durable::tests::a_missing_checkpoint_is_not_mistaken_for_a_fresh_owner ... ok
+test directory::durable::tests::a_recreated_lock_file_does_not_erase_an_existing_checkpoint ... ok
+test directory::durable::tests::every_truncation_and_byte_corruption_refuses_to_forget_saved_owners ... ok
+test directory::durable::tests::only_one_process_can_own_the_checkpoint_and_drop_releases_it ... ok
+test directory::net::tests::persistent_owner_restart_preserves_a_grant_even_with_shorter_new_leases ... ok
+test directory::net::tests::persistent_write_failure_returns_no_grant_and_fences_following_claims ... ok
+test directory::net::tests::two_claimers_for_one_resource_over_tcp ... ok
+test directory::net::tests::unknown_and_stopped_owners ... ok
+test directory::tests::a_copy_that_missed_everything_restores_from_a_peer ... ok
+test directory::tests::a_duplicate_registration_is_counted_and_the_higher_incarnation_kept ... ok
+test directory::tests::a_free_item_is_granted_and_a_second_request_refused ... ok
+test directory::tests::a_higher_attempt_does_not_take_over_and_a_lower_one_is_refused ... ok
+test directory::tests::a_lease_ends_on_the_owners_clock ... ok
+test directory::tests::a_repeated_claim_gets_the_same_grant_with_what_is_left_of_it ... ok
+test directory::tests::a_restarted_client_replaces_its_old_row ... ok
+test directory::tests::a_round_holds_everything_or_releases_what_it_got ... ok
+test directory::tests::a_round_that_hears_nothing_gives_up_and_releases_everything ... ok
+test directory::tests::a_subscriber_that_does_not_read_loses_the_oldest_changes_and_is_told ... ok
+test directory::tests::a_zone_move_shows_in_queries_and_to_subscribers ... ok
+test directory::tests::an_update_older_than_a_leave_does_not_bring_the_row_back ... ok
+test directory::tests::claims_never_give_one_item_to_two_requests_and_rounds_end_with_all_or_none ... ok
+test directory::tests::copies_never_go_back_lose_stopped_clients_and_match_after_a_heartbeat ... ok
+test directory::tests::durable_owner_restarts_preserve_exclusivity_under_loss_duplication_and_clock_resets ... ok
+test directory::tests::expiry_and_claim_exclusivity_are_invariant_to_local_clock_offsets ... ok
+test directory::tests::forgetting_persisted_grants_is_caught_by_the_churn_model ... ok
+test directory::tests::free_resources_list_only_available_items_with_the_row_version ... ok
+test directory::tests::only_the_holder_releases_and_an_older_plan_cannot_undo_a_newer_one ... ok
+test directory::tests::owner_restart_changes_incarnation_but_does_not_persist_claim_holders ... ok
+test directory::tests::rows_expire_after_three_missed_heartbeats_and_return_with_the_same_version ... ok
+test directory::tests::rows_from_clients_are_checked_before_they_are_stored ... ok
+test directory::tests::the_hash_covers_only_the_live_rows ... ok
+test directory::tests::the_worked_example_a_missed_update_is_repaired_by_the_next_heartbeat ... ok
+test directory::tests::two_servers_on_one_attempt_do_not_share_a_grant ... ok
+test loadmon::tests::a_finished_job_restarts_the_idle_wait ... ok
+test loadmon::tests::a_node_with_work_in_hand_keeps_its_service_time ... ok
+test loadmon::tests::a_slow_service_time_fades_once_the_node_is_idle ... ok
+test loadmon::tests::components_are_normalized_and_clamped ... ok
+test loadmon::tests::cpu_use_shows_up_in_the_measurement ... ok
+test loadmon::tests::process_cpu_is_readable_on_linux_and_windows ... ok
+test loadmon::tests::process_totals_are_readable ... ok
+test loadmon::tests::work_just_won_counts_as_queued ... ok
+test net::tests::a_frame_that_announces_more_than_it_sends_is_an_error ... ok
+test net::tests::frames_of_any_size_round_trip ... ok
+test net::tests::injected_faults_follow_their_rates_and_stop_on_time ... ok
+test node::direct::tests::a_baseline_policy_starts_the_winner_from_its_own_list ... ok
+test node::direct::tests::a_cheaper_late_bid_stops_a_queued_job ... ok
+test node::direct::tests::a_cheaper_late_bid_stops_a_running_job ... ok
+test node::direct::tests::a_client_retry_gets_the_plan_already_sent ... ok
+test node::direct::tests::a_confirmed_request_is_never_rebid ... ok
+test node::direct::tests::a_grant_with_too_little_time_left_is_given_back ... ok
+test node::direct::tests::a_late_bid_does_not_stop_a_plan_already_sent ... ok
+test node::direct::tests::a_plan_never_confirmed_is_forgotten_with_its_claims ... ok
+test node::direct::tests::a_refused_resource_is_left_out_of_the_next_plan ... ok
+test node::direct::tests::a_server_that_decided_another_won_never_wins_through_a_late_bid ... ok
+test node::direct::tests::a_server_that_has_not_suspected_yet_joins_a_rebid ... ok
+test node::direct::tests::a_take_after_the_lease_counts_a_late_acceptance ... ok
+test node::direct::tests::a_taken_plan_keeps_its_leases_when_a_later_attempt_claims ... ok
+test node::direct::tests::a_taken_record_from_the_log_stops_a_server_that_missed_the_take ... ok
+test node::direct::tests::a_wrong_suspicion_is_counted_and_the_suspect_keeps_planning ... ok
+test node::direct::tests::already_taken_stops_a_rebidding_server_before_it_plans ... ok
+test node::direct::tests::another_server_records_taken_only_if_it_is_not_applied ... ok
+test node::direct::tests::bids_that_arrive_before_the_request_are_kept ... ok
+test node::direct::tests::in_directory_mode_the_log_waits_behind_load ... ok
+test node::direct::tests::installing_a_snapshot_keeps_a_directory_mode_plan_and_its_claims ... ok
+test node::direct::tests::not_taken_releases_the_claims_and_records_the_outcome ... ok
+test node::direct::tests::on_take_every_other_server_releases_its_own ... ok
+test node::direct::tests::on_take_the_taken_worker_keeps_its_claims ... ok
+test node::direct::tests::outcome_inventory_includes_snapshot_restored_and_unlogged_cache_rows ... ok
+test node::direct::tests::overdue_work_is_rebid_without_its_worker ... ok
+test node::direct::tests::suspecting_a_server_rebids_exactly_its_unconfirmed_requests_leaving_it_out ... ok
+test node::direct::tests::the_winner_records_started_and_the_taken_worker_taken ... ok
+test node::direct::tests::the_winner_starts_planning_without_any_log_entry ... ok
+test node::tests::a_catching_up_node_sheds_new_work_only ... ok
+test node::tests::a_conflicting_completion_in_the_log_twice_starts_one_new_plan ... ok
+test node::tests::a_copy_returning_from_a_silence_answers_no_query_for_a_heartbeat ... ok
+test node::tests::a_peer_that_is_not_ready_answers_no_status_read ... ok
+test node::tests::a_returning_peer_does_not_suspect_peers_it_could_not_hear ... ok
+test node::tests::claim_answers_are_urgent_and_directory_traffic_is_load ... ok
+test node::tests::keep_alive_traffic_is_urgent_and_load_waits ... ok
+test node::tests::only_a_settled_copy_answers_queries ... ok
+test node::tests::overdue_work_under_a_baseline_is_reassigned_to_the_computed_winner ... ok
+test node::tests::peers_snapshot_at_different_log_positions ... ok
+test node::tests::rank_is_a_permutation_that_changes_with_the_request ... ok
+test node::tests::status_reports_the_index_its_state_hash_belongs_to ... ok
+test node::tests::two_winners_for_one_request_assign_once ... ok
+test paxos::storage::tests::a_damaged_snapshot_stops_the_node ... ok
+test paxos::storage::tests::every_byte_boundary_of_a_torn_wal_recovers_an_appendable_prefix ... ok
+test paxos::storage::tests::file_storage_survives_reopen ... ok
+test paxos::storage::tests::mem_storage_crash_loses_only_unsynced_records ... ok
+test paxos::storage::tests::snapshot_rewrite_keeps_only_later_records ... ok
+test paxos::storage::tests::torn_tail_is_discarded ... ok
+test paxos::storage::tests::wal_thread_reports_syncs_in_order ... ok
+test paxos::tests::a_gap_fill_waits_for_a_lost_chosen_message ... ok
+test paxos::tests::a_gap_left_by_a_dead_proposer_is_filled_with_its_accepted_value ... ok
+test paxos::tests::a_gap_with_no_accepted_value_is_filled_with_a_noop ... ok
+test paxos::tests::a_lost_disk_does_not_vote_until_caught_up_from_both_and_waited ... ok
+test paxos::tests::a_lower_ballot_is_rejected_after_a_promise ... ok
+test paxos::tests::a_peer_behind_the_compaction_point_gets_the_snapshot ... ok
+test paxos::tests::a_prepare_for_a_compacted_slot_is_answered_compacted ... ok
+test paxos::tests::a_promise_is_not_revealed_before_it_is_durable ... ok
+test paxos::tests::a_proposer_that_gave_way_never_proposes_an_empty_slot ... ok
+test paxos::tests::a_returning_peer_is_not_caught_up_until_it_reaches_the_bookmark ... ok
+test paxos::tests::an_accept_below_the_promise_is_rejected ... ok
+test paxos::tests::an_accepted_is_not_revealed_before_it_is_durable ... ok
+test paxos::tests::an_inactive_peer_votes_but_does_not_propose ... ok
+test paxos::tests::catch_up_after_1000_missed_slots_while_new_slots_are_chosen ... ok
+test paxos::tests::catch_up_is_paced ... ok
+test paxos::tests::every_directed_partition_graph_preserves_paxos_safety_and_heals ... ok
+test paxos::tests::no_catch_up_traffic_without_loss ... ok
+test paxos::tests::nothing_is_chosen_until_a_majority_has_synced ... ok
+test paxos::tests::one_proposer_chooses_in_order ... ok
+test paxos::tests::one_silent_peer_does_not_stop_proposals ... ok
+test paxos::tests::restart_keeps_promises_and_accepted_values ... ok
+test paxos::tests::safety_holds_under_loss_delay_duplication_and_churn ... ok
+test paxos::tests::safety_holds_with_slow_disks_and_power_loss ... ok
+test paxos::tests::the_highest_accepted_value_is_adopted ... ok
+test paxos::tests::three_empty_peers_vote_at_once ... ok
+test paxos::tests::three_proposers_at_once_collide_safely ... ok
+test paxos::tests::three_proposers_keep_proposing_and_every_value_is_chosen_once ... ok
+test paxos::tests::two_silent_peers_choose_nothing ... ok
+test planner::tests::hazards_change_travel_cost ... ok
+test planner::tests::hungarian_finds_the_minimum ... ok
+test planner::tests::missing_kinds_are_reported_and_escalated ... ok
+test planner::tests::nearest_matching_resource_is_chosen ... ok
+test planner::tests::one_resource_is_never_assigned_twice ... ok
+test planner::tests::plan_is_deterministic ... ok
+test planner::tests::severity_dominates_priority ... ok
+test planner::tests::the_planner_returns_early_when_cancelled ... ok
+test raft::storage::tests::a_damaged_vote_or_snapshot_stops_the_node ... ok
+test raft::storage::tests::every_byte_boundary_of_a_torn_wal_recovers_an_appendable_prefix ... ok
+test raft::storage::tests::file_storage_survives_reopen ... ok
+test raft::storage::tests::snapshot_replaces_the_log_prefix ... ok
+test raft::storage::tests::torn_tail_is_discarded ... ok
+test raft::storage::tests::wal_thread_reports_syncs_in_order ... ok
+test raft::tests::a_peer_waiting_for_a_snapshot_still_hears_its_leader ... ok
+test raft::tests::a_real_election_gets_a_fresh_timeout_after_delayed_pre_votes ... ok
+test raft::tests::a_snapshot_keeps_the_entries_a_follower_already_holds ... ok
+test raft::tests::a_transfer_to_an_unreachable_peer_is_abandoned ... ok
+test raft::tests::a_vote_is_not_revealed_before_it_is_durable ... ok
+test raft::tests::an_acknowledgement_waits_for_the_term_write_too ... ok
+test raft::tests::catch_up_is_paced_by_acknowledgements ... ok
+test raft::tests::elects_exactly_one_leader ... ok
+test raft::tests::every_directed_partition_graph_preserves_raft_safety_and_heals ... ok
+test raft::tests::follower_cannot_accept_proposals ... ok
+test raft::tests::follower_that_lost_acknowledged_entries_is_repaired ... ok
+test raft::tests::lagging_node_is_restored_from_snapshot ... ok
+test raft::tests::leadership_is_handed_over_without_waiting_for_a_timeout ... ok
+test raft::tests::minority_cannot_commit ... ok
+test raft::tests::nothing_commits_until_a_majority_has_synced ... ok
+test raft::tests::read_index_needs_a_majority ... ok
+test raft::tests::replicates_and_commits_in_order ... ok
+test raft::tests::restart_keeps_term_vote_and_log ... ok
+test raft::tests::returning_node_disrupts_without_pre_vote ... ok
+test raft::tests::safety_holds_under_loss_delay_and_churn ... ok
+test raft::tests::safety_holds_with_slow_disks_and_power_loss ... ok
+test raft::tests::survives_silent_leader_and_catches_it_up ... ok
+test select::tests::cost_is_a_weighted_average ... ok
+test select::tests::evidence_from_another_configuration_is_rejected ... ok
+test select::tests::lowest_bucket_wins_and_nonce_breaks_ties ... ok
+test select::tests::random_policy_is_roughly_uniform ... ok
+test select::tests::validate_rejects_bad_evidence ... ok
+test select::tests::winner_does_not_depend_on_bid_order ... ok
+test sm::tests::a_claimed_plan_is_accepted_for_the_current_attempt_only ... ok
+test sm::tests::a_huge_lifetime_from_a_client_does_not_overflow ... ok
+test sm::tests::a_repeated_taken_is_a_duplicate_and_a_different_one_a_conflict ... ok
+test sm::tests::a_taken_before_its_started_is_recorded ... ok
+test sm::tests::an_assignment_decided_under_another_policy_is_rejected ... ok
+test sm::tests::an_unusable_configuration_is_rejected ... ok
+test sm::tests::applying_any_command_twice_changes_nothing_more ... ok
+test sm::tests::assign_if_unassigned_is_idempotent ... ok
+test sm::tests::assign_rejects_a_worker_that_is_not_the_winner ... ok
+test sm::tests::conflicting_claims_on_one_resource ... ok
+test sm::tests::expire_if_version_releases_only_the_matching_lease ... ok
+test sm::tests::fault_injection_is_one_at_a_time ... ok
+test sm::tests::gc_drops_old_records_and_keeps_open_work ... ok
+test sm::tests::only_the_current_attempt_can_complete ... ok
+test sm::tests::reassign_cannot_pick_the_same_worker ... ok
+test sm::tests::replicas_that_apply_the_same_log_hold_the_same_state ... ok
+test sm::tests::snapshot_round_trip_preserves_state ... ok
+test sm::tests::started_records_every_fact_and_never_refuses_one ... ok
+test stats::tests::confidence_interval_matches_hand_calculation ... ok
+test stats::tests::fairness_index_bounds ... ok
+test stats::tests::percentiles_interpolate ... ok
+test stats::tests::the_critical_value_never_understates_the_interval ... ok
+test types::tests::the_default_configuration_is_valid_and_broken_ones_are_named ... ok
+test util::tests::arguments_parse_flags_values_and_positionals ... ok
+test util::tests::first_seen_measures_on_the_local_clock_per_version ... ok
+test util::tests::the_generator_is_reproducible_and_stays_in_range ... ok
+
+test result: ok. 201 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.07s
+
+     Running unittests src/bin/rm-audit-log.rs (target/release/deps/rm_audit_log-47d61dc3a363dc2d)
+
+running 8 tests
+test tests::a_snapshot_cannot_be_reported_as_an_older_observed_prefix ... ok
+test tests::an_observed_applied_prefix_is_audited_without_claiming_a_gapped_tail_is_safe ... ok
+test tests::checks_directory_mode_completions_by_attempt ... ok
+test tests::counts_directory_mode_records_and_refuses_two_taken_plans ... ok
+test tests::counts_one_accepted_completion_and_its_harmless_duplicate_without_writing ... ok
+test tests::limiting_replay_still_refuses_conflicting_values_and_corruption_in_the_tail ... ok
+test tests::refuses_a_gap_and_a_damaged_record_instead_of_reporting_a_safe_replay ... ok
+test tests::refuses_a_slot_recorded_with_two_values ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/bin/rm-ctl.rs (target/release/deps/rm_ctl-a51eb6093cf71ff1)
+
+running 2 tests
+test tests::config_arguments_change_only_what_they_name ... ok
+test tests::outcome_check_requires_every_peer_and_every_retained_record ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rm-dashboard-bridge.rs (target/release/deps/rm_dashboard_bridge-4c3416196a2dc18d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rm-dirbench.rs (target/release/deps/rm_dirbench-7a215704715137aa)
+
+running 2 tests
+test tests::cpu_time_from_ps_in_both_formats ... ok
+test tests::the_population_is_valid_and_mixed ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rm-history.rs (target/release/deps/rm_history-945ca19aa31be9b4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rm-load.rs (target/release/deps/rm_load-e80486256e676e77)
+
+running 7 tests
+test tests::a_node_to_inject_into_must_exist ... ok
+test tests::a_request_caught_by_the_fault_belongs_to_it ... ok
+test tests::a_run_line_has_one_value_per_column ... ok
+test tests::longest_gap_covers_the_whole_window ... ok
+test tests::queue_spread_compares_nodes_sampled_together ... ok
+test tests::the_first_reassigned_completion_is_measured_from_the_fault ... ok
+test tests::the_workload_is_reproducible_from_its_seed ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rm-node.rs (target/release/deps/rm_node-fa268131b169d23e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rm-openloop.rs (target/release/deps/rm_openloop-237b45c4173f93e7)
+
+running 1 test
+test tests::strided_arrivals_preserve_aggregate_rate_without_rounding ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/bin/rm-owner-check.rs (target/release/deps/rm_owner_check-2b631817f29d35cb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cluster.rs (target/release/deps/cluster-e9d06adc19453f0b)
+
+running 17 tests
+test a_node_far_behind_is_restored_from_a_snapshot ... ok
+test a_retried_request_returns_the_stored_result ... ok
+test a_returning_peer_is_not_ready_then_ready_then_eligible ... ok
+test a_status_read_after_a_completion_sees_it ... ok
+test concurrent_duplicate_calls_across_connections_have_one_outcome ... ok
+test every_cloud_minority_refuses_authoritative_reads_until_healed ... ok
+test load_aware_policy_avoids_a_slow_peer ... ok
+test lost_and_duplicated_peer_messages_are_survived ... ok
+test malformed_fragmented_and_coalesced_tcp_sessions_do_not_poison_nodes ... ok
+test overdue_work_is_reassigned_under_a_baseline_policy ... ok
+test overdue_work_of_any_peer_is_reassigned ... ok
+test peers_agree_on_a_fault_victim ... ok
+test periodic_agreed_faults_do_not_interrupt_service ... ok
+test serves_requests_and_replicas_agree ... ok
+test service_continues_while_any_one_peer_is_silent ... ok
+test without_a_majority_nothing_commits_and_service_resumes_afterwards ... ok
+test work_of_a_silent_worker_is_reassigned_once ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 51.64s
+
+     Running tests/direct.rs (target/release/deps/direct-5c02dba84815e3e2)
+
+running 5 tests
+test a_returning_server_is_counted_once_ready ... ok
+test a_server_silenced_under_load_and_its_return ... ok
+test a_server_that_was_slow_gets_work_again ... ok
+test every_request_ends_with_exactly_one_taken_plan ... ok
+test late_bids_from_a_server_the_requests_reach_late ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.81s
+
+     Running tests/directory.rs (target/release/deps/directory-a2b449f85d972899)
+
+running 6 tests
+test a_client_moves_zone ... ok
+test a_silenced_server_recovers_its_table ... ok
+test a_stopped_client_expires_and_a_leaving_one_is_gone_at_once ... ok
+test many_clients_register_and_every_copy_answers_queries_the_same ... ok
+test the_planner_uses_only_resources_it_was_granted ... ok
+test two_claimers_for_one_resource_one_is_granted ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.65s
+
+     Running unittests examples/conflicting_claims.rs (target/release/examples/conflicting_claims-9a9411b54c0ea8c7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/directory_in_memory.rs (target/release/examples/directory_in_memory-17b4eacbd87ec3ed)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/election_baselines.rs (target/release/examples/election_baselines-522a9bc1c4924c2e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/failover.rs (target/release/examples/failover-81541c08aff8ca28)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/planner.rs (target/release/examples/planner-a4dab3b4db7623ce)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/quickstart.rs (target/release/examples/quickstart-9c3687e00afbcc87)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/raft_in_memory.rs (target/release/examples/raft_in_memory-2961a5f0890ef823)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/shared_log_in_memory.rs (target/release/examples/shared_log_in_memory-13e518e62d622fb1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/worker_election.rs (target/release/examples/worker_election-618f8b7ce5fa909e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
