@@ -503,6 +503,8 @@ async fn run(p: Params) {
 #[tokio::main(flavor = "multi_thread", worker_threads = 8)]
 async fn main() {
     run(parse()).await;
+    #[cfg(not(legacy_raft))]
+    if !rescuemesh::trace::flush(Duration::from_secs(2)) { eprintln!("request trace flush timed out; retained trace may be incomplete"); }
 }
 
 #[cfg(test)]

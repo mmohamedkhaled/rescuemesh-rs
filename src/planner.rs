@@ -263,6 +263,16 @@ pub fn plan(world: &World, view: &WorldView, request: RequestId, incident: &Inci
 pub fn plan_until(world: &World, view: &WorldView, request: RequestId, incident: &IncidentSpec, effort: u32, cancel: &AtomicBool) -> Option<Plan> {
     let zone = incident.zone % ZONES;
     let slots = requirements(incident.category, incident.severity);
+    crate::trace::event(request, "planner.priority", || {
+        let severity = incident.severity.min(5) as u32 * 10_000;
+        let age = (view.now_ms.saturating_sub(incident.created_ms)/1000).min(600) as u32 * 10;
+        let congestion = (view.zone_load.get(zone as usize).copied().unwrap_or(0) as u32).min(50)*200;
+        let total = priority(incident, view);
+        serde_json::json!({"severity_term":severity,"age_term":age,"congestion_term":congestion,
+            "category_term":total-severity-age-congestion,"priority":total,
+            "formula":"priority = severity_term + age_term + congestion_term + category_term",
+            "required_slots":slots.len(),"resources_in_snapshot":view.resources.len(),"effort":effort})
+    });
     let mut parent = Vec::new();
     let base = world.dijkstra(zone, &view.hazard, 0, Some(&mut parent));
 
@@ -334,6 +344,8 @@ pub fn plan_until(world: &World, view: &WorldView, request: RequestId, incident:
         }
     }
 
+    crate::trace::event(request, "planner.output", || serde_json::json!({"candidate_resources":cands.len(),
+        "matched_items":items.len(),"route_zones":route.len(),"unmet_slots":unmet.len(),"rounds":rounds}));
     Some(Plan { priority: priority(incident, view), actions: actions(incident.category, incident.severity, !unmet.is_empty()), items, route, unmet, rounds })
 }
 

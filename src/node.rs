@@ -699,6 +699,7 @@ fn worker_loop(rx: Arc<Mutex<std::sync::mpsc::Receiver<Job>>>, events: mpsc::Unb
             return;
         }
         let Ok(Some(input)) = input.recv() else { continue };
+        crate::trace::event(job.request, "planner.start", || serde_json::json!({"attempt":job.attempt,"effort":input.effort}));
         let started = Instant::now();
         let plan = planner::plan_until(&world, &input.view, job.request, &input.spec, input.effort, &job.cancel);
         if plan.is_some() && now_ms() < slow.1.load(Ordering::Relaxed) {
@@ -710,6 +711,7 @@ fn worker_loop(rx: Arc<Mutex<std::sync::mpsc::Receiver<Job>>>, events: mpsc::Unb
         }
         let service_us = started.elapsed().as_micros() as u64;
         let cancelled = plan.is_none() || job.cancel.load(Ordering::Relaxed);
+        crate::trace::event(job.request, "planner.finish", || serde_json::json!({"attempt":job.attempt,"service_us":service_us,"cancelled":cancelled,"priority":plan.as_ref().map(|p| p.priority),"unmet":plan.as_ref().map(|p| p.unmet.len())}));
         let done = Event::JobDone { request: job.request, attempt: job.attempt, plan: plan.unwrap_or_default(), service_us, cancelled };
         if events.send(done).is_err() {
             return;
@@ -850,7 +852,10 @@ impl Node {
                 }
                 self.on_peer(from, msg, now);
             }
-            Event::Client { id, op, reply } => self.on_client(id, op, reply),
+            Event::Client { id, op, reply } => {
+                crate::trace::event(id, "ipc.node_dequeued", || serde_json::json!({"node":self.id(),"queue":self.mon.queue.load(Ordering::Relaxed)}));
+                self.on_client(id, op, reply);
+            },
             Event::Admin(req, reply) => self.on_admin(req, reply),
             Event::JobStart { request, attempt, reply } => {
                 let input = self.job_input(request, attempt);
@@ -1007,6 +1012,13 @@ impl Node {
             Apply::Entry(e) => e,
         };
         let outcome = self.sm.apply(e.index, &e.cmd);
+        let traced_request = match &e.cmd.kind {
+            CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } => Some(*request),
+            _ => None,
+        };
+        if let Some(request) = traced_request {
+            crate::trace::event(request, "agreement.applied", || serde_json::json!({"node":self.id(),"index":e.index,"outcome":format!("{outcome:?}")}));
+        }
         let mine = e.cmd.origin == self.id();
         if mine {
             self.pending.remove(&e.cmd.seq);
@@ -1276,6 +1288,7 @@ impl Node {
         if self.is_silent() {
             return;
         }
+        crate::trace::event(id, "ipc.reply_queued", || serde_json::json!({"node":self.id(),"result":match &result { OpResult::Plan{worker,attempt,..} => serde_json::json!({"kind":"plan","worker":worker,"attempt":attempt}), OpResult::Status(_) => serde_json::json!({"kind":"status"}), _ => serde_json::json!({"kind":"resource"}) }}));
         self.stats.add(MsgClass::ClientOut, 0);
         let _ = to.send(NodeReply::Response { id, node: self.id(), result });
     }
@@ -1485,6 +1498,7 @@ impl Node {
         let (plans, skip) = prev.map_or((0, BTreeSet::new()), |j| (j.plans, j.skip));
         let cancel = Arc::new(AtomicBool::new(false));
         self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None });
+        crate::trace::event(request, "ipc.planner_queued", || serde_json::json!({"node":self.id(),"attempt":attempt,"queue_before":self.mon.queue.load(Ordering::Relaxed)}));
         self.mon.queue.fetch_add(1, Ordering::Relaxed);
         let _ = self.job_tx.send(Job { request, attempt, cancel });
     }

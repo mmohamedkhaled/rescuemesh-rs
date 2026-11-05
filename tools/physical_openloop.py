@@ -21,7 +21,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from physical_campaign import Campaign,CLOUD,CLIENTS,complete_check
+from physical_campaign import Campaign,CLOUD,CLIENTS,complete_check,trace_command
 from physical_24h import cleanup,hosts_probe,save,ssh
 from physical_openloop_report import analyse,client,report
 
@@ -215,7 +215,7 @@ def command(c,trial,index,host,calibrate=False):
     if calibrate:args+=['--calibrate','--synthetic-latency-ms','1000']
     elif trial['engine']=='direct':args+=['--directory','--resource-clients',str(trial['resource_clients']),
         '--claims-listen',f'0.0.0.0:{c.args.port+index}','--claims-advertise',f'{host}:{c.args.port+index}']
-    return args
+    return trace_command(trial,out/"trace",f"client{index}")+args
 
 
 def gate(c,trial,processes,logs,path,calibrate=False):

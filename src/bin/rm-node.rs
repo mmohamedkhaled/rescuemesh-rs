@@ -62,6 +62,7 @@ async fn main() {
     let listen = args.string("listen", &format!("0.0.0.0:{port}"));
 
     let data = PathBuf::from(args.string("data", &format!("data/node{id}")));
+    std::env::set_var("RM_TRACE_NODE", id.to_string());
     let mut cfg = NodeConfig::new(id, peers, data.clone());
     cfg.fsync = !args.flag("no-fsync");
     cfg.workers = args.num("workers", cfg.workers);

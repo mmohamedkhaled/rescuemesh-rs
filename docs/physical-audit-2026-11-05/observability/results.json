@@ -1,0 +1,108 @@
+[
+  {
+    "id": "0001-paxos-trace-smoke",
+    "engine": "paxos",
+    "status": "passed",
+    "summaries": [
+      {
+        "dispatched": 534,
+        "duplicates": 1038,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 100001.255022,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 534
+        },
+        "peak_inflight": 2,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 534,
+        "take_unacked": 0,
+        "timed_out": 0
+      },
+      {
+        "dispatched": 534,
+        "duplicates": 1038,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 100002.44456999999,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 534
+        },
+        "peak_inflight": 2,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 534,
+        "take_unacked": 0,
+        "timed_out": 0
+      },
+      {
+        "dispatched": 532,
+        "duplicates": 1033,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 100002.059571,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 532
+        },
+        "peak_inflight": 2,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 532,
+        "take_unacked": 0,
+        "timed_out": 0
+      }
+    ],
+    "fault_delivered": true
+  },
+  {
+    "id": "0002-direct-trace-smoke",
+    "engine": "direct",
+    "status": "passed",
+    "summaries": [
+      {
+        "dispatched": 534,
+        "duplicates": 0,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 100001.464556,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 534
+        },
+        "peak_inflight": 1,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 534,
+        "take_unacked": 0,
+        "timed_out": 0
+      },
+      {
+        "dispatched": 534,
+        "duplicates": 0,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 100002.64884499999,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 534
+        },
+        "peak_inflight": 1,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 534,
+        "take_unacked": 0,
+        "timed_out": 0
+      },
+      {
+        "dispatched": 532,
+        "duplicates": 0,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 100001.74287,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 532
+        },
+        "peak_inflight": 1,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 532,
+        "take_unacked": 0,
+        "timed_out": 0
+      }
+    ],
+    "fault_delivered": true
+  }
+]

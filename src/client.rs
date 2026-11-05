@@ -172,6 +172,7 @@ impl Client {
 
     /// Perform one operation, retrying until an answer arrives or the deadline passes.
     pub async fn request(&self, id: RequestId, op: ClientOp) -> Result<Reply, ClientError> {
+        crate::trace::event(id, "middleware.request", || serde_json::json!({"operation":match &op { ClientOp::SubmitIncident(_) => "submit", ClientOp::OfferResource(_) => "offer", ClientOp::GetStatus(_) => "status" }}));
         let bytes = encode(&Frame::Client(ClientMsg::Request { id, op }));
         // If the caller gives up (drops this future), the entry must not stay behind. Declared
         // before the channel, so the receiver is dropped first and the guard can tell it is gone.
@@ -182,15 +183,18 @@ impl Client {
         let mut timeout = self.inner.cfg.timeout_ms;
         let mut retries = 0;
         loop {
+            crate::trace::event(id, "middleware.multicast_queued", || serde_json::json!({"peers":self.inner.links.len(),"retry":retries}));
             for l in &self.inner.links {
                 let _ = l.send(bytes.clone());
             }
             match tokio::time::timeout(Duration::from_millis(timeout), &mut rx).await {
                 Ok(Ok((node, result))) => {
+                    crate::trace::event(id, "middleware.complete", || serde_json::json!({"node":node,"latency_us":started.elapsed().as_micros() as u64,"retries":retries}));
                     return Ok(Reply { result, replied_by: node, latency_us: started.elapsed().as_micros() as u64, retries });
                 }
                 Ok(Err(_)) | Err(_) => {
                     if started.elapsed().as_millis() as u64 >= self.inner.cfg.deadline_ms {
+                        crate::trace::event(id, "middleware.timeout", || serde_json::json!({"retries":retries,"elapsed_us":started.elapsed().as_micros() as u64}));
                         return Err(ClientError::Timeout { retries });
                     }
                     retries += 1;
@@ -275,6 +279,7 @@ impl Inner {
     /// An answer to request `id` from the server on link `from`. The first answer goes to the callers;
     /// if it is a plan, it is taken: `Take` goes to every server before the callers get it.
     fn on_response(self: &Arc<Self>, from: usize, id: RequestId, node: NodeId, result: OpResult) {
+        crate::trace::event(id, "tcp.response_decoded", || serde_json::json!({"node":node,"link":from}));
         let first = {
             let mut pending = self.pending.lock().unwrap();
             let waiting = pending.remove(&id);
@@ -285,6 +290,7 @@ impl Inner {
                 self.taken.lock().unwrap().insert(id, rec);
                 let deadline = w.started + Duration::from_millis(self.cfg.deadline_ms);
                 let take = encode(&Frame::Client(ClientMsg::Take { request: id, worker: *worker, attempt: *attempt, plan: plan.clone() }));
+                crate::trace::event(id, "middleware.take_queued", || serde_json::json!({"worker":worker,"attempt":attempt,"peers":self.links.len()}));
                 for l in &self.links {
                     let _ = l.send(take.clone());
                 }
@@ -300,6 +306,7 @@ impl Inner {
         }
         // Another server already answered. A plan from another worker or attempt is told which plan
         // was taken; a copy of the taken plan is a duplicate.
+        crate::trace::event(id, "middleware.late_reply", || serde_json::json!({"node":node}));
         let other = match &result {
             OpResult::Plan { worker, attempt, .. } => {
                 self.taken.lock().unwrap().get(&id).filter(|t| (t.worker, t.attempt) != (*worker, *attempt)).map(|t| (t.worker, t.attempt, t.plan.clone()))
@@ -359,6 +366,7 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                     match bincode::deserialize::<Frame>(&bytes) {
                         Ok(Frame::Reply(NodeReply::Response { id, node, result })) => reader_inner.on_response(index, id, node, result),
                         Ok(Frame::Reply(NodeReply::TakeAck { request })) => {
+                            crate::trace::event(request, "middleware.take_ack", || serde_json::json!({"link":index}));
                             if let Some(t) = reader_inner.taken.lock().unwrap().get_mut(&request) {
                                 t.acked[index] = true;
                             }
@@ -384,10 +392,12 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                         if write_frame(&mut w, &first).await.is_err() {
                             break;
                         }
+                        crate::trace::encoded(&first, "tcp.client_buffered", || serde_json::json!({"peer":addr,"bytes":first.len()+4}));
                         while let Ok(more) = rx.try_recv() {
                             if write_frame(&mut w, &more).await.is_err() {
                                 break 'conn;
                             }
+                            crate::trace::encoded(&more, "tcp.client_buffered", || serde_json::json!({"peer":addr,"bytes":more.len()+4}));
                         }
                         if w.flush().await.is_err() {
                             break;

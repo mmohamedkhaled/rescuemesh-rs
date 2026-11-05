@@ -99,6 +99,7 @@ async fn main() {
         Ok(input) => execute(input).await,
         Err(e) => Err(e),
     };
+    rescuemesh::trace::flush(std::time::Duration::from_secs(2));
     match result {
         Ok(value) => println!("{value}"),
         Err(error) => {

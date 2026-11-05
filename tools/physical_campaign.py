@@ -22,6 +22,17 @@ CLOUD = ['10.7.57.146', '10.7.57.18', '10.7.57.72']
 CLIENTS = ['10.7.57.215', '10.7.57.225', '10.7.57.21']
 
 
+def trace_command(trial, directory, node):
+    """Opt-in v1 observers on current native binaries; historical Raft stays unchanged."""
+    sample = trial.get('trace_sample_permille', 0)
+    if type(sample) is not int or not 0 <= sample <= 1000:
+        raise ValueError('trace_sample_permille must be an integer from 0 to 1000')
+    if not sample: return []
+    if trial['engine'] == 'raft':
+        raise ValueError('Historical Raft binaries do not implement request tracing')
+    return ['env', 'RM_TRACE_DIR='+str(directory), 'RM_TRACE_SAMPLE_PERMILLE='+str(sample), 'RM_TRACE_NODE='+str(node)]
+
+
 def matrix(repeats):
     trials = []
     for rep in range(1, repeats + 1):
@@ -167,7 +178,7 @@ class Campaign:
         raise RuntimeError('Cluster did not become ready')
 
     def node_command(self, trial, node, data, flags):
-        return [self.binary(trial['engine'], 'rm-node'), '--id', str(node), '--cluster', self.cluster, '--data', str(data), *flags]
+        return trace_command(trial, Path(data)/"trace", str(node)) + [self.binary(trial['engine'], 'rm-node'), '--id', str(node), '--cluster', self.cluster, '--data', str(data), *flags]
 
     def during_load(self, trial, dest):
         """Optional isolated campaign extension, after all native clients launch."""
@@ -198,6 +209,7 @@ class Campaign:
                 command = [self.binary(trial['engine'], 'rm-load'), '--nodes', self.nodes, 'run', '--users', str(trial['users']), '--duration', str(trial['duration']), '--warmup', str(trial.get('warmup', 1)), '--resources', '0', '--offer-ratio', str(trial.get('offer_ratio', 0)), '--effort', str(effort), '--seed', str(trial['seed'] * 10 + client), '--run', str(trial['repetition']), '--label', trial['id'] + f'-c{client}', '--out', str(remote_out), '--sample-ms', str(trial.get('sample_ms', 500))]
                 if trial['engine'] == 'direct':
                     command += ['--resource-clients', str(trial.get('resource_clients', 400)), '--claims-listen', f'0.0.0.0:{self.args.port+client}', '--claims-advertise', f'{host}:{self.args.port+client}']
+                command = trace_command(trial, remote_out/"trace", f"client{client}") + command
                 command += trial.get('all_client_flags', [])
                 # One injector only; all three client streams observe the same physical fault.
                 if client == 1:

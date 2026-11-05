@@ -23,5 +23,6 @@ pub mod raft;
 pub mod select;
 pub mod sm;
 pub mod stats;
+pub mod trace;
 pub mod types;
 pub mod util;

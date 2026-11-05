@@ -41,6 +41,16 @@ the Rust/MSVC toolchain.
 5. **Results:** compare completed runs; inspect latency distributions, worker timelines, queues, fairness, message overhead, failures, recovery, CPU, and conflicts. Download SVG figures, summary CSV, or a ZIP of each native run's raw data and settings.
 6. **PDF requirements:** review the mapping to the supplied brief, survey, algorithm slides, and overview. Discovery, P2P, and offline reconciliation are identified as unimplemented Phase 2 engine features.
 
+## Live physical telemetry and request traces
+
+**Lab monitor** (`/#lab`) connects to the six-PC controller over existing SSH,
+reads current generator/peer/host files, and labels live, stale and recorded
+observations separately. Optional native request observations can be played
+through middleware, TCP, IPC, planning and log application, including actual
+priority terms. Start/stop controls on its local tab affect only the local
+cluster. See [setup, sampling and measurement limits](../docs/dashboard-live-observability.md)
+and the [six-PC verification](../docs/physical-audit-2026-11-05/observability/README.md).
+
 ## Flow Studio
 
 **How it works** (`/#flow`) opens nine illustrated component chapters with a

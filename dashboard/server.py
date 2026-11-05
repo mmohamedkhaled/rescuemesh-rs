@@ -19,6 +19,7 @@ import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+from lab_monitor import LabMonitor, TraceCache, local_traces
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -137,6 +138,9 @@ def confidence(values):
 class Engine:
     def __init__(self):
         (RUNTIME / 'runs').mkdir(parents=True, exist_ok=True)
+        self.lab = LabMonitor()
+        self.trace_cache = TraceCache()
+        self.trace_permille = 0
         self.lock = threading.RLock()
         self.lifecycle = threading.RLock()
         self.nodes, self.addrs, self.samples, self.history, self.events = [], [], [], [], []
@@ -156,12 +160,32 @@ class Engine:
                 self.jobs[data['id']] = data
         threading.Thread(target=self.sampler, daemon=True).start()
 
+    def trace_env(self, name):
+        env = dict(os.environ)
+        for key in ["RM_TRACE_DIR", "RM_TRACE_SAMPLE_PERMILLE", "RM_TRACE_REQUEST", "RM_TRACE_NODE"]:
+            env.pop(key, None)
+        if self.trace_permille and self.session:
+            env.update(RM_TRACE_DIR=str(self.session/name/"trace"), RM_TRACE_SAMPLE_PERMILLE=str(self.trace_permille), RM_TRACE_NODE=name)
+        return env
+
+    def tracing(self, data):
+        if any(p.poll() is None for p in self.nodes):
+            raise ValueError("Stop the local cluster before changing trace sampling")
+        self.trace_permille = number(data, "sample_permille", 1, 0, 1000, True)
+        self.trace_cache = TraceCache()
+        return {"sample_permille":self.trace_permille}
+
+    def local_trace_state(self):
+        with self.lock:
+            return {"source":"local", "sample_permille":self.trace_permille, "running":any(p.poll() is None for p in self.nodes),
+                "session":self.session.name if self.session else None, "traces":local_traces(self.session,self.trace_cache)}
+
     def bridge(self, action, **kwargs):
         if not self.addrs:
             raise ValueError('Start the cluster first')
         payload = dict(action=action, nodes=list(self.addrs), **kwargs)
         result = subprocess.run([str(BIN / ('rm-dashboard-bridge' + EXT))], input=json.dumps(payload),
-            capture_output=True, text=True, timeout=40, creationflags=FLAGS, cwd=ROOT)
+            capture_output=True, text=True, timeout=40, creationflags=FLAGS, cwd=ROOT, env=self.trace_env("clients") if action=="request" else self.trace_env("observer"))
         try:
             data = json.loads(result.stdout)
         except ValueError:
@@ -197,6 +221,7 @@ class Engine:
                         sock.close()
                 self.session = RUNTIME / 'clusters' / uuid.uuid4().hex
                 self.session.mkdir(parents=True)
+                self.trace_cache = TraceCache()
                 self.config, self.addrs, self.history, self.events, self.offsets, self.replies = settings, addrs, [], [], {}, []
                 cluster = ','.join(f'{i+1}={addr}' for i, addr in enumerate(addrs))
                 for i, addr in enumerate(addrs, 1):
@@ -210,7 +235,7 @@ class Engine:
                         if not settings[key]:
                             args.append('--'+flag)
                     with (directory / 'console.log').open('w', encoding='utf-8') as out:
-                        self.nodes.append(subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, creationflags=FLAGS, cwd=ROOT))
+                        self.nodes.append(subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, creationflags=FLAGS, cwd=ROOT, env=self.trace_env(f"node{i}")))
                 for _ in range(30):
                     if any(p.poll() is not None for p in self.nodes):
                         raise ValueError('A Rust node exited during startup; inspect dashboard/runtime/clusters logs')
@@ -355,7 +380,7 @@ class Engine:
             args += ['--chaos-drop',str(drop),'--chaos-dup',str(dup)]
         meta['command'] = args
         with (directory/'console.log').open('w',encoding='utf-8') as output:
-            proc = subprocess.Popen(args,stdout=output,stderr=subprocess.STDOUT,creationflags=FLAGS,cwd=ROOT)
+            proc = subprocess.Popen(args,stdout=output,stderr=subprocess.STDOUT,creationflags=FLAGS,cwd=ROOT,env=self.trace_env("clients"))
         meta['_proc'] = proc
         with self.lock:
             self.jobs[run_id] = meta
@@ -549,6 +574,7 @@ class Engine:
         return data
 
     def close(self):
+        self.lab.close()
         self.closed.set()
         self.campaign_cancel.set()
         self.stop()
@@ -573,6 +599,8 @@ class Handler(BaseHTTPRequestHandler):
             if urlparse('http://'+self.headers.get('Host','')).hostname not in ('127.0.0.1','localhost'):
                 return self.output({'error':'Use the localhost dashboard address'},403)
             path=urlparse(self.path).path
+            if path=='/api/lab/state': return self.output(self.engine.lab.snapshot())
+            if path=='/api/traces/local': return self.output(self.engine.local_trace_state())
             if path=='/api/state': return self.output(self.engine.state())
             if path=='/api/health': return self.output({'ok':True,'app':'rescuemesh-dashboard','pid':os.getpid()})
             parts=path.strip('/').split('/')
@@ -621,7 +649,7 @@ class Handler(BaseHTTPRequestHandler):
                 mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
                       '.csv':'text/csv; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.pdf':'application/pdf'}
                 return self.output(file.read_bytes(),content_type=mime[file.suffix])
-            files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/flow.js':'flow.js','/flow-lab.js':'flow-lab.js','/flow.css':'flow.css','/flow-director.js':'flow-director.js','/flow-studio.js':'flow-studio.js','/flow-studio.css':'flow-studio.css','/favicon.svg':'favicon.svg'}
+            files={'/lab-monitor.js':'lab-monitor.js','/lab-monitor.css':'lab-monitor.css','/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/flow.js':'flow.js','/flow-lab.js':'flow-lab.js','/flow.css':'flow.css','/flow-director.js':'flow-director.js','/flow-studio.js':'flow-studio.js','/flow-studio.css':'flow-studio.css','/favicon.svg':'favicon.svg'}
             if path in files:
                 mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'}
                 file=HERE/'static'/files[path]
@@ -641,7 +669,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.headers.get('Content-Type','').startswith('application/json'):
                 raise ValueError('Expected application/json')
             size=int(self.headers.get('Content-Length',0))
-            if size>65536: raise ValueError('Request body too large')
+            if not 0 <= size <= 65536: raise ValueError('Request body size must be between 0 and 65536')
             data=json.loads(self.rfile.read(size) or b'{}')
             if not isinstance(data,dict): raise ValueError('Expected a JSON object')
             path=urlparse(self.path).path
@@ -650,7 +678,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.output({'ok':True})
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
                 return
-            routes={'/api/cluster/start':lambda:self.engine.start(data),'/api/cluster/stop':lambda:self.engine.stop(),
+            routes={'/api/lab/connect':lambda:self.engine.lab.connect(data),'/api/lab/disconnect':lambda:self.engine.lab.disconnect(),
+                '/api/traces/config':lambda:self.engine.tracing(data),'/api/cluster/start':lambda:self.engine.start(data),'/api/cluster/stop':lambda:self.engine.stop(),
                 '/api/cluster/config':lambda:self.engine.configure(data),'/api/control':lambda:self.engine.control(data),
                 '/api/check':lambda:self.engine.bridge('check'),'/api/request':lambda:self.engine.request(data),
                 '/api/cohort':lambda:self.engine.cohort(data),'/api/run/stop':lambda:self.engine.cancel(data.get('id')),
@@ -665,11 +694,16 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=8765)
+    parser.add_argument('--lab-host',default='cse1@10.7.57.215')
+    parser.add_argument('--lab-key',default='~/.ssh/flagship_fanout')
+    parser.add_argument('--trace-sample-permille',type=int,default=0,choices=range(1001),metavar='0..1000')
     args=parser.parse_args()
     for name in ['rm-node','rm-load','rm-dashboard-bridge']:
         if not (BIN/(name+EXT)).exists():
             raise SystemExit('Build the Rust executables first: cargo build --release --bins')
     engine=Engine()
+    engine.lab.host, engine.lab.key = args.lab_host, str(Path(args.lab_key).expanduser())
+    engine.trace_permille = args.trace_sample_permille
     Handler.engine=engine
     server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler)
     atexit.register(engine.close)
