@@ -1,0 +1,53 @@
+== 1. Nothing else may run on the six PCs, and our ports must be free
+10.7.57.146: load average 0.00 0.95 1.96
+10.7.57.18: load average 0.03 0.94 1.99
+10.7.57.72: load average 0.00 0.95 2.00
+10.7.57.215: load average 0.00 0.01 0.00
+10.7.57.225: load average 0.00 0.03 0.05
+10.7.57.21: load average 0.05 0.04 0.02
+== 2. The binaries of the 8-hour campaign into ~/rm-outage-20s on every PC
+cse-p07-2167-28-OptiPlex-Tower-Plus-7010: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-29: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-30-OptiPlex-Tower-Plus-7010: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-04-OptiPlex-Tower-Plus-7010: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-06-OptiPlex-Tower-Plus-7010: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-03: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+== 4. Test B: random victim every 30 s, silent 1-20 s
+B2-u16: CONSISTENT
+B2-u64: CONSISTENT
+B2-u128: CONSISTENT
+== 5. Summary (also in ~/rm-outage-20s/summary.txt): copy everything below
+-- B2-u16
+B2-u16-c1              users=16      417.5 req/s  mean   38.31 ms  p50   31.65  p95   70.25  p99  113.86  fail 0  shares 0.34/0.38/0.27  fairness 0.983
+    direct: late bids 1542 (stopped 96), already taken 2808, rebids on suspicion 126 (wrong suspicions 0), cancelled 11; client: not taken 11, Take re-sent 72032, unacknowledged 0; log lag up to 16722 ms, conflicts 0
+B2-u16-c2              users=16      418.4 req/s  mean   38.24 ms  p50   31.72  p95   69.64  p99  113.25  fail 0  shares 0.35/0.38/0.27  fairness 0.982
+B2-u16-c3              users=16      416.0 req/s  mean   38.46 ms  p50   31.70  p95   70.87  p99  114.70  fail 0  shares 0.34/0.38/0.27  fairness 0.982
+CONSISTENT
+outcomes known: node 1 315228, node 2 315228, node 3 315228; on every node 315228; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 7, silent_end 7, recovered 10, eligible 24
+   outage lengths ms: 16265 9500 6776 14090 13206 4991 6962 
+   catch-up after each outage ms: 881 112 114 249 297 29 39 
+-- B2-u64
+B2-u64-c1              users=64      416.2 req/s  mean  153.64 ms  p50  135.04  p95  290.03  p99  507.62  fail 0  shares 0.30/0.36/0.33  fairness 0.995
+    direct: late bids 2870 (stopped 376), already taken 13, rebids on suspicion 495 (wrong suspicions 0), cancelled 9; client: not taken 7, Take re-sent 49220, unacknowledged 0; log lag up to 19563 ms, conflicts 0
+B2-u64-c2              users=64      415.6 req/s  mean  153.83 ms  p50  134.98  p95  289.19  p99  512.24  fail 0  shares 0.31/0.36/0.34  fairness 0.996
+B2-u64-c3              users=64      416.4 req/s  mean  153.55 ms  p50  134.97  p95  288.98  p99  509.37  fail 0  shares 0.30/0.36/0.34  fairness 0.995
+CONSISTENT
+outcomes known: node 1 314606, node 2 314606, node 3 314606; on every node 314606; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 8, silent_end 8, recovered 11, eligible 27
+   outage lengths ms: 7170 3693 18840 6390 3825 5882 3251 15532 
+   catch-up after each outage ms: 107 100 529 83 106 112 48 2427 
+-- B2-u128
+B2-u128-c1             users=128     417.7 req/s  mean  305.53 ms  p50  174.41  p95  813.07  p99 1262.12  fail 0  shares 0.34/0.36/0.30  fairness 0.994
+    direct: late bids 19725 (stopped 210), already taken 445, rebids on suspicion 932 (wrong suspicions 4), cancelled 14; client: not taken 22, Take re-sent 57817, unacknowledged 0; log lag up to 18964 ms, conflicts 0
+B2-u128-c2             users=128     416.6 req/s  mean  306.50 ms  p50  174.58  p95  814.73  p99 1289.55  fail 0  shares 0.34/0.36/0.30  fairness 0.993
+B2-u128-c3             users=128     416.0 req/s  mean  306.95 ms  p50  175.13  p95  813.43  p99 1235.19  fail 0  shares 0.34/0.36/0.30  fairness 0.994
+CONSISTENT
+outcomes known: node 1 315621, node 2 315621, node 3 315621; on every node 315621; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 8, silent_end 8, recovered 11, eligible 33
+   outage lengths ms: 17710 13720 1953 9082 3000 6172 2656 11073 
+   catch-up after each outage ms: 668 169 73 132 39 38 40 3101 
+done Thu Nov  5 05:03:54 AM EET 2026

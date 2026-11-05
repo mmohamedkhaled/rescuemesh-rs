@@ -1,5 +1,16 @@
 # Tests and published results
 
+The [20-second outage runs](physical-audit-2026-11-05/outage-20s/README.md)
+**completed at 05:04 Cairo on 5 November** in Direct mode on the six PCs: **12 runs,
+32 server outages** (9 fixed 20-second outages of the busiest server, 23 of 2.0–18.8
+seconds with victim and length chosen by the servers), **zero failed requests** in
+1,863,403 measured completions, and identical final state and taken-plan records on
+all three servers after every run. No client PC waited more than 34 ms for an answer
+during an outage; 30 of 32 returning servers caught up within 0.9 s, two in 2.4 and
+3.1 s. A first random-outage attempt injected no outage (a runner configuration race)
+and is preserved separately. All loads ran at full planning capacity.
+[Raw request download](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261105-outage20s01).
+
 The [independently paced overload sweep](physical-audit-2026-11-04/openloop/README.md)
 **completed all 45 physical trials** at 19:45 Cairo on 4 November: **9 passes and
 36 performance findings**. All rates qualified as application RPC starts; the
@@ -52,6 +63,7 @@ aborted run with 29 passes and one harness error.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
+| 20-second outages, 5 November | **Completed:** 12 Direct runs, 32 outages of up to 20 s at 48–384 users; 0 failed requests; all servers agree after every run; longest wait for an answer 34 ms; first random-outage attempt injected none (runner race), preserved | [Results, per-outage table and raw download](physical-audit-2026-11-05/outage-20s/README.md) |
 | Sustained follow-up, 5 November | **Stopped before load:** six-host owner/storage preflights pass; 17 histories pass, one strict Direct-model finding; 54 stores pass replay; zero sustained cases | [Live status and evidence](physical-audit-2026-11-05/sustained/README.md) |
 | First sustained attempt, 4 November | **Aborted before trials:** frozen reporter checksum mismatch during deployment; preserved separately | [Original evidence and diagnosis](physical-audit-2026-11-04/sustained/README.md) |
 | Independently paced overload follow-up | **45/45 executed:** 9 passes, 36 performance findings; all input rates qualified; 135 stopped-store audits, zero unresolved failures | [Status, qualifications and raw evidence](physical-audit-2026-11-04/openloop/README.md), [method](physical-openloop.md) |
