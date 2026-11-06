@@ -660,7 +660,7 @@ pub enum TraceKind {
     BidOut { attempt: u32, cost: u32, components: [u32; 6] },
     BidIn { attempt: u32, from: NodeId, cost: u32 },
     /// This server's decision from the bids it holds. `late`: a bid after the decision changed it.
-    Decided { attempt: u32, winner: Option<NodeId>, bids: Vec<(NodeId, u32)>, late: bool },
+    Decided { attempt: u32, winner: Option<NodeId>, bids: Vec<(NodeId, u32)>, late: bool, nonces: Vec<(NodeId, String)>, bucket: u32, exclude: Option<NodeId> },
     PlanStart { attempt: u32 },
     /// A resource's owner answered this server's claim.
     ClaimAnswer { attempt: u32, owner: u64, item: u32, granted: bool, reason: Option<String> },

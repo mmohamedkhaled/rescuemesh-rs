@@ -24,6 +24,22 @@ const fmt = n => n == null ? '–' : Number(n).toLocaleString('en-US');
 // Bids and their six measurements are fixed-point millionths: 1,000,000 means 1.0.
 const unit = m => m == null ? '–' : (m / 1e6).toFixed(3);
 const BUCKET = 50000; // bids are compared in steps of 0.05; within one step a per-request random number decides
+// The winner rule, as the servers compute it: the lowest (cost / bucket, nonce, server number).
+const names = rows => { const l = rows.map(r => 'S' + r.n); return l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0]; };
+function explain(dec) {
+  if (!dec) return null;
+  const b = dec.body, width = b.bucket || BUCKET, nonce = Object.fromEntries(b.nonces || []);
+  const rows = b.bids.filter(([n]) => n !== b.exclude).map(([n, cost]) => ({ n, cost, bucket: Math.floor(cost / width), nonce: nonce[n] || null }));
+  if (!rows.length) return null;
+  const low = Math.min(...rows.map(r => r.bucket)), tied = rows.filter(r => r.bucket === low);
+  const minNonce = tied.every(r => r.nonce) ? tied.map(r => r.nonce).sort()[0] : null;
+  let reason = tied.length === 1 ? 'bucket' : tied.filter(r => r.nonce === minNonce).length === 1 ? 'nonce' : 'number';
+  // Recompute the winner the same way; if it ever differs from the servers' choice, say so.
+  const expected = [...rows].sort((x, y) => x.bucket - y.bucket || (x.nonce < y.nonce ? -1 : x.nonce > y.nonce ? 1 : 0) || x.n - y.n)[0].n;
+  if (b.winner != null && expected !== b.winner) reason = 'mismatch';
+  const range = k => `${(k * width / 1e6).toFixed(2)}–${((k + 1) * width / 1e6).toFixed(2)}`;
+  return { rows, low, tied, reason, winner: b.winner, width, range, excluded: b.exclude };
+}
 
 const params = new URLSearchParams(location.search);
 const S = {
@@ -129,7 +145,12 @@ function build(r, base, slow) {
     const bids = Object.values(f.decided)[0]?.body.bids || Object.entries(f.bidOut).map(([n, e]) => [+n, e.body.cost]);
     const low = Math.min(...bids.map(b => b[1])), wc = bids.find(b => `S${b[0]}` === win)?.[1];
     const tie = wc != null && Math.floor(wc / BUCKET) === Math.floor(low / BUCKET) && bids.filter(b => Math.floor(b[1] / BUCKET) === Math.floor(low / BUCKET)).length > 1;
-    says.push([s, 'Decision', !win ? 'The servers compare the bids' : tie ? `Every server holds the same bids (${bids.map(b => `S${b[0]} ${unit(b[1])}`).join(', ')}). Costs within 0.05 count as equal, so the tie rule (a random number per request) picked ${win}` : `Every server holds the same bids (${bids.map(b => `S${b[0]} ${unit(b[1])}`).join(', ')}): ${win} is clearly cheapest, so ${win} plans at once`]);
+    const ex = explain(Object.values(f.decided)[0]);
+    const bucketsText = ex ? ex.rows.map(r => `S${r.n} ${unit(r.cost)} (bucket ${ex.range(r.bucket)})`).join(', ') : bids.map(b => `S${b[0]} ${unit(b[1])}`).join(', ');
+    says.push([s, 'Decision', !win ? 'The servers compare the bids' : !ex ? `Every server holds the same bids: ${bucketsText}` :
+      ex.reason === 'bucket' ? `${bucketsText}. ${win} is alone in the lowest bucket, so ${win} plans at once` :
+      ex.reason === 'nonce' ? `${bucketsText}. ${names(ex.tied)} share the lowest bucket, so the nonce decides: ${win} has the lowest nonce (${ex.tied.find(r => 'S' + r.n === win)?.nonce.slice(0, 8)}…)` :
+      `${bucketsText}. Same bucket and same nonce: the lower server number, ${win}, wins`]);
   }
   const claim = f.claims.find(e => e.node === f.winner) || f.claims[0];
   if (claim && win) {
@@ -464,7 +485,16 @@ function updateServer(panel, n, p) {
   const dec = f && (f.decided[n] || Object.values(f.decided)[0]);
   const bids = showStory && dec && reached(st, p, 'decide') ? dec.body.bids : showStory ? Object.entries(f.bidOut).map(([k, e]) => [+k, e.body.cost]) : (S.data?.nodes || []).map((x, i) => x ? [i + 1, x.cost] : null).filter(Boolean);
   const winner = showStory && reached(st, p, 'decide') ? st.f.winner : null;
-  field(panel, 'bids').innerHTML = [1, 2, 3].map(k => { const b = bids.find(x => x[0] === k); return `<div class="bid s${k} ${winner === k ? 'win' : ''}"><small>S${k}</small><b>${b ? unit(b[1]) : '–'}</b><small>cost, 0 to 1</small></div>`; }).join('');
+  const ex = winner ? explain(dec) : null;
+  field(panel, 'bids').innerHTML = [1, 2, 3].map(k => {
+    const b = bids.find(x => x[0] === k), r = ex?.rows.find(x => x.n === k), inLow = r && r.bucket === ex.low;
+    const extra = !ex ? '<small>cost, 0 to 1</small>' : !r ? '<small>not counted</small>'
+      : `<small>bucket ${ex.range(r.bucket)}</small>${inLow && ex.tied.length > 1 ? `<small class="nonce">nonce ${r.nonce ? r.nonce.slice(0, 8) + '…' : '?'}</small>` : ''}`;
+    return `<div class="bid s${k} ${winner === k ? 'win' : ''} ${inLow ? 'low' : ''}"><small>S${k}</small><b>${b ? unit(b[1]) : '–'}</b>${extra}</div>`;
+  }).join('') + (ex ? `<div class="rule">${ex.reason === 'bucket' ? `S${ex.winner} is alone in the lowest bucket (${ex.range(ex.low)}).`
+    : ex.reason === 'nonce' ? `${names(ex.tied)} share the lowest bucket (${ex.range(ex.low)}). The lowest nonce wins: S${ex.winner}.`
+    : ex.reason === 'mismatch' ? `The page's own check gives a different winner from S${ex.winner}: the recorded bids are not the whole picture.`
+    : `Same bucket and same nonce: the lower server number wins, S${ex.winner}.`} Rule: lowest bucket, then lowest nonce, then lowest server number.</div>` : '');
   field(panel, 'bidcard').classList.toggle('hot', !!showStory && ['bid', 'decide'].includes(phase(st, p)));
   // planner and claim
   const planning = st && st.f.winner === n && (phase(st, p) === 'claim' || phase(st, p) === 'plan' && !reached(st, p, 'take'));
@@ -554,10 +584,13 @@ function updatePanels() {
 // ---------- polling ----------
 async function poll() {
   try {
+    const asked = Date.now();
     const res = await fetch(`/api/live?after=${S.after}`);
     const d = await res.json();
-    const skew = d.now - Date.now();
-    S.skew = S.skew == null ? skew : S.skew * .8 + skew * .2;
+    // The live server's clock minus ours, at the middle of the round trip; slow replies are not trusted.
+    const back = Date.now(), rtt = back - asked, skew = d.now - (asked + back) / 2;
+    S.bestRtt = Math.min((S.bestRtt ?? rtt) * 1.02 + 1, rtt);
+    if (S.skew == null || rtt <= S.bestRtt * 1.5 + 15) S.skew = S.skew == null ? skew : S.skew * .7 + skew * .3;
     if (!S.wall) {
       S.wall = d.wall; S.me = d.machine?.name || null;
       const as = params.get('as');

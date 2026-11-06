@@ -309,7 +309,10 @@ impl Node {
         r.winner = winner;
         let bid_at = r.bid_at;
         let bids = counted.iter().map(|(n, b)| (*n, b.cost)).collect();
-        self.trace(request, TraceKind::Decided { attempt, winner, bids, late: false });
+        // The tie rule compares (cost / bucket, nonce, node): record the nonces too (as text: they are 64-bit).
+        let nonces = counted.iter().map(|(n, b)| (*n, format!("{:016x}", b.nonce))).collect();
+        let exclude = r.exclude;
+        self.trace(request, TraceKind::Decided { attempt, winner, bids, late: false, nonces, bucket, exclude });
         if winner == Some(me) && self.can_serve() {
             self.d_start(request, attempt, bid_at);
         }
@@ -333,7 +336,9 @@ impl Node {
         // The new winner has only just started: its time for overdue work counts from now.
         r.decided_at = Some(now);
         let bids = counted.iter().map(|(n, b)| (*n, b.cost)).collect();
-        self.trace(request, TraceKind::Decided { attempt, winner: new, bids, late: true });
+        let nonces = counted.iter().map(|(n, b)| (*n, format!("{:016x}", b.nonce))).collect();
+        let exclude = r.exclude;
+        self.trace(request, TraceKind::Decided { attempt, winner: new, bids, late: true, nonces, bucket, exclude });
         if old == Some(me) && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_none()) {
             self.counters.late_bid_stops += 1;
             self.log.write("late_bid_stop", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "winner": new }));

@@ -131,3 +131,7 @@ select { background: #0e1730; border: 1px solid var(--line); border-radius: 10px
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 .loglink { font: 700 11px var(--mono); color: var(--c); text-decoration: none; border: 1px solid var(--c); border-radius: 8px; padding: 3px 8px; letter-spacing: .04em; text-transform: none; }
+
+.bid.low { background: rgba(52, 227, 160, .07); }
+.bid small.nonce { display: block; color: var(--c); font-weight: 700; }
+.rule { grid-column: 1 / -1; font: 13px var(--mono); color: var(--dim); padding: 8px 2px 0; }
