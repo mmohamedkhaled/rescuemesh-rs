@@ -83,7 +83,7 @@
     "tools/io_fault.c": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
     ".github/workflows/physical-harness.yml": "273ac8c76ba39cfab045ced11c5e5f3e33f962e49accaec7d5889af49c41e809"
   },
-  "harness_regressions": 77,
+  "harness_regressions": 81,
   "history_checker_regressions": 17,
   "owner_churn": {
     "seeds": 200,
@@ -113,12 +113,16 @@
   },
   "updated_at": "2026-11-04T18:06:19.685945+02:00",
   "report_optimization": "sustained-analysis-validation.json",
-  "regression_note": "249 Rust / 17 history-checker tests belong to current_regression_revision; later Python-only publication and report changes add nine harness regressions for a total of 77.",
+  "regression_note": "249 Rust / 17 history checks belong to current_regression_revision. Subsequent Python-only changes have 81 harness regressions; the frozen sustained01 attempt aborted before trials and is not successful physical evidence.",
   "later_python_source_sha256": {
-    "tools/physical_openloop_publish.py": "5e684b7f97d9292ca0b31c0585cbe515b3161a96e8d2dfcb8734afed778aef16",
+    "tools/physical_openloop_publish.py": "f617cf067c3eb74a6a8c0c3262a7b11b966b9743631f3c36563159a99db3cab3",
     "tools/physical_openloop_report.py": "6b9fc722c2208e65f22f78c8e84d6a64f9f4e126263dba2f79fdb652bab6174d",
     "tools/test_physical_openloop.py": "42d9d11398a08826742c1278fa5abc2e82ee3637091f29a81860474702963a66",
-    "tools/test_physical_publish.py": "0c8b4c730f3e8a79409e90056ff61ca11fb9f9de1943c00130fb1f44a7a3ded5"
+    "tools/test_physical_publish.py": "0c8b4c730f3e8a79409e90056ff61ca11fb9f9de1943c00130fb1f44a7a3ded5",
+    "tools/physical_openloop_prepare.py": "94ad39511a3a9cb11c35557694bb8d1ccc3517be30a845fc328f85d0910d532f",
+    "tools/physical_openloop_stage.py": "caeedda8927b5427246de311ff8891ed77aa5ff1bafc0dc8975a2dd847be713c",
+    "tools/physical_openloop.py": "fd3047263ce9e52c3a4aed32eacfa629369d301d1c3fad249ff59d3681dd7a3a",
+    "tools/test_physical_staging.py": "91f04fcf1de634ece7f253223807fc904f94d800138ab4db5adfb96f550b6b57"
   },
   "github_ci_foundation": {
     "revision": "fb84346a4df2330a9703cda6bc88b3173c096105",

@@ -9,6 +9,17 @@ from physical_openloop import matrix,same_index_conflict,generator_bound,trial_b
 from physical_openloop_report import client,recovery,stage_metrics
 
 
+class TraceCommandTests(unittest.TestCase):
+    def test_trace_environment_is_opt_in_and_rejects_uninstrumented_raft(self):
+        from physical_campaign import trace_command
+        self.assertEqual(trace_command({'engine':'paxos'},Path('/isolated/trace'),'1'),[])
+        argv=trace_command({'engine':'direct','trace_sample_permille':1},Path('/isolated/trace'),'1')
+        self.assertEqual(argv,['env','RM_TRACE_DIR=/isolated/trace','RM_TRACE_SAMPLE_PERMILLE=1','RM_TRACE_NODE=1'])
+        for sample in [-1,1001,True,'1000']:
+            with self.assertRaises(ValueError):trace_command({'engine':'paxos','trace_sample_permille':sample},Path('/trace'),'1')
+        with self.assertRaises(ValueError):trace_command({'engine':'raft','trace_sample_permille':1},Path('/trace'),'1')
+
+
 class OpenLoopTests(unittest.TestCase):
     def fixture(self,path):
         params=dict(stages=[dict(name='baseline',rate_rps=3,duration_ms=1000),dict(name='target',rate_rps=6,duration_ms=1000),dict(name='recovery',rate_rps=3,duration_ms=1000)],

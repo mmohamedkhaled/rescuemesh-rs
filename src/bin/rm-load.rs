@@ -1183,6 +1183,7 @@ async fn main() {
             std::process::exit(2);
         }
     }
+    if !rescuemesh::trace::flush(Duration::from_secs(2)) { eprintln!("request trace flush timed out; retained trace may be incomplete"); }
 }
 
 /// Group the runs in a `runs.csv` by (label, users) and report mean and 95%

@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 import concurrent.futures
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,12 +21,30 @@ import sys
 import time
 from types import SimpleNamespace
 
-from physical_campaign import Campaign,CLOUD,CLIENTS,complete_check
+from physical_campaign import Campaign,CLOUD,CLIENTS,complete_check,trace_command
 from physical_24h import cleanup,hosts_probe,save,ssh
 from physical_openloop_report import analyse,client,report
 
 HOSTS=CLOUD+CLIENTS
 TERMINAL={'completed','completed-with-findings','aborted','cancelled'}
+
+
+def staging_ready(root):
+    marker=root/'STAGING_COMPLETE.json'
+    if not marker.exists():return False
+    ready=json.loads(marker.read_text())
+    proof_path=root/'scheduler-proof.json';proof=json.loads(proof_path.read_text())
+    if ready.get('scheduler_proof_sha256')!=hashlib.sha256(proof_path.read_bytes()).hexdigest():
+        raise RuntimeError('Staging completion does not identify the scheduler proof')
+    if proof['status']['schedule']['controller_pid']!=os.getpid():
+        raise RuntimeError('Staging proof identifies a different supervisor')
+    return True
+
+
+def launch_limits(prior_deadline,queued,hours,fresh_window=False):
+    anchor=queued if fresh_window else prior_deadline
+    return dict(latest_start_unix_s=anchor+7200,absolute_hard_deadline_unix_s=anchor+(hours+2)*3600,
+                window_anchor='new-campaign-queue-time' if fresh_window else 'predecessor-deadline')
 
 
 def matrix(repeats=3,profile='pulses'):
@@ -196,7 +215,7 @@ def command(c,trial,index,host,calibrate=False):
     if calibrate:args+=['--calibrate','--synthetic-latency-ms','1000']
     elif trial['engine']=='direct':args+=['--directory','--resource-clients',str(trial['resource_clients']),
         '--claims-listen',f'0.0.0.0:{c.args.port+index}','--claims-advertise',f'{host}:{c.args.port+index}']
-    return args
+    return trace_command(trial,out/"trace",f"client{index}")+args
 
 
 def gate(c,trial,processes,logs,path,calibrate=False):
@@ -355,8 +374,9 @@ def supervise(args):
     if prior_deadline is None:raise RuntimeError('Predecessor has no bounded deadline')
     hours=9 if profile=='sustained' else 5
     origin=getattr(args,'origin',None) or predecessor
-    schedule=dict(queued_unix_s=queued,predecessor=str(predecessor),protocol_origin=str(origin),profile=profile,latest_start_unix_s=prior_deadline+7200,
-                  max_workload_hours=hours,absolute_hard_deadline_unix_s=prior_deadline+(hours+2)*3600,
+    limits=launch_limits(prior_deadline,queued,hours,getattr(args,'fresh_window',False))
+    schedule=dict(queued_unix_s=queued,predecessor=str(predecessor),protocol_origin=str(origin),profile=profile,**limits,
+                  max_workload_hours=hours,wait_for_staging=getattr(args,'wait_for_staging',False),
                   controller_pid=os.getpid(),port=args.port,planned_trials=len(plan),repeats=args.repeats,
                   rate_targets=sorted({t['target_rps'] for t in plan}),arrival_semantics='aggregate unique application RPC starts across three physical client PCs')
     save(root/'schedule.json',schedule);save(root/'evidence/manifest.json',dict(kind='physical-openloop',plan=plan,cloud=CLOUD,clients=CLIENTS,schedule=schedule))
@@ -372,7 +392,7 @@ def supervise(args):
     report(root)
     outcome='completed';results=[];began=False
     try:
-        while not predecessor_ready(predecessor,profile=='sustained'):
+        while (getattr(args,'wait_for_staging',False) and not staging_ready(root)) or not predecessor_ready(predecessor,profile=='sustained'):
             ensure_guard()
             if (root/'STOP').exists():outcome='cancelled';return 1
             if (root/'GUARD_STOP.json').exists():raise RuntimeError('Guard stopped queued work')
@@ -464,6 +484,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True);p.add_argument('--after-root',type=Path)
     p.add_argument('--port',type=int,default=18201);p.add_argument('--repeats',type=int,default=3)
     p.add_argument('--profile',choices=['pulses','sustained'],default='pulses');p.add_argument('--origin',type=Path)
+    p.add_argument('--wait-for-staging',action='store_true');p.add_argument('--fresh-window',action='store_true',help='Anchor this new campaign window at its queue time; never changes the predecessor schedule')
     p.add_argument('--trial',type=Path);p.add_argument('--guard',action='store_true');p.add_argument('--controller-pid',type=int)
     a=p.parse_args();a.root=a.root.resolve()
     if not a.root.name.startswith('rescuemesh-rs-campaign-') or not 1<=a.repeats<=5 or not 1024<=a.port<=65520:p.error('dedicated root, bounded repeats and valid port required')

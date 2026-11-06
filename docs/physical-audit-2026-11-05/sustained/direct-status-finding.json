@@ -1,0 +1,327 @@
+{
+  "status": "strict-completion-register-counterexample",
+  "trial": "0018-direct-silence-r2",
+  "key": "81002:7",
+  "history_sha256": "12ee6c164b12e721e542961aa8ea8d0222f85708ea2e4ba0cc344a30ab177d4d",
+  "native_request_errors": 0,
+  "operations": 56,
+  "failed_read": 53,
+  "summary": "After two successful matching Plan replies, a subsequent single-peer GetStatus returned Assigned(worker=3,attempt=2); the next two peers returned Completed(worker=3,attempt=2).",
+  "contract_context": "Design log D86 returns the plan after enqueueing Take, while acknowledgments are retried in the background. D90 says status uses each peer own confirmed record then the background log. Immediate globally consistent status after a Direct plan reply is not established by that contract.",
+  "interpretation": "The recorded history fails the strict completion-register model. This is preserved as a failing test; it is not a proven conflicting taken-plan or consensus-safety failure. Contract-aware Direct visibility qualification and the sustained load matrix remain unfinished.",
+  "stopped_reason": "The physical history preflight rejected the strict-model violation before any sustained-rate case.",
+  "cases_executed": 18,
+  "cases_passed": 17,
+  "strict_model_failures": 1,
+  "planned_histories": 36,
+  "sustained_trials_executed": 0,
+  "stopped_store_audit": {
+    "stopped_nodes": 54,
+    "unresolved_failures": 0,
+    "full_replay_refusals": 0
+  },
+  "events": [
+    {
+      "clock_id": "1793834148863-1694891",
+      "input": {
+        "GetStatus": {
+          "client": 81002,
+          "seq": 7
+        }
+      },
+      "input_hash": "{\"GetStatus\":{\"client\":81002,\"seq\":7}}",
+      "key": "81002:7",
+      "kind": "read",
+      "op_id": 49,
+      "request_id": {
+        "client": 82002,
+        "seq": 35
+      },
+      "time_ns": 14987791057,
+      "type": "invoke"
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "op_id": 49,
+      "replied_by": 2,
+      "retries": 0,
+      "time_ns": 15000214616,
+      "type": "ok",
+      "value": {
+        "completed": false,
+        "result": {
+          "Status": "Unknown"
+        }
+      }
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "input": {
+        "SubmitIncident": {
+          "category": "BlockedRoad",
+          "created_ms": 1793834163851,
+          "reporter": 81002,
+          "severity": 3,
+          "ttl_ms": 600000,
+          "zone": 91
+        }
+      },
+      "input_hash": "{\"SubmitIncident\":{\"reporter\":81002,\"category\":\"BlockedRoad\",\"zone\":91,\"severity\":3,\"created_ms\":1793834163851,\"ttl_ms\":600000}}",
+      "key": "81002:7",
+      "kind": "submit",
+      "op_id": 50,
+      "request_id": {
+        "client": 81002,
+        "seq": 7
+      },
+      "time_ns": 15000322092,
+      "type": "invoke"
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "input": {
+        "SubmitIncident": {
+          "category": "BlockedRoad",
+          "created_ms": 1793834163851,
+          "reporter": 81002,
+          "severity": 3,
+          "ttl_ms": 600000,
+          "zone": 91
+        }
+      },
+      "input_hash": "{\"SubmitIncident\":{\"reporter\":81002,\"category\":\"BlockedRoad\",\"zone\":91,\"severity\":3,\"created_ms\":1793834163851,\"ttl_ms\":600000}}",
+      "key": "81002:7",
+      "kind": "submit",
+      "op_id": 51,
+      "request_id": {
+        "client": 81002,
+        "seq": 7
+      },
+      "time_ns": 15000428613,
+      "type": "invoke"
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "input": {
+        "GetStatus": {
+          "client": 81002,
+          "seq": 7
+        }
+      },
+      "input_hash": "{\"GetStatus\":{\"client\":81002,\"seq\":7}}",
+      "key": "81002:7",
+      "kind": "read",
+      "op_id": 52,
+      "request_id": {
+        "client": 82002,
+        "seq": 36
+      },
+      "time_ns": 15000438286,
+      "type": "invoke"
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "op_id": 52,
+      "replied_by": 3,
+      "retries": 0,
+      "time_ns": 15011866530,
+      "type": "ok",
+      "value": {
+        "completed": false,
+        "result": {
+          "Status": "Unknown"
+        }
+      }
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "op_id": 51,
+      "replied_by": 3,
+      "retries": 10,
+      "time_ns": 20034215241,
+      "type": "ok",
+      "value": {
+        "attempt": 2,
+        "completed": true,
+        "result": {
+          "Plan": {
+            "attempt": 2,
+            "plan": {
+              "actions": [
+                "Dispatch",
+                "SecureArea",
+                "ClearRoad",
+                "Escalate"
+              ],
+              "items": [],
+              "priority": 30450,
+              "rounds": 10,
+              "route": [],
+              "unmet": [
+                "Security",
+                "Vehicle",
+                "Technician"
+              ]
+            },
+            "worker": 3
+          }
+        },
+        "worker": 3
+      }
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "op_id": 50,
+      "replied_by": 3,
+      "retries": 10,
+      "time_ns": 20034255401,
+      "type": "ok",
+      "value": {
+        "attempt": 2,
+        "completed": true,
+        "result": {
+          "Plan": {
+            "attempt": 2,
+            "plan": {
+              "actions": [
+                "Dispatch",
+                "SecureArea",
+                "ClearRoad",
+                "Escalate"
+              ],
+              "items": [],
+              "priority": 30450,
+              "rounds": 10,
+              "route": [],
+              "unmet": [
+                "Security",
+                "Vehicle",
+                "Technician"
+              ]
+            },
+            "worker": 3
+          }
+        },
+        "worker": 3
+      }
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "input": {
+        "GetStatus": {
+          "client": 81002,
+          "seq": 7
+        }
+      },
+      "input_hash": "{\"GetStatus\":{\"client\":81002,\"seq\":7}}",
+      "key": "81002:7",
+      "kind": "read",
+      "op_id": 53,
+      "request_id": {
+        "client": 82002,
+        "seq": 37
+      },
+      "time_ns": 20034322413,
+      "type": "invoke"
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "op_id": 53,
+      "replied_by": 1,
+      "retries": 0,
+      "time_ns": 20050123565,
+      "type": "ok",
+      "value": {
+        "completed": false,
+        "result": {
+          "Status": {
+            "Assigned": {
+              "attempt": 2,
+              "worker": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "input": {
+        "GetStatus": {
+          "client": 81002,
+          "seq": 7
+        }
+      },
+      "input_hash": "{\"GetStatus\":{\"client\":81002,\"seq\":7}}",
+      "key": "81002:7",
+      "kind": "read",
+      "op_id": 54,
+      "request_id": {
+        "client": 82002,
+        "seq": 38
+      },
+      "time_ns": 20050149507,
+      "type": "invoke"
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "op_id": 54,
+      "replied_by": 2,
+      "retries": 0,
+      "time_ns": 20051037294,
+      "type": "ok",
+      "value": {
+        "attempt": 2,
+        "completed": true,
+        "result": {
+          "Status": {
+            "Completed": {
+              "attempt": 2,
+              "worker": 3
+            }
+          }
+        },
+        "worker": 3
+      }
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "input": {
+        "GetStatus": {
+          "client": 81002,
+          "seq": 7
+        }
+      },
+      "input_hash": "{\"GetStatus\":{\"client\":81002,\"seq\":7}}",
+      "key": "81002:7",
+      "kind": "read",
+      "op_id": 55,
+      "request_id": {
+        "client": 82002,
+        "seq": 39
+      },
+      "time_ns": 20051057276,
+      "type": "invoke"
+    },
+    {
+      "clock_id": "1793834148863-1694891",
+      "op_id": 55,
+      "replied_by": 3,
+      "retries": 0,
+      "time_ns": 20051425874,
+      "type": "ok",
+      "value": {
+        "attempt": 2,
+        "completed": true,
+        "result": {
+          "Status": {
+            "Completed": {
+              "attempt": 2,
+              "worker": 3
+            }
+          }
+        },
+        "worker": 3
+      }
+    }
+  ]
+}

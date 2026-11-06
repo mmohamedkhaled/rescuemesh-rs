@@ -15,11 +15,22 @@ from physical_24h import save,ssh
 from physical_campaign import CLOUD,CLIENTS
 
 
+def verify_frozen_harness(root,expected):
+    changed=[]
+    for name,digest in expected.items():
+        path=root/name
+        actual=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        if actual!=digest:changed.append(dict(file=name,expected=digest,actual=actual))
+    if changed:
+        raise RuntimeError('Frozen harness identity mismatch; create a new campaign instead of modifying queued files: '+json.dumps(changed))
+
+
 def prepare(root,origin,port=18201):
     archive=root/'openloop-artifacts.tar.gz'
     expected=json.loads((root/'protocol-identities.json').read_text())
     harness=json.loads((root/'harness-identities.json').read_text())
     staged=json.loads((root/'preparation.json').read_text())
+    verify_frozen_harness(root,harness['sha256'])
     if hashlib.sha256(archive.read_bytes()).hexdigest()!=staged['archive_sha256']:
         raise RuntimeError('Staged archive identity changed while queued')
     with tarfile.open(archive) as tar:
@@ -102,7 +113,8 @@ for engine,digest in histories.items():
 print(json.dumps(dict(host=HOST,harness_files=len(expected),generator_hashes=BINARIES,exec_help_passed=True)))
 '''
         probe='ROOT='+repr(str(root))+'\nHOST='+repr(host)+'\nBINARIES='+repr(binary_hashes)+'\n'+probe
-        p=subprocess.run(ssh()+[host,'python3 -c '+shlex.quote(probe)],text=True,capture_output=True,check=True,timeout=45)
+        p=subprocess.run(ssh()+[host,'python3 -c '+shlex.quote(probe)],text=True,capture_output=True,timeout=45)
+        if p.returncode:raise RuntimeError('Deployment verification failed on '+host+': '+p.stderr[-6000:]+p.stdout[-2000:])
         return json.loads(p.stdout)
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:deployed=list(pool.map(deploy,CLOUD+CLIENTS))
     identities={r['host']:r['binaries'] for r in records}

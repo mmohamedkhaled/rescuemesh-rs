@@ -1,15 +1,37 @@
 # Tests and published results
 
-The [independently paced overload follow-up](physical-audit-2026-11-04/openloop/README.md)
-is running after the eight-hour campaign and its final audits. It covers
-**1k, 2k, 5k, 10k and 20k aggregate RPC starts/s**, three methods and three
-repetitions: **45 planned physical trials**. Every condition includes a 20-second
-pulse and 120-second recovery period. The linked report automatically publishes
-actual executed coverage, generator qualifications and findings. The native
-scheduler, interrupted-start journal and complete loopback workers are validated;
-these are separate from the actual six-PC fixed-rate measurements. Completed
-high-rate conditions already expose timeouts and incomplete recovery; the live
-report preserves those findings.
+The [20-second outage runs](physical-audit-2026-11-05/outage-20s/README.md)
+**completed at 05:04 Cairo on 5 November** in Direct mode on the six PCs: **12 runs,
+32 server outages** (9 fixed 20-second outages of the busiest server, 23 of 2.0–18.8
+seconds with victim and length chosen by the servers), **zero failed requests** in
+1,863,403 measured completions, and identical final state and taken-plan records on
+all three servers after every run. No client PC waited more than 34 ms for an answer
+during an outage; 30 of 32 returning servers caught up within 0.9 s, two in 2.4 and
+3.1 s. A first random-outage attempt injected no outage (a runner configuration race)
+and is preserved separately. All loads ran at full planning capacity.
+[Raw request download](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261105-outage20s01).
+
+The [independently paced overload sweep](physical-audit-2026-11-04/openloop/README.md)
+**completed all 45 physical trials** at 19:45 Cairo on 4 November: **9 passes and
+36 performance findings**. All rates qualified as application RPC starts; the
+target cohorts contain 6,840,000 planned arrivals, 6,839,998 dispatched starts,
+6,031,134 timeouts and two recorded generator misses. This does not establish
+10k/20k service capacity. All 135 stopped stores were audited: six full-replay
+refusals have separately verified applied prefixes, with zero unresolved failures.
+[Verified raw request download](https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261104-openloop01).
+
+The first [sustained follow-up](physical-audit-2026-11-04/sustained/README.md)
+**aborted during deployment at 19:49 Cairo on 4 November, before any rate or
+physical semantic/owner trial**. A queued report optimization differed from the
+frozen harness checksum. The failed attempt is preserved; a separately named
+[replacement](physical-audit-2026-11-05/sustained/README.md) froze the optimized
+report before launch and started at **01:12 Cairo on 5 November**. Its six-host
+deployment and all six physical owner/storage preflights passed. It then
+**stopped at 01:16 Cairo on 5 November**: 17 histories passed and one Direct
+status-read history violated the strict completion-register model. All 54
+collected stores pass a supplemental audit. **Zero sustained-rate trials ran**;
+[the original trace and contract context](physical-audit-2026-11-05/sustained/direct-status-finding.json)
+are preserved. Both earlier finish estimates are withdrawn.
 
 **Eight-hour campaign completed: 08:16:48–16:16:48 Cairo on 4 November.**
 [Final evidence](physical-audit-2026-11-04/autonomous-8h/README.md) records
@@ -17,8 +39,8 @@ report preserves those findings.
 requests**. All 163 independent analyses and 507 stopped-store audits pass.
 Four one-hour soaks completed; 483 monitor checks recorded no alerts. The run
 also records 85,317 late successful replies and 17,816 unmet plans separately.
-The independently paced follow-up is now running; completed per-rate results
-remain in its automatic report.
+The independently paced follow-up has completed; its failed performance
+conditions remain in the final report.
 
 The previous [12-hour attempt](physical-audit-2026-11-04/autonomous-12h/README.md)
 aborted at 01:10:44 Cairo after **42 passes and one failed Paxos stress case
@@ -41,7 +63,10 @@ aborted run with 29 passes and one harness error.
 
 | Campaign | Published result | Evidence |
 |---|---|---|
-| Independently paced overload follow-up | **45 planned physical trials:** 1k→2k→5k→10k→20k aggregate RPC/s; three methods × three repetitions; actual coverage in the automatic report | [Status, qualifications and raw evidence](physical-audit-2026-11-04/openloop/README.md), [method](physical-openloop.md) |
+| 20-second outages, 5 November | **Completed:** 12 Direct runs, 32 outages of up to 20 s at 48–384 users; 0 failed requests; all servers agree after every run; longest wait for an answer 34 ms; first random-outage attempt injected none (runner race), preserved | [Results, per-outage table and raw download](physical-audit-2026-11-05/outage-20s/README.md) |
+| Sustained follow-up, 5 November | **Stopped before load:** six-host owner/storage preflights pass; 17 histories pass, one strict Direct-model finding; 54 stores pass replay; zero sustained cases | [Live status and evidence](physical-audit-2026-11-05/sustained/README.md) |
+| First sustained attempt, 4 November | **Aborted before trials:** frozen reporter checksum mismatch during deployment; preserved separately | [Original evidence and diagnosis](physical-audit-2026-11-04/sustained/README.md) |
+| Independently paced overload follow-up | **45/45 executed:** 9 passes, 36 performance findings; all input rates qualified; 135 stopped-store audits, zero unresolved failures | [Status, qualifications and raw evidence](physical-audit-2026-11-04/openloop/README.md), [method](physical-openloop.md) |
 | Autonomous 8-hour campaign | **Completed:** 163/163 passing trials, 14,273,762 completions, 163 independent analyses and 507 stopped-store audits; four one-hour soaks | [Launch, plan and monitoring proof](physical-audit-2026-11-04/autonomous-8h/README.md) |
 | Autonomous 12-hour attempt | **Aborted:** 43 trials, 42 passed, one Paxos stress finding with 3 failed requests; 3,272,928 measured completions; 136 stopped stores verified | [Final report and failed request records](physical-audit-2026-11-04/autonomous-12h/README.md) |
 | Focused replacement: snapshots, scale, stress and recovery | **30/30 passed**, 926,235 completions, 24m 15.7s; 30 independently analysed; 90 storage copies verified | [Report and 265 MB raw download](physical-audit-2026-11-03/focused-30m/README.md), [quantitative verification](physical-audit-2026-11-03/focused-30m/verification.md) |

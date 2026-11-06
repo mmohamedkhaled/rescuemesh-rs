@@ -261,6 +261,7 @@ pub async fn serve(listener: TcpListener, events: mpsc::UnboundedSender<Event>, 
 }
 
 async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, silent: Arc<AtomicBool>, stats: Arc<NetStats>) {
+    let endpoint = stream.local_addr().ok().map(|v| v.to_string());
     let (mut rd, wr) = stream.into_split();
     // The reply path exists only for client connections; it is created on first use.
     let mut reply: Option<ReplyTx> = None;
@@ -268,6 +269,7 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
     loop {
         let Ok(bytes) = read_frame(&mut rd).await else { break };
         let Ok(frame) = bincode::deserialize::<Frame>(&bytes) else { break };
+        crate::trace::frame(&frame, "tcp.server_decoded", || serde_json::json!({"endpoint":endpoint,"bytes":bytes.len()+4,"silent":silent.load(Ordering::Relaxed)}));
         let ev = match frame {
             Frame::Peer { from, msg } => {
                 // A silent node reads and discards: the sender sees no error, only no answer.
@@ -322,6 +324,9 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
             // Claims go to resource clients' listeners, not to servers.
             Frame::Reply(_) | Frame::Claim(_) => continue,
         };
+        if let Event::Client { id, .. } = &ev {
+            crate::trace::event(*id, "ipc.node_queued", || serde_json::json!({"endpoint":endpoint}));
+        }
         if events.send(ev).is_err() {
             break;
         }
@@ -331,10 +336,12 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
 async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>) {
     let mut w = BufWriter::new(wr);
     while let Some(first) = rx.recv().await {
+        if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(first.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
         if write_frame(&mut w, &encode(&Frame::Reply(first))).await.is_err() {
             return;
         }
         while let Ok(more) = rx.try_recv() {
+            if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(more.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
             if write_frame(&mut w, &encode(&Frame::Reply(more))).await.is_err() {
                 return;
             }

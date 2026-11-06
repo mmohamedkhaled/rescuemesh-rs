@@ -1,0 +1,16 @@
+{
+  "id": "0001-paxos-trace-smoke",
+  "engine": "paxos",
+  "scenario": "openloop-trace-smoke",
+  "policy": "metric",
+  "workers": 2,
+  "seed": 63101,
+  "target_rps": 30,
+  "baseline_ms": 5000,
+  "load_ms": 20000,
+  "recovery_ms": 5000,
+  "drain_ms": 70000,
+  "resource_clients": 20,
+  "trace_sample_permille": 1000,
+  "node_flags": []
+}

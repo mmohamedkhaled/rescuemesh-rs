@@ -1,0 +1,94 @@
+{
+  "captured_unix_s": 1793833953.5024762,
+  "command": [
+    "python3",
+    "-u",
+    "/home/cse1/rescuemesh-rs-campaign-20261105-sustained02/tools/physical_openloop.py",
+    "--root",
+    "/home/cse1/rescuemesh-rs-campaign-20261105-sustained02",
+    "--after-root",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+    "--origin",
+    "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+    "--port",
+    "18301",
+    "--repeats",
+    "3",
+    "--profile",
+    "sustained",
+    "--wait-for-staging",
+    "--fresh-window"
+  ],
+  "status": {
+    "status": "queued",
+    "phase": "waiting-for-predecessor",
+    "completed": 0,
+    "schedule": {
+      "queued_unix_s": 1793833953.4222424,
+      "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+      "protocol_origin": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+      "profile": "sustained",
+      "latest_start_unix_s": 1793841153.4222424,
+      "absolute_hard_deadline_unix_s": 1793873553.4222424,
+      "window_anchor": "new-campaign-queue-time",
+      "max_workload_hours": 9,
+      "wait_for_staging": true,
+      "controller_pid": 1685284,
+      "port": 18301,
+      "planned_trials": 18,
+      "repeats": 3,
+      "rate_targets": [
+        1000,
+        10000
+      ],
+      "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
+    }
+  },
+  "processes": [
+    {
+      "pid": 1685284,
+      "argv": [
+        "python3",
+        "-u",
+        "/home/cse1/rescuemesh-rs-campaign-20261105-sustained02/tools/physical_openloop.py",
+        "--root",
+        "/home/cse1/rescuemesh-rs-campaign-20261105-sustained02",
+        "--after-root",
+        "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01",
+        "--origin",
+        "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+        "--port",
+        "18301",
+        "--repeats",
+        "3",
+        "--profile",
+        "sustained",
+        "--wait-for-staging",
+        "--fresh-window"
+      ],
+      "session_id": 1685284,
+      "process_group": 1685284
+    },
+    {
+      "pid": 1685285,
+      "argv": [
+        "/usr/bin/python3",
+        "/home/cse1/rescuemesh-rs-campaign-20261105-sustained02/tools/physical_openloop.py",
+        "--root",
+        "/home/cse1/rescuemesh-rs-campaign-20261105-sustained02",
+        "--guard",
+        "--controller-pid",
+        "1685284"
+      ],
+      "session_id": 1685285,
+      "process_group": 1685285
+    }
+  ],
+  "harness_revision": "38a4a86b5d384c93e87f0388eb608a2fa779cfe3",
+  "archive_sha256": "17f67782ce0b3dd5ef3569ccfceb3a8a1fa6afe509295c6c944ea2b0e8d4cd0f",
+  "predecessor_schedule_sha256": "7ac9ac23512416adadad40b14af2af646df0a77cc8643f3e0e3934aa5a0af820",
+  "predecessor_deadline_cairo": "2026-11-04T23:16:48.898068+02:00",
+  "prior_schedule_unchanged": true,
+  "staged_on_controller_only": true,
+  "six_host_deployment_deferred": true
+}

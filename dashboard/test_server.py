@@ -7,13 +7,39 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import server
 from audit_campaigns import condition_errors
 
 
 class DashboardTests(unittest.TestCase):
+    def test_lab_routes_keep_host_origin_and_input_validation(self):
+        from lab_monitor import LabMonitor
+        from types import SimpleNamespace
+        monitor=LabMonitor(runner=lambda config:{'campaigns':[]})
+        httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        thread=threading.Thread(target=httpd.serve_forever,daemon=True);thread.start()
+        base=f'http://127.0.0.1:{httpd.server_port}'
+        try:
+            with patch.object(server.Handler,'engine',SimpleNamespace(lab=monitor),create=True):
+                with urlopen(base+'/api/lab/state') as response:
+                    self.assertEqual(json.load(response)['connection'],'disconnected')
+                for headers,body,code in [
+                    ({'Origin':'http://external.example'}, {},403),
+                    ({'Host':'external.example'}, {},403),
+                    ({'Sec-Fetch-Site':'cross-site'}, {},403),
+                    ({}, {'campaign':'rescuemesh-rs-campaign-$(echo injected)'},400),
+                    ({}, {'trial':'../secret'},400),
+                ]:
+                    req=Request(base+'/api/lab/connect',data=json.dumps(body).encode(),headers={'Content-Type':'application/json',**headers})
+                    with self.assertRaises(HTTPError) as error: urlopen(req)
+                    self.assertEqual(error.exception.code,code)
+                req=Request(base+'/api/lab/disconnect',data=b'{}',headers={'Content-Type':'application/json'})
+                with urlopen(req) as response: self.assertTrue(json.load(response)['ok'])
+        finally:
+            monitor.close();httpd.shutdown();httpd.server_close();thread.join(5)
+
     def test_physical_json_download_and_report_file_whitelist(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(server,'ROOT',Path(temp)):
             report=Path(temp)/'docs/physical-audit-2026-11-03'

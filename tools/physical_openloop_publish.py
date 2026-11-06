@@ -25,7 +25,7 @@ import json,pathlib,sys,tarfile,time
 root=pathlib.Path(ROOT)
 state=json.loads((root/'status.json').read_text())
 include=['status.json','schedule.json','started.json','preparation.json','source-identities.json','harness-identities.json',
- 'scheduler-proof.json','guard-heartbeat.json','guard-result.json','supervisor-error.json','local-validation.json','clock-before.json','clock-final.json','protocol-identities.json','preparation.log','queued-worker-upgrade.json','queued-report-upgrade.json',
+ 'scheduler-proof.json','STAGING_COMPLETE.json','guard-heartbeat.json','guard-result.json','supervisor-error.json','local-validation.json','clock-before.json','clock-final.json','protocol-identities.json','preparation.log','queued-worker-upgrade.json','queued-report-upgrade.json',
  'evidence/manifest.json','evidence/results.json','report/summary.json','report/report.md','report/conditions.csv','report/storage-audit.json','calibration/qualification.json',
  'owner-preflight.json','owner-preflight','owner-local-validation.json','history-preflight.json','history-local-validation.json','history-preflight/storage-audit.json','report-upgrade']
 for case in (root/'evidence').glob('*'):
@@ -45,7 +45,7 @@ RAW=r'''
 import pathlib,sys,tarfile
 root=pathlib.Path(ROOT)
 with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as tar:
- for name in ['status.json','schedule.json','started.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz','queued-worker-upgrade.json','queued-report-upgrade.json','report-upgrade','owner-preflight.json','owner-preflight','owner-local-validation.json','history-preflight.json','history-preflight/manifest.json','history-preflight/storage-audit.json','report']:
+ for name in ['status.json','schedule.json','started.json','STAGING_COMPLETE.json','source-identities.json','protocol-identities.json','harness-identities.json','preparation.json','openloop-artifacts.tar.gz','queued-worker-upgrade.json','queued-report-upgrade.json','report-upgrade','owner-preflight.json','owner-preflight','owner-local-validation.json','history-preflight.json','history-preflight/manifest.json','history-preflight/storage-audit.json','report']:
   if (root/name).exists():tar.add(root/name,arcname=name)
  for case in sorted((root/'evidence').iterdir()):
   if not case.is_dir():continue

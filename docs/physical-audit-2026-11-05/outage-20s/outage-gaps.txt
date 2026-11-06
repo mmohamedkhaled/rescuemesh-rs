@@ -1,0 +1,48 @@
+run         victim outage_s catchup_ms gap_before_ms gap_outage_ms rate_before rate_outage p99_before p99_outage
+A-u128-r1        3     20.0        232            16            27        1440         999       1184       1663
+  A-u128-r1: outages 1, failed requests 0, longest gap anywhere in the measured window 27 ms
+A-u128-r2        2     20.0        211            16            28        1466         994       1046       1637
+  A-u128-r2: outages 1, failed requests 0, longest gap anywhere in the measured window 28 ms
+A-u128-r3        3     20.0        242            15            26        1447         996       1712       1711
+  A-u128-r3: outages 1, failed requests 0, longest gap anywhere in the measured window 26 ms
+A-u16-r1         1     20.0        232            14            23        1536        1049        109        122
+  A-u16-r1: outages 1, failed requests 0, longest gap anywhere in the measured window 23 ms
+A-u16-r2         2     20.0        217            14            22        1494         999        110        129
+  A-u16-r2: outages 1, failed requests 0, longest gap anywhere in the measured window 22 ms
+A-u16-r3         1     20.0        153            16            20        1458         984        113        130
+  A-u16-r3: outages 1, failed requests 0, longest gap anywhere in the measured window 20 ms
+A-u64-r1         1     20.0        238            17            23        1439         973        328        789
+  A-u64-r1: outages 1, failed requests 0, longest gap anywhere in the measured window 23 ms
+A-u64-r2         2     20.0        145            16            28        1441        1001        429       1031
+  A-u64-r2: outages 1, failed requests 0, longest gap anywhere in the measured window 28 ms
+A-u64-r3         1     20.0        263            17            20        1449         972        382        945
+  A-u64-r3: outages 1, failed requests 0, longest gap anywhere in the measured window 25 ms
+  B-u128: outages 0, failed requests 0, longest gap anywhere in the measured window 31 ms
+  B-u16: outages 0, failed requests 0, longest gap anywhere in the measured window 28 ms
+  B-u64: outages 0, failed requests 0, longest gap anywhere in the measured window 25 ms
+B2-u128          2      2.0         73            16            24        1468         965       1066       1370
+B2-u128          3      3.0         39            16            24        1397         999        971       1443
+B2-u128          3      6.2         38            15            30        1385         994       1176       1660
+B2-u128          3      2.7         40            21            20        1393         990       1092       1523
+B2-u128          2      9.1        132            19            26        1391         935       1103       1576
+B2-u128          1     17.7        668            17            29        1371         900       1142       1562
+B2-u128          1     13.7        169            21            32        1367         897       1380       1693
+B2-u128          3     11.1       3101            18            24        1370         981       1003       1492
+  B2-u128: outages 8, failed requests 0, longest gap anywhere in the measured window 32 ms
+B2-u16           3     14.1        249            15            21        1458        1031        113        126
+B2-u16           3     13.2        297            14            22        1449        1024        113        124
+B2-u16           3      5.0         29            13            22        1438        1016        114        117
+B2-u16           3      7.0         39            13            20        1392         959        114        119
+B2-u16           1     16.3        881            16            26        1353         899        119        133
+B2-u16           1      9.5        112            14            34        1385         897        118        134
+B2-u16           2      6.8        114            14            27        1371         922        114        125
+  B2-u16: outages 7, failed requests 0, longest gap anywhere in the measured window 34 ms
+B2-u64           1      7.2        107            15            19        1393         916        466        780
+B2-u64           1      3.7        100            15            24        1393         917        432        812
+B2-u64           1     18.8        529            19            24        1390         914        368        816
+B2-u64           1      6.4         83            14            25        1404         915        481        810
+B2-u64           2      3.3         48            13            22        1393         952        426        775
+B2-u64           1      3.8        106            16            30        1369         912        465        801
+B2-u64           1      5.9        112            18            26        1368         911        518        807
+B2-u64           2     15.5       2427            23            24        1360         918        466        718
+  B2-u64: outages 8, failed requests 0, longest gap anywhere in the measured window 30 ms

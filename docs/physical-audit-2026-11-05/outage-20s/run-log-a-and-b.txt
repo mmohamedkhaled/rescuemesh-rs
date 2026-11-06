@@ -1,0 +1,147 @@
+== 1. Nothing else may run on the six PCs, and our ports must be free
+10.7.57.146: load average 0.00 0.03 0.00
+10.7.57.18: load average 0.00 0.00 0.00
+10.7.57.72: load average 0.02 0.03 0.00
+10.7.57.215: load average 0.00 0.00 0.00
+10.7.57.225: load average 0.00 0.00 0.00
+10.7.57.21: load average 0.06 0.03 0.00
+== 2. The binaries of the 8-hour campaign into ~/rm-outage-20s on every PC
+cse-p07-2167-28-OptiPlex-Tower-Plus-7010: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-29: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-30-OptiPlex-Tower-Plus-7010: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-04-OptiPlex-Tower-Plus-7010: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-06-OptiPlex-Tower-Plus-7010: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+cse-p07-2167-03: from rescuemesh-rs-campaign-20261104-autonomous8h01: rm-ctl rm-load rm-node 
+== 3. Test A: the busiest server silent for 20 s
+A-u16-r1: CONSISTENT
+A-u16-r2: CONSISTENT
+A-u16-r3: CONSISTENT
+A-u64-r1: CONSISTENT
+A-u64-r2: CONSISTENT
+A-u64-r3: CONSISTENT
+A-u128-r1: CONSISTENT
+A-u128-r2: CONSISTENT
+A-u128-r3: CONSISTENT
+== 4. Test B: random victim every 30 s, silent 1-20 s
+B-u16: CONSISTENT
+B-u64: CONSISTENT
+B-u128: CONSISTENT
+== 5. Summary (also in ~/rm-outage-20s/summary.txt): copy everything below
+-- A-u128-r1
+A-u128-r1-c1           users=128     443.0 req/s  mean  287.64 ms  p50  164.20  p95  786.98  p99 1165.46  fail 0  shares 0.37/0.36/0.26  fairness 0.978
+    fault: node 3 silent 20000 ms; longest gap 22 ms; p99 before/during/after 1053.0/1683.7/1068.7 ms; reassigned 129; recovery 232 ms
+    direct: late bids 6295 (stopped 24), already taken 0, rebids on suspicion 129 (wrong suspicions 0), cancelled 0; client: not taken 14, Take re-sent 27760, unacknowledged 0; log lag up to 20099 ms, conflicts 0
+A-u128-r1-c2           users=128     443.6 req/s  mean  287.17 ms  p50  163.96  p95  788.38  p99 1154.79  fail 0  shares 0.37/0.36/0.26  fairness 0.978
+A-u128-r1-c3           users=128     446.5 req/s  mean  285.22 ms  p50  163.76  p95  782.36  p99 1166.82  fail 0  shares 0.38/0.36/0.26  fairness 0.977
+CONSISTENT
+outcomes known: node 1 122795, node 2 122795, node 3 122795; on every node 122795; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 3
+-- A-u128-r2
+A-u128-r2-c1           users=128     443.2 req/s  mean  287.41 ms  p50  164.74  p95  784.18  p99 1178.45  fail 0  shares 0.37/0.27/0.36  fairness 0.980
+    fault: node 2 silent 20000 ms; longest gap 24 ms; p99 before/during/after 1047.5/1640.5/1084.6 ms; reassigned 53; recovery 211 ms
+    direct: late bids 6072 (stopped 29), already taken 33, rebids on suspicion 140 (wrong suspicions 0), cancelled 0; client: not taken 10, Take re-sent 27650, unacknowledged 0; log lag up to 20109 ms, conflicts 0
+A-u128-r2-c2           users=128     445.6 req/s  mean  285.79 ms  p50  164.34  p95  783.90  p99 1172.05  fail 0  shares 0.38/0.27/0.35  fairness 0.980
+A-u128-r2-c3           users=128     443.6 req/s  mean  287.03 ms  p50  165.07  p95  784.02  p99 1164.41  fail 0  shares 0.38/0.27/0.35  fairness 0.981
+CONSISTENT
+outcomes known: node 1 122695, node 2 122695, node 3 122695; on every node 122695; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 6
+-- A-u128-r3
+A-u128-r3-c1           users=128     444.7 req/s  mean  286.29 ms  p50  163.57  p95  790.19  p99 1305.15  fail 0  shares 0.37/0.36/0.26  fairness 0.978
+    fault: node 3 silent 20000 ms; longest gap 21 ms; p99 before/during/after 1035.4/1737.6/1103.7 ms; reassigned 91; recovery 242 ms
+    direct: late bids 6320 (stopped 3), already taken 1, rebids on suspicion 182 (wrong suspicions 0), cancelled 0; client: not taken 21, Take re-sent 28025, unacknowledged 0; log lag up to 20096 ms, conflicts 0
+A-u128-r3-c2           users=128     439.0 req/s  mean  290.04 ms  p50  164.08  p95  791.90  p99 1318.03  fail 0  shares 0.38/0.36/0.26  fairness 0.978
+A-u128-r3-c3           users=128     443.5 req/s  mean  287.03 ms  p50  163.77  p95  787.03  p99 1276.64  fail 0  shares 0.37/0.36/0.26  fairness 0.977
+CONSISTENT
+outcomes known: node 1 122290, node 2 122290, node 3 122290; on every node 122290; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 6
+-- A-u16-r1
+A-u16-r1-c1            users=16      463.3 req/s  mean   34.52 ms  p50   28.75  p95   63.07  p99  108.85  fail 0  shares 0.26/0.37/0.37  fairness 0.978
+    fault: node 1 silent 20000 ms; longest gap 19 ms; p99 before/during/after 107.6/121.7/108.2 ms; reassigned 0; recovery 232 ms
+    direct: late bids 359 (stopped 18), already taken 207, rebids on suspicion 17 (wrong suspicions 0), cancelled 6; client: not taken 5, Take re-sent 29185, unacknowledged 0; log lag up to 20213 ms, conflicts 0
+A-u16-r1-c2            users=16      463.6 req/s  mean   34.49 ms  p50   28.77  p95   62.87  p99  110.35  fail 0  shares 0.27/0.37/0.37  fairness 0.980
+A-u16-r1-c3            users=16      464.7 req/s  mean   34.41 ms  p50   28.77  p95   62.73  p99  109.55  fail 0  shares 0.26/0.37/0.36  fairness 0.979
+CONSISTENT
+outcomes known: node 1 126740, node 2 126740, node 3 126740; on every node 126740; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 3
+-- A-u16-r2
+A-u16-r2-c1            users=16      450.8 req/s  mean   35.47 ms  p50   29.64  p95   67.73  p99  109.81  fail 0  shares 0.38/0.27/0.35  fairness 0.982
+    fault: node 2 silent 20000 ms; longest gap 21 ms; p99 before/during/after 105.5/135.7/109.5 ms; reassigned 8; recovery 217 ms
+    direct: late bids 364 (stopped 14), already taken 312, rebids on suspicion 19 (wrong suspicions 0), cancelled 7; client: not taken 5, Take re-sent 28011, unacknowledged 0; log lag up to 20095 ms, conflicts 0
+A-u16-r2-c2            users=16      451.6 req/s  mean   35.40 ms  p50   29.66  p95   67.45  p99  109.22  fail 0  shares 0.37/0.27/0.35  fairness 0.984
+A-u16-r2-c3            users=16      448.0 req/s  mean   35.69 ms  p50   29.68  p95   67.86  p99  110.95  fail 0  shares 0.37/0.27/0.36  fairness 0.980
+CONSISTENT
+outcomes known: node 1 123500, node 2 123500, node 3 123500; on every node 123500; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 6
+-- A-u16-r3
+A-u16-r3-c1            users=16      444.1 req/s  mean   36.01 ms  p50   29.86  p95   67.42  p99  112.25  fail 0  shares 0.28/0.37/0.36  fairness 0.986
+    fault: node 1 silent 20000 ms; longest gap 20 ms; p99 before/during/after 111.9/136.5/111.1 ms; reassigned 0; recovery 153 ms
+    direct: late bids 411 (stopped 10), already taken 255, rebids on suspicion 11 (wrong suspicions 0), cancelled 4; client: not taken 0, Take re-sent 27565, unacknowledged 0; log lag up to 20375 ms, conflicts 0
+A-u16-r3-c2            users=16      444.0 req/s  mean   36.02 ms  p50   29.91  p95   67.74  p99  111.93  fail 0  shares 0.28/0.36/0.36  fairness 0.985
+A-u16-r3-c3            users=16      442.0 req/s  mean   36.19 ms  p50   29.93  p95   68.22  p99  111.61  fail 0  shares 0.28/0.36/0.36  fairness 0.985
+CONSISTENT
+outcomes known: node 1 121814, node 2 121814, node 3 121814; on every node 121814; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 6
+-- A-u64-r1
+A-u64-r1-c1            users=64      440.8 req/s  mean  144.91 ms  p50  127.07  p95  273.88  p99  486.68  fail 0  shares 0.28/0.36/0.36  fairness 0.987
+    fault: node 1 silent 20000 ms; longest gap 23 ms; p99 before/during/after 297.5/773.7/308.9 ms; reassigned 0; recovery 238 ms
+    direct: late bids 397 (stopped 74), already taken 0, rebids on suspicion 57 (wrong suspicions 0), cancelled 0; client: not taken 7, Take re-sent 27359, unacknowledged 0; log lag up to 20705 ms, conflicts 0
+A-u64-r1-c2            users=64      440.5 req/s  mean  145.05 ms  p50  127.23  p95  273.11  p99  485.53  fail 0  shares 0.28/0.37/0.36  fairness 0.985
+A-u64-r1-c3            users=64      440.5 req/s  mean  145.01 ms  p50  126.99  p95  274.54  p99  485.31  fail 0  shares 0.28/0.37/0.36  fairness 0.985
+CONSISTENT
+outcomes known: node 1 121518, node 2 121518, node 3 121518; on every node 121518; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 3
+-- A-u64-r2
+A-u64-r2-c1            users=64      444.4 req/s  mean  143.78 ms  p50  126.20  p95  267.35  p99  482.51  fail 0  shares 0.38/0.26/0.36  fairness 0.978
+    fault: node 2 silent 20000 ms; longest gap 23 ms; p99 before/during/after 293.5/1028.7/310.6 ms; reassigned 49; recovery 145 ms
+    direct: late bids 739 (stopped 85), already taken 0, rebids on suspicion 64 (wrong suspicions 0), cancelled 3; client: not taken 0, Take re-sent 28205, unacknowledged 0; log lag up to 20061 ms, conflicts 0
+A-u64-r2-c2            users=64      444.6 req/s  mean  143.70 ms  p50  126.21  p95  267.94  p99  481.61  fail 0  shares 0.37/0.27/0.36  fairness 0.980
+A-u64-r2-c3            users=64      443.7 req/s  mean  143.97 ms  p50  126.11  p95  266.76  p99  484.15  fail 0  shares 0.38/0.27/0.35  fairness 0.981
+CONSISTENT
+outcomes known: node 1 122454, node 2 122454, node 3 122454; on every node 122454; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 3
+-- A-u64-r3
+A-u64-r3-c1            users=64      439.8 req/s  mean  145.21 ms  p50  127.08  p95  274.79  p99  484.37  fail 0  shares 0.28/0.36/0.36  fairness 0.986
+    fault: node 1 silent 20000 ms; longest gap 20 ms; p99 before/during/after 292.3/845.4/311.0 ms; reassigned 47; recovery 263 ms
+    direct: late bids 345 (stopped 39), already taken 0, rebids on suspicion 60 (wrong suspicions 0), cancelled 0; client: not taken 15, Take re-sent 26950, unacknowledged 0; log lag up to 20105 ms, conflicts 0
+A-u64-r3-c2            users=64      440.7 req/s  mean  144.96 ms  p50  127.09  p95  271.61  p99  485.31  fail 0  shares 0.28/0.36/0.36  fairness 0.985
+A-u64-r3-c3            users=64      441.1 req/s  mean  144.82 ms  p50  127.05  p95  272.25  p99  485.87  fail 0  shares 0.28/0.36/0.36  fairness 0.988
+CONSISTENT
+outcomes known: node 1 121489, node 2 121489, node 3 121489; on every node 121489; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 1, silent_end 1, recovered 4, eligible 6
+-- B-u128
+B-u128-c1              users=128     478.1 req/s  mean  267.30 ms  p50  166.48  p95  740.81  p99 1053.79  fail 0  shares 0.34/0.33/0.33  fairness 1.000
+    direct: late bids 19368 (stopped 240), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 3877 ms, conflicts 0
+B-u128-c2              users=128     478.7 req/s  mean  266.92 ms  p50  165.99  p95  740.68  p99 1055.56  fail 0  shares 0.34/0.33/0.33  fairness 0.999
+B-u128-c3              users=128     477.4 req/s  mean  267.71 ms  p50  166.13  p95  743.49  p99 1058.25  fail 0  shares 0.35/0.33/0.33  fairness 0.999
+CONSISTENT
+outcomes known: node 1 360360, node 2 360360, node 3 360360; on every node 360360; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 0, silent_end 0, recovered 3, eligible 0
+-- B-u16
+B-u16-c1               users=16      478.3 req/s  mean   33.44 ms  p50   30.35  p95   39.46  p99  111.39  fail 0  shares 0.34/0.33/0.33  fairness 0.999
+    direct: late bids 1928 (stopped 28), already taken 4796, rebids on suspicion 0 (wrong suspicions 0), cancelled 14; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 3158 ms, conflicts 0
+B-u16-c2               users=16      477.5 req/s  mean   33.50 ms  p50   30.38  p95   39.46  p99  111.81  fail 0  shares 0.34/0.33/0.32  fairness 0.999
+B-u16-c3               users=16      476.4 req/s  mean   33.58 ms  p50   30.38  p95   41.56  p99  111.86  fail 0  shares 0.35/0.33/0.33  fairness 0.999
+CONSISTENT
+outcomes known: node 1 359217, node 2 359217, node 3 359217; on every node 359217; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 0, silent_end 0, recovered 3, eligible 0
+-- B-u64
+B-u64-c1               users=64      477.4 req/s  mean  133.99 ms  p50  126.12  p95  193.37  p99  302.62  fail 0  shares 0.35/0.33/0.33  fairness 0.999
+    direct: late bids 3521 (stopped 608), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 3978 ms, conflicts 0
+B-u64-c2               users=64      476.6 req/s  mean  134.20 ms  p50  126.17  p95  194.02  p99  302.50  fail 0  shares 0.34/0.33/0.33  fairness 1.000
+B-u64-c3               users=64      477.2 req/s  mean  134.03 ms  p50  126.16  p95  191.30  p99  302.21  fail 0  shares 0.35/0.33/0.33  fairness 0.999
+CONSISTENT
+outcomes known: node 1 359249, node 2 359249, node 3 359249; on every node 359249; recorded differently 0
+OUTCOMES AGREE
+   events: silent_start 0, silent_end 0, recovered 3, eligible 3
+done Thu Nov  5 04:43:35 AM EET 2026
