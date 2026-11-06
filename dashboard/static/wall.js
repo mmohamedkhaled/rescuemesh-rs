@@ -369,14 +369,15 @@ function serverPanel(name) {
     <div class="caption" data-f="caption"><b data-f="step"></b><span data-f="say"></span></div>
     <div class="grid">
       <div class="card" data-f="inbox">
-        <h3>Event queue <em>messages not yet handled</em></h3>
+        <h3>Planner queue <em>limit 16</em></h3>
         <div class="big-num" data-f="queue">–</div><div class="queue"><i data-f="qbar"></i></div>
-        <p class="muted" style="margin:-6px 0 10px;font-size:13px">Requests, bids, Take messages and claim answers wait here until the server's single event loop handles them.</p>
+        <p class="muted" style="margin:-6px 0 10px;font-size:13px">Plans this server has won and is computing or about to compute. 16 is the limit the bid's queue measurement counts against.</p>
         <div class="stat" data-f="stats"></div>
       </div>
       <div class="card" data-f="bidcard">
         <h3>Bidding <em data-f="bidfor">live cost</em></h3>
         <div data-f="meters"></div>
+        <p class="muted" style="margin:6px 0 0;font-size:12.5px">0 = idle or fast, 1 = at its limit. Weights in the cost: service 50%, queue 25%, CPU 10%, net delay, disk sync and lost pings 5% each.</p>
         <div class="bids" data-f="bids"></div>
       </div>
       <div class="card" data-f="logcard" style="grid-row: span 2">
@@ -393,7 +394,8 @@ function serverPanel(name) {
     <div class="silent-veil"><div>SILENT<small>this server ignores all traffic</small></div></div>
   </section>`;
 }
-const LABELS = ['queue', 'CPU', 'service', 'disk', 'backlog', 'reliability'];
+// The six measurements in the code's order (W_QUEUE ... W_RELIABILITY), each 0 to 1 against its limit.
+const LABELS = ['queue', 'CPU', 'net delay', 'service', 'disk sync', 'lost pings'];
 // What each log record means, in a few words.
 const KIND = { Started: 'Started (planning began)', Taken: 'Taken (client chose a plan)', Noop: 'Noop (empty, keeps order)', ExpireLeases: 'ExpireLeases',
   MarkIneligible: 'MarkIneligible (server suspected)', MarkEligible: 'MarkEligible (server back)', FaultInject: 'FaultInject (agreed failure)', SetConfig: 'SetConfig',
@@ -471,7 +473,7 @@ function updateServer(panel, n, p) {
   field(panel, 'clock').textContent = rtt == null ? 'clock –' : `clock ${off >= 0 ? '+' : ''}${off} ms · rtt ${rtt} ms`;
   if (s) {
     field(panel, 'queue').textContent = fmt(s.queue_len);
-    field(panel, 'qbar').style.width = Math.min(100, (s.queue_len || 0) / 4) + '%';
+    field(panel, 'qbar').style.width = Math.min(100, (s.queue_len || 0) / 16 * 100) + '%';
     const share = S.data.shares?.[n - 1] ?? 0;
     const c = s.claims || {};
     field(panel, 'stats').innerHTML = `<span>plans computed per second</span><b>${fmt(share)}</b><span>plans computed, in total</span><b>${fmt(s.jobs_done)}</b>
