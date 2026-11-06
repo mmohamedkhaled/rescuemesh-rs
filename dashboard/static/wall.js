@@ -45,7 +45,7 @@ const params = new URLSearchParams(location.search);
 const S = {
   wall: null, view: null, me: null, skew: null, after: 0, data: null,
   requests: new Map(), order: [], ledger: [[], [], []], stories: [], started: new Set(), decided: new Set(),
-  arrived: new Set(), loadSel: 64,
+  arrived: new Set(), loadSel: 64, system: [],
 };
 
 // ---------- time ----------
@@ -89,6 +89,11 @@ function ingest(events) {
       }
       continue;
     }
+    if (e.request === '0:0') {
+      // Events about the servers, not one request: suspicions and servers heard again.
+      if (name === 'Suspect' || name === 'Heard') { S.system.push({ lt: e.lt, node: e.node, name, ...body }); if (S.system.length > 200) S.system.shift(); }
+      continue;
+    }
     let r = S.requests.get(e.request);
     if (!r) {
       r = { id: e.request, tag: tagOf(e.request), fired: isFired(e.request), ev: [], t0: e.lt };
@@ -103,8 +108,17 @@ function ingest(events) {
 // ---------- a request's story: what flies where, and when, derived only from the trace ----------
 function facts(r) {
   const f = { reqIn: {}, retries: 0, bidOut: {}, bidIn: [], decided: {}, claims: [], planSent: null, take: {}, notTaken: [], proposed: null, applied: {}, startedAt: {}, incident: null };
-  for (const e of [...r.ev].sort((a, b) => a.lt - b.lt)) {
+  const evs = [...r.ev].sort((a, b) => a.lt - b.lt);
+  // A request can be bid again (attempt 2, 3 ...) when its winner stops answering. Show the attempt
+  // whose plan the client took, and remember who won the earlier ones.
+  const taken = evs.find(e => e.name === 'TakeIn')?.body.attempt;
+  const attempts = [...new Set(evs.filter(e => e.body && e.body.attempt != null && e.name !== 'TakeIn' && e.name !== 'NotTakenIn').map(e => e.body.attempt))].sort((a, b) => a - b);
+  const final = taken ?? attempts[attempts.length - 1] ?? 1;
+  f.attempt = final;
+  f.history = attempts.filter(a => a < final).map(a => ({ attempt: a, winner: evs.find(e => e.name === 'Decided' && e.body.attempt === a)?.body.winner }));
+  for (const e of evs) {
     const b = e.body;
+    if (b && b.attempt != null && b.attempt !== final && !['TakeIn', 'NotTakenIn'].includes(e.name)) continue;
     if (e.name === 'RequestIn') { if (b.retry) f.retries++; else if (!f.reqIn[e.node]) f.reqIn[e.node] = e; f.incident ??= b.incident; }
     else if (e.name === 'BidOut') f.bidOut[e.node] ??= e;
     else if (e.name === 'BidIn') f.bidIn.push(e);
@@ -147,10 +161,11 @@ function build(r, base, slow) {
     const tie = wc != null && Math.floor(wc / BUCKET) === Math.floor(low / BUCKET) && bids.filter(b => Math.floor(b[1] / BUCKET) === Math.floor(low / BUCKET)).length > 1;
     const ex = explain(Object.values(f.decided)[0]);
     const bucketsText = ex ? ex.rows.map(r => `S${r.n} ${unit(r.cost)} (bucket ${ex.range(r.bucket)})`).join(', ') : bids.map(b => `S${b[0]} ${unit(b[1])}`).join(', ');
-    says.push([s, 'Decision', !win ? 'The servers compare the bids' : !ex ? `Every server holds the same bids: ${bucketsText}` :
+    const before = f.history.length ? `Attempt ${f.history.map(h => `${h.attempt} went to ${h.winner ? 'S' + h.winner : 'nobody'}`).join(', ')}, which stopped answering, so it was bid again without it. ` : '';
+    says.push([s, 'Decision', before + (!win ? 'The servers compare the bids' : !ex ? `Every server holds the same bids: ${bucketsText}` :
       ex.reason === 'bucket' ? `${bucketsText}. ${win} is alone in the lowest bucket, so ${win} plans at once` :
       ex.reason === 'nonce' ? `${bucketsText}. ${names(ex.tied)} share the lowest bucket, so the nonce decides: ${win} has the lowest nonce (${ex.tied.find(r => 'S' + r.n === win)?.nonce.slice(0, 8)}…)` :
-      `${bucketsText}. Same bucket and same nonce: the lower server number, ${win}, wins`]);
+      `${bucketsText}. Same bucket and same nonce: the lower server number, ${win}, wins`)]);
   }
   const claim = f.claims.find(e => e.node === f.winner) || f.claims[0];
   if (claim && win) {
@@ -206,8 +221,10 @@ function choose() {
     if (!S.stories.some(st => st.slow) && S.stories.length < 3) {
       const lo = bucket * 2000, hi = lo + 2000;
       let best = null;
+      // A request that had to be bid again (its winner failed) is drawn first: it shows the failover.
+      const score = r => (r.ev.some(e => e.name === 'BidOut' && e.body.attempt > 1) ? 0 : 2 ** 32) + hash(r.id);
       for (const r of S.requests.values())
-        if (!r.fired && r.t0 >= lo && r.t0 < hi && r.ev.some(e => e.name === 'PlanSent') && (!best || hash(r.id) < hash(best.id))) best = r;
+        if (!r.fired && r.t0 >= lo && r.t0 < hi && r.ev.some(e => e.name === 'PlanSent') && (!best || score(r) < score(best))) best = r;
       if (best) S.stories.push(build(best, hi + 400, false));
     }
   }
@@ -366,6 +383,7 @@ function serverPanel(name) {
     <div class="port top">peer :70${n}0<i></i></div><div class="port bottom">clients<i></i></div>
     <header class="head"><div><div class="role">Cloud server</div><h1>${name}</h1></div><div class="host" data-f="host"></div>
       <div class="chips"><span class="chip" data-f="state">–</span><span class="chip" data-f="clock">clock</span></div></header>
+    <div class="ctl"><button data-ctl="silence">Silence 10 s</button><button data-ctl="kill" class="danger">Kill process</button><button data-ctl="restart">Restart</button></div>
     <div class="caption" data-f="caption"><b data-f="step"></b><span data-f="say"></span></div>
     <div class="grid">
       <div class="card" data-f="inbox">
@@ -391,7 +409,7 @@ function serverPanel(name) {
         <div class="claim" data-f="claim"></div>
       </div>
     </div>
-    <div class="silent-veil"><div>SILENT<small>this server ignores all traffic</small></div></div>
+    <div class="silent-veil"><div data-f="veil">SILENT<small>this server ignores all traffic</small></div></div>
   </section>`;
 }
 // The six measurements in the code's order (W_QUEUE ... W_RELIABILITY), each 0 to 1 against its limit.
@@ -428,6 +446,12 @@ async function onClick(ev) {
   const b = ev.target.closest('button'); if (!b) return;
   const panel = b.closest('.panel'), name = panel?.dataset.name, tag = name?.startsWith('PC') ? +name.slice(2) : 0;
   try {
+    if (b.dataset.ctl) {
+      const n = +name[1];
+      await post('/api/live/control', { action: b.dataset.ctl, node: n, ms: 10000 });
+      notice({ silence: `S${n} ignores all traffic for 10 s`, kill: `S${n}'s process was killed. Watch the other two servers suspect it and bid again`, restart: `S${n} is starting again: it reads its log from disk, then catches up` }[b.dataset.ctl]);
+      return;
+    }
     if (b.dataset.users) { S.loadSel = +b.dataset.users; $$('[data-users]', panel).forEach(x => x.classList.toggle('sel', x === b)); return; }
     if (b.dataset.act === 'fire') {
       b.disabled = true;
@@ -454,9 +478,29 @@ function phase(st, p) { let ph = null; for (const m of st.marks) if (p >= m.t) p
 const ORDER = ['send', 'bid', 'decide', 'claim', 'plan', 'take', 'log'];
 const reached = (st, p, name) => { const m = st.marks.find(x => x.name === name); return m && p >= m.t; };
 
+// What the servers are doing about a failure, from their own trace (suspicions) and status.
+function failover(p) {
+  const nodes = S.data?.nodes || [];
+  const down = [1, 2, 3].filter(n => !nodes[n - 1]), silent = [1, 2, 3].filter(n => nodes[n - 1]?.silent), back = [1, 2, 3].filter(n => nodes[n - 1] && !nodes[n - 1].ready && !nodes[n - 1].silent);
+  const recent = S.system.filter(x => x.lt <= p && p - x.lt < 20000);
+  const sus = recent.filter(x => x.name === 'Suspect'), heard = recent.filter(x => x.name === 'Heard');
+  const parts = [];
+  if (down.length) parts.push(`${down.map(n => 'S' + n).join(', ')} is down: no process answers. Requests still reach the other servers`);
+  if (silent.length) parts.push(`${silent.map(n => 'S' + n).join(', ')} is silent`);
+  for (const x of sus.slice(-2)) parts.push(`S${x.node} suspects S${x.peer} after ${fmt(x.quiet_ms)} ms of silence${x.rebid ? ` and bids again, without it, for ${x.rebid} unfinished request${x.rebid === 1 ? '' : 's'} S${x.peer} had won` : ''}`);
+  if (back.length) parts.push(`${back.map(n => 'S' + n).join(', ')} is back, reading its log and catching up from the others before it takes work (applied ${fmt(nodes[back[0] - 1].applied)}, the others ${fmt(Math.max(...nodes.filter(Boolean).map(x => x.chosen_upto)))})`);
+  for (const x of heard.slice(-1)) parts.push(`S${x.node} hears from S${x.peer} again after ${(x.after_ms / 1000).toFixed(1)} s`);
+  return parts.length ? parts.join(' · ') : null;
+}
 function updateCaption(panel, st, p) {
   const cap = field(panel, 'caption');
-  if (!st || !st.slow) { cap.classList.remove('on'); return; }
+  if (!st || !st.slow) {
+    const text = failover(p);
+    cap.classList.toggle('on', !!text); cap.classList.toggle('fail', !!text);
+    if (text) { field(panel, 'step').textContent = 'FAILOVER'; field(panel, 'say').textContent = text; }
+    return;
+  }
+  cap.classList.remove('fail');
   const said = st.says.filter(x => p >= x[0]);
   const last = said[said.length - 1];
   cap.classList.toggle('on', !!last);
@@ -465,7 +509,14 @@ function updateCaption(panel, st, p) {
 
 function updateServer(panel, n, p) {
   const s = S.data?.nodes?.[n - 1], st = current(), f = st?.f;
-  panel.classList.toggle('silent', !!s?.silent);
+  const down = S.data && !s, catching = s && !s.ready && !s.silent;
+  panel.classList.toggle('silent', !!s?.silent || down);
+  panel.classList.toggle('catching', !!catching);
+  field(panel, 'veil').innerHTML = down ? `DOWN<small>no answer from S${n}: its process is stopped</small>` : 'SILENT<small>this server ignores all traffic</small>';
+  const local = S.data?.local || [], killed = S.data?.killed || [];
+  panel.querySelector('[data-ctl="kill"]').disabled = !local.includes(n);
+  panel.querySelector('[data-ctl="restart"]').disabled = !killed.includes(n);
+  panel.querySelector('[data-ctl="silence"]').disabled = down;
   const chip = field(panel, 'state');
   chip.textContent = !s ? 'no answer' : s.silent ? 'silent' : s.ready ? 'ready' : 'catching up';
   chip.className = 'chip ' + (!s || s.silent ? 'bad' : s.ready ? 'ok' : 'warn');

@@ -508,12 +508,13 @@ impl Node {
         if self.sm.is_eligible(peer) {
             self.submit(CmdKind::MarkIneligible { node: peer });
         }
-        self.d_rebid_worker(peer);
+        let rebid = self.d_rebid_worker(peer);
+        self.trace_system(TraceKind::Suspect { peer, quiet_ms: quiet, rebid: rebid as u32 });
     }
 
     /// Bid again, as attempt + 1 leaving `x` out, every unconfirmed request whose newest attempt this
     /// server believes `x` won.
-    pub(super) fn d_rebid_worker(&mut self, x: NodeId) {
+    pub(super) fn d_rebid_worker(&mut self, x: NodeId) -> usize {
         let targets: Vec<(RequestId, u32)> = self
             .dreqs
             .iter()
@@ -523,13 +524,16 @@ impl Node {
                 (r.decided_at.is_some() && r.winner == Some(x)).then_some((*id, *a))
             })
             .collect();
+        let mut rebid = 0;
         for (request, attempt) in targets {
             if self.d_outcome(request).is_some() {
                 continue;
             }
             self.counters.rebids_after_suspicion += 1;
             self.d_open(request, attempt + 1, Some(x));
+            rebid += 1;
         }
+        rebid
     }
 
     /// A message from `peer`: if it was suspected, the suspicion ends (wrong if it was recent).
@@ -541,6 +545,7 @@ impl Node {
             self.counters.wrong_suspicions += 1;
         }
         self.log.write("unsuspect", serde_json::json!({ "peer": peer, "after_ms": after, "wrong": wrong }));
+        self.trace_system(TraceKind::Heard { peer, after_ms: after, wrong });
     }
 
     /// Work that another server won and that is not confirmed after `work_timeout_ms` (on this server's

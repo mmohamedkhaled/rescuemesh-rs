@@ -135,3 +135,11 @@ select { background: #0e1730; border: 1px solid var(--line); border-radius: 10px
 .bid.low { background: rgba(52, 227, 160, .07); }
 .bid small.nonce { display: block; color: var(--c); font-weight: 700; }
 .rule { grid-column: 1 / -1; font: 13px var(--mono); color: var(--dim); padding: 8px 2px 0; }
+
+.ctl { position: absolute; right: 40px; top: 52px; display: flex; gap: 8px; z-index: 6; }
+.ctl button { padding: 6px 11px; font-size: 13px; }
+.ctl button.danger { border-color: rgba(255, 93, 115, .6); color: var(--bad); }
+.panel.catching::after { content: "CATCHING UP"; position: absolute; left: 50%; top: 150px; transform: translateX(-50%); font: 800 26px var(--mono); color: var(--s3);
+  letter-spacing: .1em; padding: 6px 18px; border: 2px solid var(--s3); border-radius: 12px; background: rgba(251, 191, 36, .1); z-index: 5; }
+.caption.fail { background: linear-gradient(90deg, rgba(255, 93, 115, .16), rgba(251, 191, 36, .1)); }
+.caption.fail b { color: var(--bad); }

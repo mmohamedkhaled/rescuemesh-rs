@@ -674,6 +674,11 @@ pub enum TraceKind {
     /// How many records of each kind one slot of the log has held on this server, since the last
     /// such event for that slot. Not about one request.
     LogSlot { position: Index, started: u32, taken: u32, other: u32, kinds: Vec<(String, u32)> },
+    /// This server began to suspect `peer` after `quiet_ms` without a message, and bid again, without
+    /// it, `rebid` unfinished requests it believed `peer` had won.
+    Suspect { peer: NodeId, quiet_ms: u64, rebid: u32 },
+    /// This server heard from `peer` again, `after_ms` after it began to suspect it.
+    Heard { peer: NodeId, after_ms: u64, wrong: bool },
     /// A shared-log (Paxos) message about one sampled slot, sent (`out`) to or received from `peer`.
     /// `round` and `by` are the ballot; `value` counts the records it carries, by kind.
     Paxos { out: bool, peer: NodeId, phase: String, slot: Index, round: u64, by: NodeId, value: Option<Vec<(String, u32)>> },

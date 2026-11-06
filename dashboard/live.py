@@ -75,6 +75,8 @@ class Live:
         # Each server's clock minus this computer's, and the round trip it was measured with.
         self.offsets, self.rtts = [0, 0, 0], [None, None, None]
         self.scenario = None
+        # Server processes this computer runs (id -> pid), and how to start a killed one again.
+        self.local, self.killed = {}, {}
         RUNTIME.mkdir(parents=True, exist_ok=True)
         atexit.register(self.close)
         if self.tags:
@@ -116,6 +118,8 @@ class Live:
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 with self.lock:
                     self.error = str(exc)
+            if int(started) % 2 == 0:
+                self.find_local()
             time.sleep(max(.1, .7 - (time.time() - started)))
 
     def measure(self, now):
@@ -144,6 +148,7 @@ class Live:
             return dict(machine=machine_info(self.machine), nodes=self.status, enabled=self.enabled, error=self.error, rate=round(self.rate, 1), total=self.total, shares=self.shares,
                         events=events, next=self.first + start + len(events),
                         loads=[{k: v for k, v in l.items() if not k.startswith('_')} for l in self.loads[-6:]], check=self.check, now=time.time() * 1000,
+                        local=sorted(self.local), killed=sorted(self.killed),
                         wall=self.wall, offsets=self.offsets, rtts=self.rtts, tags=self.tags, fires=list(self.fires)[-12:],
                         scenario={k: v for k, v in self.scenario.items() if not k.startswith('_')} if self.scenario else None)
 
@@ -217,6 +222,10 @@ class Live:
         action, node, ms = data.get('action'), int(data.get('node', 0)), int(data.get('ms', 8000))
         if node not in (1, 2, 3) or not 100 <= ms <= 20000:
             raise ValueError('node must be 1 to 3, and ms 100 to 20000')
+        if action == 'kill':
+            return self.kill_node(node)
+        if action == 'restart':
+            return self.restart_node(node)
         if action == 'silence':
             req = dict(Silence=dict(duration_ms=ms))
         elif action == 'slow':
@@ -234,6 +243,45 @@ class Live:
         else:
             raise ValueError('unknown action')
         return self.bridge('admin', node=node, admin=req)
+
+    def find_local(self):
+        """Which of the three servers run on this computer."""
+        found = {}
+        try:
+            out = subprocess.run(['pgrep', '-f', 'rm-node'], capture_output=True, text=True, timeout=5).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            out = []
+        for pid in out:
+            args, cwd = process_args(int(pid))
+            if args and Path(args[0]).name.startswith('rm-node') and '--id' in args:
+                found[int(args[args.index('--id') + 1])] = int(pid)
+        with self.lock:
+            self.local = found
+
+    def kill_node(self, n):
+        self.find_local()
+        pid = self.local.get(n)
+        if not pid:
+            raise ValueError(f'S{n} does not run on this computer: press Kill on S{n}\'s own screen')
+        args, cwd = process_args(pid)
+        os.kill(pid, signal.SIGKILL)  # a real crash: no clean shutdown
+        with self.lock:
+            self.killed[n] = dict(args=args, cwd=cwd, at=time.time())
+            self.local.pop(n, None)
+        return {'ok': True, 'killed': n}
+
+    def restart_node(self, n):
+        with self.lock:
+            k = self.killed.get(n)
+        if not k:
+            raise ValueError(f'S{n} was not killed from this screen, so there is nothing to start again here')
+        log = (RUNTIME / f'node{n}-restart.log').open('a')
+        # The same command, in the same folder, so it reads its own data back from disk and then catches up.
+        subprocess.Popen(k['args'], cwd=k['cwd'], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        with self.lock:
+            self.killed.pop(n, None)
+        self.find_local()
+        return {'ok': True, 'restarted': n}
 
     def busiest(self):
         with self.lock:
@@ -363,6 +411,22 @@ SCENARIOS = {
         (34, '512 users for 20 s: answers take longer than the 1 s wait, so clients resend', _load(512, 20)),
         (56, 'Check: do the three servers hold the same state?', lambda live: live.check_now())]),
 }
+
+
+def process_args(pid):
+    """A process's exact command line and folder (Linux /proc; elsewhere ps and lsof)."""
+    try:
+        raw = Path(f'/proc/{pid}/cmdline').read_bytes()
+        return [a.decode() for a in raw.split(b'\0') if a], os.readlink(f'/proc/{pid}/cwd')
+    except OSError:
+        pass
+    try:
+        import shlex
+        cmd = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+        cwd = [l[1:] for l in subprocess.run(['lsof', '-a', '-d', 'cwd', '-p', str(pid), '-Fn'], capture_output=True, text=True, timeout=5).stdout.splitlines() if l.startswith('n')]
+        return shlex.split(cmd), cwd[0] if cwd else str(ROOT)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return [], None
 
 
 def machine_info(machine):

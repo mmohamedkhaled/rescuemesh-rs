@@ -111,6 +111,13 @@ impl Node {
         }
     }
 
+    /// An event about the servers rather than one request (a suspicion, a server heard again).
+    pub(super) fn trace_system(&mut self, kind: TraceKind) {
+        if let Some(t) = self.trace.as_mut() {
+            t.push(RequestId { client: 0, seq: 0 }, kind);
+        }
+    }
+
     /// A Paxos message about a sampled slot, as it leaves (`out`) or arrives.
     pub(super) fn trace_paxos(&mut self, out: bool, peer: NodeId, m: &crate::paxos::PaxosMsg) {
         use crate::paxos::PaxosMsg as M;
