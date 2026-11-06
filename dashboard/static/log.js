@@ -46,7 +46,13 @@ function messages(slot) {
     if (e.value) m.value = Object.fromEntries(e.value);
     out.set(key, m);
   }
-  return [...out.values()].sort((a, b) => (a.sent ?? a.got) - (b.sent ?? b.got) || ORDER.indexOf(a.phase) - ORDER.indexOf(b.phase));
+  // Between lab machines a round trip is under a millisecond and times are whole milliseconds from
+  // different clocks, so time alone can put a Promise after its Accept. Order each ballot's messages by
+  // the protocol's steps, and the ballots by when each one started.
+  const ms = [...out.values()], start = new Map();
+  for (const m of ms) { const k = `${m.round}.${m.by}`, t = m.sent ?? m.got; start.set(k, Math.min(start.get(k) ?? t, t)); }
+  return ms.sort((a, b) => start.get(`${a.round}.${a.by}`) - start.get(`${b.round}.${b.by}`) || a.round - b.round || a.by - b.by
+    || ORDER.indexOf(a.phase) - ORDER.indexOf(b.phase) || (a.sent ?? a.got) - (b.sent ?? b.got));
 }
 const complete = slot => { const ms = messages(slot); return ms.some(m => m.phase === 'Accept') && ms.some(m => m.phase === 'Chosen' || m.phase === 'Accepted'); };
 const sampled = () => [...S.paxos.keys()].filter(complete).sort((a, b) => a - b);
