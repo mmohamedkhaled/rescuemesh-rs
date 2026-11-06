@@ -88,6 +88,17 @@ ol.how { margin: 8px 0 0; padding-left: 20px; color: var(--dim); font-size: 14px
     </ol>
   </section>
 </main>
+<section class="card" style="margin: 0 28px 28px">
+  <h2>The real records, as the code stores them</h2>
+  <p class="sub">Read straight from the servers: the chosen slots each one holds in memory, printed exactly as the Rust code holds them, and the records of its log file on disk, <span class="mono">paxos/log.bin</span>, with their real bytes.</p>
+  <div class="row">
+    <button id="r-mem" class="on">In memory: chosen slots</button><button id="r-file">On disk: log.bin</button>
+    <span class="muted" style="margin-left:12px">server</span><button data-n="1" class="on">S1</button><button data-n="2">S2</button><button data-n="3">S3</button><button data-n="0">All three side by side</button>
+    <span class="muted" style="margin-left:12px">from slot</span><input id="r-slot" type="number" min="0" value="0" style="width:110px;font:inherit;background:#0e1730;color:inherit;border:1px solid var(--line);border-radius:10px;padding:7px 9px">
+    <button id="r-load" class="primary">Read</button><span class="muted">0 = the newest</span>
+  </div>
+  <div id="r-out" class="mono" style="font-size:12.5px"></div>
+</section>
 <div id="notice" class="notice" hidden></div>
 <script src="/log.js"></script>
 </body>
