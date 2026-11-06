@@ -11,6 +11,8 @@ use std::collections::VecDeque;
 use super::*;
 
 const KEEP: usize = 30_000;
+/// One slot in this many has its Paxos messages recorded (`slot % PAXOS_EVERY == 0`), on every server alike.
+const PAXOS_EVERY: Index = 4;
 const MAX_REPLY: usize = 6_000;
 
 pub(super) struct Trace {
@@ -107,6 +109,35 @@ impl Node {
         if self.tracing(request) {
             self.trace.as_mut().unwrap().push(request, kind);
         }
+    }
+
+    /// A Paxos message about a sampled slot, as it leaves (`out`) or arrives.
+    pub(super) fn trace_paxos(&mut self, out: bool, peer: NodeId, m: &crate::paxos::PaxosMsg) {
+        use crate::paxos::PaxosMsg as M;
+        let Some(t) = self.trace.as_mut() else { return };
+        let (phase, slot, ballot, value) = match m {
+            M::Prepare { slot, ballot } => ("Prepare", *slot, *ballot, None),
+            M::Promise { slot, ballot, accepted } => ("Promise", *slot, *ballot, accepted.as_ref().map(|a| &a.1)),
+            M::Accept { slot, ballot, value } => ("Accept", *slot, *ballot, Some(value)),
+            M::Accepted { slot, ballot } => ("Accepted", *slot, *ballot, None),
+            M::Reject { slot, ballot, .. } => ("Reject", *slot, *ballot, None),
+            M::Chosen { slot, ballot, value } => ("Chosen", *slot, *ballot, value.as_ref()),
+            _ => return,
+        };
+        if slot % PAXOS_EVERY != 0 {
+            return;
+        }
+        let value = value.map(|v| {
+            let mut kinds: Vec<(String, u32)> = Vec::new();
+            for c in v {
+                match kinds.iter_mut().find(|k| k.0 == name(&c.kind)) {
+                    Some(k) => k.1 += 1,
+                    None => kinds.push((name(&c.kind).to_string(), 1)),
+                }
+            }
+            kinds
+        });
+        t.push(RequestId { client: 0, seq: 0 }, TraceKind::Paxos { out, peer, phase: phase.into(), slot, round: ballot.round, by: ballot.node, value });
     }
 
     /// A command reached this server's log: counted, and recorded if its request is traced.

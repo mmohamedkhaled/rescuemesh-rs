@@ -359,7 +359,7 @@ function serverPanel(name) {
         <div class="bids" data-f="bids"></div>
       </div>
       <div class="card" data-f="logcard" style="grid-row: span 2">
-        <h3>Shared log <em data-f="logpos">–</em></h3>
+        <h3>Shared log <em data-f="logpos">–</em><a href="/log" target="_blank" class="loglink">How it works ↗</a></h3>
         <p class="muted" style="margin:-4px 0 10px;font-size:13px">One row per slot. All three servers apply the same slots in the same order; a slot can hold several records.</p>
         <div class="ledger" data-f="ledger"></div>
       </div>

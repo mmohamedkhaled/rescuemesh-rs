@@ -828,6 +828,7 @@ impl Node {
                 break;
             }
             for (to, m) in out.msgs {
+                self.trace_paxos(true, to, &m);
                 self.net.send(to, PeerMsg::Paxos(m));
             }
             for ev in out.events {
@@ -926,6 +927,7 @@ impl Node {
     fn on_peer(&mut self, from: NodeId, msg: PeerMsg, now: u64) {
         match msg {
             PeerMsg::Paxos(m) => {
+                self.trace_paxos(false, from, &m);
                 if let PaxosMsg::Alive { ready, .. } = &m {
                     self.peer_ready.insert(from, *ready);
                 }

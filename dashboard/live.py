@@ -390,6 +390,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/api/live':
             return self.output(self.live.snapshot(int(parse_qs(url.query).get('after', ['0'])[0])))
         files = {'/': ('wall.html', 'text/html; charset=utf-8'), '/wall.js': ('wall.js', 'text/javascript; charset=utf-8'), '/wall.css': ('wall.css', 'text/css; charset=utf-8'),
+                 '/log': ('log.html', 'text/html; charset=utf-8'), '/log.js': ('log.js', 'text/javascript; charset=utf-8'),
                  '/classic': ('live.html', 'text/html; charset=utf-8'), '/live.js': ('live.js', 'text/javascript; charset=utf-8'), '/live.css': ('live.css', 'text/css; charset=utf-8'),
                  '/favicon.svg': ('favicon.svg', 'image/svg+xml')}
         if url.path in files:

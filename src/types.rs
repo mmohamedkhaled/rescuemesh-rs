@@ -634,6 +634,9 @@ pub enum TraceKind {
     /// How many records of each kind one slot of the log has held on this server, since the last
     /// such event for that slot. Not about one request.
     LogSlot { position: Index, started: u32, taken: u32, other: u32, kinds: Vec<(String, u32)> },
+    /// A shared-log (Paxos) message about one sampled slot, sent (`out`) to or received from `peer`.
+    /// `round` and `by` are the ballot; `value` counts the records it carries, by kind.
+    Paxos { out: bool, peer: NodeId, phase: String, slot: Index, round: u64, by: NodeId, value: Option<Vec<(String, u32)>> },
 }
 
 /// One request a server knows the outcome of: which plan the client took. `plan_hash` stands for the
