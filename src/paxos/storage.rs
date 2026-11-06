@@ -236,31 +236,6 @@ pub fn decode_records(bytes: &[u8]) -> (Vec<Record>, usize) {
     (out, pos)
 }
 
-/// The last `last` records of a log file, with where each starts and its raw header and first
-/// bytes, for the live view. Reads the whole file; call it off the event loop.
-pub fn tail_records(path: &Path, last: usize) -> io::Result<(u64, u64, Vec<(u64, u32, u32, Vec<u8>, Record)>)> {
-    let bytes = fs::read(path)?;
-    let mut pos = 0usize;
-    let mut count = 0u64;
-    let mut tail = std::collections::VecDeque::new();
-    while pos + 8 <= bytes.len() {
-        let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-        let sum = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap());
-        let end = pos + 8 + len;
-        if end > bytes.len() || fnv64(&bytes[pos + 8..end]) as u32 != sum {
-            break;
-        }
-        let Ok(r) = bincode::deserialize::<Record>(&bytes[pos + 8..end]) else { break };
-        count += 1;
-        tail.push_back((pos as u64, len as u32, sum, bytes[pos..end.min(pos + 72)].to_vec(), r));
-        if tail.len() > last {
-            tail.pop_front();
-        }
-        pos = end;
-    }
-    Ok((bytes.len() as u64, count, tail.into()))
-}
-
 /// Read a snapshot file: `(index, base, state-machine bytes)`.
 pub fn decode_snapshot(bytes: &[u8]) -> io::Result<(Slot, Slot, Vec<u8>)> {
     let s: SnapFile = bincode::deserialize(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("snapshot.bin is damaged: {e}")))?;

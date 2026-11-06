@@ -351,15 +351,6 @@ class Live:
                     return f"Servers compared: {self.check.get('compared', 0)}, state {self.check['status']}"
         return 'The check did not answer'
 
-    def read_log(self, kind, node, number):
-        if node not in (1, 2, 3):
-            raise ValueError('node must be 1, 2 or 3')
-        if kind == 'records':
-            req = dict(LogEntries={'from': max(0, number), 'count': 6})
-        else:
-            req = dict(LogFile=dict(last=max(1, min(number, 40))))
-        return self.bridge('query', node=node, admin=req, timeout=20)['resp']
-
     def close(self):
         for proc in self.children:
             if proc.poll() is None:
@@ -466,12 +457,6 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == '/api/live':
             return self.output(self.live.snapshot(int(parse_qs(url.query).get('after', ['0'])[0])))
-        if url.path in ('/api/live/records', '/api/live/file'):
-            q = parse_qs(url.query)
-            try:
-                return self.output(self.live.read_log('records' if url.path.endswith('records') else 'file', int(q.get('node', ['1'])[0]), int(q.get('n', ['0'])[0])))
-            except (ValueError, OSError, subprocess.SubprocessError) as exc:
-                return self.output({'error': str(exc)}, 400)
         files = {'/': ('wall.html', 'text/html; charset=utf-8'), '/wall.js': ('wall.js', 'text/javascript; charset=utf-8'), '/wall.css': ('wall.css', 'text/css; charset=utf-8'),
                  '/log': ('log.html', 'text/html; charset=utf-8'), '/log.js': ('log.js', 'text/javascript; charset=utf-8'),
                  '/classic': ('live.html', 'text/html; charset=utf-8'), '/live.js': ('live.js', 'text/javascript; charset=utf-8'), '/live.css': ('live.css', 'text/css; charset=utf-8'),

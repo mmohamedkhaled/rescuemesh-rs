@@ -350,10 +350,6 @@ impl Paxos {
     pub fn chosen_upto(&self) -> Slot {
         self.chosen_upto
     }
-    /// The chosen slots still held in memory, from `from`, at most `count` (for the live view).
-    pub fn chosen_range(&self, from: Slot, count: usize) -> Vec<(Slot, &Value)> {
-        self.chosen.range(from..).take(count).map(|(s, v)| (*s, v)).collect()
-    }
     pub fn max_slot_seen(&self) -> Slot {
         self.max_slot
     }

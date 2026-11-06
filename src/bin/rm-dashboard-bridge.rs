@@ -113,15 +113,6 @@ async fn execute(input: Input) -> Result<Value, String> {
             }
             Err(last)
         }
-        // A read-only question to one server, answered with its whole reply.
-        "query" => {
-            let node = input.node.filter(|n| (1..=3).contains(n)).ok_or("node must be 1, 2 or 3")?;
-            let request = input.admin.ok_or("admin operation required")?;
-            if !matches!(request, AdminReq::LogEntries { .. } | AdminReq::LogFile { .. }) {
-                return Err("only log reads can be asked this way".into());
-            }
-            admin(&input.nodes[node - 1], request).await.map(|r| json!({"resp": r})).map_err(|e| format!("{e:?}"))
-        }
         // One call for the live view: every server's numbers and its new trace events.
         "live" => {
             let nodes = statuses(&input.nodes, false).await;

@@ -585,15 +585,6 @@ pub enum AdminReq {
     Trace {
         after: u64,
     },
-    /// Read only: the chosen slots this server holds in memory, from `from` (0: the newest), at most `count`.
-    LogEntries {
-        from: Index,
-        count: u32,
-    },
-    /// Read only: the last `last` records of this server's log file, read on a thread of their own.
-    LogFile {
-        last: u32,
-    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -612,37 +603,6 @@ pub enum AdminResp {
         /// The newest position this trace has given out. Below the reader's position: the server restarted.
         newest: u64,
     },
-    LogEntries {
-        chosen_upto: Index,
-        applied: Index,
-        entries: Vec<LogEntry>,
-    },
-    LogFile {
-        path: String,
-        bytes: u64,
-        records: u64,
-        tail: Vec<FileRecord>,
-    },
-}
-
-/// One chosen slot of the shared log, printed as the code holds it (`{:#?}` of its commands).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct LogEntry {
-    pub slot: Index,
-    pub commands: u32,
-    pub debug: String,
-}
-
-/// One record of the log file: where it starts, its header, its first bytes, and the record decoded.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FileRecord {
-    pub offset: u64,
-    pub len: u32,
-    pub checksum: u32,
-    pub head_hex: String,
-    pub kind: String,
-    pub slot: Option<Index>,
-    pub debug: String,
 }
 
 /// One step of one request on one server, for the live view (`node/trace.rs`).

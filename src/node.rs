@@ -2124,36 +2124,6 @@ impl Node {
                 }
             }
             AdminReq::Confirmed => AdminResp::Confirmed(self.confirmed_rows()),
-            AdminReq::LogEntries { from, count } => {
-                let count = count.clamp(1, 64) as usize;
-                let upto = self.paxos.chosen_upto();
-                let from = if from == 0 { upto.saturating_sub(count as Index - 1).max(1) } else { from };
-                let entries = self.paxos.chosen_range(from, count).into_iter()
-                    .map(|(slot, v)| LogEntry { slot, commands: v.len() as u32, debug: format!("{v:#?}") }).collect();
-                AdminResp::LogEntries { chosen_upto: upto, applied: self.sm.applied, entries }
-            }
-            AdminReq::LogFile { last } => {
-                // The file can be tens of MB: read it on its own thread, never on the event loop.
-                let path = self.cfg.data_dir.join("paxos").join("log.bin");
-                std::thread::spawn(move || {
-                    let resp = match crate::paxos::storage::tail_records(&path, last.clamp(1, 64) as usize) {
-                        Ok((bytes, records, tail)) => AdminResp::LogFile {
-                            path: path.display().to_string(), bytes, records,
-                            tail: tail.into_iter().map(|(offset, len, checksum, head, r)| FileRecord {
-                                offset, len, checksum,
-                                head_hex: head.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "),
-                                kind: match &r { crate::paxos::storage::Record::Promise { .. } => "Promise", crate::paxos::storage::Record::Accept { .. } => "Accept",
-                                    crate::paxos::storage::Record::Chosen { .. } => "Chosen", crate::paxos::storage::Record::Floor { .. } => "Floor" }.into(),
-                                slot: crate::paxos::storage::record_slot(&r),
-                                debug: format!("{r:#?}"),
-                            }).collect(),
-                        },
-                        Err(e) => AdminResp::Err(format!("cannot read {}: {e}", path.display())),
-                    };
-                    let _ = reply.send(NodeReply::Admin(resp));
-                });
-                return;
-            }
             AdminReq::Trace { after } => match &mut self.trace {
                 Some(t) => {
                     let (next, events) = t.read(after);

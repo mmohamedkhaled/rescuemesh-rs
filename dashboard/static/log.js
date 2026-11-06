@@ -155,45 +155,5 @@ $('b-follow').onclick = () => { S.follow = !S.follow; $('b-follow').classList.to
 $('b-replay').onclick = () => { S.replayAt = performance.now(); };
 $('b-check').onclick = () => post('/api/live/check').catch(e => notice(e.message));
 $('b-fire').onclick = () => post('/api/live/fire', { category: 'LabIncident', severity: 4 }).then(r => notice(`Request ${r.request} answered by S${r.replied_by}; its records reach the log in a moment`)).catch(e => notice(e.message));
-// ---------- the real records ----------
-const R = { mode: 'records', node: 1 };
-const pre = t => `<pre style="margin:6px 0 0;white-space:pre-wrap;word-break:break-all;background:rgba(0,0,0,.35);border-radius:12px;padding:10px 12px;max-height:420px;overflow:auto">${esc(t)}</pre>`;
-async function readOne(node) {
-  const r = await fetch(`/api/live/${R.mode === 'records' ? 'records' : 'file'}?node=${node}&n=${R.mode === 'records' ? +$('r-slot').value || 0 : 12}`);
-  const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.statusText); return d;
-}
-async function readRecords() {
-  const out = $('r-out'); out.innerHTML = '<span class="muted">reading…</span>';
-  try {
-    const nodes = R.node ? [R.node] : [1, 2, 3];
-    const all = await Promise.all(nodes.map(readOne));
-    if (R.mode === 'records') {
-      const by = all.map(d => d.LogEntries);
-      if (!R.node) {
-        // The same slots from the three servers, side by side, compared text for text.
-        const slots = [...new Set(by.flatMap(b => b.entries.map(e => e.slot)))].sort((a, b) => a - b);
-        out.innerHTML = slots.map(s => {
-          const cells = by.map(b => b.entries.find(e => e.slot === s));
-          const same = cells.every(c => c && c.debug === cells[0].debug);
-          return `<div style="margin:14px 0 4px"><b>slot ${s}</b> · ${same ? '<span style="color:#34e3a0">✓ identical on S1, S2 and S3</span>' : '<span class="muted">not held by all three in memory</span>'}</div>
-            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">${cells.map((c, i) => `<div><b style="color:${COLOR[i + 1]}">S${i + 1}</b>${c ? pre(c.debug) : '<div class="muted">not in memory</div>'}</div>`).join('')}</div>`;
-        }).join('') || '<span class="muted">no slots</span>';
-      } else {
-        const b = by[0];
-        out.innerHTML = `<div class="muted">S${R.node}: chosen up to slot ${fmt(b.chosen_upto)}, applied ${fmt(b.applied)}. Each slot's value is a Vec&lt;Command&gt;:</div>`
-          + b.entries.map(e => `<div style="margin:12px 0 0"><b>slot ${e.slot}</b> · ${e.commands} command${e.commands === 1 ? '' : 's'}</div>${pre(e.debug)}`).join('');
-      }
-    } else {
-      out.innerHTML = all.map((d, i) => { const f = d.LogFile, n = nodes[i];
-        return `<div style="margin:12px 0 4px"><b style="color:${COLOR[n]}">S${n}</b> <span class="muted">${esc(f.path)} · ${fmt(f.bytes)} bytes · ${fmt(f.records)} records. Each record on disk: [length u32][checksum u32][bincode Record]. The newest:</span></div>`
-          + f.tail.slice().reverse().map(r => `<div style="margin:10px 0 0"><b>${r.kind}</b>${r.slot != null ? ` · slot ${r.slot}` : ''} <span class="muted">at byte ${fmt(r.offset)} · length ${r.len} · checksum ${r.checksum.toString(16).padStart(8, '0')}</span></div>
-            <div style="color:#b7f5dc;word-break:break-all">${r.head_hex}${r.len + 8 > 72 ? ' …' : ''}</div>${pre(r.debug)}`).join(''); }).join('');
-    }
-  } catch (err) { out.innerHTML = `<span style="color:#ff5d73">${esc(err.message)}</span>`; }
-}
-$('r-mem').onclick = () => { R.mode = 'records'; $('r-mem').classList.add('on'); $('r-file').classList.remove('on'); readRecords(); };
-$('r-file').onclick = () => { R.mode = 'file'; $('r-file').classList.add('on'); $('r-mem').classList.remove('on'); readRecords(); };
-document.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { R.node = +b.dataset.n; document.querySelectorAll('[data-n]').forEach(x => x.classList.toggle('on', x === b)); readRecords(); });
-$('r-load').onclick = readRecords;
 (function frame() { drawSeq(); setTimeout(() => requestAnimationFrame(frame), 50); })();
 poll();
