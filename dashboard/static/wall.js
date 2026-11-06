@@ -21,6 +21,9 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = n => n == null ? '–' : Number(n).toLocaleString('en-US');
+// Bids and their six measurements are fixed-point millionths: 1,000,000 means 1.0.
+const unit = m => m == null ? '–' : (m / 1e6).toFixed(3);
+const BUCKET = 50000; // bids are compared in steps of 0.05; within one step a per-request random number decides
 
 const params = new URLSearchParams(location.search);
 const S = {
@@ -61,8 +64,13 @@ function ingest(events) {
     if (name === 'LogSlot') {
       // A slot can be reported in parts (the server reports what it has so far); add them up.
       const l = S.ledger[e.node - 1], old = l.find(x => x.position === body.position);
-      if (old) { old.started += body.started; old.taken += body.taken; old.other += body.other; }
-      else { l.push({ lt: e.lt, ...body }); l.sort((a, b) => a.position - b.position); if (l.length > 60) l.shift(); }
+      const kinds = Object.fromEntries(body.kinds || []);
+      if (old) for (const [k, v] of Object.entries(kinds)) old.kinds[k] = (old.kinds[k] || 0) + v;
+      else {
+        // Keep enough slots to cover the 3 s the screen is behind, even at thousands of slots a second.
+        l.push({ lt: e.lt, position: body.position, kinds }); l.sort((a, b) => a.position - b.position);
+        while (l.length > 20000 || (l.length && l[0].lt < e.lt - 15000)) l.shift();
+      }
       continue;
     }
     let r = S.requests.get(e.request);
@@ -118,7 +126,10 @@ function build(r, base, slow) {
           size: '', color: COLOR[`S${n}`], lost: !f.bidIn.some(b => b.node === m && b.body.from === +n) });
     says.push([s, 'Bidding', 'Each server measures its own load (six numbers), turns them into one cost, and sends that bid to the other two']);
     s = at('decide', STEP.decide);
-    says.push([s, 'Decision', win ? `Every server compares the same bids: ${win} has the lowest cost, so ${win} plans at once` : 'The servers compare the bids']);
+    const bids = Object.values(f.decided)[0]?.body.bids || Object.entries(f.bidOut).map(([n, e]) => [+n, e.body.cost]);
+    const low = Math.min(...bids.map(b => b[1])), wc = bids.find(b => `S${b[0]}` === win)?.[1];
+    const tie = wc != null && Math.floor(wc / BUCKET) === Math.floor(low / BUCKET) && bids.filter(b => Math.floor(b[1] / BUCKET) === Math.floor(low / BUCKET)).length > 1;
+    says.push([s, 'Decision', !win ? 'The servers compare the bids' : tie ? `Every server holds the same bids (${bids.map(b => `S${b[0]} ${unit(b[1])}`).join(', ')}). Costs within 0.05 count as equal, so the tie rule (a random number per request) picked ${win}` : `Every server holds the same bids (${bids.map(b => `S${b[0]} ${unit(b[1])}`).join(', ')}): ${win} is clearly cheapest, so ${win} plans at once`]);
   }
   const claim = f.claims.find(e => e.node === f.winner) || f.claims[0];
   if (claim && win) {
@@ -337,8 +348,9 @@ function serverPanel(name) {
     <div class="caption" data-f="caption"><b data-f="step"></b><span data-f="say"></span></div>
     <div class="grid">
       <div class="card" data-f="inbox">
-        <h3>Inbox <em>events waiting</em></h3>
+        <h3>Event queue <em>messages not yet handled</em></h3>
         <div class="big-num" data-f="queue">–</div><div class="queue"><i data-f="qbar"></i></div>
+        <p class="muted" style="margin:-6px 0 10px;font-size:13px">Requests, bids, Take messages and claim answers wait here until the server's single event loop handles them.</p>
         <div class="stat" data-f="stats"></div>
       </div>
       <div class="card" data-f="bidcard">
@@ -348,11 +360,12 @@ function serverPanel(name) {
       </div>
       <div class="card" data-f="logcard" style="grid-row: span 2">
         <h3>Shared log <em data-f="logpos">–</em></h3>
+        <p class="muted" style="margin:-4px 0 10px;font-size:13px">One row per slot. All three servers apply the same slots in the same order; a slot can hold several records.</p>
         <div class="ledger" data-f="ledger"></div>
       </div>
       <div class="card" data-f="plancard" style="grid-column: span 2">
         <h3>Planner and claim</h3>
-        <div class="planner"><div class="gear" data-f="gear"></div><div data-f="plantext" class="muted">idle</div></div>
+        <div class="planner"><div class="gear" data-f="gear"></div><div data-f="plantext" class="muted">no plan yet</div></div>
         <div class="claim" data-f="claim"></div>
       </div>
     </div>
@@ -360,6 +373,10 @@ function serverPanel(name) {
   </section>`;
 }
 const LABELS = ['queue', 'CPU', 'service', 'disk', 'backlog', 'reliability'];
+// What each log record means, in a few words.
+const KIND = { Started: 'Started (planning began)', Taken: 'Taken (client chose a plan)', Noop: 'Noop (empty, keeps order)', ExpireLeases: 'ExpireLeases',
+  MarkIneligible: 'MarkIneligible (server suspected)', MarkEligible: 'MarkEligible (server back)', FaultInject: 'FaultInject (agreed failure)', SetConfig: 'SetConfig',
+  Gc: 'Gc (clean-up)', OfferResource: 'OfferResource', Assign: 'Assign', Reassign: 'Reassign', Complete: 'Complete', CompleteClaimed: 'CompleteClaimed' };
 const STEPS_TEXT = ['Request ID fixed before the first send', 'Encoded once with bincode', 'Same bytes sent to S1, S2, S3', '1 s timer: resend if no answer', 'First plan wins', 'Take → every server; TakeAck back'];
 function build_wall() {
   const wall = $('#wall');
@@ -435,33 +452,36 @@ function updateServer(panel, n, p) {
     field(panel, 'queue').textContent = fmt(s.queue_len);
     field(panel, 'qbar').style.width = Math.min(100, (s.queue_len || 0) / 4) + '%';
     const share = S.data.shares?.[n - 1] ?? 0;
-    field(panel, 'stats').innerHTML = `<span>planner runs / s</span><b>${fmt(share)}</b><span>planner runs</span><b>${fmt(s.jobs_done)}</b>
-      <span>Take received</span><b>${fmt(s.takes)}</b><span>log applied</span><b>${fmt(s.applied)}</b><span>suspects</span><b>${(s.suspected || []).map(x => 'S' + x).join(' ') || 'none'}</b>`;
+    const c = s.claims || {};
+    field(panel, 'stats').innerHTML = `<span>plans computed per second</span><b>${fmt(share)}</b><span>plans computed, in total</span><b>${fmt(s.jobs_done)}</b>
+      <span>Take messages received</span><b>${fmt(s.takes)}</b><span>log slots applied</span><b>${fmt(s.applied)}</b><span>servers it suspects</span><b>${(s.suspected || []).map(x => 'S' + x).join(' ') || 'none'}</b>`;
   }
   // bidding: the story's own bid if one is on screen, else the live cost
   const bid = f?.bidOut[n], showStory = st && bid && reached(st, p, 'bid');
   const comps = showStory ? bid.body.components : s?.components || [0, 0, 0, 0, 0, 0];
   field(panel, 'bidfor').textContent = showStory ? `request ${short(st.id)}` : 'live cost';
-  field(panel, 'meters').innerHTML = LABELS.map((l, i) => `<div class="meter"><span>${l}</span><div class="bar"><i style="width:${Math.min(100, Math.log10(1 + comps[i]) / 6 * 100)}%"></i></div><b>${comps[i]}</b></div>`).join('');
+  field(panel, 'meters').innerHTML = LABELS.map((l, i) => `<div class="meter"><span>${l}</span><div class="bar"><i style="width:${Math.min(100, comps[i] / 1e4)}%"></i></div><b>${unit(comps[i])}</b></div>`).join('');
   const dec = f && (f.decided[n] || Object.values(f.decided)[0]);
   const bids = showStory && dec && reached(st, p, 'decide') ? dec.body.bids : showStory ? Object.entries(f.bidOut).map(([k, e]) => [+k, e.body.cost]) : (S.data?.nodes || []).map((x, i) => x ? [i + 1, x.cost] : null).filter(Boolean);
   const winner = showStory && reached(st, p, 'decide') ? st.f.winner : null;
-  field(panel, 'bids').innerHTML = [1, 2, 3].map(k => { const b = bids.find(x => x[0] === k); return `<div class="bid s${k} ${winner === k ? 'win' : ''}"><small>S${k}</small><b>${b ? fmt(b[1]) : '–'}</b><small>cost</small></div>`; }).join('');
+  field(panel, 'bids').innerHTML = [1, 2, 3].map(k => { const b = bids.find(x => x[0] === k); return `<div class="bid s${k} ${winner === k ? 'win' : ''}"><small>S${k}</small><b>${b ? unit(b[1]) : '–'}</b><small>cost, 0 to 1</small></div>`; }).join('');
   field(panel, 'bidcard').classList.toggle('hot', !!showStory && ['bid', 'decide'].includes(phase(st, p)));
   // planner and claim
   const planning = st && st.f.winner === n && (phase(st, p) === 'claim' || phase(st, p) === 'plan' && !reached(st, p, 'take'));
-  field(panel, 'gear').classList.toggle('spin', !!planning);
-  field(panel, 'plantext').textContent = !st ? 'idle' : st.f.winner === n ? (reached(st, p, 'plan') ? `plan for ${short(st.id)} sent to ${st.client}` : reached(st, p, 'claim') ? `planning ${short(st.id)}` : reached(st, p, 'decide') ? `won the bid for ${short(st.id)}` : 'bidding') : st.f.winner && reached(st, p, 'decide') ? `S${st.f.winner} won ${short(st.id)}; this server stays out` : 'bidding';
+  const busy = (S.data?.shares?.[n - 1] || 0) > 0;
+  field(panel, 'gear').classList.toggle('spin', !!planning || busy);
+  const cc = s?.claims || {};
+  field(panel, 'plantext').textContent = !st ? (busy ? `computing ${fmt(S.data.shares[n - 1])} plans per second now` : 'waiting: no request is being planned here') : st.f.winner === n ? (reached(st, p, 'plan') ? `plan for ${short(st.id)} sent to ${st.client}` : reached(st, p, 'claim') ? `planning ${short(st.id)}` : reached(st, p, 'decide') ? `won the bid for ${short(st.id)}` : 'bidding') : st.f.winner && reached(st, p, 'decide') ? `S${st.f.winner} won ${short(st.id)}; this server stays out` : 'bidding';
   const claim = st && st.f.claims.find(e => e.node === n);
   const cl = field(panel, 'claim');
   if (claim && reached(st, p, 'claim')) { cl.className = 'claim ' + (claim.body.granted ? 'ok' : 'bad'); cl.textContent = `claim item ${claim.body.item} → ${claim.body.granted ? 'GRANTED, lease running at the owner' : 'REFUSED ' + (claim.body.reason || '')}`; }
-  else { cl.className = 'claim'; cl.textContent = 'no claim on screen'; }
+  else { cl.className = 'claim'; cl.textContent = s ? `claims so far: ${fmt(cc.rounds)} rounds · ${fmt((cc.refused_held || 0) + (cc.refused_superseded || 0) + (cc.refused_unknown || 0) + (cc.refused_stale || 0) + (cc.refused_contest || 0))} refused by an owner · ${fmt(cc.replans)} plans made again` : ''; }
   field(panel, 'plancard').classList.toggle('hot', !!planning);
   // the shared log: slots this server applied, drawn when the animation reaches them
   const rows = S.ledger[n - 1].filter(x => x.lt <= p).slice(-9).reverse();
   const mine = st && st.f.applied[n] && reached(st, p, 'log') && p > st.marks.find(m => m.name === 'log').t + STEP.log * (st.slow ? .7 : .21) ? st.f.applied[n].body.position : null;
   field(panel, 'logpos').textContent = s ? `applied ${fmt(s.applied)}` : '–';
-  const html = rows.map(x => `<div class="${x.position === mine ? 'mine' : ''}"><b>#${x.position}</b><span>${x.started ? `Started ×${x.started} ` : ''}${x.taken ? `Taken ×${x.taken} ` : ''}${x.other ? `other ×${x.other}` : ''}${x.position === mine ? ` · Taken ${short(st.id)}` : ''}</span></div>`).join('');
+  const html = rows.map(x => `<div class="${x.position === mine ? 'mine' : ''}"><b>slot ${x.position}</b><span>${Object.entries(x.kinds).map(([k, v]) => `${KIND[k] || k}${v > 1 ? ' ×' + v : ''}`).join(' · ')}${x.position === mine ? ` · this request` : ''}</span></div>`).join('');
   const led = field(panel, 'ledger');
   if (led.dataset.h !== html) { led.innerHTML = html || '<span class="muted">no slots yet</span>'; led.dataset.h = html; }
   field(panel, 'logcard').classList.toggle('hot', !!mine);

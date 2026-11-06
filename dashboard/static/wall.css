@@ -89,7 +89,7 @@ select { background: #0e1730; border: 1px solid var(--line); border-radius: 10px
 .scen-steps { margin-top: 10px; }
 
 /* Server cards */
-.meter { display: grid; grid-template-columns: 96px 1fr 52px; gap: 8px; align-items: center; font: 13px var(--mono); color: var(--dim); margin: 6px 0; }
+.meter { display: grid; grid-template-columns: 96px 1fr 58px; gap: 8px; align-items: center; font: 13px var(--mono); color: var(--dim); margin: 6px 0; }
 .meter .bar { height: 10px; border-radius: 6px; background: rgba(255, 255, 255, .07); overflow: hidden; }
 .meter .bar i { display: block; height: 100%; width: 0; border-radius: 6px; background: var(--c); transition: width .5s; }
 .meter b { color: var(--text); text-align: right; font-weight: 600; }
@@ -112,7 +112,7 @@ select { background: #0e1730; border: 1px solid var(--line); border-radius: 10px
 .claim { font: 14px var(--mono); padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .25); min-height: 42px; }
 .claim.ok { color: var(--ok); } .claim.bad { color: var(--bad); }
 .ledger { display: grid; gap: 5px; font: 13.5px var(--mono); }
-.ledger div { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 6px 10px; border-radius: 9px; background: rgba(0, 0, 0, .22); color: var(--dim); }
+.ledger div { display: grid; grid-template-columns: 82px 1fr; gap: 10px; padding: 6px 10px; border-radius: 9px; background: rgba(0, 0, 0, .22); color: var(--dim); }
 .ledger div b { color: var(--text); }
 .ledger div.mine { background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--text); box-shadow: inset 3px 0 0 var(--c); }
 @keyframes slide { from { transform: translateY(-8px); opacity: 0; } }

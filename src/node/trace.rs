@@ -17,8 +17,8 @@ pub(super) struct Trace {
     every: u64,
     events: VecDeque<TraceEvent>,
     next: u64,
-    /// The slot being applied now: position, `Started`, `Taken`, other records.
-    slot: Option<(Index, u32, u32, u32)>,
+    /// The slot being applied now: its position and how many records of each kind it held.
+    slot: Option<(Index, Vec<(&'static str, u32)>)>,
 }
 
 impl Trace {
@@ -35,21 +35,24 @@ impl Trace {
     }
 
     /// Count one applied record towards its slot.
-    fn count(&mut self, position: Index, what: Option<&str>) {
-        if self.slot.is_some_and(|s| s.0 != position) {
+    fn count(&mut self, position: Index, kind: &'static str) {
+        if self.slot.as_ref().is_some_and(|s| s.0 != position) {
             self.flush();
         }
-        let s = self.slot.get_or_insert((position, 0, 0, 0));
-        match what {
-            Some("Started") => s.1 += 1,
-            Some("Taken") => s.2 += 1,
-            _ => s.3 += 1,
+        let (_, kinds) = self.slot.get_or_insert((position, Vec::new()));
+        match kinds.iter_mut().find(|k| k.0 == kind) {
+            Some(k) => k.1 += 1,
+            None => kinds.push((kind, 1)),
         }
     }
 
     fn flush(&mut self) {
-        if let Some((position, started, taken, other)) = self.slot.take() {
-            self.push(RequestId { client: 0, seq: 0 }, TraceKind::LogSlot { position, started, taken, other });
+        if let Some((position, kinds)) = self.slot.take() {
+            let of = |name: &str| kinds.iter().find(|k| k.0 == name).map_or(0, |k| k.1);
+            let (started, taken) = (of("Started"), of("Taken"));
+            let other = kinds.iter().map(|k| k.1).sum::<u32>() - started - taken;
+            let kinds = kinds.into_iter().map(|(k, n)| (k.to_string(), n)).collect();
+            self.push(RequestId { client: 0, seq: 0 }, TraceKind::LogSlot { position, started, taken, other, kinds });
         }
     }
 
@@ -58,6 +61,26 @@ impl Trace {
         self.flush();
         let events: Vec<TraceEvent> = self.events.iter().filter(|e| e.seq > after).take(MAX_REPLY).cloned().collect();
         (events.last().map_or(after, |e| e.seq), events)
+    }
+}
+
+/// The name of a log command, as the live view shows it.
+pub(super) fn name(kind: &CmdKind) -> &'static str {
+    match kind {
+        CmdKind::Noop => "Noop",
+        CmdKind::Assign { .. } => "Assign",
+        CmdKind::Reassign { .. } => "Reassign",
+        CmdKind::Complete { .. } => "Complete",
+        CmdKind::ExpireLeases { .. } => "ExpireLeases",
+        CmdKind::OfferResource { .. } => "OfferResource",
+        CmdKind::MarkIneligible { .. } => "MarkIneligible",
+        CmdKind::MarkEligible { .. } => "MarkEligible",
+        CmdKind::FaultInject { .. } => "FaultInject",
+        CmdKind::SetConfig(..) => "SetConfig",
+        CmdKind::Gc { .. } => "Gc",
+        CmdKind::CompleteClaimed { .. } => "CompleteClaimed",
+        CmdKind::Started { .. } => "Started",
+        CmdKind::Taken { .. } => "Taken",
     }
 }
 
@@ -90,7 +113,7 @@ impl Node {
     pub(super) fn trace_applied(&mut self, position: Index, origin: NodeId, kind: &CmdKind) {
         let found = about(kind);
         if let Some(t) = self.trace.as_mut() {
-            t.count(position, found.map(|f| f.1));
+            t.count(position, name(kind));
         }
         if let Some((request, what)) = found {
             self.trace(request, TraceKind::LogApplied { position, origin, what: what.to_string() });

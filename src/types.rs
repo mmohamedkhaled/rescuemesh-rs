@@ -633,7 +633,7 @@ pub enum TraceKind {
     LogApplied { position: Index, origin: NodeId, what: String },
     /// How many records of each kind one slot of the log has held on this server, since the last
     /// such event for that slot. Not about one request.
-    LogSlot { position: Index, started: u32, taken: u32, other: u32 },
+    LogSlot { position: Index, started: u32, taken: u32, other: u32, kinds: Vec<(String, u32)> },
 }
 
 /// One request a server knows the outcome of: which plan the client took. `plan_hash` stands for the
