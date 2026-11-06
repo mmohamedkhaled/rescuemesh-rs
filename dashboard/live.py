@@ -105,6 +105,10 @@ class Live:
                     self.status = [{k: s.get(k) for k in FIELDS} if s else None for s in sample]
                     self.enabled = any(t['enabled'] for t in trace)
                     for i, t in enumerate(trace):
+                        # A restarted server numbers its trace from 1 again: read it from the start.
+                        if t.get('newest') is not None and t['newest'] < self.after[i]:
+                            self.after[i] = 0
+                            continue
                         self.after[i] = t['next']
                         if t.get('offset_ms') is not None and (self.rtts[i] is None or t['rtt_ms'] <= max(self.rtts[i], 5) * 2):
                             self.offsets[i], self.rtts[i] = t['offset_ms'], t['rtt_ms']

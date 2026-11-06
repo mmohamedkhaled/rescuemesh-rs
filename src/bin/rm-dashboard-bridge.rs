@@ -44,12 +44,12 @@ async fn traces(nodes: &[String], after: Vec<u64>) -> Vec<Value> {
         let from = after.get(i).copied().unwrap_or(0);
         let asked = rescuemesh::util::now_ms();
         out.push(match admin(addr, AdminReq::Trace { after: from }).await {
-            Ok(AdminResp::Trace { enabled, next, events, now_ms }) => {
+            Ok(AdminResp::Trace { enabled, next, events, now_ms, newest }) => {
                 // The server's clock minus ours, measured at the middle of the round trip.
                 let answered = rescuemesh::util::now_ms();
                 let offset = now_ms as i64 - ((asked + answered) / 2) as i64;
                 let events: Vec<Value> = events.iter().map(|e| json!({"t": e.t_ms, "node": i + 1, "request": e.request.to_string(), "kind": e.kind})).collect();
-                json!({"enabled": enabled, "next": next, "events": events, "offset_ms": offset, "rtt_ms": answered.saturating_sub(asked)})
+                json!({"enabled": enabled, "next": next, "newest": newest, "events": events, "offset_ms": offset, "rtt_ms": answered.saturating_sub(asked)})
             }
             _ => json!({"enabled": false, "next": from, "events": [], "unreachable": true}),
         });

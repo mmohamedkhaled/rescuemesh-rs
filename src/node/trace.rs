@@ -12,7 +12,8 @@ use super::*;
 
 const KEEP: usize = 30_000;
 /// One slot in this many has its Paxos messages recorded (`slot % PAXOS_EVERY == 0`), on every server alike.
-const PAXOS_EVERY: Index = 4;
+/// More would flood the live view under load: each slot is a dozen messages on each server.
+const PAXOS_EVERY: Index = 16;
 const MAX_REPLY: usize = 6_000;
 
 pub(super) struct Trace {
@@ -56,6 +57,11 @@ impl Trace {
             let kinds = kinds.into_iter().map(|(k, n)| (k.to_string(), n)).collect();
             self.push(RequestId { client: 0, seq: 0 }, TraceKind::LogSlot { position, started, taken, other, kinds });
         }
+    }
+
+    /// The newest position given out so far.
+    pub(super) fn newest(&self) -> u64 {
+        self.next - 1
     }
 
     /// Events after position `after`, oldest first, and the position to ask from next.

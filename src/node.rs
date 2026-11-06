@@ -781,8 +781,18 @@ impl Node {
             // same client requests. Queueing them here only delays its own recovery.
             if !self.ready && !low.is_empty() {
                 let before = low.len();
-                low.retain(|ev| !sheddable(ev));
+                let mut dropped = Vec::new();
+                low.retain(|ev| {
+                    let shed = sheddable(ev);
+                    if let (true, Event::Client { id, .. }) = (shed, ev) {
+                        dropped.push(*id);
+                    }
+                    !shed
+                });
                 self.counters.shed += (before - low.len()) as u64;
+                for id in dropped {
+                    self.trace(id, TraceKind::Shed);
+                }
             }
             let started = Instant::now();
             let mut n = high.len();
@@ -2147,9 +2157,9 @@ impl Node {
             AdminReq::Trace { after } => match &mut self.trace {
                 Some(t) => {
                     let (next, events) = t.read(after);
-                    AdminResp::Trace { enabled: true, next, events, now_ms: now_ms() }
+                    AdminResp::Trace { enabled: true, next, events, now_ms: now_ms(), newest: t.newest() }
                 }
-                None => AdminResp::Trace { enabled: false, next: after, events: Vec::new(), now_ms: now_ms() },
+                None => AdminResp::Trace { enabled: false, next: after, events: Vec::new(), now_ms: now_ms(), newest: 0 },
             },
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.

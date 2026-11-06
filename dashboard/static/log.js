@@ -1,7 +1,7 @@
 'use strict';
 // The shared log page: one slot's Paxos messages, replayed step by step, and the three servers'
 // copies of the log side by side. Everything comes from the servers' trace (`--trace-every`):
-// every slot's records, and the Paxos messages of one slot in four.
+// every slot's records, and the Paxos messages of one slot in sixteen.
 
 const $ = id => document.getElementById(id);
 const COLOR = { 1: '#38d6ff', 2: '#a78bfa', 3: '#fbbf24' };
@@ -102,7 +102,7 @@ function drawSeq() {
   const ballots = new Set(ms.map(m => `${m.round}.${m.by}`));
   $('value').innerHTML = S.shown == null ? 'value of the slot: –' :
     `slot <b>${S.shown}</b> · proposed by <b style="color:${COLOR[proposer] || '#fff'}">S${proposer ?? '?'}</b> · value: <b>${esc(kindsText(val))}</b>${ballots.size > 1 ? ` · <span style="color:#fbbf24">${ballots.size} ballots: two servers proposed this slot at once, and the higher ballot won</span>` : ''}`;
-  $('slot-sub').textContent = S.shown == null ? 'Waiting for a slot. One slot in four is recorded; send a request or start a load to make new slots.'
+  $('slot-sub').textContent = S.shown == null ? 'Waiting for a slot. One slot in sixteen is recorded; send a request or start a load to make new slots.'
     : `Slot ${S.shown}: ${steps.length} rows of messages. Each arrow is a real message, from the trace of the sender and the receiver.`;
 }
 

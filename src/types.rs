@@ -609,6 +609,8 @@ pub enum AdminResp {
         events: Vec<TraceEvent>,
         /// This server's clock when it answered, in ms, so that a viewer can place `t_ms` in its own time.
         now_ms: u64,
+        /// The newest position this trace has given out. Below the reader's position: the server restarted.
+        newest: u64,
     },
     LogEntries {
         chosen_upto: Index,
@@ -677,6 +679,8 @@ pub enum TraceKind {
     /// This server began to suspect `peer` after `quiet_ms` without a message, and bid again, without
     /// it, `rebid` unfinished requests it believed `peer` had won.
     Suspect { peer: NodeId, quiet_ms: u64, rebid: u32 },
+    /// This server dropped the request unread because it is still catching up; the other servers have it.
+    Shed,
     /// This server heard from `peer` again, `after_ms` after it began to suspect it.
     Heard { peer: NodeId, after_ms: u64, wrong: bool },
     /// A shared-log (Paxos) message about one sampled slot, sent (`out`) to or received from `peer`.

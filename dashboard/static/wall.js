@@ -107,7 +107,7 @@ function ingest(events) {
 
 // ---------- a request's story: what flies where, and when, derived only from the trace ----------
 function facts(r) {
-  const f = { reqIn: {}, retries: 0, bidOut: {}, bidIn: [], decided: {}, claims: [], planSent: null, take: {}, notTaken: [], proposed: null, applied: {}, startedAt: {}, incident: null };
+  const f = { shed: {}, reqIn: {}, retries: 0, bidOut: {}, bidIn: [], decided: {}, claims: [], planSent: null, take: {}, notTaken: [], proposed: null, applied: {}, startedAt: {}, incident: null };
   const evs = [...r.ev].sort((a, b) => a.lt - b.lt);
   // A request can be bid again (attempt 2, 3 ...) when its winner stops answering. Show the attempt
   // whose plan the client took, and remember who won the earlier ones.
@@ -119,7 +119,8 @@ function facts(r) {
   for (const e of evs) {
     const b = e.body;
     if (b && b.attempt != null && b.attempt !== final && !['TakeIn', 'NotTakenIn'].includes(e.name)) continue;
-    if (e.name === 'RequestIn') { if (b.retry) f.retries++; else if (!f.reqIn[e.node]) f.reqIn[e.node] = e; f.incident ??= b.incident; }
+    if (e.name === 'Shed') f.shed[e.node] = e;
+    else if (e.name === 'RequestIn') { if (b.retry) f.retries++; else if (!f.reqIn[e.node]) f.reqIn[e.node] = e; f.incident ??= b.incident; }
     else if (e.name === 'BidOut') f.bidOut[e.node] ??= e;
     else if (e.name === 'BidIn') f.bidIn.push(e);
     else if (e.name === 'Decided' && !b.late) f.decided[e.node] ??= e;
@@ -145,7 +146,8 @@ function build(r, base, slow) {
   let s = at('send', STEP.send);
   const order = [1, 2, 3].sort((a, b) => (f.reqIn[a]?.lt ?? 9e15) - (f.reqIn[b]?.lt ?? 9e15));
   order.forEach((n, i) => fly({ from: client, to: `S${n}`, bus: 'bottom', t0: s, t1: s + (STEP.send - 220 + i * 110) * k, kind: 'Request',
-    label: `Request ${short(r.id)}`, bytes: hex ? hex.slice(0, 14).join(' ') + ' …' : 'Request', size: hex ? `${hex.length} B` : '', color: COLOR[client], lost: !f.reqIn[n] }));
+    label: `Request ${short(r.id)}`, bytes: hex ? hex.slice(0, 14).join(' ') + ' …' : 'Request', size: hex ? `${hex.length} B` : '', color: COLOR[client], lost: !f.reqIn[n],
+    why: f.shed[n] ? 'dropped: catching up' : null }));
   says.push([s, 'Marshalling', `${client} encodes request ${short(r.id)} into ${hex ? hex.length : 63} bytes (bincode) and sends one copy to each of S1, S2 and S3`]);
 
   if (Object.keys(f.bidOut).length) {
@@ -289,7 +291,7 @@ function drawFlight(fl, p) {
   ctx.font = `600 ${fs}px ui-monospace, Menlo, monospace`;
   if (card || arrive) {
     // a readable message card above or below the socket
-    const text = arrive && fl.lost ? 'not delivered' : fl.label, sub = card ? (enc ? 'bincode.encode →' : 'object') : (fl.lost ? '' : 'decode ← bincode');
+    const text = arrive && fl.lost ? (fl.why || 'not delivered') : fl.label, sub = card ? (enc ? 'bincode.encode →' : 'object') : (fl.lost ? (fl.why ? 'the other servers have it' : '') : 'decode ← bincode');
     const w = Math.max(ctx.measureText(text).width, ctx.measureText(sub).width) + 30 * s, h = 52 * s;
     const cy = y + dir * 70 * s - h / 2;
     rrect(x - w / 2, cy, w, h, 12 * s);
