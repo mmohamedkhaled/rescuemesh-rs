@@ -2115,9 +2115,9 @@ impl Node {
             AdminReq::Trace { after } => match &mut self.trace {
                 Some(t) => {
                     let (next, events) = t.read(after);
-                    AdminResp::Trace { enabled: true, next, events }
+                    AdminResp::Trace { enabled: true, next, events, now_ms: now_ms() }
                 }
-                None => AdminResp::Trace { enabled: false, next: after, events: Vec::new() },
+                None => AdminResp::Trace { enabled: false, next: after, events: Vec::new(), now_ms: now_ms() },
             },
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.

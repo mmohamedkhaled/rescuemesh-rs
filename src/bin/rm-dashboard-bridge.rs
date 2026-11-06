@@ -42,10 +42,14 @@ async fn traces(nodes: &[String], after: Vec<u64>) -> Vec<Value> {
     let mut out = Vec::new();
     for (i, addr) in nodes.iter().enumerate() {
         let from = after.get(i).copied().unwrap_or(0);
+        let asked = rescuemesh::util::now_ms();
         out.push(match admin(addr, AdminReq::Trace { after: from }).await {
-            Ok(AdminResp::Trace { enabled, next, events }) => {
+            Ok(AdminResp::Trace { enabled, next, events, now_ms }) => {
+                // The server's clock minus ours, measured at the middle of the round trip.
+                let answered = rescuemesh::util::now_ms();
+                let offset = now_ms as i64 - ((asked + answered) / 2) as i64;
                 let events: Vec<Value> = events.iter().map(|e| json!({"t": e.t_ms, "node": i + 1, "request": e.request.to_string(), "kind": e.kind})).collect();
-                json!({"enabled": enabled, "next": next, "events": events})
+                json!({"enabled": enabled, "next": next, "events": events, "offset_ms": offset, "rtt_ms": answered.saturating_sub(asked)})
             }
             _ => json!({"enabled": false, "next": from, "events": [], "unreachable": true}),
         });
@@ -75,9 +79,13 @@ async fn execute(input: Input) -> Result<Value, String> {
             let id = input.id.ok_or("request ID required")?;
             let op = input.op.ok_or("operation required")?;
             let client = Client::connect(&input.nodes, ClientConfig { timeout_ms: 400, max_timeout_ms: 1_000, deadline_ms: 15_000 });
+            // The exact bytes the middleware puts on each of the three connections.
+            let frame = rescuemesh::net::encode(&Frame::Client(ClientMsg::Request { id, op: op.clone() }));
+            let hex: Vec<String> = (frame.len() as u32).to_be_bytes().iter().chain(frame.iter()).map(|b| format!("{b:02x}")).collect();
+            let sent_ms = rescuemesh::util::now_ms();
             let reply = client.request(id, op).await.map_err(|e| format!("{e:?}"))?;
-            Ok(json!({"id": id, "result": reply.result, "replied_by": reply.replied_by,
-                "latency_ms": reply.latency_us as f64 / 1_000.0, "retries": reply.retries}))
+            Ok(json!({"id": id, "result": reply.result, "replied_by": reply.replied_by, "sent_ms": sent_ms, "done_ms": rescuemesh::util::now_ms(),
+                "latency_ms": reply.latency_us as f64 / 1_000.0, "retries": reply.retries, "frame_hex": hex.join(" "), "frame_bytes": frame.len() + 4}))
         }
         "admin" => {
             let request = input.admin.ok_or("admin operation required")?;

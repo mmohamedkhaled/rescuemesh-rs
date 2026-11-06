@@ -178,6 +178,36 @@ With the updated dashboard running, `python -B dashboard/audit_browser_check.py`
 actual 30-repeat durability variants, condition-preserving CSV export, chart colors, report
 assets and mobile layout, then prints `report.pdf` using optional Playwright/Chromium.
 
+## The wall: six screens in a row
+
+`http://127.0.0.1:8770/` is now the wall. Each lab machine shows its own screen, and the six screens form one long
+picture: a request leaves PC4's screen, crosses the screens in between, and arrives on S1's. Two cables run across
+all six: the server mesh at the top (bids, shared log) and client-to-server RPC at the bottom.
+
+- **Client screens (PC4, PC5, PC6):** send one request, start a load with a countdown that ends when it ends, run a
+  test case, and watch the client middleware: request ID, encoded bytes, the 1 s wait, the first plan, `Take`.
+- **Server screens (S1, S2, S3):** inbox, the six measurements and three bids (the winner lit), planner and claim, and
+  this server's copy of the shared log. A silent server is covered in red stripes.
+- **Messages:** a readable card at the sending socket, turned into bytes (bincode), flown along the cable, turned
+  back into a card at the receiving socket. Messages that a server never received are drawn "not delivered".
+- **Test cases** (client screens): one request step by step, a busy server, a 20 s failure, a victim chosen by the
+  servers, lost and duplicated messages, and a ramp from 16 to 512 users. Each ends with a state check.
+
+Every screen reads the same trace and draws it 3 s behind real time on its own clock. The live server measures each
+server's clock against its own on every poll, so the screens stay in step without the machines' clocks agreeing.
+Only requests sent from the page are drawn slowly, with a caption; during a load, one traced request is drawn every
+two seconds, the same one on every screen.
+
+On one computer, `scripts/live-demo.sh` shows all six in a 3 x 2 grid; the buttons at the top right open one screen.
+On the lab machines, give every page the same screen order, left to right:
+
+```bash
+python3 dashboard/live.py --machine PC4 --nodes host1:7001,host2:7001,host3:7001 --advertise <this machine>:7400 --wall PC4,PC5,PC6,S1,S2,S3
+python3 dashboard/live.py --machine S1  --nodes host1:7001,host2:7001,host3:7001 --wall PC4,PC5,PC6,S1,S2,S3
+```
+
+The earlier single-page view is still at `/classic`.
+
 ## Live view
 
 A separate page that watches three running servers and shows requests moving between them. It starts no servers

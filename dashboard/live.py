@@ -69,6 +69,12 @@ class Live:
         self.fires = collections.deque(maxlen=50)
         self.sequence = int(time.time()) % 100000
         self.check = None
+        self.wall = args.wall.split(',')
+        if sorted(self.wall) != sorted(['S1', 'S2', 'S3', 'PC4', 'PC5', 'PC6']):
+            raise SystemExit('--wall needs the six machines S1,S2,S3,PC4,PC5,PC6 in screen order')
+        # Each server's clock minus this computer's, and the round trip it was measured with.
+        self.offsets, self.rtts = [0, 0, 0], [None, None, None]
+        self.scenario = None
         RUNTIME.mkdir(parents=True, exist_ok=True)
         atexit.register(self.close)
         if self.tags:
@@ -98,7 +104,11 @@ class Live:
                     self.enabled = any(t['enabled'] for t in trace)
                     for i, t in enumerate(trace):
                         self.after[i] = t['next']
+                        if t.get('offset_ms') is not None and (self.rtts[i] is None or t['rtt_ms'] <= max(self.rtts[i], 5) * 2):
+                            self.offsets[i], self.rtts[i] = t['offset_ms'], t['rtt_ms']
                         for e in t['events']:
+                            # The moment it happened, on this computer's clock.
+                            e['lt'] = e['t'] - self.offsets[i]
                             if len(self.events) == self.events.maxlen:
                                 self.first += 1
                             self.events.append(e)
@@ -119,7 +129,7 @@ class Live:
             t, old_total, old_jobs = self.last
             if now - t >= 1:
                 self.rate = max(0.0, (total - old_total) / (now - t))
-                self.shares = [max(0, a - b) for a, b in zip(jobs, old_jobs)]
+                self.shares = [round(max(0, a - b) / (now - t)) for a, b in zip(jobs, old_jobs)]
                 self.last = (now, total, jobs)
         else:
             self.last = (now, total, jobs)
@@ -133,7 +143,9 @@ class Live:
                 self.finish(load)
             return dict(machine=machine_info(self.machine), nodes=self.status, enabled=self.enabled, error=self.error, rate=round(self.rate, 1), total=self.total, shares=self.shares,
                         events=events, next=self.first + start + len(events),
-                        loads=[{k: v for k, v in l.items() if not k.startswith('_')} for l in self.loads[-6:]], check=self.check, now=time.time() * 1000)
+                        loads=[{k: v for k, v in l.items() if not k.startswith('_')} for l in self.loads[-6:]], check=self.check, now=time.time() * 1000,
+                        wall=self.wall, offsets=self.offsets, rtts=self.rtts, tags=self.tags, fires=list(self.fires)[-12:],
+                        scenario={k: v for k, v in self.scenario.items() if not k.startswith('_')} if self.scenario else None)
 
     def finish(self, load):
         if load['status'] != 'running' or load['_proc'].poll() is None:
@@ -173,7 +185,8 @@ class Live:
             share = max(1, users // len(self.tags))
             proc, directory = self.spawn_load(share, seconds, 'load', think_ms=think_ms, resources=100, tag=tag)
             with self.lock:
-                self.loads.append(dict(machine=f'PC{tag}', users=share, seconds=seconds, started=time.time(), status='running', _proc=proc, _dir=directory))
+                now = time.time()
+                self.loads.append(dict(machine=f'PC{tag}', users=share, seconds=seconds, started=now, ends=now + seconds + 1, status='running', _proc=proc, _dir=directory))
         return {'ok': True}
 
     def fire(self, data):
@@ -186,13 +199,19 @@ class Live:
         with self.lock:
             self.sequence += 1
             seq = self.sequence * TRACED
-            tag = random.choice(self.tags) if self.tags else 0
+            wanted = int(data.get('tag', 0))
+            tag = wanted if wanted in self.tags else random.choice(self.tags) if self.tags else 0
         if not tag:
             raise ValueError('a server machine sends no requests; send it from a client machine')
         client = (tag << 56) | 7
         spec = dict(reporter=client, category=category, zone=zone, severity=severity, created_ms=int(time.time() * 1000), ttl_ms=600000)
         result = self.bridge('request', id=dict(client=client, seq=seq), op=dict(SubmitIncident=spec), timeout=40)
-        return dict(request=f'{client:x}:{seq}', latency_ms=result.get('latency_ms'), retries=result.get('retries'), replied_by=result.get('replied_by'))
+        out = dict(request=f'{client:x}:{seq}', machine=f'PC{tag}', category=category, zone=zone, severity=severity, latency_ms=result.get('latency_ms'),
+                   retries=result.get('retries'), replied_by=result.get('replied_by'), sent_ms=result.get('sent_ms'), done_ms=result.get('done_ms'),
+                   frame_hex=result.get('frame_hex'), frame_bytes=result.get('frame_bytes'))
+        with self.lock:
+            self.fires.append(out)
+        return out
 
     def control(self, data):
         action, node, ms = data.get('action'), int(data.get('node', 0)), int(data.get('ms', 8000))
@@ -201,10 +220,59 @@ class Live:
         if action == 'silence':
             req = dict(Silence=dict(duration_ms=ms))
         elif action == 'slow':
-            req = dict(Slow=dict(duration_ms=ms, delay_ms=60))
+            req = dict(Slow=dict(duration_ms=ms, delay_ms=int(data.get('delay_ms', 60))))
+        elif action == 'burn':
+            req = dict(Burn=dict(threads=int(data.get('threads', 4)), duration_ms=ms))
+        elif action == 'fault':
+            # The servers agree on the victim themselves; any server may propose it.
+            return self.bridge('admin', admin=dict(Fault=dict(victim=None, duration_ms=ms)))
+        elif action == 'chaos':
+            req = dict(Chaos=dict(drop_permille=int(data.get('drop', 100)), dup_permille=int(data.get('dup', 100)), duration_ms=ms))
+            for n in (1, 2, 3):
+                self.bridge('admin', node=n, admin=req)
+            return {'ok': True}
         else:
             raise ValueError('unknown action')
         return self.bridge('admin', node=node, admin=req)
+
+    def busiest(self):
+        with self.lock:
+            shares = list(self.shares)
+            status = list(self.status)
+        alive = [i for i in range(3) if status[i] and not status[i].get('silent')]
+        return 1 + max(alive or [1], key=lambda i: shares[i])
+
+    def start_scenario(self, data):
+        name = data.get('name')
+        if name not in SCENARIOS:
+            raise ValueError('unknown scenario')
+        if not self.tags:
+            raise ValueError('start a scenario from a client machine')
+        with self.lock:
+            if self.scenario and self.scenario['state'] == 'running':
+                raise ValueError('a scenario is already running')
+            title, steps = SCENARIOS[name]
+            self.scenario = dict(name=name, title=title, steps=[dict(text=t, at=None) for _, t, _ in steps], step=-1, state='running', started=time.time(), note=None)
+        threading.Thread(target=self.run_scenario, args=(steps,), daemon=True).start()
+        return {'ok': True}
+
+    def run_scenario(self, steps):
+        start = time.time()
+        try:
+            for i, (at, _, action) in enumerate(steps):
+                time.sleep(max(0, start + at - time.time()))
+                with self.lock:
+                    self.scenario['step'] = i
+                    self.scenario['steps'][i]['at'] = time.time()
+                note = action(self) if action else None
+                if note:
+                    with self.lock:
+                        self.scenario['note'] = note
+            with self.lock:
+                self.scenario['state'] = 'done'
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            with self.lock:
+                self.scenario.update(state='failed', note=str(exc))
 
     def run_check(self):
         with self.lock:
@@ -222,10 +290,70 @@ class Live:
         threading.Thread(target=work, daemon=True).start()
         return {'ok': True}
 
+    def check_now(self):
+        self.run_check()
+        for _ in range(60):
+            time.sleep(.5)
+            with self.lock:
+                if self.check and self.check.get('status') != 'checking':
+                    return f"Servers compared: {self.check.get('compared', 0)}, state {self.check['status']}"
+        return 'The check did not answer'
+
     def close(self):
         for proc in self.children:
             if proc.poll() is None:
                 proc.terminate()
+
+
+def _load(users, seconds):
+    return lambda live: live.start_load(dict(users=users, seconds=seconds)) and None
+
+
+def _control(action, ms, node=None, **extra):
+    def run(live):
+        n = node or live.busiest()
+        live.control(dict(action=action, node=n, ms=ms, **extra))
+        return f'S{n} chosen' if action in ('silence', 'slow', 'burn') else None
+    return run
+
+
+def _fire(live):
+    live.fire(dict(category='LabIncident', severity=4, tag=live.tags[0]))
+
+
+# (seconds after the start, what the screen says, what is done). Only existing controls are used.
+SCENARIOS = {
+    'one': ('One request, step by step', [
+        (0, 'One client sends request to all three servers', _fire),
+        (1, 'Watch: marshalling, bidding, the claim, the plan, Take and the shared log', None)]),
+    'busy': ('One server is busy', [
+        (0, 'Normal load: 48 users for 40 s. The three bids are about the same', _load(48, 40)),
+        (10, 'The busiest server now takes 80 ms longer per plan for 20 s', _control('slow', 20000, delay_ms=80)),
+        (12, 'Its service time rises, so its bid costs more and the others win the work', None),
+        (30, 'The slowdown ends; its service time fades and it wins work again', None),
+        (42, 'Check: do the three servers hold the same state?', lambda live: live.check_now())]),
+    'outage': ('A server fails for 20 s', [
+        (0, 'Normal load: 48 users for 45 s', _load(48, 45)),
+        (10, 'The busiest server goes silent for 20 s: it ignores all traffic', _control('silence', 20000)),
+        (11, 'Clients still get answers: the other two servers bid without it', None),
+        (30, 'It returns and catches up from the shared log before it takes work', None),
+        (47, 'Check: do the three servers hold the same state?', lambda live: live.check_now())]),
+    'agreed': ('The servers choose the victim', [
+        (0, 'Normal load: 48 users for 35 s', _load(48, 35)),
+        (8, 'Ask the servers to agree on a victim themselves: no coordinator picks it', _control('fault', 8000)),
+        (9, 'The agreed server is silent for 8 s; the other two continue', None),
+        (37, 'Check: do the three servers hold the same state?', lambda live: live.check_now())]),
+    'chaos': ('Lost and duplicated messages', [
+        (0, 'Normal load: 48 users for 35 s', _load(48, 35)),
+        (8, 'Every server now drops 10% of its server-to-server messages and sends 10% twice, for 15 s', _control('chaos', 15000, node=1, drop=100, dup=100)),
+        (9, 'Lost bids wait for the bid window, copies are recognised; requests still finish once', None),
+        (37, 'Check: do the three servers hold the same state?', lambda live: live.check_now())]),
+    'ramp': ('From 16 to 512 users', [
+        (0, '16 users for 15 s', _load(16, 15)),
+        (17, '128 users for 15 s', _load(128, 15)),
+        (34, '512 users for 20 s: answers take longer than the 1 s wait, so clients resend', _load(512, 20)),
+        (56, 'Check: do the three servers hold the same state?', lambda live: live.check_now())]),
+}
 
 
 def machine_info(machine):
@@ -261,7 +389,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == '/api/live':
             return self.output(self.live.snapshot(int(parse_qs(url.query).get('after', ['0'])[0])))
-        files = {'/': ('live.html', 'text/html; charset=utf-8'), '/live.js': ('live.js', 'text/javascript; charset=utf-8'), '/live.css': ('live.css', 'text/css; charset=utf-8'),
+        files = {'/': ('wall.html', 'text/html; charset=utf-8'), '/wall.js': ('wall.js', 'text/javascript; charset=utf-8'), '/wall.css': ('wall.css', 'text/css; charset=utf-8'),
+                 '/classic': ('live.html', 'text/html; charset=utf-8'), '/live.js': ('live.js', 'text/javascript; charset=utf-8'), '/live.css': ('live.css', 'text/css; charset=utf-8'),
                  '/favicon.svg': ('favicon.svg', 'image/svg+xml')}
         if url.path in files:
             name, mime = files[url.path]
@@ -275,7 +404,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get('Content-Length', 0))
             data = json.loads(self.rfile.read(min(size, 65536)) or b'{}')
-            routes = {'/api/live/fire': self.live.fire, '/api/live/control': self.live.control, '/api/live/load': self.live.start_load}
+            routes = {'/api/live/fire': self.live.fire, '/api/live/control': self.live.control, '/api/live/load': self.live.start_load,
+                      '/api/live/scenario': self.live.start_scenario}
             path = urlparse(self.path).path
             if path == '/api/live/check':
                 return self.output(self.live.run_check())
@@ -295,6 +425,7 @@ def main():
     parser.add_argument('--advertise', help='host:port the servers use to reach resources on this machine (lab only)')
     parser.add_argument('--listen', default='0.0.0.0', help='address the resource listeners bind to, with --advertise')
     parser.add_argument('--resource-clients', type=int, default=300)
+    parser.add_argument('--wall', default='PC4,PC5,PC6,S1,S2,S3', help='the six screens from left to right, the same on every machine')
     args = parser.parse_args()
     Handler.live = Live(args)
     # A plain `kill` must also stop the load this page started.

@@ -598,6 +598,8 @@ pub enum AdminResp {
         enabled: bool,
         next: u64,
         events: Vec<TraceEvent>,
+        /// This server's clock when it answered, in ms, so that a viewer can place `t_ms` in its own time.
+        now_ms: u64,
     },
 }
 
