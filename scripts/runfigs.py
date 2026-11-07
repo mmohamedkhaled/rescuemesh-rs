@@ -147,12 +147,13 @@ def recovery_facts(run):
         if me is None or t < end:
             continue
         if f["lag_at_return"] is None:
-            top = max(int(r["commit"]) for r in rows.values())
+            top = max(int(r["chosen_upto"]) for r in rows.values())
             f["lag_at_return"] = top - int(me["applied"])
         if f["ready"] is None and me["ready"] == "1" and me["silent"] == "0":
             f["ready"] = t
-        lead = [r for n, r in rows.items() if r["role"] == "leader" and n != victim]
-        if f["eligible"] is None and lead and str(victim) in lead[0]["eligible"]:
+        # A silent node's own view is stale, so read eligibility from a peer that is running.
+        peers = [r for n, r in rows.items() if n != victim and r["silent"] == "0"]
+        if f["eligible"] is None and peers and str(victim) in peers[0]["eligible"]:
             f["eligible"] = t
     done = [float(r["start_ms"]) / 1000 + int(r["latency_us"]) / 1e6 for r in req if r["ok"] == "1" and r["worker"] == str(victim)]
     after = [t for t in done if t >= end]
@@ -163,7 +164,7 @@ def recovery_facts(run):
 def convergence(run, path, title):
     """A node is silenced, returns, replays what it missed, and only then takes work again.
 
-    Top: completions per second by worker. Middle: how many committed log entries each node is
+    Top: completions per second by worker. Middle: how many chosen log slots each node is
     behind the most advanced one. Bottom: the returning node's state (silent, catching up, caught up
     but not yet eligible, eligible).
     """
@@ -181,21 +182,21 @@ def convergence(run, path, title):
         by_t.setdefault(float(r["t_ms"]) / 1000, {})[int(r["node"])] = r
     ts = sorted(by_t)
     for n in (1, 2, 3):
-        pts = [(t, max(int(r["commit"]) for r in by_t[t].values()) - int(by_t[t][n]["applied"])) for t in ts if n in by_t[t]]
+        pts = [(t, max(int(r["chosen_upto"]) for r in by_t[t].values()) - int(by_t[t][n]["applied"])) for t in ts if n in by_t[t]]
         axes[1].plot([p[0] for p in pts], [p[1] for p in pts], color=NODE_COLORS[n], label=f"node {n}")
     axes[1].set_ylabel("log entries behind\nthe most advanced node")
     axes[1].set_yscale("symlog", linthresh=10)
     v = f["victim"]
     states = []
     for t in ts:
-        me, lead = by_t[t].get(v), [r for n, r in by_t[t].items() if r["role"] == "leader" and n != v]
+        me, peers = by_t[t].get(v), [r for n, r in by_t[t].items() if n != v and r["silent"] == "0"]
         if me is None:
             continue
         if me["silent"] == "1":
             s = 0
         elif me["ready"] != "1":
             s = 1
-        elif lead and str(v) not in lead[0]["eligible"]:
+        elif peers and str(v) not in peers[0]["eligible"]:
             s = 2
         else:
             s = 3

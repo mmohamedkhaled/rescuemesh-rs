@@ -29,7 +29,7 @@ FIG = os.path.join(OUT, "figures")
 os.makedirs(FIG, exist_ok=True)
 BIN = os.environ.get("RM_BIN", "target/release")
 COLORS = {"metric": "#2a78d6", "random": "#eb6834", "static": "#7a7a7a", "fsync": "#2a78d6", "no-fsync": "#eb6834",
-          "leader": "#2a78d6", "worker": "#eb6834"}
+          "any": "#2a78d6", "worker": "#eb6834"}
 
 
 def aggregate(exp):
@@ -325,20 +325,20 @@ if rows:
     bars(rows, "share3", "share of work on the CPU-loaded peer", "Real CPU load on one peer: work it received", "cpuload_share.png")
     bars(rows, "p95_ms", "p95 latency (ms)", "Real CPU load on one peer: tail latency", "cpuload_p95.png")
 
-# ----- Scenario 3, server failure: coordinator against worker, and outage length -----
+# ----- Scenario 3, server failure: busiest worker against a random peer, and outage length -----
 rows = aggregate("victim")
 if rows:
     groups = [(r["label"], COLORS.get(r["label"]), r) for r in sorted(rows, key=lambda r: r["label"])]
-    small_multiples(groups, [("max_gap_ms", "longest gap without a completion (ms)"), ("coordinator_gap_ms", "time without a coordinator (ms)"),
+    small_multiples(groups, [("max_gap_ms", "longest gap without a completion (ms)"),
                              ("p99_during_fault_ms", "p99 latency during the failure (ms)"), ("reassignments", "requests reassigned")],
-                    "10 s silence of the coordinator vs a worker, 32 users (95% CI)", "victim.png", xlabel="silenced node")
+                    "10 s silence of the busiest worker vs a random peer, 32 users (95% CI)", "victim.png", xlabel="silenced node")
     for r in rows:
         KEY.append(("Server failure", f"silent {r['label']}: longest gap {r['max_gap_ms']:.0f} ± {r['max_gap_ms_ci']:.0f} ms, "
                                       f"{r['failed']:.0f} failed requests, p99 during fault {r['p99_during_fault_ms']:.0f} ms"))
-    for who in ("leader", "worker"):
+    for who, name in (("worker", "busiest worker"), ("any", "random peer")):
         runs = run_dirs("victim", who)
         if runs:
-            runfigs.convergence(runs[0], os.path.join(FIG, f"victim_{who}_timeline.png"), f"10 s silence of the {who}, 32 users")
+            runfigs.convergence(runs[0], os.path.join(FIG, f"victim_{who}_timeline.png"), f"10 s silence of the {name}, 32 users")
 
 runs_f = raw("failure")
 if runs_f:
@@ -352,7 +352,7 @@ if runs_f:
     axes[0].set_title("longest gap without a completion (ms)", fontsize=9, loc="left")
     axes[1].set_title("returning node: rejoin to caught up (ms)", fontsize=9, loc="left")
     for ax in axes:
-        ax.set_xlabel("how long the coordinator was silent (s)")
+        ax.set_xlabel("how long the peer was silent (s)")
         ax.grid()
     axes[0].legend()
     fig.suptitle("Every failure run against its outage length", x=0.01, ha="left")
@@ -361,7 +361,7 @@ rows = aggregate("failure")
 if rows:
     rows.sort(key=lambda r: r["users"])
     bars(rows, "coordinator_gap_ms", "time without a coordinator (ms)", "Election overhead per failure: leaderless time", "failure_election_gap.png")
-    bars(rows, "vote_msgs", "vote messages per run", "Election overhead per failure: vote messages", "failure_vote_msgs.png")
+    bars(rows, "vote_msgs", "Paxos phase 1 messages per run", "Log agreement overhead per failure: phase 1 messages", "failure_vote_msgs.png")
 
 # ----- Scenario 4, server recovery: convergence against outage length -----
 rows = aggregate("convergence")
@@ -391,7 +391,7 @@ if rows:
                                        f"replicas identical in {ok}/{len(same)} runs"))
         runs = run_dirs("convergence", r["label"])
         if runs:
-            runfigs.convergence(runs[0], os.path.join(FIG, f"convergence_{r['label']}.png"), f"Coordinator silent {r['label'][1:]} s, 32 users: rejoin and catch-up")
+            runfigs.convergence(runs[0], os.path.join(FIG, f"convergence_{r['label']}.png"), f"Busiest worker silent {r['label'][1:]} s, 32 users: rejoin and catch-up")
 
 # ----- Scenario 6, scale and stress: the views the plain lines do not show -----
 rows = aggregate("scale")
@@ -442,9 +442,9 @@ if rows:
         fig, ax = plt.subplots(figsize=(6.4, 4))
         x = range(len(rs))
         bottom = [0.0] * len(rs)
-        for col, name, color in (("append_bytes", "log replication (Raft append)", runfigs.NODE_COLORS[1]),
+        for col, name, color in (("append_bytes", "shared log (Paxos phase 2, learning, catch-up)", runfigs.NODE_COLORS[1]),
                                  ("bid_bytes", "worker election (bids)", runfigs.NODE_COLORS[2]),
-                                 ("vote_bytes", "coordinator election (votes)", runfigs.NODE_COLORS[3])):
+                                 ("vote_bytes", "shared log (Paxos phase 1)", runfigs.NODE_COLORS[3])):
             v = [r[col] / max(r["completed"], 1) for r in rs]
             ax.bar(x, v, bottom=bottom, color=color, label=name, edgecolor="white", width=0.65)
             bottom = [b + y for b, y in zip(bottom, v)]
@@ -457,7 +457,7 @@ if rows:
         finish(fig, "scale_bytes_per_request.png")
         b = rs[-1]
         KEY.append(("Election overhead", f"at {b['users']:.0f} users: {b['bid_msgs'] / max(b['completed'], 1):.1f} bid messages and "
-                                         f"{b['bid_bytes'] / max(b['completed'], 1):.0f} bid bytes per request; {b['elections']:.1f} coordinator elections per run"))
+                                         f"{b['bid_bytes'] / max(b['completed'], 1):.0f} bid bytes per request"))
     # How tight the estimates are: 95% CI half-width as a share of the mean.
     fig, ax = plt.subplots(figsize=(6.4, 4))
     for label, rs in groups.items():

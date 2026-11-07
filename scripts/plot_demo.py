@@ -6,7 +6,7 @@
 Writes <dir>/figures/:
   1_normal.png       who wins each election while the load steps 4 -> 24 -> 64 -> 8 users
   2_imbalance.png    node 3 is slowed: its bid cost rises and it stops winning
-  3_4_failure.png    the coordinator goes silent, the others carry on, it returns, catches up,
+  3_4_failure.png    the busiest worker goes silent, the others carry on, it returns, catches up,
                      becomes eligible and takes work again
   6_scale.png        throughput and p99 latency against users (95% CI over 3 runs)
 """
@@ -39,7 +39,7 @@ if run("imbalance"):
     for node, inside, outside in runfigs.share_in_windows(run("imbalance")):
         print(f"  node {node} won {inside:.0%} of incidents while slow and {outside:.0%} otherwise")
 if run("failure"):
-    f = runfigs.convergence(run("failure"), os.path.join(FIG, "3_4_failure.png"), "3-4. Coordinator failure and recovery")
+    f = runfigs.convergence(run("failure"), os.path.join(FIG, "3_4_failure.png"), "3-4. Worker failure and recovery")
     if f:
         rel = lambda k: "not seen" if f[k] is None else f"{f[k] - f['silence_end']:+.2f} s"
         print(f"  node {f['victim']} silent {f['silence_start']:.1f}-{f['silence_end']:.1f} s; {f['lag_at_return']} entries behind on return; "

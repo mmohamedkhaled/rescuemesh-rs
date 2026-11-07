@@ -26,7 +26,7 @@
 #   dynamic     load rises and falls in steps (ramp); which peers win the elections as it changes
 #   hotspot     a slowness that moves from node 1 to 2 to 3; the elections follow it away
 #   dose        how strongly the policy reacts to a slow peer: slow-node delay 0..200 ms
-#   victim      a silent coordinator against a silent worker: which failure costs more
+#   victim      a silent busiest worker against a silent peer drawn at random: which failure costs more
 #   convergence outage of 2..20 s: recovery time and replayed entries against outage length
 #   stress      beyond the scale range (128..1024 users): where it saturates, and whether it fails
 #
@@ -212,9 +212,9 @@ if want dose; then
 fi
 
 if want victim; then
-  # Scenario "server failure": the same 10 s silence hits the coordinator or a worker.
+  # Scenario "server failure": the same 10 s silence hits the busiest worker or a peer drawn from the seed.
   fresh
-  for who in leader worker; do
+  for who in worker any; do
     for run in $(seq 1 $DEMO_RUNS); do
       load run --policy metric --effort "$EFFORT" --users 32 --duration 24 --warmup 2 \
         --silence-at 4 --silence-node "$who" --silence-ms 10000 \
@@ -225,13 +225,13 @@ if want victim; then
 fi
 
 if want convergence; then
-  # Scenario "server recovery": the coordinator is silent for 2..20 s; how long does the returning
+  # Scenario "server recovery": the busiest worker is silent for 2..20 s; how long does the returning
   # node take to replay what it missed, and how much was there to replay?
   fresh
   for secs in $OUTAGES; do
     for run in $(seq 1 $DEMO_RUNS); do
       load run --policy metric --effort "$EFFORT" --users 32 --duration $(( secs + 14 )) --warmup 2 \
-        --silence-at 4 --silence-node leader --silence-ms $(( secs * 1000 )) \
+        --silence-at 4 --silence-node worker --silence-ms $(( secs * 1000 )) \
         --sample-ms 100 --seed "$run" --run "$run" --label "s${secs}" --out "$OUT/convergence/s${secs}_r${run}"
       sleep 3
     done
@@ -239,7 +239,7 @@ if want convergence; then
 fi
 
 if want stress; then
-  # Beyond the scale range: closed-loop users until the coordinator saturates.
+  # Beyond the scale range: closed-loop users until the cloud saturates.
   fresh
   for users in $STRESS_USERS; do
     for run in $(seq 1 $DEMO_RUNS); do
