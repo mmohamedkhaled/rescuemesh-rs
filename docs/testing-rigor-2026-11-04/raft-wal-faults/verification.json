@@ -1,0 +1,55 @@
+{
+  "status": "passed",
+  "results": [
+    {
+      "status": "passed",
+      "engine": "raft",
+      "operation": "write",
+      "errno": "EIO",
+      "fault_events": 3,
+      "faulted_nodes": 3,
+      "successful_new_submits_during_all_node_storage_failure": 0,
+      "acknowledged_result_survived": true,
+      "scope": "Local native consensus nodes, scoped injected storage syscall errors and actual original-WAL process restart. Not power loss."
+    },
+    {
+      "status": "passed",
+      "engine": "raft",
+      "operation": "write",
+      "errno": "ENOSPC",
+      "fault_events": 3,
+      "faulted_nodes": 3,
+      "successful_new_submits_during_all_node_storage_failure": 0,
+      "acknowledged_result_survived": true,
+      "scope": "Local native consensus nodes, scoped injected storage syscall errors and actual original-WAL process restart. Not power loss."
+    },
+    {
+      "status": "passed",
+      "engine": "raft",
+      "operation": "sync",
+      "errno": "EIO",
+      "fault_events": 3,
+      "faulted_nodes": 3,
+      "successful_new_submits_during_all_node_storage_failure": 0,
+      "acknowledged_result_survived": true,
+      "scope": "Local native consensus nodes, scoped injected storage syscall errors and actual original-WAL process restart. Not power loss."
+    },
+    {
+      "status": "passed",
+      "engine": "raft",
+      "operation": "sync",
+      "errno": "ENOSPC",
+      "fault_events": 3,
+      "faulted_nodes": 3,
+      "successful_new_submits_during_all_node_storage_failure": 0,
+      "acknowledged_result_survived": true,
+      "scope": "Local native consensus nodes, scoped injected storage syscall errors and actual original-WAL process restart. Not power loss."
+    }
+  ],
+  "source_sha256": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
+  "binary_sha256": {
+    "rm-node": "4ab6b430c1e28ca6133b27ac444115a37023ea11060430976a3405274e026389",
+    "rm-history": "f8d12cca1b69235002a819a23579a511f1cd4666a917e464ae82aaefe791e935",
+    "rm-ctl": "adf9d33963148882f051a0f2f1e626b908d7bf69a10936a37f318ae736dd133b"
+  }
+}

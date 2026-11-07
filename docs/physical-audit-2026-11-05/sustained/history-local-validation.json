@@ -1,0 +1,113 @@
+{
+  "status": "passed",
+  "results": [
+    {
+      "status": "passed",
+      "engine": "raft",
+      "scenario": "baseline",
+      "seed": 1,
+      "keys": 4,
+      "read_routing": "multicast",
+      "operations": 28,
+      "uncertain_submits": 0,
+      "stale_read_negative_control_caught": true,
+      "restart_contract": "Direct after background recording drains; consensus methods after successful replies",
+      "binaries": {
+        "rm-node": "4ab6b430c1e28ca6133b27ac444115a37023ea11060430976a3405274e026389",
+        "rm-ctl": "adf9d33963148882f051a0f2f1e626b908d7bf69a10936a37f318ae736dd133b",
+        "rm-history": "f8d12cca1b69235002a819a23579a511f1cd4666a917e464ae82aaefe791e935"
+      },
+      "scope": "Local TCP semantic regression; not six-PC performance or general service linearizability"
+    },
+    {
+      "status": "passed",
+      "engine": "raft",
+      "scenario": "wal-restart",
+      "seed": 1,
+      "keys": 4,
+      "read_routing": "multicast",
+      "operations": 44,
+      "uncertain_submits": 0,
+      "stale_read_negative_control_caught": true,
+      "restart_contract": "Direct after background recording drains; consensus methods after successful replies",
+      "binaries": {
+        "rm-node": "4ab6b430c1e28ca6133b27ac444115a37023ea11060430976a3405274e026389",
+        "rm-ctl": "adf9d33963148882f051a0f2f1e626b908d7bf69a10936a37f318ae736dd133b",
+        "rm-history": "f8d12cca1b69235002a819a23579a511f1cd4666a917e464ae82aaefe791e935"
+      },
+      "scope": "Local TCP semantic regression; not six-PC performance or general service linearizability"
+    },
+    {
+      "status": "passed",
+      "engine": "paxos",
+      "scenario": "baseline",
+      "seed": 1,
+      "keys": 4,
+      "read_routing": "single-peer",
+      "operations": 28,
+      "uncertain_submits": 0,
+      "stale_read_negative_control_caught": true,
+      "restart_contract": "Direct after background recording drains; consensus methods after successful replies",
+      "binaries": {
+        "rm-node": "475d98a08f1fb5347008059625ffc3a99b591f9cd2be7432d10a2f60dabd670f",
+        "rm-ctl": "55854a8ea2f27a8981cedd4bf603204910a2660f03605701ff47bb256fd3ca83",
+        "rm-history": "6e313949d085a2bffb2f83348d668bdaa12884043e97606d54589db2ae1471ca"
+      },
+      "scope": "Local TCP semantic regression; not six-PC performance or general service linearizability"
+    },
+    {
+      "status": "passed",
+      "engine": "paxos",
+      "scenario": "wal-restart",
+      "seed": 1,
+      "keys": 4,
+      "read_routing": "single-peer",
+      "operations": 44,
+      "uncertain_submits": 0,
+      "stale_read_negative_control_caught": true,
+      "restart_contract": "Direct after background recording drains; consensus methods after successful replies",
+      "binaries": {
+        "rm-node": "475d98a08f1fb5347008059625ffc3a99b591f9cd2be7432d10a2f60dabd670f",
+        "rm-ctl": "55854a8ea2f27a8981cedd4bf603204910a2660f03605701ff47bb256fd3ca83",
+        "rm-history": "6e313949d085a2bffb2f83348d668bdaa12884043e97606d54589db2ae1471ca"
+      },
+      "scope": "Local TCP semantic regression; not six-PC performance or general service linearizability"
+    },
+    {
+      "status": "passed",
+      "engine": "direct",
+      "scenario": "baseline",
+      "seed": 1,
+      "keys": 4,
+      "read_routing": "single-peer",
+      "operations": 28,
+      "uncertain_submits": 0,
+      "stale_read_negative_control_caught": true,
+      "restart_contract": "Direct after background recording drains; consensus methods after successful replies",
+      "binaries": {
+        "rm-node": "475d98a08f1fb5347008059625ffc3a99b591f9cd2be7432d10a2f60dabd670f",
+        "rm-ctl": "55854a8ea2f27a8981cedd4bf603204910a2660f03605701ff47bb256fd3ca83",
+        "rm-history": "6e313949d085a2bffb2f83348d668bdaa12884043e97606d54589db2ae1471ca"
+      },
+      "scope": "Local TCP semantic regression; not six-PC performance or general service linearizability"
+    },
+    {
+      "status": "passed",
+      "engine": "direct",
+      "scenario": "wal-restart",
+      "seed": 1,
+      "keys": 4,
+      "read_routing": "single-peer",
+      "operations": 44,
+      "uncertain_submits": 0,
+      "stale_read_negative_control_caught": true,
+      "restart_contract": "Direct after background recording drains; consensus methods after successful replies",
+      "binaries": {
+        "rm-node": "475d98a08f1fb5347008059625ffc3a99b591f9cd2be7432d10a2f60dabd670f",
+        "rm-ctl": "55854a8ea2f27a8981cedd4bf603204910a2660f03605701ff47bb256fd3ca83",
+        "rm-history": "6e313949d085a2bffb2f83348d668bdaa12884043e97606d54589db2ae1471ca"
+      },
+      "scope": "Local TCP semantic regression; not six-PC performance or general service linearizability"
+    }
+  ]
+}

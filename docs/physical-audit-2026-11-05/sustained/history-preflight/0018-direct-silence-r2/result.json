@@ -1,0 +1,15 @@
+{
+  "id": "0018-direct-silence-r2",
+  "engine": "direct",
+  "condition": "silence",
+  "repetition": 2,
+  "scenario": "semantic-history",
+  "workers": 2,
+  "node_flags": [
+    "--snapshot-every",
+    "100"
+  ],
+  "status": "failed",
+  "error": "RuntimeError('client history is invalid, inconsistent, incomplete or unavailable')",
+  "cleanup_clean": true
+}

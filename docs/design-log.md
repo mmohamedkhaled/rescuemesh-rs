@@ -26,6 +26,8 @@ earlier one says so in a line starting "Closed" or "Answered".
 | 14 | D63-D68 | The final campaign read; default weights; experiments repeated on a quiet machine; election timeout; six-machine tooling; a local dashboard |
 | 15 | D69 | Open Phase 1 items closed without real machines: a test for D50, a measurement fix, real CPU load, election overhead |
 | 16 | D70-D72 | Local dashboard audit, measurement fixes, and the pre-vote ballot deadline correction |
+| 17 | D73-D76 | Raft replaced by a leaderless shared log (branch `shared-log`; Raft kept at tag `raft-final`): the decision, what changed around it, two bugs found, first measurements |
+| 18 | D77-D83 | The publish-subscribe directory and resource-decided claims (branch `pubsub-middleware`): a full copy on each server kept in step without the log, claims decided by the resource, directory mode |
 
 ---
 
@@ -1177,3 +1179,778 @@ The checkpoint was published first at the user's request, then these remaining c
 **Still outside the evidence.** Six physical machines, independent disks/network links, real
 power-loss durability, live TCP reordering and Phase 2 discovery/P2P/offline behavior remain.
 The team must integrate the analysis into its formal report and add actual member contributions.
+
+---
+
+## 17. Raft replaced by a leaderless shared log (2026-10-31)
+
+Everything in sections 1-16 that mentions a coordinator describes the Raft design, which is kept at
+the git tag `raft-final` (commit 09c328a) and built from the worktree `../rescuemesh-raft` for
+comparisons. The work below is on the branch `shared-log`.
+
+### D73. Raft replaced by a leaderless shared log (2026-10-31)
+**Decision.** The three peers keep one numbered log of commands and apply it in order to the
+unchanged state machine (`sm.rs`), as before. No peer fills the log for the others: the value at
+each position (slot) is decided by its own single-decree Paxos instance among the three peers, and
+any peer may propose the next empty slot. A slot holds a batch of up to 512 commands. A slot is
+final once two of the three have accepted a value for it. Worker election (bidding, D4), the cost
+function, the planner, the client middleware and the workloads are unchanged.
+**Why.** The course instructor requires that the cloud peers have no coordinator or leader of any
+kind, not even one that only orders updates (confirmed by the team on 2026-10-31). Raft has a
+leader by construction, so it had to go.
+**Alternatives considered.**
+- *Keep Raft:* violates the requirement.
+- *Per-record Paxos* (`docs/superpowers/specs/2026-10-31-leaderless-per-record-paxos-design.md`): one
+  Paxos register per record (request, resource, ...). Better under heavy contention, because unrelated
+  records never collide; but it splits the state into records and needs claiming of several records
+  at once (a plan takes several resources), a new recovery and a new consistency check. Much more
+  work and risk four days before the deadline.
+- *"Announce and do":* a peer that takes work tells the others. Two peers can take the same work or
+  the same resource.
+- *"Announce and wait for two OKs" with one-time votes:* a tie gets stuck when one peer is down, and a
+  vote, once given, can never be changed (Paxos's ballots are exactly what fixes this).
+- *Majority locks that expire:* a slow holder overlaps the next one.
+- *Agreement of all three, or Lamport-clock ordering:* stops when one peer fails.
+- *An external database:* a large extra system that hides the part the course grades.
+**What the design keeps.** The deterministic state machine, multi-resource completion as one atomic
+conditional command, recovery by replaying the slots a peer missed, the consistency check at the
+same applied index, and the durability rule of D9 (a `Promise` or `Accepted` is never sent before
+its write is on disk).
+**Expected costs, to confirm or refute** (measured in `docs/raft-vs-shared-log.md`, D76):
+higher latency (two round trips and two disk syncs per slot, against one of each for a Raft
+follower's entry); collisions when several peers propose the same slot; more messages; no "nothing
+commits until a new coordinator is elected" phase when a peer fails; agreement work spread over all
+three peers instead of concentrated on the coordinator.
+**How it was checked.** `src/paxos/tests.rs`: 27 tests (and 6 for its storage), including two randomized ones over 200 seeds
+each (loss 15%, duplication 5%, delay up to 25 ms, random silence, restarts, compaction, and power
+loss on asynchronous disks) that check after every message that no slot is chosen with two values
+and that every node's applied log is a prefix of the others'. Twelve mutations of the critical rules
+(ballot comparisons, durable before reply, adopting the highest accepted value, the gap filler, the
+majority, the readiness bookmark, the lost-disk rule, the empty slot, the snapshot install) each make a test fail; all 47 entries of `tools/mutation_check.py` are caught.
+The 14 end-to-end tests run on real nodes; the four demo scenarios pass on one machine (D76).
+
+### D74. What changed around the shared log (2026-10-31)
+- **The coordinator's jobs run on every ready peer** every 50 ms: suspicion, lease expiry, overdue
+  work, `Gc`, fault injection. Every command is conditional, so copies are harmless; offsets (a
+  second per node ID for `Gc` and the fault timer, twice the lease time for a lease whose plan is
+  another peer's) only keep the copies down.
+- **Failure detection** uses `Alive` (every 50 ms to each peer, carrying `chosen_upto`): a peer heard
+  from not at all for `suspect_ms` (400 ms) is suspected. A node returning from a silence resets its
+  clocks for this; otherwise it suspected both healthy peers at once.
+- **Readiness.** A returning or restarted peer is ready once it has applied what the first peer it
+  hears from had chosen (`chosen_upto` in that peer's `Alive`); that peer and itself are a majority.
+  Until then it votes (its disk is intact) but proposes nothing of its own, bids on nothing and
+  answers no reads. Then `MarkEligible` and bidding, as D11.
+- **Overdue work.** Every eligible peer except the stuck worker opens the round for the next attempt
+  on its own clock. `CallForBids` (D49) existed because only the coordinator noticed overdue work and
+  could not bid on its own; it is no longer needed and was removed. Under the baselines each such
+  peer proposes `Reassign` for the computed winner; a second copy is `Stale`.
+- **Status reads** pass a no-op through the log as a barrier and are answered when it is applied.
+  Reads and resource offers are taken by the peers in turn: the order of the three peers is drawn
+  from a hash of the request ID, and the peer of rank r acts after r x 100 ms. The order changes with
+  every request, so no peer is special.
+- **Lost disk.** A peer that starts with an empty disk while another reports `chosen_upto > 0` votes
+  only after it has caught up from both others and waited 2 s, then refuses ballots below the
+  highest round it has seen, plus one. A stricter test (any slot or round seen) was tried first and
+  misfired on a new cluster, where a proposal sent before the first `Alive` made the others think
+  history existed; the rule is the one in the design. A lost disk can still lose a vote given just
+  before the loss: the same class of limit as `--no-fsync`.
+- **Results keep their shape.** Message counter classes keep their names: `vote_msgs` now counts
+  Paxos phase 1, `append_msgs` phase 2, `Chosen` and catch-up, `snapshot` snapshot transfers, and
+  `ping` also counts `Alive`. In `runs.csv` the Raft-only `elections`, `leader_changes` and
+  `coordinator_gap_ms` are gone, and `proposals`, `slots_lost`, `paxos_rejects`, `gap_fills`,
+  `catchup_slots`, `catchup_snapshots` are added at the end; every other column keeps its name and
+  meaning. In `nodes_timeline.csv` the `role` column became `state` (silent, syncing, ready).
+  `NodeStatus` lost `role`, `term`, `leader`, `commit` and `last_index` and gained `chosen_upto`,
+  `max_slot_seen`, the counters above and `amnesic`.
+- **Removed:** leadership transfer (`AdminReq::Transfer`, `rm-ctl transfer`, `rm-load --transfer-at`),
+  the Raft flags of `rm-node`, the `prevote` experiment, and the election, transfer and cold-start
+  studies. `rm-load --silence-node` takes a node number, `worker` or `any` (a peer drawn from the
+  seed); `leader` is refused with an explanation.
+- **Tests that changed with the design.** The coordinator hand-over test is gone; "service continues
+  while the coordinator is silent" runs once for each peer; "overdue work of the coordinator itself"
+  became "overdue work of any peer" (nodes 1 and 3). New: a returning peer goes from not ready to ready
+  to eligible while the other two are never suspected; a status read sees a completion that came
+  before it; two winners for one request assign once (node-level). Because a slot holds a batch, 300
+  offers and 120 simultaneous requests made only 76 slots, so the test cluster's snapshot interval is
+  100 instead of 300.
+
+### D75. Two defects found while building, both fixed with a test that failed first (2026-10-31)
+- **A status could mix two moments.** The status reported the core's applied index, which counts a
+  slot when the core hands it to the node; the node applies it at the end of the event batch. A
+  status request handled in between showed the new index with the old state's fingerprint, and the
+  end-to-end check reported diverged replicas (1 run in 5 of the periodic-fault test; every
+  replicated counter was equal, only the last `Gc` was missing). The Raft build has the same window,
+  smaller because only the leader's periodic `Gc` could fall into it. Now the status reports the state
+  machine's own index. Test: `status_reports_the_index_its_state_hash_belongs_to`; the end-to-end
+  suite then passed 10 runs in a row.
+- **An empty slot.** A proposer that had given way to another peer's accepted value, and later found
+  no accepted value in a retried phase 1, proposed an empty batch: a slot that applies nothing and
+  leaves the state machine's index behind the log's. It now proposes a no-op. Test:
+  `a_proposer_that_gave_way_never_proposes_an_empty_slot`.
+- **A test that passed for the wrong reason.** The mutation check first missed "majority = 1": in
+  `two_silent_peers_choose_nothing` the remaining node had never heard a peer, so its own acceptor
+  never voted and nothing was chosen anyway. The test now lets the peers hear each other first, and
+  the mutation is caught.
+- **Rules checked twice hide each other.** The full mutation check (45 entries) first caught 41. The
+  four misses were tests that could not see their rule: a Raft entry still pointed at an end-to-end test
+  that no longer runs Raft; the baseline "propose for the winner" path was masked because the winner
+  now notices overdue work itself; the not-ready read gate existed twice, so removing one changed
+  nothing; and the suspicion-clock reset after a silence was masked by readiness timing. Each got a
+  test that isolates it (or the duplicate check was removed), and all 47 entries are now caught.
+
+### D76. First measurements: the shared log against Raft (2026-10-31)
+**What was run.** Both builds on the same laptop through the same scripts, alternating between them,
+5 runs per configuration (quick mode): healthy cluster at 1, 8, 32 and 64 users, one slow peer, one
+CPU-loaded peer, one peer silent for 8 s, one silent for 10 s, periodic agreed faults. 100 runs, no
+failed request, every run consistent. Full method and tables: `docs/raft-vs-shared-log.md`.
+**Results.** Raft is faster everywhere: 27 against 11 req/s for one user (median 33 against 84 ms),
+784 against 279 req/s at 64 users, 280 against 90 with a slow peer, 310 against 93 with a peer silent.
+The shared log needs fewer agreement messages per request under load (2.3 against 7.5 at 64 users,
+because one slot carries a batch), never elects anything (longest gap when a peer fails 251-288 ms,
+against 392 ± 416 ms when Raft's coordinator fails), and a returning peer is ready after 13-15 ms
+against 98-622 ms. Both avoid a slow peer (1% of the work).
+**Why it is slower.** Each slot needs two disk syncs in a row (the promise and the acceptance), and
+syncs take about 11 ms on this laptop's virtual disk, so a request, which needs two slots, pays about
+50 ms of disk before its plan. Under load, each peer also has only one proposal in flight (the
+starting setting of the design), so commands queue behind it; collisions cost less (0.03-0.14 lost
+slots per request).
+**Long pauses.** A few runs of both builds paused for seconds (Raft up to 2.6 s, the shared log up to
+4.1 s, once on a healthy cluster). Every such run also recorded log syncs of 100 ms or more, and no run
+without slow syncs paused that long. The shared log syncs more often and so meets them more often
+(12 of 50 runs against 4 of 50). Correlation, not a proven cause.
+**Tie-break.** Equal rounds are broken by node ID, so in a collision node 3's proposal wins more often.
+It is not a role (node 3 has no duty the others lack, and loses to any higher round), but it is an
+unevenness; the work shares stayed even (about 0.33 each).
+**Open.** Let each peer have a few proposals in flight (the design allows about 4, after measuring),
+and repeat on a machine with a faster disk. Neither has been done yet.
+
+## 18. The directory and resource-decided claims (2026-10-31)
+
+The instructor's sketch for "no coordinator": users and resources are both clients; resources
+register their zone and capabilities in middleware; servers find them there and assign them. This
+section is that middleware. It sits on the shared log of section 17 but does not go through it.
+The design is explained, with an example, in `docs/directory-design.md`.
+
+### D77. The directory: a full copy on each server, kept in step without the log (2026-10-31)
+**Decision.** Each of the three cloud servers keeps the whole directory in memory. Each row has one
+writer, its client. The client adds 1 to its version on every change, sends every update to all
+three servers, and re-sends its full row every 2 s. A server keeps the highest `(incarnation,
+version)` and deletes a row after 6 s without hearing from its client, on its own clock. A server
+that returns after being silent copies a peer's table and waits one heartbeat period.
+**Alternatives.**
+(a) A separate broker process: a single point of failure that decides alone, i.e. a coordinator
+again, which the instructor ruled out.
+(b) Partitioning by zone, each zone with a home server: a per-zone coordinator, which needs
+failover when its server goes silent.
+(c) Every update through the shared log: each one a Paxos round (two round trips and a disk write
+on each server). At 1,000 clients re-sending every 2 s that is 500 rounds per second, competing
+with incident traffic.
+(d) A hybrid, with membership changes (register, leave) through the log and heartbeats in memory:
+more code, and it still needs the expiry argument for clients that stop without a word.
+**Why.** With one writer per row and a version that only goes up, the copies need no agreement
+between servers. Each applies the highest version it has seen, and the heartbeat repairs any lost
+update within one period. The table only finds candidates; the resource decides (D78). So a copy
+that is briefly behind costs at most one refused claim, never a resource given to two requests.
+**Course grounding.** Ch. 2 slide 19 (provider, broker, requester), Ch. 2 slides 10-11 (one service
+on several servers, replicated), Ch. 2 slide 46 (discovery service). Details:
+`docs/directory-design.md` section 8.
+
+### D78. Claims are decided by the resource (2026-10-31)
+**Decision.** A claim goes to the resource's own address, from its directory row. The resource holds
+each item for at most one `(request, attempt)` at a time, for `lease_ms` on its own clock, and
+refuses other requests while it is held. A newer attempt of the same request takes over; an
+attempt lower than one already seen for that request is refused. A release counts only if it names
+the holder. Every change of holder changes the owner's row (availability, version + 1). A plan
+that needs several items claims all of them; if one is refused, it releases the others and plans
+again without that item.
+**Alternative.** Leases in replicated state through the log, as Phase 1 does with resource versions
+(D16): a plan is accepted only if every resource version still matches.
+**Why.** There is one authority per resource, the resource itself, so the servers need no agreement
+about who holds what. The same messages serve a user client that claims a resource directly, the
+"client to resource" path in the instructor's sketch. Leases end on the resource's own clock, so
+no server has to expire them, and a claiming server that dies simply lets them run out.
+**Cost.** A resource must be online to be claimed. A plan costs one extra round trip per owner
+before `Complete` is proposed (to be measured at stage D).
+
+### D79. Incarnations, the attempt rule, and one listener for many simulated resources (2026-10-31)
+- **Incarnation.** The version alone cannot tell a restarted client (version 1 again) from old news.
+  The client's start time in ms is its incarnation, compared before the version. Two live
+  processes with one ID show up as two incarnations that alternate. The higher one is kept, and
+  each update from the lower one is counted and reported to the node's event log. A late message
+  from a client's previous run also counts once; a duplicate registration counts once per heartbeat.
+- **Attempt rule.** An owner remembers the highest attempt it has seen for each request (for
+  `retain_ms`, 60 s). It refuses lower attempts on **all** of its items, not only on the item the
+  newer attempt holds. An attempt number only goes up when the log reassigns the request, so a
+  lower attempt's plan cannot be accepted anyway.
+- **Simulation shortcut.** One `rm-load` process may host many resource clients behind one listener
+  and route claims by client ID. Their rows share `host:port`. Allowed by the project text for
+  simulation, and listed in the known issues.
+
+### D80. Heartbeat 2 s, expiry 6 s (2026-10-31) - values chosen, not yet measured
+**Decision.** Defaults of 2,000 ms between heartbeats and 6,000 ms to expiry (three missed
+heartbeats). Both are command-line flags (`--dir-heartbeat-ms`, `--dir-expiry-ms`, D82).
+**Why these.** Three missed heartbeats before a row is deleted tolerates two lost messages in a row.
+At 1,000 clients, 2 s gives 500 updates per second per server.
+**To do at stage D.** Measure convergence (update until all three servers hold it, with and without
+loss), heartbeat overhead (messages, bytes, CPU per server), and the time a stopped client stays
+visible. Then record the values and the numbers behind them here.
+**Answered (D83), on one laptop.** 0.49 messages and about 50 bytes per second per client per
+server; with 20% loss 88% of updates reach all three within one heartbeat. Both values are kept
+until the run on the physical PCs.
+
+### D81. Found while building the cores (2026-10-31)
+- **Two kinds of remembered keys.** After a `Leave`, a server remembers the key and accepts only a
+  higher one. After an expiry it accepts the same key. A client that was cut off still sends the
+  version it had, and must come back. Both are forgotten after 30 s.
+- **A returning server merges, it does not replace.** It applies each of the peer's rows like an
+  update, so it never takes an older version than the one it has. The peer sends ages ("last heard
+  4,000 ms ago"), not timestamps, so expiry stays on the receiver's own clock (D44).
+- **The plan number (bug found by the randomized test).** Plan 1 of request R fails and releases
+  item X; plan 2 of the same attempt claims X again. If plan 2's claim reached the resource first,
+  the answer was "the same grant"; plan 1's release, arriving next, then ended plan 2's lease
+  without plan 2 knowing. Claims and releases now carry the plan number, and a release counts only
+  if its plan is not older than the holder's. With this check removed, the test finds two requests
+  counting on one item.
+- **A repeated claim gets the time left (bug found by the randomized test).** The first version
+  answered a repeated claim with the full `lease_ms`. A later plan of the same attempt then counted
+  a lease that ended after the resource's. The answer now carries the time left. The claimer
+  counts from its first send, which is never later than the grant. With the full `lease_ms`
+  restored, the test again finds two requests counting on one item.
+- **A failed round releases the unanswered items too,** because a claim can arrive although its
+  answer is lost. A grant that arrives after the round is over is released at once.
+- **Refusals carry the owner's row version and how long the holder has had the item.** With the
+  claimer's own record of when it read the directory, stage D can split refusals into "stale
+  directory" (the hold began before the claimer's read) and "genuinely held" (two claimers at once).
+- **Capabilities are a 64-bit set.** Bits 0-9 are the resource kinds; the rest are free for user
+  skills. It keeps rows small, which matters for the heartbeat overhead.
+- **Tests.** Two randomized tests over 200 seeds each, plus 18 focused tests. Network: delay up to
+  200 ms (which reorders), 10% loss, 5% duplication. Over all seeds, the directory test ignored
+  1,897 older updates, restored 316 tables, expired 2,318 rows and checked 376,327 times that a
+  stopped client was gone. The claim test ran 16,564 rounds that held everything and 29,166 that
+  failed, with 4,858 takeovers, 4,545 superseded refusals and 16,417 lease expiries. Twelve rules
+  were each removed in turn, and a test failed every time (`tools/mutation_check.py`, D82).
+
+### D82. Directory mode: plan from the directory, claim, then propose (2026-10-31)
+**Decision.** A node started with `--resources directory` (the default stays `cloud`) works a request
+like this:
+1. It plans from its own copy of the directory: every resource its owner shows as free, minus those
+   this node is claiming or holds, and minus those refused to this request.
+2. It claims every resource in the plan from its owner (D78).
+3. Once all are granted, it proposes `CompleteClaimed { request, attempt, plan, claimed }`, but only if
+   at least `--claim-margin-ms` (500 ms, at most half the lease) is left on its own count.
+4. The log accepts it if the request is known and not completed and the attempt is current, with one
+   `claimed` entry per plan item and none twice. It checks no resource and keeps no lease: the owners
+   hold them.
+5. The node keeps the leases only if the log now holds this round's plan. It releases them at once if
+   the attempt was replaced, the request is unknown, or another attempt's plan was accepted. A
+   duplicate of its own accepted plan keeps them. A finished request cannot be reassigned (`sm.rs`,
+   `reassign`), so its attempt names the plan that was accepted.
+6. After a refusal, or with too little time left, it releases, waits 10-60 ms, and plans again without
+   the refused resources: at most three more plans (as for a conflict, D50), then a plan that claims
+   nothing and escalates.
+**Why a new command and not a changed `Complete`.** The existing mode keeps exactly the checks of
+D16. `CompleteClaimed` is the last variant of `CmdKind`, so logs and snapshots written before can
+still be read. A plan item names its owner (`resource` is the owner's client ID); the item number is
+in `claimed`, in the log entry. Storing it with the result too would change the state machine's
+layout, and data directories written before could no longer be restored.
+**Why the margin.** A lease starts when the owner grants it, not when the log accepts the plan. The
+default `lease_ms` is 1,000 ms, and a whole request on the shared log takes 645-991 ms at p99 under
+load (D76), so a plan could be accepted after its leases ended. If acceptance still comes after the
+node's own count has run out, it counts a late acceptance and writes an event. The value is a
+setting, to be chosen from measurements on the machines of the final tests together with `lease_ms`
+(`rm-ctl config --lease-ms`). Approved 2026-10-31, as a setting rather than a value the node adjusts
+on its own: simpler, and the PC measurement is needed for the report anyway.
+**Integration.**
+- Directory traffic goes through the same silent switch as everything else (D22). A silent server's
+  copy misses updates and expires its rows; on its return it asks both peers for their tables and
+  merges them (D81).
+- A copy answers queries, and in directory mode its node takes work, only once settled: one
+  heartbeat period after it started or took in a table.
+- A claim's answer is urgent in the event loop: its lease is already running. Directory updates and
+  queries are load.
+- Claims go over one link per resource listener, opened on first use, lossy like the peer links (D20).
+  A claim for an owner the node's copy does not hold counts as refused.
+- Counters: `NetCounters::dir_in`, `dir_out`, `claim`; `NodeStatus::dir_*` and `claims`. Tools:
+  `rm-ctl dir status|query|check`, `rm-load --resource-clients N`, and `rm-audit-log` checks
+  `CompleteClaimed` by attempt.
+**How it was checked.** `tests/directory.rs`: six end-to-end tests on three real nodes (500 clients
+register and every copy answers six queries the same; a silenced server recovers its table; a
+stopped client expires within expiry plus a heartbeat and a leaving one at once; a zone move; two
+claimers, one granted; every resource in an accepted plan was granted to that request and attempt).
+Node tests: a plan the log does not accept releases its leases, an accepted one keeps them, a grant
+with too little time left is given back, a refused resource is left out of the next plan, only a
+settled copy answers. On three local processes (no fsync) with 2,000 resource clients and 16 users:
+924 req/s, no failure, 8,243 claim rounds, 0 late acceptances, and the three copies counted the same
+2,016 rows added, 39,143 changed and 2,016 left. With node 2 silenced for 10 s its copy expired all
+1,016 rows and was restored from a peer on return; `rm-ctl dir check` then showed one hash.
+
+### D83. First measurements of the directory, and a returning copy that answered too early (2026-11-01)
+**What was run.** `tools/dir_measure.sh` in quick mode on one laptop (Apple M4, 10 cores, other
+programs running), all nodes and clients over loopback, fsync on, 5 runs per configuration. Full
+tables and method: `docs/directory-measurements.md`. No network delay is in any of these numbers.
+**Results.**
+- Query, first of three answers: under 0.2 ms for zone and capability queries at up to 5,000 clients;
+  "who is online" at 5,000 clients 0.68 ms at p50 (it returns every row).
+- Convergence: 0.38 ms without loss. With 20% of the client's messages lost per server, 49% of
+  updates at once, 39% at the next heartbeat (2 s), 12% later: what the rules predict (51%, 11.5%).
+- A server silenced for 20 s loses every row; on its return its hash matches its peers' after 11 ms
+  (it merges their tables), and it answers again one heartbeat (2,008 ms) later.
+- Heartbeats: 0.49 messages per second per client per server, 101 bytes each; at 5,000 clients
+  0.25 MB/s and about 1.2% of one core more per server.
+- Claims: a user claiming directly 0.07 ms at p50. Servers in incident service: 0.14-0.20 ms to hold
+  every item; 0.4-1.3% of requests planned again after a refusal; almost every refusal was two
+  claimers at once (11.0 of 11.2, 38.8 of 40.4 per run), not a stale copy.
+- Incident service, before (the shared-log build) and after (this build in cloud and in directory
+  mode): no difference within the confidence intervals at 16 and 64 users, no failed request. In
+  cloud mode the log rejects 52-226 plans per run for a resource taken first; in directory mode the
+  resource refuses at once instead (11-40 per run).
+**Late acceptances.** 5, all in one run that paused for 3.7 s with three disk syncs of 100 ms or
+more: plans claimed before the pause were accepted after their 1 s leases ended. The margin cannot
+cover a pause longer than the lease; the counter reports it.
+**A bug found by the recovery measurement.** A copy returning from a silence counted as settled
+until a peer's table arrived, a few milliseconds in which it held only unexpired rows and would
+have answered queries from them (two of five runs showed "settled" 4-5 ms after the silence). It is
+now marked behind for one heartbeat as soon as the silence ends (`Directory::mark_behind`), as the
+design says. `node::tests::a_copy_returning_from_a_silence_answers_no_query_for_a_heartbeat` fails
+without it, and the mutation check has the entry. The recovery numbers above are from after the fix.
+**Also added.** Refusals are split into "stale directory" (the holder had the resource before the
+server read its copy) and "two claimers at once"; `runs.csv` has the claim counters as its last
+columns; `rm-dirbench` runs each measurement.
+**Values.** Heartbeat 2 s, expiry 6 s, margin 500 ms, lease 1 s are kept. The margin and the lease
+must be set from the run on the physical PCs, where claims and log rounds include the network.
+
+## 19. Choosing the worker without the log (2026-11-01)
+
+In a meeting on 2026-11-01 the instructor said that choosing the worker needs no coordination step:
+every server announces its cost by bidding, the lowest cost is then known to all, and **the server
+that knows it is the cheapest starts planning right away**, with no further round to confirm the
+assignment. When a server is detected as crashed, the others re-bid its requests. A shared log is
+still wanted, so that a server returning from a failure can catch up. Until then the log sat between
+winning the bid and starting to plan (`Assign`, D73), and between finishing and answering
+(`CompleteClaimed`, D82). The work is on the branch `direct-bidding`; the tag `log-in-path` keeps the
+build before it, for comparison. It applies in directory mode (`--resources directory`); cloud mode
+keeps the path of section 17 (D92). How it works, in one place: `src/node/direct.rs`.
+
+### D84. The cheapest bidder starts planning at once (2026-11-01)
+**Decision.** Bidding is unchanged (the cost, the 20 ms window, the winner rule of D4), with two
+differences. The candidates are this server's own list of working servers (D88), not the log's
+eligible set; and the server that decides it has won enqueues the plan at once. In directory mode
+`Assign`, `Reassign` and `CompleteClaimed` are no longer proposed. A bid also carries the server the
+attempt leaves out, because no log record names the previous worker any more; a server that has not
+suspected it yet can then join (D88). A server bids only if it holds the incident, that is, if it
+received the client's multicast: it needs a waiting connection to send its plan to anyway. Bids that
+arrive before the multicast are kept and used when it arrives. `Policy::StaticId` and
+`Policy::Random` work the same way: the winner computed from the server's own list starts at once.
+**Why.** The instructor's model; the log round before planning was the step he objected to.
+**Alternative.** Keep `Assign` (the tag `log-in-path`): a winner is certain, but every request pays
+two Paxos rounds (two disk syncs each, D76) before its plan starts.
+**How it was checked.** `node::direct::tests`: the winner starts without any log entry being
+applied; early bids are kept; the baselines start the winner of the server's own list. End to end:
+`tests/direct.rs::every_request_ends_with_exactly_one_taken_plan`. Measured: D94.
+
+### D85. A late bid is not ignored: a cheaper one stops the plan in progress (2026-11-01)
+**Decision.** After deciding, a server keeps the round open until the request is confirmed. A bid
+for the same attempt that arrives after the decision makes it compute the winner again over every bid
+it now knows, with the same rule. If it was planning and the new winner is another server, it stops
+(D91) and releases its claims. Adding bids can only move the win to the new bidder (the minimum of a
+larger set is the old minimum or the new element), so a server that decided another server won can
+never become the winner through a late bid. **Builder's call:** a plan already sent to the client is
+not stopped; the client decides (D86). Bids that arrive from a suspected server are not counted.
+**Why.** Bids go over TCP, so one is lost only when a link is down; the real case is a late bid (a
+busy server, a slow network, or the request reaching the servers at different times).
+**Alternatives.** (a) Wait for every bid unless that server is suspected: fewer duplicates, but
+requests wait up to 400 ms while a server is failing. (b) Let both plan and keep whichever finishes
+first: late bids mostly come from busy servers, and duplicate work makes them busier.
+**How it was checked.** `a_cheaper_late_bid_stops_a_queued_job`, `..._a_running_job`,
+`a_late_bid_does_not_stop_a_plan_already_sent`, and the property test
+`a_server_that_decided_another_won_never_wins_through_a_late_bid` (2,000 random bid sets). End to
+end, `late_bids_from_a_server_the_requests_reach_late`: a relay delays the client's messages to node 3
+by 40 ms, so nodes 1 and 2 decide without its bid; late bids arrive and some stop a plan. Counter
+`late_bid_stops` (and `late_bids`).
+
+### D86. The client middleware chooses the plan (2026-11-01)
+**Decision.** The planning server, once its claims are granted with at least the claim margin left
+(D82), sends its plan straight to the client (`OpResult::Plan { plan, worker, attempt }`). Only the
+planning server sends a plan; every server keeps its waiting connections until the request is
+confirmed. The client middleware takes **the first plan that arrives**, even if it is not the
+cheapest bidder's. Before handing it to the application it sends `Take { request, worker, attempt,
+plan }` to all three servers, and re-sends to each until it acknowledges (`TakeAck`), with the
+request's backoff, until the request's deadline. A later plan from another server or attempt is
+answered with `NotTaken`, naming the plan taken; a later copy of the taken plan is a duplicate, as
+before. On `Take`, the taken worker keeps its claims (they run out at the owners); every other server
+stops planning the request, releases its claims and forgets its round; every server acknowledges. On
+`NotTaken` the server releases and records the outcome. A retry of a confirmed request gets the
+stored plan; a retry of a request whose plan this server has sent but not seen confirmed gets that
+plan again. In cloud mode every server answers with the plan the log accepted, so the copies are
+duplicates; servers acknowledge `Take` and change nothing.
+**Why.** Without the log, two servers can believe they won (a late bid after a plan was sent, a wrong
+suspicion), so someone must choose one plan. The client that asked is one decider per request, and
+not a coordinator: each client decides only about its own request.
+**Alternatives.** (a) Paxos (the log): the step the instructor objected to. (b) The servers converge
+on the lowest bid's plan: an answer can change after it was sent. (c) A plan is final after a fixed
+wait: wrong exactly when a server is slowed, which the demonstration does on purpose. (d) Each server
+takes "the first plan" it sees: every server sees its own plan first, so this needs consensus again.
+Chosen: the requesting client. Precedent: the Contract Net Protocol (R. G. Smith, IEEE Transactions on
+Computers, 1980), where the task's announcer awards the contract; here the award comes after planning,
+so planning still starts at once. **First or cheapest plan:** the first to arrive (speed over cost).
+**Builder's calls.** `Take` is sent before the plan is handed over and re-sent from a background task;
+a server that has not acknowledged by the request's deadline is given up on (`take_unacked`); the
+taken record is kept until that deadline to answer later plans; `NotTaken` is not acknowledged.
+**How it was checked.** `client::tests`: the first plan is returned and `Take` sent before (re-sends
+are 5 s apart, and it reaches both servers at once); re-sent until acknowledged; stopped at the
+deadline; a later plan gets `NotTaken`. `node::direct::tests`: on `Take` the taken worker keeps its
+claims and every other server releases its own; `NotTaken` releases; a retry gets the plan already
+sent; a `Take` after the lease counts a late acceptance. End to end: every request ends with exactly
+one taken plan, and every server's record of it is that plan.
+
+### D87. A server that knows the outcome answers a re-bid (2026-11-01)
+**Decision.** A server that has the request confirmed and receives a bid for it (any attempt) answers
+the bidder with `AlreadyTaken { request, worker, attempt, plan }`; the bidder treats it like `Take`.
+The client's `NotTaken` is then needed only if every server missed the `Take`. Counter
+`already_taken_replies`.
+**Alternative.** Ignore the bid: the re-bidder plans for nothing and locks resources for a while.
+**How it was checked.** `already_taken_stops_a_rebidding_server_before_it_plans` (two nodes in one
+test, the messages carried by hand); `a_confirmed_request_is_never_rebid`.
+
+### D88. Failure detection and re-bidding without agreement (2026-11-01)
+**Decision.** Suspicion is unchanged: a peer silent for `suspect_ms` (400 ms) is suspected; any
+message from it counts; `Alive` every 50 ms. But each server acts on its own suspicion and nothing is
+agreed. Its own list of working servers is itself, if it can take work, and every peer it does not
+suspect that has said it is ready. A peer says so with a flag added to `Alive` (the Paxos core's
+`active`: caught up and not silent); a bid from it says so too. On suspecting server X, a server
+re-bids every unconfirmed request whose newest attempt it believes X won, as attempt + 1 leaving X
+out. A peer that has not suspected X yet joins (the bid names X). If X was alive after all, it keeps
+planning its attempt and the client takes whichever plan arrives first. Overdue work: a request this
+server believes another server won and that is not confirmed after `work_timeout_ms` (5 s, on this
+server's clock from its decision) is bid again without that server. A round in which nobody could
+bid is opened again after `assign_timeout_ms` (250 ms), the only use of that flag in directory mode.
+`MarkIneligible` and `MarkEligible` are still written to the log, as records nobody waits for, so
+that `rm-ctl status` and the fault-injection rule ("only when every server is eligible") keep
+working. A suspicion ends when the peer is heard from; within 2 s of the suspicion it counts as wrong
+(builder's call). A returning server's own suspicions from before its silence are dropped.
+**Why.** The instructor's model. The client's single choice (D86) means a wrong suspicion can only
+cause duplicate work, never two taken plans.
+**Alternative.** Agreement through the log (`MarkIneligible` applied, then everyone re-bids): what
+the build before did; it puts the log back into the failure path.
+**How it was checked.** `suspecting_a_server_rebids_exactly_its_unconfirmed_requests_leaving_it_out`,
+`a_server_that_has_not_suspected_yet_joins_a_rebid`,
+`a_wrong_suspicion_is_counted_and_the_suspect_keeps_planning`, `overdue_work_is_rebid_without_its_worker`.
+End to end: `a_server_silenced_under_load_and_its_return` (the other two re-bid its requests; every
+request ends with one plan; on its return it is counted again), `a_returning_server_is_counted_once_ready`
+(no work for it while silent; counted again once ready). Counters `rebids_after_suspicion`,
+`wrong_suspicions`. In the demonstration (scenario 4) node 2 came back ready 116 ms after its silence
+and node 1 counted it again about 170 ms later, at its first `Alive`.
+
+### D89. The owner's attempt rule checked: a newer attempt no longer takes over (2026-11-01)
+D79 justified the attempt rule with "an attempt only goes up when the log reassigns the request, so a
+lower attempt's plan cannot be accepted anyway". That is no longer true: an attempt now goes up on
+one server's own suspicion, and the lower attempt's plan can still be the one the client takes. The
+check found one rule unsafe. An owner let a claim from a newer attempt of the same request **take
+over** an item an older attempt held (D78). Example: the client takes server A's plan for R (attempt
+1, holding pump X); server B suspected A wrongly and re-bid R as attempt 2; B's copy of the
+directory was a moment stale, so B claimed X and the owner handed X to B; B then got the client's
+`Take` and released X. X was free while A's taken plan still counted on it, and another request could
+be granted it.
+**Decision (approved by the user on 2026-11-01).** A newer attempt does not take over: its claim is
+refused `Held` (counted as `refused_same_request`), and it plans without the item. The rest of D79
+stays: once an owner has seen a higher attempt it refuses every claim with a lower attempt on all its
+items, so a lower attempt that has not finished is refused and stops (a `Superseded` refusal now
+stops the attempt instead of planning again); a plan the client already took keeps the leases it was
+granted, which run out at the owner.
+**Alternatives.** Keep the takeover and let a losing server keep items whose owner appears in the
+taken plan (it misses a late-bid stop that happens before the `Take` arrives); or keep it and record
+the race as a limit (the end-to-end check "no resource granted to two requests at overlapping times"
+could then fail).
+**Cost.** After a real crash, the re-bid cannot use the dead worker's held items until their lease
+ends (1 s by default).
+**How it was checked.** `directory::tests::a_higher_attempt_does_not_take_over_and_a_lower_one_is_refused`;
+the randomized claim test now checks that no two claims (not only no two requests) count on one item
+at once, over 200 seeds; `node::direct::tests::a_taken_plan_keeps_its_leases_when_a_later_attempt_claims`
+plays the race with two nodes and a real claim table.
+
+### D90. The shared log only records (option A) (2026-11-01)
+**Decision.** The log stays (`src/paxos/`, `src/sm.rs`), but nothing in the request path waits for
+it. Two commands are added at the end of `CmdKind`: `Started { request, attempt, worker, incident }`,
+proposed by a server when it starts planning, and `Taken { request, attempt, worker, plan, claimed }`,
+proposed by the taken worker when the client's `Take` arrives. Another server that holds the outcome
+proposes `Taken` (without `claimed`) only if it has not been applied after its turn (100 ms times one
+plus its rank, the mechanism of status reads), so normally there is one proposal per fact. The state
+machine records facts and never refuses one because of order: two `Started` for one attempt (a late
+bid) are both counted; a `Started` creates the incident and the open request, or raises the attempt;
+a `Taken` completes it, also before its `Started`; a second `Taken` equal to the first (ignoring
+`claimed`) is a duplicate, and a different one is `Conflict`, changes nothing, and is counted
+(`accept_conflicts`, an `accept_conflict` event). Both reuse the existing request records, so data
+written before stays readable. Everything else stays in the log as before (`SetConfig`,
+`FaultInject`, `Gc`, `MarkIneligible`/`MarkEligible`, cloud mode).
+What the log is for: a returning server catches up from it and learns every outcome it missed
+(applying `Taken` stops its own plan exactly as a `Take` would); retries and status reads answer from
+the server's own record first, then from the log; `rm-ctl check` compares the state at one applied
+index as before and, in directory mode, the servers' records of which plan was taken (requests not
+yet confirmed everywhere may differ). Each server forgets its records `retain_ms` (60 s) after the
+outcome, as `Gc` does in the log.
+**Priority.** In directory mode only `Alive` and catch-up (`CatchUp`, `Slots`, `Snapshot`,
+`Compacted`) stay urgent in the event loop; `Prepare`, `Promise`, `Accept`, `Accepted`, `Reject` and
+`Chosen` wait behind bids, client traffic and finished plans. Cloud mode keeps D29's order. Installing
+a snapshot in directory mode no longer touches claims or rounds (it used to settle them against the
+log).
+**A switch for the measurement.** `rm-node --record background|off` (default `background`); `off`
+proposes neither command.
+**Alternatives.** Option A, Paxos with nobody waiting (chosen for now); option B, each server keeps
+its own list of facts and a returning server copies what it missed from a peer, without Paxos. The
+user decides between them from the measurement (D94); option B is not built.
+**How it was checked.** `sm::tests`: `started_records_every_fact_and_never_refuses_one`,
+`a_repeated_taken_is_a_duplicate_and_a_different_one_a_conflict`, `a_taken_before_its_started_is_recorded`,
+and both randomized state-machine tests now draw `Started` and `Taken` too. `node::direct::tests`:
+`the_winner_records_started_and_the_taken_worker_taken` (and nothing with `--record off`),
+`another_server_records_taken_only_if_it_is_not_applied`,
+`a_taken_record_from_the_log_stops_a_server_that_missed_the_take`,
+`installing_a_snapshot_keeps_a_directory_mode_plan_and_its_claims`, `in_directory_mode_the_log_waits_behind_load`.
+`rm-audit-log` counts the new records and refuses a log with two different taken plans for one request.
+End to end, every test of `tests/direct.rs` waits until the log has recorded every outcome on every
+node and then checks the state hashes and the outcome records.
+**Measured (D94).** Against no recording at all, A's p99 is within 10% at 8-128 users and 1 ms higher
+at one user; it costs 3-12% more CPU, about one Paxos message per request, and a record log up to
+0.5-0.7 s behind.
+
+### D91. Stopping a plan (2026-11-01)
+**Decision.** A job still in the queue is skipped when its turn comes: the "still mine?" check
+(`job_input`) refuses a job that was stopped, replaced, or whose outcome is known (`jobs_stale`). A
+running job has a cancellation flag shared with its planner thread, read once per travel-time
+scenario in `planner::plan_until` (the planner's algorithm is unchanged); a cancelled job returns
+early and is discarded (`jobs_cancelled`). The artificial slowdown (`rm-ctl slow`) is cut short the
+same way. Either way the claims of the plan are released.
+**Alternative.** Let a running plan finish and discard the result: simpler, but a busy server keeps
+working for nothing.
+**How it was checked.** `planner::tests::the_planner_returns_early_when_cancelled` (effort 100,000
+returns in under 50 ms); `a_cheaper_late_bid_stops_a_running_job`.
+
+### D92. Directory mode only; a client that crashes before `Take` is not handled (2026-11-01)
+**Decision.** The new flow applies with `--resources directory`. Without the log, nothing in cloud
+mode would stop two different requests on two servers from taking the same resource, because cloud
+resources have no owner; in directory mode the owner grants the first claim (D78). Cloud mode keeps
+the log path of section 17 in the same binary.
+**Resources, alternatives.** The owner decides (chosen); a server that owns each resource (stuck
+while that server is down); Paxos for the pool (keeps the log in the path).
+**Not handled.** A client that crashes before sending `Take`: the request stays open until the client
+retries with the same request ID (then a server that knows the outcome, or whose plan is out,
+answers). The planning server keeps its claims until their leases run out. A real rescue system would
+need a fallback (for example the servers making a plan final themselves after a long timeout); it is
+not built (`docs/known-issues.md`).
+
+### D93. Found while building (2026-11-01)
+- **Two servers on one attempt shared a grant (fixed; the claim protocol changed).** The owner named a
+  hold by `(request, attempt)`. Without the log two servers can plan the same attempt (a late bid
+  after a plan was sent), and the owner answered the second server's claim as "the same grant again".
+  The loser's release (after the client took the other plan, or after a refusal elsewhere in its
+  round) would then end the winner's hold. Found while reading the owners' log of claims for the
+  failing check below: that run had not hit it, but nothing prevented it. The owner now records who claimed (`Claimer`), refuses another
+  claimer of the same attempt like a newer attempt (D89), and a `Release` names its claimer and counts
+  only for the holder. Test that fails without it:
+  `directory::tests::two_servers_on_one_attempt_do_not_share_a_grant`.
+- **The end-to-end check was first wrong.** It recorded every release by `(item, request, attempt)`,
+  so a plan that failed and released an item, followed by a later plan of the same attempt that held
+  it and was taken, looked like a taken plan losing its item. The owners' log of the claims showed the
+  real order (server 2's plan 1 granted and released; server 3's plan 1 the same; server 3's plan 2
+  granted and never released). The record now keeps each hold with its claimer, in order
+  (`ClientHost::hold_log`), and the check looks at the taken worker's last grant.
+- **A snapshot would have released a plan the client may take.** Installing a snapshot used to settle
+  every claim round against the log; in directory mode the log decides nothing, so this would have
+  released the claims of a plan in flight. Now skipped in directory mode (Review Focus of the plan;
+  test above).
+- **The log behind the load.** On one laptop at about 380 req/s with no fault, the oldest record
+  waited up to about 2 s: all three servers now propose a steady stream of records, and with the Paxos
+  phases behind the load in the event loop, proposals collide and retry (87 of 409 proposals lost
+  their slot in a 6 s smoke run). Nobody waits for these records; D94 measures the cost. `log_lag_ms`
+  counts commands still queued in the proposer as well, so it is not cut off when a node stops
+  re-sending one after 40 tries (6 s).
+- **The four node tests of D82** drove directory mode through `Assign` and `CompleteClaimed` in the
+  log. Two became `Take` tests (`on_take_...`); the margin and refusal tests were moved to the new
+  flow (`a_grant_with_too_little_time_left_is_given_back`, `a_refused_resource_is_left_out_of_the_next_plan`,
+  which also covers a `Superseded` refusal). `settle_claims`, which released claims the log had not
+  accepted, is gone: nothing reaches it any more.
+- **The mutation check** has 94 entries: the rules of D84-D93 were added (the late-bid stop, `Take`
+  sent before the plan is returned, `NotTaken`, the acknowledgement, `AlreadyTaken`, keeping and
+  releasing on `Take`, the re-bid's server left out and its own bid ignored, early bids kept, a wrong
+  suspicion counted, overdue work, the cancellation flag, the snapshot rule, the priority rule, the
+  records, no takeover and no sharing at the owner), and
+  the entries whose code changed were moved. All 94 are caught (2026-11-02, on an LF copy of the tree
+  on the Linux disk; the originals are written with `\n`).
+- **A plan never confirmed held its claim round for ever.** When a client never sends `Take` (D92),
+  the job is forgotten with its request after 120 s, but its claim round stayed, and its resources
+  looked busy to this server's planner from then on. Now the round goes too
+  (`a_plan_never_confirmed_is_forgotten_with_its_claims`).
+
+### D94. Measured: the log in the path, recording in the background, no recording (2026-11-02)
+**What was run.** `tools/direct_compare.sh` on one laptop (i7-12700H, WSL2, three nodes and every
+client on one machine, fsync on, no network delay): Today (tag `log-in-path`), A (`--record
+background`) and Off (`--record off`), directory mode with 2,000 resource clients, 1, 8, 32, 64 and
+128 users, 10 s per run, 5 runs per build and level, the builds alternating run by run. 75 runs, no
+failed request; `verify_run.py` recomputed every run from its raw requests (0 disagreements). Tables
+and method: `docs/direct-bidding-measurements.md`.
+**Removing the waits (Today against A).** At light load about 8 times faster: one user, p50 62 ms
+against 8.1 ms and 15 against 122 req/s; eight users, 38 against 491 req/s and p99 420 against 80 ms.
+The gap closes with load (Today batches more per slot) and is gone past saturation (128 users: p99
+666 against 656 ms), where the planners limit both.
+**Recording in the background (A against Off).** A's p99 is within 10% of Off's at 8, 32, 64 and 128
+users (ratio 0.98-1.00) and 10% above it at one user (10.8 against 9.8 ms); throughput is within the
+confidence intervals everywhere. The price is elsewhere: 3-12% more CPU, more disk syncs, about one
+Paxos message per request, collisions between the three proposers (75-123 lost slots per run), and
+a record log that runs up to 0.5-0.7 s behind. By the rule set beforehand the cost is negligible
+except at one user, where it is about 1 ms.
+**Limits.** One shared CPU and disk (which makes A look worse than on separate machines), no network
+delay (so no late bid happened: the new counters stayed at 0 on this healthy cluster), 5 runs per
+point. The lab PCs are still to do. The user chooses between option A (built) and option B (each
+server's own list of facts, no Paxos) from this.
+
+### D95. An idle server's service time fades (2026-11-02)
+**Found.** In the first run of `scripts/demo-direct.sh` on the six lab PCs (cloud nodes on -28, -29,
+-30), node 3 got no work after scenario 2 (60 ms more per plan for 12 s) although it was fast again.
+Scenario 1 straight after gave shares 0.50/0.50/0.00, and in scenario 3 node 3 did nothing until node 2
+was silenced. Its bid cost stayed at 0.16 against the others' 0.02 (0.18 after 30 s idle);
+`ssh-cluster.sh restart 3` brought the shares back to a third each.
+**Cause.** Service time is the largest term of the bid (500 of 1000, D63) and an average over finished
+jobs (`LoadMon::record_service`, called only from `on_job_done`). A server that wins nothing finishes
+nothing, so it keeps the value of its last jobs: 60 ms is 0.3 of the 200 ms limit, 0.15 on the cost,
+three 0.05-wide buckets above the others, so it loses every round. The other terms refresh on timers
+(CPU and fsync samples, pings, the queue counter). D42 and D63 measured a peer slow for the whole run,
+so the time after a slowdown was never looked at; D63's larger weight made the effect stronger. Cloud
+mode has the same bid (`make_bid`).
+**Decision.** On every CPU sample (200 ms), a node with nothing queued or running that has finished no
+job for 1 s (`SERVICE_IDLE_MS`) lowers its service time by one EWMA step (20%): 60 ms becomes about
+13 ms in 1.4 s, the node wins a job and measures itself again. A node that is still slow drops out
+again after that job, so the price is a few slow requests (0-2 a second on node 3 during scenario 2).
+Not chosen: sending an idle node a test job now and then (more code, and a request sent on purpose to
+a server that may be slow); resetting the value when an injected slowdown ends (fixes the test only).
+**Assessed.** Tests `a_slow_service_time_fades_once_the_node_is_idle`,
+`a_node_with_work_in_hand_keeps_its_service_time`, `a_finished_job_restarts_the_idle_wait` (loadmon)
+and `a_server_that_was_slow_gets_work_again` (tests/direct.rs: node 3 had 0 of 111 requests without
+the change); five mutation-check entries, all caught; the full suite (225 tests) passes. On the lab
+PCs: scenario 2 then 1 gave 0.33/0.33/0.34 without a restart, node 3's cost 0.02 three seconds after
+the slowdown. The full six-scenario demo had no failed request and every check consistent; in scenario
+3 all three servers worked before the fault, longest gap 18 ms against 154 ms, 908 against 861 req/s;
+scenario 2's shares were unchanged (0.46/0.46/0.09).
+**Limits.** One run each on the PCs. The 1 s wait and the 20% step are first choices, not tuned. The
+imbalance study (D42, D63, D64) was not repeated with the change.
+
+## D96 — Physical campaigns, component walkthroughs, and bounded storage replay (2026-11-03)
+
+**Problem.** Repeat the Raft, shared-log cloud and direct directory paths on the six lab PCs,
+including failures, and explain the middleware and Incident Processing and Coordination service
+in the dashboard. The older dashboard coverage text still described directory features as absent.
+
+**Changes.** The new How it works page has three protocol paths and seven examples each: normal,
+slow worker, failure, recovery, quorum loss, retry/competing replies and resource contention.
+It distinguishes the IPC service from process IPC (the Python/Rust bridge's stdin/stdout), in-process
+channels, framed TCP, planner threads, resource authority and durable storage. Component inspection,
+stepping/playback, keyboard access and SVG export work without changing the local engine. Actual
+local peer state and the separate physical reports are explicitly identified.
+
+**Physical evidence.** Dedicated directories and port 17401 preserved existing team folders and
+processes. Three cloud PCs and three client PCs ran 171 main trials, 27 focused crash/control/stress
+trials and six fenced snapshot trials: 204 verified trials / 612 native client runs / 5,268,779 measured
+completions, with no failed request or observed replica divergence. Worker policies were metric,
+random and static. Focused checks include real SIGKILL/restart, Raft transfer and election flags,
+periodic faults, 3,000 users, fast-worker settings, directory queries, update loss and recovery.
+The main comparisons have three repetitions; selected stress variants have one and no CI.
+
+**Audit findings.** Four stopped Paxos logs had a gap in their later chosen tail, after the separately
+observed common applied index. Full replay refusals remain in the evidence. `rm-audit-log --through`
+can now explicitly replay an observed prefix, still checking every retained record for corruption
+or conflicting chosen values and refusing gaps inside the requested prefix. All four reconstructed
+exactly the captured state hash; their later incomplete tails are not declared safe. Compacted
+history and commitment of every retained Raft tail entry remain outside the audit.
+
+Shorter snapshot-configured failures often recovered from retained entries. Six preliminary forced
+attempts were retained separately; one did not transfer a snapshot because the peer advanced between
+reading its applied index and delivering an SSH kill. The replacement first disables its traffic,
+captures max_slot_seen (including unapplied work), kills it, waits until both healthy compaction
+bases exceed that frontier, then restarts. All six replacement trials installed a newer snapshot.
+
+**Validation and limits.** Both pinned builds passed their full suites on all six PCs (1,974 test
+executions). The edited tree passes 228 Rust tests, 15 dashboard tests and five harness/report tests.
+All 99 rule mutations were caught. Chromium checked 21 walkthroughs / 152 steps, mobile layout,
+keyboard controls, playback, SVG export and separation of explanation from actual engine state.
+612 stopped storage copies were audited; all requested applied prefixes checked safely, with the
+four full-tail refusals retained. Raw CSVs were independently recomputed. The resource pool was
+finite: 4,360,701 measured plans had unmet needs; 27,954 requests finished after their measured window.
+These are not fully resourced-capacity figures, a long soak, physical power-loss testing or proof
+against every schedule. No measured protocol was changed. See `physical-audit-2026-11-03/verification.md`
+and `physical-campaign.md` for provenance, exact coverage, source/binary identities and cleanup.
+
+### D97 — Expand component internals and directed fault coverage (2026-11-03)
+
+The walkthrough now expands nine component workbenches, with four animated internal
+stages each. Editable examples expose fixed-point metric normalization, bucket/nonce
+ordering, priority, backoff, frame bytes, worker capacity estimates, quorum boundaries,
+nominal route/matching costs, claim/lease fences, and durable catch-up boundaries.
+Cloud resource allocation and owner claims use different explanations. Illustrative
+inputs stay separate from the live engine. Playback pace, inner replay, collapse,
+keyboard interaction and reduced motion are supported.
+
+The protocol models enumerate all 64 directed link graphs: 512 Raft configurations
+(two disk models, four pre-vote/check-quorum settings) and 128 Paxos configurations.
+Additional real TCP tests cover concurrent duplicate callers, all minority read
+boundaries, malformed/fragmented/coalesced streams, and recovery after bad sessions.
+WAL parsers are checked at every byte boundary of a short fixture. Local clock offsets
+and the boundary of volatile owner grants are explicit tests. Owner restart does not
+provide durable lease fencing; it remains an open limitation.
+
+A new six-PC harness uses fixed-destination frame proxies to exercise directional
+partitions without modifying the host network. It includes every minority, asymmetric
+cuts, one-way isolation, delayed/lost/duplicated frames, rolling and whole-cluster
+SIGKILL/WAL restarts, and policy-changing 60 s workloads. Independent audits validate
+fault counters and majority progress, raw CSV arithmetic and final state. Physical
+results are recorded separately after completion, not inferred from the plan.
+
+The independent audit also exposed a diagnostic gap: `Confirmed` returned only the
+volatile cache, omitting outcomes restored from snapshots that `d_outcome` could still
+return. The API now includes both retained state and cache entries, with the same
+precedence as request handling. `rm-ctl check` requires every requested peer and a
+complete agreeing inventory; an agreeing intersection is labeled incomplete. The
+runner enforces the same condition. A separate direct-mode retest uses 300000 ms
+retention so the 60 s workload does not cross its own diagnostic retention horizon.
+This changes diagnostics; worker selection, agreement, resource granting, and client
+acceptance remain as before. Original attempts and findings are retained.
+
+D97 validation: 239 Rust tests, 15 dashboard server tests, 12 harness/auditor tests,
+and four calculation tests pass. Chromium visits 21 walkthroughs / 152 outer steps,
+108 internal stages across all three explanations, editable calculations, keyboard,
+mobile, reduced motion, playback and SVG export. Its live-cluster check submits an
+incident, checks replicas, and stops the local cluster afterwards.
+
+### D98 — Verify the directional campaign and corrected inventory retest (2026-11-03)
+
+Completed 108 additional six-PC trials / 324 native client streams: the original
+81-trial matrix and all 27 direct conditions repeated with D97's corrected
+snapshot-outcome diagnostics and 300000 ms retention. They recorded 2,149,948
+measured completions, no failed requests, 1,196 late answers and 1,781,006 plans
+with unmet needs. All original fault rules, proxy counters, restart identities,
+three-peer state comparisons and raw CSV calculations were independently checked.
+
+Six original direct inventory checks failed completeness: all three mixed-soak
+and all three rolling-restart trials. Their common cache entries agreed, but that
+did not establish complete retained outcomes. Those failures remain in the
+original report. All 27 corrected direct retests passed; the rolling-restart
+checks included 10,250 outcome rows beyond the volatile caches. The qualifying
+81-trial matrix uses the original 54 Raft/Paxos cases and corrected 27 direct
+cases, and has 1,411,823 measured completions. Different source/retention variants
+are not pooled for performance inference.
+
+All 239 Rust tests passed on each physical PC (1,434 executions), including the
+640 directed-graph model configurations. Local checks include 15 dashboard,
+15 harness/auditor and four calculation tests. Chromium verifies the expanded
+walkthroughs, real local engine state, preserved findings, corrected retest links
+and JSON downloads. Every physical source commit and node/load/control/auditor
+binary has a recorded identity.
+
+All 324 stopped storage copies were audited. Two full replay refusals remain
+explicit in Paxos full-restart r2, nodes 2 and 3: a tail gap at 7101 after 7099.
+Each separately captured applied prefix through 7070 matches hash
+779b88fb15e7d500. No unresolved prefix finding remains; compacted history and
+commitment of every retained Raft tail entry are outside the replay audit.
+All owned cloud/client/proxy/controller processes were checked stopped on all six
+hosts, and campaign ports were free. Original data and the failed overlong Unix
+socket setup attempt remain intact. Physical power loss, multi-day endurance,
+dynamic membership, authenticated transport and durable resource-owner grants
+remain outside the qualified scope. See `physical-audit-2026-11-03/resilience/verification.md`.

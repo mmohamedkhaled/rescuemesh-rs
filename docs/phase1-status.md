@@ -1,6 +1,10 @@
 # Phase 1: what is required, what is done, what is missing
 
-Written 2026-10-12; updated 2026-10-20 (design log D53-D69).
+Written 2026-10-12; updated 2026-10-20 (design log D53-D69) and 2026-10-31 (no coordinator, D73-D76).
+The 2026-11-03 physical follow-up is recorded in [the six-PC report](physical-audit-2026-11-03/report.md)
+and [its procedure](physical-campaign.md); consult its explicit completion status and limits.
+The earlier survey evaluation and remaining-work list below predate that campaign.
+
 Phase 1 is due **Wednesday, November 4, 8 PM**.
 
 Sources: the project text (`RescueMesh_Term_Project_v2.pdf`), the team's Phase 0 survey
@@ -11,6 +15,28 @@ parts of its evaluation plan have been run. Section 3 is what is still missing f
 in one place. Section 4 is the list of what is left for Phase 1, in order.
 
 Marks: **Done**, **Partly** (what is missing is said), **Not done**.
+
+## 0. Change of 2026-10-31: no coordinator
+
+The instructor requires that the three cloud peers have no coordinator or leader of any kind. Raft
+was therefore replaced by a **leaderless shared log**: each slot of the log is decided by its own
+single-decree Paxos instance among the three peers, and any peer proposes (design log D73-D76,
+branch `shared-log`). Raft stays at the tag `raft-final` as the replaced design. This departs from
+the survey's choice of "full Raft agreement for N2" (section 2 below), for a reason the survey could
+not know; the report must say so ("changes in decisions and why").
+
+| Before (Raft, tag `raft-final`) | Now (shared log) | Where |
+|---|---|---|
+| A coordinator orders every command | Any peer proposes; each slot is chosen by a majority | `src/paxos/`, D73 |
+| The coordinator suspects silent peers, expires leases, moves overdue work, collects garbage, injects faults | Every ready peer does, with offsets; every command is conditional, so copies are harmless | `Node::duties`, D74 |
+| Failure detection: no acknowledgement to the coordinator for 400 ms | No message at all (`Alive` every 50 ms) for 400 ms | D74 |
+| A returning peer is ready after applying what the coordinator had committed | ... after applying what the first peer it hears from had chosen | D74 |
+| Status reads: read index at the coordinator | A no-op through the log as a barrier, by whichever peer's turn it is | D74 |
+| Leadership transfer, election timeouts, pre-vote | Not applicable (no coordinator) | D74 |
+| Checked by `raft::tests` | Checked by `paxos::tests` (400 random seeds) and the mutation check | `docs/verification.md` |
+
+The demo scenarios pass on the shared log (D76). The Raft-specific rows below (elections, timeouts,
+transfer, cold starts, coordinator gap) describe the Raft build and its results.
 
 ---
 
@@ -25,7 +51,7 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 | Concurrent request processing; document the client and cloud-node parallelization models | Partly | Implemented. Described in the README and module comments; not yet written in a report |
 | Inject server failures of up to 20 s; transparent continuation | Done | The peers agree on a victim themselves, periodically (D12); clients never name a peer |
 | Server rejoin and state recovery | Done | Log replay or snapshot; a peer must prove it is caught up before it takes work (D11) |
-| Stress across increasing client loads; statistically meaningful data | Done (emulated) | 1,621 runs on six emulated machines, 30 per configuration, 1 to 128 users; no failed request; every number recomputed from the raw data. Not yet on physical machines |
+| Stress across increasing client loads; statistically meaningful data | Done (emulated) | 1,621 runs on six emulated machines, 30 per configuration, 1 to 128 users; no failed request; every number recomputed from the raw data. Physical comparisons are now recorded separately in `physical-audit-2026-11-03/report.md` |
 
 ### 1.2 Design points the text calls out
 
@@ -48,7 +74,7 @@ Marks: **Done**, **Partly** (what is missing is said), **Not done**.
 | Server failure during active workload | Done (step 3) |
 | Server recovery | Done (step 4) |
 | Scale/stress | Partly: scripts done; results wait for the campaign |
-| **All of them on six physical machines** | **Not done.** Everything has run on one host, as processes or as emulated machines |
+| **All of them on six physical machines** | **See dated physical evidence.** The 2026-11-03 campaign covers the three cloud / three client deployment; its report states which trials and repetitions completed |
 
 ### 1.4 Measurements
 
@@ -91,17 +117,17 @@ records" (section 9), and that is what the code does.
 | Tie rule, Equation (2): bucket the cost, then order by (bucket, nonce, node ID) | `select::winner_metric` | Used as written |
 | `BID(requestId, attempt, nodeId, cost, sampleVersion, nonce)` | `types::Bid` | Used, plus a `round` number for a retry before any assignment commits |
 | The assignment carries the bid set, the missing bids and the configuration version; the state machine checks distinct eligible bidders, costs in [0, 1], the winner by Equation (2), and the configuration version | `Selection::Metric`, `select::validate` | Used. The configuration version, bucket width and policy are checked since D53 |
-| Raft for a fixed group of three: terms, votes and the log survive restart; full log replication, snapshots, catch-up | `src/raft/` | Used, written for this project |
+| Raft for a fixed group of three: terms, votes and the log survive restart; full log replication, snapshots, catch-up | `src/raft/` | Used until 2026-10-31; **replaced** by the leaderless shared log (`src/paxos/`, D73) at the instructor's request. Kept for comparison |
 | A recovering peer becomes a worker only after its state is reconstructed and confirmed | `Node::check_ready`, `MarkEligible` | Used |
 | PreVote and CheckQuorum, "to evaluate after the basic protocol works" | Both implemented and on by default; the `prevote` experiment compares | Used and evaluated (D10) |
-| Authoritative reads: commit an entry of the new term, then confirm leadership with a majority | `Raft::read_index` | Used |
+| Authoritative reads: commit an entry of the new term, then confirm leadership with a majority | `Raft::read_index` | Replaced on the shared log by a no-op barrier through the log (D74) |
 | `AssignIfUnassigned`, `ReassignIfCurrent`, `CompleteIfCurrent`, `ExpireIfVersion` | `CmdKind::{Assign, Reassign, Complete, ExpireLeases}` | Used. Expiry is batched |
 | One accepted completion, not one execution | `sm::complete` | Used (D15) |
 | Deduplication records kept in replicated state with an explicit retry horizon | `retain_ms`, 60 s | Used (D19) |
 | The coordinator orders updates but does not automatically win the worker election | Yes | Used (D1) |
 | Baselines for comparison: static ID and uniform random, on the same agreement layer | `Policy::{StaticId, Random}` | Used (D7) |
 | Bully and compare-and-forward baselines "tested under their own assumptions" | `src/baseline.rs`: classic Bully and Chang-Roberts, in simulation | Done in simulation (D56); see 2.3 |
-| Leadership transfer, tested separately from hard failure | `Raft::transfer_leadership`, `rm-ctl transfer`, `rm-load --transfer-at` | Implemented, tested and measured (D54): longest gap 29 ms against 206 ms for a failure |
+| Leadership transfer, tested separately from hard failure | `Raft::transfer_leadership` (Raft build only) | Implemented, tested and measured on the Raft build (D54): longest gap 29 ms against 206 ms for a failure. Not applicable to the shared log |
 
 ### 2.2 Where the code differs from what the survey wrote
 
@@ -109,7 +135,7 @@ The report should say that the proposal was changed here, and why.
 
 | The survey said | The code does | Why / where recorded |
 |---|---|---|
-| "Any peer may submit the proposed winner for agreement" | Only the peer that believes it won proposes | One log entry per request in place of three (D4). Exception: for overdue work under the baselines the coordinator proposes for the winner (D49) |
+| "Any peer may submit the proposed winner for agreement" | Only the peer that believes it won proposes | One log entry per request in place of three (D4). Exception: for overdue work under the baselines a peer that sees it overdue proposes for the winner (D49, D74) |
 | The communication term is delay (and the project text also mentions reliability towards the originating client) | Round-trip time between peers, not to the client | Stated as a limit (design log section 8, "Not fixed, by decision"). **Still open** |
 | I/O term is `1 - b_i`, with `b_i` the available I/O capability | Normalized log-sync time (a slow disk costs more) | Same direction; the only I/O a peer does is the log |
 | Election timeouts "chosen from measured communication and scheduling delays"; 150-300 ms "is an example, not an automatic RescueMesh setting" | 150-300 ms is the default | Measured at five ranges (D65): 100-200 ms shortens the outage with no extra elections on emulated machines; to be re-tested on real machines before the default changes |

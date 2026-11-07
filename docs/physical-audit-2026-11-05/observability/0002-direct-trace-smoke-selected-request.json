@@ -1,0 +1,690 @@
+{
+  "request": "2710223198355711:511",
+  "events": [
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "operation": "submit"
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12626143876,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2366,
+      "stage": "middleware.request",
+      "wall_us": 1793848404420953
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "peers": 3,
+        "retry": 0
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12626160600,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2367,
+      "stage": "middleware.multicast_queued",
+      "wall_us": 1793848404420971
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "bytes": 63,
+        "peer": "10.7.57.72:18461"
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12626178101,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2368,
+      "stage": "tcp.client_buffered",
+      "wall_us": 1793848404420989
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "bytes": 63,
+        "peer": "10.7.57.146:18461"
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12626223916,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2369,
+      "stage": "tcp.client_buffered",
+      "wall_us": 1793848404421033
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "bytes": 63,
+        "peer": "10.7.57.18:18461"
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12626232377,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2370,
+      "stage": "tcp.client_buffered",
+      "wall_us": 1793848404421043
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "link": 1,
+        "node": 2
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12628765443,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2371,
+      "stage": "tcp.response_decoded",
+      "wall_us": 1793848404423576
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "attempt": 1,
+        "peers": 3,
+        "worker": 2
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12628806679,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2372,
+      "stage": "middleware.take_queued",
+      "wall_us": 1793848404423616
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "latency_us": 2683,
+        "node": 2,
+        "retries": 0
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12628835521,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2373,
+      "stage": "middleware.complete",
+      "wall_us": 1793848404423646
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "bytes": 183,
+        "peer": "10.7.57.146:18461"
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12628861139,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2374,
+      "stage": "tcp.client_buffered",
+      "wall_us": 1793848404423671
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "bytes": 183,
+        "peer": "10.7.57.18:18461"
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12628896794,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2375,
+      "stage": "tcp.client_buffered",
+      "wall_us": 1793848404423707
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "bytes": 183,
+        "peer": "10.7.57.72:18461"
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12628915156,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2376,
+      "stage": "tcp.client_buffered",
+      "wall_us": 1793848404423723
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "link": 0
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12629240279,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2377,
+      "stage": "middleware.take_ack",
+      "wall_us": 1793848404424050
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "link": 2
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12629259043,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2378,
+      "stage": "middleware.take_ack",
+      "wall_us": 1793848404424069
+    },
+    {
+      "clock": "1094016-1793848391794688",
+      "details": {
+        "link": 1
+      },
+      "host": "cse-p07-2167-03",
+      "mono_ns": 12629682955,
+      "node": "client3",
+      "process": "rm-openloop",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 2379,
+      "stage": "middleware.take_ack",
+      "wall_us": 1793848404424492
+    },
+    {
+      "clock": "1399117-1793848391284752",
+      "details": {
+        "bytes": 63,
+        "endpoint": "10.7.57.146:18461",
+        "silent": false
+      },
+      "host": "cse-p07-2167-28-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13135357418,
+      "node": "1",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4669,
+      "stage": "tcp.server_decoded",
+      "wall_us": 1793848404420146
+    },
+    {
+      "clock": "1399117-1793848391284752",
+      "details": {
+        "endpoint": "10.7.57.146:18461"
+      },
+      "host": "cse-p07-2167-28-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13135359107,
+      "node": "1",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4670,
+      "stage": "ipc.node_queued",
+      "wall_us": 1793848404420147
+    },
+    {
+      "clock": "1399117-1793848391284752",
+      "details": {
+        "node": 1,
+        "queue": 0
+      },
+      "host": "cse-p07-2167-28-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13135361312,
+      "node": "1",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4671,
+      "stage": "ipc.node_dequeued",
+      "wall_us": 1793848404420150
+    },
+    {
+      "clock": "1399117-1793848391284752",
+      "details": {
+        "bytes": 183,
+        "endpoint": "10.7.57.146:18461",
+        "silent": false
+      },
+      "host": "cse-p07-2167-28-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13137924888,
+      "node": "1",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4672,
+      "stage": "tcp.server_decoded",
+      "wall_us": 1793848404422713
+    },
+    {
+      "clock": "1399117-1793848391284752",
+      "details": {},
+      "host": "cse-p07-2167-28-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13137936069,
+      "node": "1",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4673,
+      "stage": "tcp.reply_dequeued",
+      "wall_us": 1793848404422724
+    },
+    {
+      "clock": "1399117-1793848391284752",
+      "details": {
+        "index": 924,
+        "node": 1,
+        "outcome": "Ok"
+      },
+      "host": "cse-p07-2167-28-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13141518629,
+      "node": "1",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4674,
+      "stage": "agreement.applied",
+      "wall_us": 1793848404426307
+    },
+    {
+      "clock": "1399117-1793848391284752",
+      "details": {
+        "index": 925,
+        "node": 1,
+        "outcome": "Ok"
+      },
+      "host": "cse-p07-2167-28-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13146035198,
+      "node": "1",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4675,
+      "stage": "agreement.applied",
+      "wall_us": 1793848404430823
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "bytes": 63,
+        "endpoint": "10.7.57.18:18461",
+        "silent": false
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13134342395,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4774,
+      "stage": "tcp.server_decoded",
+      "wall_us": 1793848404410944
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "endpoint": "10.7.57.18:18461"
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13134344429,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4775,
+      "stage": "ipc.node_queued",
+      "wall_us": 1793848404410946
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "node": 2,
+        "queue": 0
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13134346597,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4776,
+      "stage": "ipc.node_dequeued",
+      "wall_us": 1793848404410948
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "attempt": 1,
+        "node": 2,
+        "queue_before": 0
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13134407038,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4777,
+      "stage": "ipc.planner_queued",
+      "wall_us": 1793848404411009
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "attempt": 1,
+        "effort": 50
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13134693287,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4778,
+      "stage": "planner.start",
+      "wall_us": 1793848404411295
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "age_term": 0,
+        "category_term": 300,
+        "congestion_term": 400,
+        "effort": 50,
+        "formula": "priority = severity_term + age_term + congestion_term + category_term",
+        "priority": 40700,
+        "required_slots": 3,
+        "resources_in_snapshot": 12,
+        "severity_term": 40000
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13134698019,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4779,
+      "stage": "planner.priority",
+      "wall_us": 1793848404411300
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "candidate_resources": 3,
+        "matched_items": 3,
+        "rounds": 50,
+        "route_zones": 10,
+        "unmet_slots": 0
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13135397260,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4780,
+      "stage": "planner.output",
+      "wall_us": 1793848404411999
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "attempt": 1,
+        "cancelled": false,
+        "priority": 40700,
+        "service_us": 704,
+        "unmet": 0
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13135402395,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4781,
+      "stage": "planner.finish",
+      "wall_us": 1793848404412004
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "node": 2,
+        "result": {
+          "attempt": 1,
+          "kind": "plan",
+          "worker": 2
+        }
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13136329300,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4782,
+      "stage": "ipc.reply_queued",
+      "wall_us": 1793848404412931
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {},
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13136332813,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4783,
+      "stage": "tcp.reply_dequeued",
+      "wall_us": 1793848404412934
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "bytes": 183,
+        "endpoint": "10.7.57.18:18461",
+        "silent": false
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13137023051,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4784,
+      "stage": "tcp.server_decoded",
+      "wall_us": 1793848404413625
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {},
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13137034835,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4785,
+      "stage": "tcp.reply_dequeued",
+      "wall_us": 1793848404413636
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "index": 924,
+        "node": 2,
+        "outcome": "Ok"
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13140377943,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4786,
+      "stage": "agreement.applied",
+      "wall_us": 1793848404416979
+    },
+    {
+      "clock": "1711898-1793848391276533",
+      "details": {
+        "index": 925,
+        "node": 2,
+        "outcome": "Ok"
+      },
+      "host": "cse-p07-2167-29",
+      "mono_ns": 13144898385,
+      "node": "2",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4787,
+      "stage": "agreement.applied",
+      "wall_us": 1793848404421500
+    },
+    {
+      "clock": "2561511-1793848391277180",
+      "details": {
+        "bytes": 63,
+        "endpoint": "10.7.57.72:18461",
+        "silent": false
+      },
+      "host": "cse-p07-2167-30-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13144193607,
+      "node": "3",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4865,
+      "stage": "tcp.server_decoded",
+      "wall_us": 1793848404421419
+    },
+    {
+      "clock": "2561511-1793848391277180",
+      "details": {
+        "endpoint": "10.7.57.72:18461"
+      },
+      "host": "cse-p07-2167-30-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13144196082,
+      "node": "3",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4866,
+      "stage": "ipc.node_queued",
+      "wall_us": 1793848404421421
+    },
+    {
+      "clock": "2561511-1793848391277180",
+      "details": {
+        "node": 3,
+        "queue": 0
+      },
+      "host": "cse-p07-2167-30-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13144198611,
+      "node": "3",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4867,
+      "stage": "ipc.node_dequeued",
+      "wall_us": 1793848404421424
+    },
+    {
+      "clock": "2561511-1793848391277180",
+      "details": {
+        "bytes": 183,
+        "endpoint": "10.7.57.72:18461",
+        "silent": false
+      },
+      "host": "cse-p07-2167-30-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13146787032,
+      "node": "3",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4868,
+      "stage": "tcp.server_decoded",
+      "wall_us": 1793848404424012
+    },
+    {
+      "clock": "2561511-1793848391277180",
+      "details": {},
+      "host": "cse-p07-2167-30-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13146791180,
+      "node": "3",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4869,
+      "stage": "tcp.reply_dequeued",
+      "wall_us": 1793848404424016
+    },
+    {
+      "clock": "2561511-1793848391277180",
+      "details": {
+        "index": 924,
+        "node": 3,
+        "outcome": "Ok"
+      },
+      "host": "cse-p07-2167-30-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13150408502,
+      "node": "3",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4870,
+      "stage": "agreement.applied",
+      "wall_us": 1793848404427634
+    },
+    {
+      "clock": "2561511-1793848391277180",
+      "details": {
+        "index": 925,
+        "node": 3,
+        "outcome": "Ok"
+      },
+      "host": "cse-p07-2167-30-OptiPlex-Tower-Plus-7010",
+      "mono_ns": 13154978919,
+      "node": "3",
+      "process": "rm-node",
+      "request": "2710223198355711:511",
+      "schema": 1,
+      "seq": 4871,
+      "stage": "agreement.applied",
+      "wall_us": 1793848404432204
+    }
+  ]
+}

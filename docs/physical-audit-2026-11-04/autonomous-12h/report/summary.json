@@ -1,0 +1,334 @@
+{
+  "status": "aborted",
+  "generated_unix_s": 1793747444.9345298,
+  "totals": {
+    "completed": 3272928,
+    "failed_requests": 3,
+    "answered_late": 21240,
+    "unmet_plans": 5709
+  },
+  "executions": 43,
+  "passed": 42,
+  "failed": 1,
+  "schedule": {
+    "started_unix_s": 1793743672.281394,
+    "deadline_unix_s": 1793786872.281394,
+    "hours": 12.0,
+    "profile": "autonomous",
+    "intended_trials": null,
+    "completion": "repeat rounds until deadline",
+    "storage_audit_timeout_s": 3600,
+    "controller_pid": 683991,
+    "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+    "port": 18001,
+    "source_identities": "source-identities.json",
+    "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/STOP",
+    "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+    "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+    "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+  },
+  "conditions": {
+    "raft/forced-snapshot/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1227.8099392311906
+      ]
+    },
+    "paxos/forced-snapshot/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        902.7918710022981
+      ]
+    },
+    "direct/forced-snapshot/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1436.268460729064
+      ]
+    },
+    "direct/membership-scale/metric/u1024/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1433.5305986115204
+      ]
+    },
+    "raft/scale/random/u512/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1400.4588647819432
+      ]
+    },
+    "direct/one-way/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1427.6868334800288
+      ]
+    },
+    "paxos/full-restart/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        826.9037524979233
+      ]
+    },
+    "direct/scale/metric/u4/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1405.2400275566206
+      ]
+    },
+    "raft/membership-scale/metric/u1024/n5": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1891.2755005477916
+      ]
+    },
+    "raft/scale/random/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1399.2417410561754
+      ]
+    },
+    "direct/cpu/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1443.1021251676327
+      ]
+    },
+    "raft/cpu/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1412.7246198537262
+      ]
+    },
+    "paxos/asymmetric/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        849.0208980129723
+      ]
+    },
+    "raft/scale/static/u512/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        479.49691936577733
+      ]
+    },
+    "direct/rolling-restart/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1431.6571066432903
+      ]
+    },
+    "paxos/delay-loss-duplicate/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        841.2121477686871
+      ]
+    },
+    "paxos/scale/random/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1002.9766420227447
+      ]
+    },
+    "paxos/membership-scale/metric/u1024/n5": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1340.2519412086174
+      ]
+    },
+    "raft/scale/static/u4/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        504.9871793657439
+      ]
+    },
+    "paxos/membership-scale/metric/u1024/n4": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1168.6512679969326
+      ]
+    },
+    "raft/partition/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1324.0195650806484
+      ]
+    },
+    "paxos/rolling-restart/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        871.7606449707141
+      ]
+    },
+    "direct/scale/random/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1419.6362461529548
+      ]
+    },
+    "paxos/scale/metric/u512/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1044.1381300960793
+      ]
+    },
+    "raft/membership-scale/metric/u1024/n4": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1691.1520392968794
+      ]
+    },
+    "raft/rolling-restart/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1382.1884194755899
+      ]
+    },
+    "paxos/scale/metric/u4/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        342.9921337133052
+      ]
+    },
+    "raft/crash-recovery/metric/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1309.91287270935
+      ]
+    },
+    "raft/full-restart/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1304.9366879883303
+      ]
+    },
+    "paxos/one-way/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        863.0152208722737
+      ]
+    },
+    "raft/scale/metric/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1416.1802329034279
+      ]
+    },
+    "raft/one-way/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1369.9612732632916
+      ]
+    },
+    "direct/chaos/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1444.2536889870003
+      ]
+    },
+    "direct/membership-scale/metric/u1024/n4": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1772.4769411421735
+      ]
+    },
+    "raft/quorum-recovery/metric/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1200.8261082347267
+      ]
+    },
+    "direct/asymmetric/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1422.998341276837
+      ]
+    },
+    "paxos/scale/random/u512/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1020.4323134279564
+      ]
+    },
+    "paxos/quorum-recovery/metric/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        910.9380310935845
+      ]
+    },
+    "paxos/scale/metric/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        1030.2276336353705
+      ]
+    },
+    "paxos/cpu/metric/u16/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        916.440458266052
+      ]
+    },
+    "paxos/crash-recovery/metric/u128/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        956.9208496414748
+      ]
+    },
+    "paxos/scale/static/u512/n3": {
+      "executions": 1,
+      "passed": 1,
+      "throughput_each": [
+        488.0426974096438
+      ]
+    },
+    "paxos/stress/metric/u1024/n3": {
+      "executions": 1,
+      "passed": 0,
+      "throughput_each": [
+        498.3142213606976
+      ]
+    }
+  },
+  "scope": "Physical SIGKILL/restart, scoped user-space peer proxies, static membership. No power-loss, disk-full, Byzantine, or dynamic-membership proof. Direct owner restart fencing remains open. Runtime includes startup, collection, audits and cooling intervals."
+}

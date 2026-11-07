@@ -1,0 +1,38 @@
+{
+  "generated_unix_s": 1793715443.9396574,
+  "schedule": {
+    "started_unix_s": 1793712910.6210678,
+    "deadline_unix_s": 1793799310.6210678,
+    "hours": 24.0,
+    "controller_pid": 565629,
+    "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+    "port": 17901,
+    "source_identities": "source-identities.json",
+    "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01/STOP",
+    "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+    "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+    "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+  },
+  "script_sha256": "66f23672061ed57ae611afa7e4cf3c225a3e6da6283ec05fb1524de75176dd95",
+  "source_identities_sha256": "00ae87ed32865d51bdcd3d3c1333054bf51034a49c994a9da020eb851e1d846b",
+  "controller_state": {
+    "status": "aborted",
+    "completed": 30,
+    "schedule": {
+      "started_unix_s": 1793712910.6210678,
+      "deadline_unix_s": 1793799310.6210678,
+      "hours": 24.0,
+      "controller_pid": 565629,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 17901,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+    },
+    "finished_unix_s": 1793715408.3026285,
+    "storage_audit_returncode": 0
+  },
+  "interim": false
+}

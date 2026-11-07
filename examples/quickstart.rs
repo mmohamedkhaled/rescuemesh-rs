@@ -13,7 +13,7 @@ use rescuemesh::types::*;
 #[tokio::main]
 async fn main() {
     let cloud = LocalCloud::start("quickstart").await;
-    println!("Three peers are up. One was elected coordinator (it orders commands; it does not do all the work):");
+    println!("Three peers are up. There is no coordinator: any peer proposes to the shared log, and every slot is agreed by a majority:");
     for s in cloud.statuses().await {
         println!("  {}", role_line(&s));
     }
@@ -42,7 +42,8 @@ async fn main() {
     let OpResult::Plan { plan: plan2, .. } = &again.result else { panic!() };
     println!("\nThe same request sent again returns the stored plan: {}", if plan2 == plan { "identical" } else { "DIFFERENT" });
 
-    // A status query is answered by the coordinator after a majority confirms it still leads.
+    // A status query is answered after a no-op passes through the shared log: everything chosen
+    // before the query arrived is applied by then, whichever peer answers.
     let state = client.request(RequestId { client: 42, seq: 2 }, ClientOp::GetStatus(id)).await.unwrap();
     println!("Authoritative status of {id}: {:?}", state.result);
 

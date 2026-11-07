@@ -5,8 +5,8 @@
 //! per-class message accounting) is ours.
 //!
 //! Peer links are deliberately lossy: if a peer is unreachable, queued messages
-//! are dropped rather than buffered. Raft and the bidding protocol both tolerate
-//! loss and retry on their own timers, and delivering a backlog of stale
+//! are dropped rather than buffered. The shared log and the bidding protocol both
+//! tolerate loss and retry on their own timers, and delivering a backlog of stale
 //! messages after a reconnect would only cause confusion.
 
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
 use crate::node::Event;
-use crate::raft::RaftMsg;
+use crate::paxos::PaxosMsg;
 use crate::types::{ClientMsg, Frame, NetCounters, NodeId, NodeReply, PeerMsg};
 
 /// Largest frame accepted; a snapshot is the only large message.
@@ -71,13 +71,16 @@ pub enum MsgClass {
     Ping = 5,
     ClientIn = 6,
     ClientOut = 7,
+    DirIn = 8,
+    DirOut = 9,
+    Claim = 10,
 }
 
 /// Counts of messages and bytes sent, by class. Election overhead is read from here.
 #[derive(Default)]
 pub struct NetStats {
-    counts: [AtomicU64; 8],
-    bytes: [AtomicU64; 8],
+    counts: [AtomicU64; 11],
+    bytes: [AtomicU64; 11],
 }
 
 impl NetStats {
@@ -98,20 +101,29 @@ impl NetStats {
             ping: self.get(MsgClass::Ping),
             client_in: self.get(MsgClass::ClientIn),
             client_out: self.get(MsgClass::ClientOut),
+            dir_in: self.get(MsgClass::DirIn),
+            dir_out: self.get(MsgClass::DirOut),
+            claim: self.get(MsgClass::Claim),
         }
     }
 }
 
+/// The counter classes keep their Raft-era names so results of both designs read the same way
+/// (design log D74): `vote` counts Paxos phase 1, `append` phase 2, learning and catch-up,
+/// `snapshot` snapshot transfers, `ping` also the `Alive` messages.
 fn classify(msg: &PeerMsg) -> MsgClass {
     match msg {
-        PeerMsg::Raft(m) => match m {
-            RaftMsg::PreVote { .. } | RaftMsg::PreVoteResp { .. } | RaftMsg::RequestVote { .. } | RaftMsg::RequestVoteResp { .. } | RaftMsg::TimeoutNow { .. } => MsgClass::Vote,
-            RaftMsg::Append { .. } | RaftMsg::AppendResp { .. } => MsgClass::Append,
-            RaftMsg::Snapshot { .. } | RaftMsg::SnapshotResp { .. } => MsgClass::Snapshot,
+        PeerMsg::Paxos(m) => match m {
+            PaxosMsg::Prepare { .. } | PaxosMsg::Promise { .. } | PaxosMsg::Reject { .. } => MsgClass::Vote,
+            PaxosMsg::Accept { .. } | PaxosMsg::Accepted { .. } | PaxosMsg::Chosen { .. } | PaxosMsg::Compacted { .. } | PaxosMsg::CatchUp { .. } | PaxosMsg::Slots { .. } => {
+                MsgClass::Append
+            }
+            PaxosMsg::Snapshot { .. } => MsgClass::Snapshot,
+            PaxosMsg::Alive { .. } => MsgClass::Ping,
         },
-        PeerMsg::Bid(_) | PeerMsg::CallForBids { .. } => MsgClass::Bid,
-        PeerMsg::Forward(_) => MsgClass::Forward,
+        PeerMsg::Bid(_) | PeerMsg::AlreadyTaken { .. } => MsgClass::Bid,
         PeerMsg::Ping { .. } | PeerMsg::Pong { .. } => MsgClass::Ping,
+        PeerMsg::Dir(_) => MsgClass::DirOut,
     }
 }
 
@@ -249,6 +261,7 @@ pub async fn serve(listener: TcpListener, events: mpsc::UnboundedSender<Event>, 
 }
 
 async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, silent: Arc<AtomicBool>, stats: Arc<NetStats>) {
+    let endpoint = stream.local_addr().ok().map(|v| v.to_string());
     let (mut rd, wr) = stream.into_split();
     // The reply path exists only for client connections; it is created on first use.
     let mut reply: Option<ReplyTx> = None;
@@ -256,6 +269,7 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
     loop {
         let Ok(bytes) = read_frame(&mut rd).await else { break };
         let Ok(frame) = bincode::deserialize::<Frame>(&bytes) else { break };
+        crate::trace::frame(&frame, "tcp.server_decoded", || serde_json::json!({"endpoint":endpoint,"bytes":bytes.len()+4,"silent":silent.load(Ordering::Relaxed)}));
         let ev = match frame {
             Frame::Peer { from, msg } => {
                 // A silent node reads and discards: the sender sees no error, only no answer.
@@ -280,10 +294,39 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
                         stats.add(MsgClass::ClientIn, bytes.len() + 4);
                         Event::Client { id, op, reply: tx.clone() }
                     }
+                    // Directory traffic goes through the same switch, so a silent server's copy
+                    // misses updates as it would after a real failure (design log D77).
+                    ClientMsg::Dir(msg) => {
+                        if silent.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        stats.add(MsgClass::DirIn, bytes.len() + 4);
+                        Event::Dir { msg, reply: tx.clone() }
+                    }
+                    // The client's choice of plan (design log D84-). A silent server misses it, as it
+                    // would after a real failure; the client re-sends until each server acknowledges.
+                    ClientMsg::Take { request, worker, attempt, plan } => {
+                        if silent.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        stats.add(MsgClass::ClientIn, bytes.len() + 4);
+                        Event::Take { request, worker, attempt, plan, reply: tx.clone() }
+                    }
+                    ClientMsg::NotTaken { request, worker, attempt, plan } => {
+                        if silent.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        stats.add(MsgClass::ClientIn, bytes.len() + 4);
+                        Event::NotTaken { request, worker, attempt, plan }
+                    }
                 }
             }
-            Frame::Reply(_) => continue,
+            // Claims go to resource clients' listeners, not to servers.
+            Frame::Reply(_) | Frame::Claim(_) => continue,
         };
+        if let Event::Client { id, .. } = &ev {
+            crate::trace::event(*id, "ipc.node_queued", || serde_json::json!({"endpoint":endpoint}));
+        }
         if events.send(ev).is_err() {
             break;
         }
@@ -293,10 +336,12 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
 async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>) {
     let mut w = BufWriter::new(wr);
     while let Some(first) = rx.recv().await {
+        if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(first.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
         if write_frame(&mut w, &encode(&Frame::Reply(first))).await.is_err() {
             return;
         }
         while let Ok(more) = rx.try_recv() {
+            if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(more.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
             if write_frame(&mut w, &encode(&Frame::Reply(more))).await.is_err() {
                 return;
             }

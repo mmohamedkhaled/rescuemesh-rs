@@ -7,16 +7,19 @@
 #   scripts/experiments.sh full scale       run only one experiment
 #
 # RUNS, REQ, USERS_LIST and FAIL_USERS override the mode defaults, e.g. RUNS=10 for the slow experiments.
+# POLICIES (default "metric random static") limits scale/imbalance/cpuload; FAIL_MS fixes the failure length.
 # The environment (load average, kernel, cores) is written to <out>/environment.txt.
 #
 # Experiments:
 #   scale      throughput and latency against number of users, for each policy
 #   imbalance  one slow peer: does each policy move work away from it?
 #   cpuload    one peer under real CPU load (busy threads on its cores) instead of an added delay
-#   failure    coordinator silent for a random time up to 20 s, under three loads
+#   failure    one peer silent for a random time up to 20 s, under three loads; the peer is the
+#              busiest worker and a random one (SILENCE_NODES, default "worker any")
+#   recovery   the busiest worker silent for 10 s under load, then catching up (RECOVERY_MS)
 #   periodic   the peers themselves agree on a victim every 30 s (silent up to 20 s)
-#   prevote    election churn with and without pre-vote / check-quorum
 #   durability fsync on against fsync off
+# (The Raft build, tag raft-final, also has `prevote`; the shared log has no elections.)
 #
 # Experiments added for the demonstration (each sampled with --sample-ms, so figures can show the
 # nodes' bid cost, queue and log position over time):
@@ -68,13 +71,14 @@ fresh() {
   fi
 }
 
-cargo build --release
+# With RM_BIN pointing at another build (for example the Raft worktree), use it as it is.
+[[ -n "${RM_BIN:-}" ]] || cargo build --release
 mkdir -p "$OUT"
 { date; uname -sr; echo "cores: $(nproc)"; uptime; echo "RUNS=$RUNS REQ=$REQ USERS_LIST=$USERS_LIST FAIL_USERS=$FAIL_USERS EFFORT=$EFFORT only=$ONLY"; } >>"$OUT/environment.txt"
 
 if want scale; then
   fresh
-  for policy in metric random static; do
+  for policy in ${POLICIES:-metric random static}; do
     for users in $USERS_LIST; do
       for run in $(seq 1 $RUNS); do
         load run --policy "$policy" --effort "$EFFORT" --users "$users" --requests "$REQ" --warmup 2 \
@@ -86,7 +90,7 @@ fi
 
 if want imbalance; then
   fresh
-  for policy in metric random static; do
+  for policy in ${POLICIES:-metric random static}; do
     for run in $(seq 1 $RUNS); do
       # Node 3 is the slow one because the static policy always elects it.
       load run --policy "$policy" --effort "$EFFORT" --users 16 --duration 20 --warmup 2 \
@@ -101,7 +105,7 @@ fi
 # its own, so they compete with its planner; on one shared host this would load every node alike.
 if want cpuload; then
   fresh
-  for policy in metric random static; do
+  for policy in ${POLICIES:-metric random static}; do
     for run in $(seq 1 $RUNS); do
       load run --policy "$policy" --effort "$EFFORT" --users 16 --duration 20 --warmup 2         --burn-at 0 --burn-node 3 --burn-threads 4 --burn-ms 25000         --seed "$run" --run "$run" --label "$policy" --out "$OUT/cpuload/${policy}_r${run}"
       sleep 6
@@ -111,15 +115,28 @@ fi
 
 if want failure; then
   fresh
-  for users in $FAIL_USERS; do
-    for run in $(seq 1 $RUNS); do
-      # A random silence of 2..20 s, reproducible from the run number.
-      ms=$(( 2000 + (run * 7919 + users * 104729) % 18001 ))
-      load run --policy metric --effort "$EFFORT" --users "$users" --duration $(( ms / 1000 + 12 )) --warmup 2 \
-        --silence-at 4 --silence-node leader --silence-ms "$ms" \
-        --seed "$run" --run "$run" --label "u${users}" --out "$OUT/failure/u${users}_r${run}"
-      sleep 3
+  for victim in ${SILENCE_NODES:-worker any}; do
+    for users in $FAIL_USERS; do
+      for run in $(seq 1 $RUNS); do
+        # A random silence of 2..20 s, reproducible from the run number.
+        ms=${FAIL_MS:-$(( 2000 + (run * 7919 + users * 104729) % 18001 ))}
+        load run --policy metric --effort "$EFFORT" --users "$users" --duration $(( ms / 1000 + 12 )) --warmup 2 \
+          --silence-at 4 --silence-node "$victim" --silence-ms "$ms" \
+          --seed "$run" --run "$run" --label "${victim}_u${users}" --out "$OUT/failure/${victim}_u${users}_r${run}"
+        sleep 3
+      done
     done
+  done
+fi
+
+if want recovery; then
+  # A fixed 10 s silence of the busiest worker: the time to catch up and the slots caught up.
+  fresh
+  for run in $(seq 1 $RUNS); do
+    load run --policy metric --effort "$EFFORT" --users 16 --duration 24 --warmup 2 \
+      --silence-at 4 --silence-node worker --silence-ms "${RECOVERY_MS:-10000}" \
+      --seed "$run" --run "$run" --label "u16" --out "$OUT/recovery/u16_r${run}"
+    sleep 3
   done
 fi
 
@@ -135,21 +152,6 @@ if want periodic; then
     done
   done
   ctl config --fault-period 0 >/dev/null || true
-fi
-
-if want prevote && [[ $LOCAL == 1 ]]; then
-  for variant in "default" "no-pre-vote:--no-pre-vote" "no-pre-vote-no-check-quorum:--no-pre-vote --no-check-quorum"; do
-    name=${variant%%:*}; flags=""; [[ "$variant" == *:* ]] && flags=${variant#*:}
-    # shellcheck disable=SC2086
-    fresh $flags
-    for run in $(seq 1 $RUNS); do
-      # A follower (not the coordinator) is silenced, so any election afterwards is one the returning node caused.
-      load run --policy metric --effort "$EFFORT" --users 16 --duration 18 --warmup 2 \
-        --silence-at 3 --silence-node worker --silence-ms 8000 \
-        --seed "$run" --run "$run" --label "$name" --out "$OUT/prevote/${name}_r${run}"
-      sleep 3
-    done
-  done
 fi
 
 if want durability && [[ $LOCAL == 1 ]]; then

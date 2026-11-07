@@ -75,7 +75,8 @@ async fn execute(input: Input) -> Result<Value, String> {
             }
             let nodes = statuses(&input.nodes, false).await;
             let mut order: Vec<usize> = (0..3).collect();
-            order.sort_by_key(|i| nodes[*i].as_ref().map_or(2, |s| if s.role == "leader" && !s.silent { 0 } else { 1 }));
+            // Any caught-up peer can propose; ask those first.
+            order.sort_by_key(|i| nodes[*i].as_ref().map_or(2, |s| if s.ready && !s.silent { 0 } else { 1 }));
             let mut last = "no available peer".to_string();
             for i in order {
                 match admin(&input.nodes[i], request.clone()).await {
@@ -98,6 +99,7 @@ async fn main() {
         Ok(input) => execute(input).await,
         Err(e) => Err(e),
     };
+    rescuemesh::trace::flush(std::time::Duration::from_secs(2));
     match result {
         Ok(value) => println!("{value}"),
         Err(error) => {

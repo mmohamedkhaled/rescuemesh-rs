@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rescuemesh::client::{admin, status, Client, ClientConfig};
+use rescuemesh::directory::msg::{Caps, ResourceItem, Role, Row};
+use rescuemesh::directory::net::{ClientHost, HostConfig};
 use rescuemesh::planner::ZONES;
 use rescuemesh::stats::{ci95, jain, summarize, Summary};
 use rescuemesh::types::*;
@@ -42,16 +44,22 @@ run / sweep options:
   --label NAME
   --timeout-ms MS      client retry timeout (default 1000)
 fault and load injection during a run (times are seconds after the warm-up):
-  --silence-at S --silence-node N|leader|worker --silence-ms MS
+  --silence-at S --silence-node N|worker|any --silence-ms MS
+                       worker: the peer holding the most work; any: a peer chosen from --seed
   --burn-at S --burn-node N --burn-threads T --burn-ms MS
   --slow-at S --slow-node N --slow-delay-ms X --slow-ms MS
   --slow-plan S:N:X:MS,...   several slow periods, e.g. a hotspot that moves from node to node
   --ramp S:U,S:U,...   change the number of active users at S seconds (e.g. 0:4,10:32,20:64,30:8);
                        --users is raised to the largest U
-  --transfer-at S      the coordinator hands its role to the next peer (a planned change, no failure)
   --chaos-drop PCT --chaos-dup PCT   every node drops / duplicates that share of its peer messages for the whole run
   --sample-ms MS       record every node's queue, CPU, memory and log size every MS ms (nodes_timeline.csv)
 Every injection is written to injections.csv (time, kind, node, value, ms) next to the results.
+directory mode (the nodes run with --resources directory):
+  --resource-clients N simulate N resource clients, each owning one resource, behind one listener;
+                       users get a directory row too, and no resources are offered to the cloud
+  --claims-listen ADDR where that listener binds (default 127.0.0.1:0)
+  --claims-advertise ADDR  the address the servers reach it at (default: the bound address)
+  --dir-heartbeat-ms MS    must match the nodes' (default 2000)
 ";
 
 #[derive(Clone)]
@@ -75,10 +83,19 @@ struct Params {
     slow: Vec<(f64, usize, u64, u64)>,
     /// Active users from a given second on, in time order; empty means all users all the time.
     ramp: Vec<(f64, usize)>,
-    transfer_at: Option<f64>,
     /// Percent of peer messages dropped and duplicated by every node during the run.
     chaos: (f64, f64),
     sample_ms: u64,
+    dir: Option<DirLoad>,
+}
+
+/// Directory mode (design log D82): simulated clients in this process, behind one listener (D79).
+#[derive(Clone)]
+struct DirLoad {
+    resource_clients: usize,
+    listen: String,
+    advertise: Option<String>,
+    heartbeat_ms: u64,
 }
 
 struct Record {
@@ -123,8 +140,6 @@ struct RunSummary {
     forward_msgs: u64,
     snapshot_msgs: u64,
     snapshot_bytes: u64,
-    elections: u64,
-    leader_changes: u64,
     reassignments: u64,
     conflicts: u64,
     stale_completions: u64,
@@ -157,9 +172,6 @@ struct RunSummary {
     answered_late: u64,
     /// The silenced node finished a recovery during this run (otherwise the recovery columns are 0).
     recovered: bool,
-    /// Longest time a peer that stayed up was without a coordinator during the run, on its own
-    /// clock: from giving up on the old coordinator to hearing from the new one. 0 if none changed.
-    coordinator_gap_ms: u64,
     /// Mean time from a winning bid to the start of its work (how stale the bid was when used).
     bid_age_ms: f64,
     /// The survey's "first accepted completion of an affected request": time from the start of the
@@ -173,6 +185,50 @@ struct RunSummary {
     queue_spread: f64,
     chaos_dropped: u64,
     chaos_duplicated: u64,
+    /// Shared log, summed over the nodes: proposals started, slots lost to another proposer
+    /// (collisions), rejections, gaps filled, slots and snapshots received through catch-up.
+    proposals: u64,
+    slots_lost: u64,
+    paxos_rejects: u64,
+    gap_fills: u64,
+    catchup_slots: u64,
+    catchup_snapshots: u64,
+    /// Directory mode: what the resources and the workers did with claims, for the printed summary.
+    #[serde(skip)]
+    directory: Option<String>,
+    /// Directory mode (design log D82): clients hosted, and the workers' claim counters over the window.
+    dir_clients: u64,
+    claim_rounds: u64,
+    claim_held: u64,
+    claim_failed: u64,
+    refused_stale: u64,
+    refused_contest: u64,
+    claim_replans: u64,
+    claim_escalations: u64,
+    claim_not_accepted: u64,
+    claim_too_late: u64,
+    late_acceptances: u64,
+    /// Mean time from a round's first claim to holding every item.
+    claim_ms: f64,
+    /// Directory mode without the log in the request path (design log D84-D92), summed over the nodes
+    /// for the measured window: bids that came after the decision and the plans they stopped, bids
+    /// answered with `AlreadyTaken`, requests bid again on a suspicion, suspicions that proved wrong,
+    /// plans stopped while running, and `Taken` records naming a different plan (should be 0).
+    late_bids: u64,
+    late_bid_stops: u64,
+    already_taken: u64,
+    rebids_suspicion: u64,
+    wrong_suspicions: u64,
+    jobs_cancelled: u64,
+    accept_conflicts: u64,
+    /// The client middleware: later plans answered with `NotTaken`, `Take` messages sent again, and
+    /// servers that had not acknowledged a `Take` by its request's deadline.
+    not_taken: u64,
+    take_resends: u64,
+    take_unacked: u64,
+    /// How long the oldest command of a node had waited for the shared log, the most seen in any
+    /// sample (needs --sample-ms) or at the end of the run.
+    log_lag_ms: u64,
 }
 
 fn gen_incident(rng: &mut SplitMix64, user: u64) -> IncidentSpec {
@@ -258,7 +314,7 @@ async fn seed(nodes: &[String], count: u64, seed: u64) {
 async fn wait_for_cluster(nodes: &[String]) {
     for _ in 0..200 {
         let st = cluster_status(nodes).await;
-        let ready = st.iter().flatten().filter(|s| s.ready && s.leader.is_some()).count();
+        let ready = st.iter().flatten().filter(|s| s.ready && !s.silent).count();
         if ready >= 2 {
             return;
         }
@@ -308,22 +364,94 @@ fn top<F: Fn(&NodeStatus) -> u64>(st: &[Option<NodeStatus>], f: F) -> u64 {
     st.iter().flatten().map(f).max().unwrap_or(0)
 }
 
+/// Directory mode: start the listener, add every resource client and user over one heartbeat
+/// period (so their heartbeats are spread out), and wait until every server's copy holds them all.
+async fn start_directory(p: &Params, d: &DirLoad, run_nonce: u64) -> ClientHost {
+    let st = cluster_status(&p.nodes).await;
+    if st.iter().flatten().any(|s| s.resource_source != "directory") {
+        eprintln!("warning: some nodes plan from the cloud; start every node with --resources directory");
+    }
+    let cfg = st.iter().flatten().filter_map(|s| s.config.clone()).max_by_key(|c| c.version).unwrap_or_default();
+    let servers = Client::connect(&p.nodes, ClientConfig::default());
+    let hc = HostConfig { heartbeat_ms: d.heartbeat_ms, lease_ms: cfg.lease_ms, retain_ms: cfg.retain_ms, record_grants: false };
+    let host = ClientHost::start(&d.listen, d.advertise.as_deref(), servers, hc).await.unwrap_or_else(|e| {
+        eprintln!("cannot listen for claims on {}: {e}", d.listen);
+        std::process::exit(1)
+    });
+    let mut rng = SplitMix64::new(p.seed ^ 0xD1EC);
+    let mut rows = Vec::new();
+    // Users have the low IDs of the run (as in their requests); resource clients the upper half.
+    for i in 0..d.resource_clients {
+        let id = run_nonce | 0x8000_0000 | i as u64;
+        let spec = gen_resource(&mut rng, id);
+        let item = ResourceItem { item: 0, kind: spec.kind, quantity: spec.quantity, available: true };
+        rows.push(Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: spec.zone, caps: Caps::kind(spec.kind), addr: String::new(), resources: vec![item] });
+    }
+    for u in 0..p.users {
+        let zone = rng.below(ZONES as u64) as ZoneId;
+        rows.push(Row { id: run_nonce | u as u64, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new() });
+    }
+    const BATCHES: usize = 20;
+    for chunk in rows.chunks(rows.len().div_ceil(BATCHES).max(1)) {
+        for r in chunk {
+            host.add(r.clone());
+        }
+        tokio::time::sleep(Duration::from_millis(d.heartbeat_ms / BATCHES as u64)).await;
+    }
+    let want = rows.len() as u64;
+    for _ in 0..300 {
+        let st = cluster_status(&p.nodes).await;
+        let up: Vec<&NodeStatus> = st.iter().flatten().filter(|s| !s.silent).collect();
+        if !up.is_empty() && up.iter().all(|s| s.dir_settled && s.dir_rows >= want) {
+            return host;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eprintln!("the directory copies did not reach {want} rows");
+    std::process::exit(1);
+}
+
 async fn run_once(p: &Params) -> RunSummary {
     wait_for_cluster(&p.nodes).await;
-    let have = top(&cluster_status(&p.nodes).await, |s| s.resources);
-    if have < p.resources {
-        seed(&p.nodes, p.resources - have, p.seed ^ now_ms()).await;
-    }
+    let run_nonce = SplitMix64::from_time(p.seed).next_u64() & 0xFFFF_FFFF_0000_0000;
+    let host = match &p.dir {
+        Some(d) => Some(start_directory(p, d, run_nonce).await),
+        None => {
+            let have = top(&cluster_status(&p.nodes).await, |s| s.resources);
+            if have < p.resources {
+                seed(&p.nodes, p.resources - have, p.seed ^ now_ms()).await;
+            }
+            None
+        }
+    };
 
     let ccfg = ClientConfig { timeout_ms: p.timeout_ms, max_timeout_ms: p.timeout_ms * 4, deadline_ms: 60_000 };
     let clients: Vec<Client> = (0..p.transports.max(1)).map(|_| Client::connect(&p.nodes, ccfg.clone())).collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let run_nonce = SplitMix64::from_time(p.seed).next_u64() & 0xFFFF_FFFF_0000_0000;
     let stop = Arc::new(AtomicBool::new(false));
     let issued = Arc::new(AtomicU64::new(0));
     let t0 = Instant::now();
     let warmup = Duration::from_secs_f64(p.warmup_s);
+
+    // An external fault controller must anchor to the actual load window, after
+    // cluster/directory bootstrap, rather than to the SSH process launch time.
+    std::fs::create_dir_all(&p.out).expect("create load output directory");
+    let marker_unix_ms = now_ms();
+    let load_elapsed_at_marker_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    std::fs::write(
+        p.out.join("run-start.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "load_started_unix_ms": marker_unix_ms,
+            "load_elapsed_at_marker_ms": load_elapsed_at_marker_ms,
+            "warmup_ms": p.warmup_s * 1000.0,
+            "measured_duration_ms": p.duration_s * 1000.0,
+            "users": p.users,
+            "seed": p.seed
+        }))
+        .expect("serialize load start marker"),
+    )
+    .expect("write load start marker");
 
     let mut tasks = Vec::new();
     for u in 0..p.users {
@@ -414,14 +542,15 @@ async fn run_once(p: &Params) -> RunSummary {
     let mut fault: Option<(f64, NodeId, u64)> = None;
     let fault_task = p.silence.clone().map(|(at, who, ms)| {
         let nodes = p.nodes.clone();
+        let seed = p.seed;
         tokio::spawn(async move {
             tokio::time::sleep(warmup + Duration::from_secs_f64(at)).await;
             let st = cluster_status(&nodes).await;
-            let leader = st.iter().flatten().find_map(|s| s.leader);
             let victim: NodeId = match who.as_str() {
-                "leader" => leader.unwrap_or(1),
-                // The node currently holding the most work that is not the coordinator.
-                "worker" => st.iter().flatten().filter(|s| Some(s.id) != leader).max_by_key(|s| s.queue_len).map_or(1, |s| s.id),
+                // The node currently holding the most work.
+                "worker" => st.iter().flatten().filter(|s| !s.silent).max_by_key(|s| s.queue_len).map_or(1, |s| s.id),
+                // A peer drawn from the run's seed: every peer is equally likely over a campaign.
+                "any" => 1 + SplitMix64::new(seed ^ 0xA11).below(nodes.len() as u64) as NodeId,
                 n => n.parse().unwrap_or(1),
             };
             let at_ms = t0.elapsed().as_secs_f64() * 1e3 - warmup.as_secs_f64() * 1e3;
@@ -451,19 +580,6 @@ async fn run_once(p: &Params) -> RunSummary {
         injections.push((at, "users", 0, users as u64, 0));
     }
 
-    if let Some(at) = p.transfer_at {
-        injections.push((at, "transfer", 0, 0, 0));
-        let nodes = p.nodes.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(warmup + Duration::from_secs_f64(at)).await;
-            let st = cluster_status(&nodes).await;
-            if let Some(leader) = st.iter().flatten().find(|s| s.role == "leader" && !s.silent).map(|s| s.id) {
-                let to = leader % nodes.len() as NodeId + 1;
-                let _ = admin(&nodes[leader as usize - 1], AdminReq::Transfer { to }).await;
-            }
-        });
-    }
-
     if p.requests.is_some() {
         // Stop when the users have used the budget (or after a generous time limit).
         let limit = warmup + Duration::from_secs_f64(p.duration_s.max(600.0));
@@ -485,6 +601,8 @@ async fn run_once(p: &Params) -> RunSummary {
         fault = t.await.ok();
     }
     let duplicates: u64 = clients.iter().map(|c| c.duplicates()).sum();
+    let client_count = |f: &dyn Fn(&Client) -> u64| clients.iter().map(f).sum::<u64>();
+    let (not_taken, take_resends, take_unacked) = (client_count(&|c| c.not_taken()), client_count(&|c| c.take_resends()), client_count(&|c| c.take_unacked()));
     let before = baseline.await.unwrap_or_default();
     let after = cluster_status(&p.nodes).await;
     if p.chaos.0 > 0.0 || p.chaos.1 > 0.0 {
@@ -576,8 +694,6 @@ async fn run_once(p: &Params) -> RunSummary {
         forward_msgs: delta_sum(&|s| s.sent.forward.0),
         snapshot_msgs: delta_sum(&|s| s.sent.snapshot.0),
         snapshot_bytes: delta_sum(&|s| s.sent.snapshot.1),
-        elections: delta_sum(&|s| s.elections_started),
-        leader_changes: delta_sum(&|s| s.times_leader),
         reassignments: delta_top(&|s| s.reassignments),
         conflicts: delta_top(&|s| s.conflicts),
         stale_completions: delta_top(&|s| s.stale_completions),
@@ -595,19 +711,69 @@ async fn run_once(p: &Params) -> RunSummary {
                 v.iter().sum::<f64>() / v.len() as f64
             }
         },
-        coordinator_gap_ms: {
-            let lost_before = |id: NodeId| before.iter().flatten().find(|x| x.id == id).map_or(0, |x| x.leader_losses);
-            let silenced = fault.map(|f| f.1);
-            after.iter().flatten().filter(|x| Some(x.id) != silenced && x.leader_losses > lost_before(x.id)).map(|x| x.last_leaderless_ms).max().unwrap_or(0)
-        },
         bid_age_ms: delta_sum(&|s| s.bid_age_us) as f64 / 1e3 / delta_sum(&|s| s.bid_age_n).max(1) as f64,
         cpu_cores: delta_sum(&|s| s.cpu_centis) as f64 / 100.0 / measured_s.max(1e-9),
         rss_mb: top(&after, |s| s.rss_kb) as f64 / 1024.0,
         queue_spread: queue_spread(&samples),
         chaos_dropped: delta_sum(&|s| s.chaos_dropped),
         chaos_duplicated: delta_sum(&|s| s.chaos_duplicated),
+        proposals: delta_sum(&|s| s.proposals),
+        slots_lost: delta_sum(&|s| s.slots_lost),
+        paxos_rejects: delta_sum(&|s| s.paxos_rejects),
+        gap_fills: delta_sum(&|s| s.gap_fills),
+        catchup_slots: delta_sum(&|s| s.catchup_slots),
+        catchup_snapshots: delta_sum(&|s| s.catchup_snapshots),
+        late_bids: delta_sum(&|s| s.late_bids),
+        late_bid_stops: delta_sum(&|s| s.late_bid_stops),
+        already_taken: delta_sum(&|s| s.already_taken_replies),
+        rebids_suspicion: delta_sum(&|s| s.rebids_after_suspicion),
+        wrong_suspicions: delta_sum(&|s| s.wrong_suspicions),
+        jobs_cancelled: delta_sum(&|s| s.jobs_cancelled),
+        accept_conflicts: delta_sum(&|s| s.accept_conflicts),
+        not_taken,
+        take_resends,
+        take_unacked,
+        log_lag_ms: samples.iter().map(|(_, s)| s.log_lag_ms).chain(after.iter().flatten().map(|s| s.log_lag_ms)).max().unwrap_or(0),
         ..RunSummary::default()
     };
+    if let Some(host) = host {
+        let (h, claims) = (host.claim_stats(), |f: &dyn Fn(&ClaimCounters) -> u64| delta_sum(&|s| f(&s.claims)));
+        s.dir_clients = host.len() as u64;
+        s.claim_rounds = claims(&|c| c.rounds);
+        s.claim_held = claims(&|c| c.held);
+        s.claim_failed = claims(&|c| c.failed);
+        s.refused_stale = claims(&|c| c.refused_stale);
+        s.refused_contest = claims(&|c| c.refused_contest);
+        s.claim_replans = claims(&|c| c.replans);
+        s.claim_escalations = claims(&|c| c.escalations);
+        s.claim_not_accepted = claims(&|c| c.not_accepted);
+        s.claim_too_late = claims(&|c| c.too_late);
+        s.late_acceptances = claims(&|c| c.late_acceptances);
+        s.claim_ms = claims(&|c| c.claim_us) as f64 / 1e3 / s.claim_held.max(1) as f64;
+        s.directory = Some(format!(
+            "directory: {} clients; resources granted {} (repeated {}), refused {} held / {} same request / {} superseded, released {}, expired {}; workers: {} rounds, {} held ({:.2} ms), {} failed ({} stale, {} contest), {} too late, {} replans, {} escalated, {} not accepted, {} late acceptances",
+            host.len(),
+            h.granted,
+            h.repeated,
+            h.refused_held,
+            h.refused_same_request,
+            h.refused_superseded,
+            h.released,
+            h.expired,
+            claims(&|c| c.rounds),
+            claims(&|c| c.held),
+            s.claim_ms,
+            claims(&|c| c.failed),
+            s.refused_stale,
+            s.refused_contest,
+            claims(&|c| c.too_late),
+            claims(&|c| c.replans),
+            claims(&|c| c.escalations),
+            claims(&|c| c.not_accepted),
+            claims(&|c| c.late_acceptances)
+        ));
+        host.shutdown();
+    }
 
     if let Some((at_s, node, ms)) = fault {
         let (a, b) = (at_s * 1e3, at_s * 1e3 + ms as f64);
@@ -667,13 +833,20 @@ async fn run_once(p: &Params) -> RunSummary {
     std::fs::write(p.out.join("nodes_after.json"), serde_json::to_string_pretty(&after).unwrap()).unwrap();
     if !samples.is_empty() {
         let mut f = std::io::BufWriter::new(std::fs::File::create(p.out.join("nodes_timeline.csv")).unwrap());
-        writeln!(f, "t_ms,node,role,queue,cost,cpu_centis,rss_kb,log_bytes,applied,base_index,requests_kept,requests_open,incidents,resources,commit,silent,ready,eligible").unwrap();
+        // `state` replaces Raft's `role` column: silent, syncing (not caught up) or ready.
+        writeln!(f, "t_ms,node,state,queue,cost,cpu_centis,rss_kb,log_bytes,applied,base_index,requests_kept,requests_open,incidents,resources,chosen_upto,silent,ready,eligible").unwrap();
         for (t, n) in &samples {
             writeln!(
                 f,
                 "{t:.0},{},{},{},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 n.id,
-                n.role,
+                if n.silent {
+                    "silent"
+                } else if !n.ready {
+                    "syncing"
+                } else {
+                    "ready"
+                },
                 n.queue_len,
                 n.cost as f64 / 1e6,
                 n.cpu_centis,
@@ -685,11 +858,11 @@ async fn run_once(p: &Params) -> RunSummary {
                 n.requests_open,
                 n.incidents,
                 n.resources,
-                n.commit,
+                n.chosen_upto,
                 n.silent as u8,
                 n.ready as u8,
                 // The nodes this node's replica lets bid, e.g. "13"; a silent node's view is stale,
-                // so read the coordinator's row to see when a returning node is eligible again.
+                // so read another peer's row to see when a returning node is eligible again.
                 n.eligible.iter().map(|e| e.to_string()).collect::<String>()
             )
             .unwrap();
@@ -827,6 +1000,25 @@ fn print_summary(s: &RunSummary) {
     if s.consistent == Some(false) {
         println!("    WARNING: replicas diverged");
     }
+    if let Some(d) = &s.directory {
+        println!("    {d}");
+    }
+    if s.late_bids + s.not_taken + s.rebids_suspicion + s.take_resends > 0 || s.dir_clients > 0 {
+        println!(
+            "    direct: late bids {} (stopped {}), already taken {}, rebids on suspicion {} (wrong suspicions {}), cancelled {}; client: not taken {}, Take re-sent {}, unacknowledged {}; log lag up to {} ms, conflicts {}",
+            s.late_bids,
+            s.late_bid_stops,
+            s.already_taken,
+            s.rebids_suspicion,
+            s.wrong_suspicions,
+            s.jobs_cancelled,
+            s.not_taken,
+            s.take_resends,
+            s.take_unacked,
+            s.log_lag_ms,
+            s.accept_conflicts
+        );
+    }
 }
 
 /// Whether `--silence-node`, `--burn-node` or `--slow-node` names something that exists.
@@ -837,21 +1029,37 @@ fn node_target_ok(value: &str, nodes: usize, names: &[&str]) -> bool {
 fn params(args: &Args, nodes: Vec<String>) -> Params {
     let label = args.string("label", "run");
     // A node number that does not exist would otherwise stop the run at the moment of the injection.
-    for (key, names) in [("silence-node", &["leader", "worker"][..]), ("burn-node", &[]), ("slow-node", &[])] {
+    if args.get("silence-node") == Some("leader") {
+        eprintln!("--silence-node leader: this build has no coordinator (the shared log has no leader); use a node number, worker or any");
+        std::process::exit(2);
+    }
+    if args.has("transfer-at") {
+        eprintln!("--transfer-at belongs to the Raft build (tag raft-final): the shared log has no coordinator to hand over");
+        std::process::exit(2);
+    }
+    for (key, names) in [("silence-node", &["worker", "any"][..]), ("burn-node", &[]), ("slow-node", &[])] {
         if let Some(v) = args.get(key) {
             if !node_target_ok(v, nodes.len(), names) {
-                eprintln!("--{key} must be a node number between 1 and {}{}", nodes.len(), if names.is_empty() { "" } else { ", or leader or worker" });
+                eprintln!("--{key} must be a node number between 1 and {}{}", nodes.len(), if names.is_empty() { "" } else { ", or worker or any" });
                 std::process::exit(2);
             }
         }
     }
-    let silence = args.get("silence-at").map(|at| (at.parse().expect("silence-at"), args.string("silence-node", "leader"), args.num("silence-ms", 10_000)));
+    let silence = args.get("silence-at").map(|at| (at.parse().expect("silence-at"), args.string("silence-node", "worker"), args.num("silence-ms", 10_000)));
     let burn = args.get("burn-at").map(|at| (at.parse().expect("burn-at"), args.num("burn-node", 1usize), args.num("burn-threads", 4u32), args.num("burn-ms", 20_000u64)));
     let mut slow: Vec<_> = args.get("slow-at").map(|at| (at.parse().expect("slow-at"), args.num("slow-node", 1usize), args.num("slow-delay-ms", 50u64), args.num("slow-ms", 20_000u64))).into_iter().collect();
     slow.extend(parse_slow_plan(&args.list("slow-plan"), nodes.len()));
     let ramp = parse_ramp(&args.list("ramp"));
     // Under a ramp the run starts as many users as its largest step needs.
     let users = ramp.iter().map(|r| r.1).max().unwrap_or(0).max(args.num("users", if ramp.is_empty() { 20 } else { 0 }));
+    let dir = (args.num::<usize>("resource-clients", 0) > 0).then(|| DirLoad {
+        resource_clients: args.num("resource-clients", 0),
+        listen: args.string("claims-listen", "127.0.0.1:0"),
+        advertise: args.get("claims-advertise").map(|a| a.to_string()),
+        heartbeat_ms: args.num("dir-heartbeat-ms", 2_000),
+    });
+    // In directory mode resources come from resource clients, so users offer none to the cloud.
+    let offer_ratio = if dir.is_some() { 0.0 } else { args.num("offer-ratio", 0.05) };
     Params {
         nodes,
         users,
@@ -859,7 +1067,7 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
         requests: args.get("requests").map(|v| v.parse().expect("requests")),
         warmup_s: args.num("warmup", 2.0),
         think_ms: args.num("think-ms", 0.0),
-        offer_ratio: args.num("offer-ratio", 0.05),
+        offer_ratio,
         resources: args.num("resources", 4_000),
         transports: args.num("transports", 8),
         seed: args.num("seed", 1),
@@ -870,9 +1078,9 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
         burn,
         slow,
         ramp,
-        transfer_at: args.get("transfer-at").map(|at| at.parse().expect("transfer-at")),
         chaos: (args.num::<f64>("chaos-drop", 0.0).clamp(0.0, 100.0), args.num::<f64>("chaos-dup", 0.0).clamp(0.0, 100.0)),
         sample_ms: args.num("sample-ms", 0),
+        dir,
     }
 }
 
@@ -902,12 +1110,16 @@ fn append_csv(path: &Path, header: &str, line: &str) {
     writeln!(f, "{line}").unwrap();
 }
 
-const RUN_HEADER: &str = "label,policy,effort,users,run,seed,throughput,mean_ms,p50_ms,p95_ms,p99_ms,failed,share1,share2,share3,fairness,vote_msgs,append_msgs,bid_msgs,elections,reassignments,conflicts,retried,duplicates,max_gap_ms,recovery_ms,consistent,leader_changes,bid_bytes,vote_bytes,append_bytes,fault_ms,p99_during_fault_ms,completed,slow_fsyncs,fsync_ms,recovery_entries,recovered,consistent_nodes,answered_late,unmet_plans,coordinator_gap_ms,bid_age_ms,first_reassigned_done_ms,cpu_cores,rss_mb,queue_spread,chaos_dropped,chaos_duplicated";
+/// The columns both designs share keep their names and places; the Raft-only `elections`,
+/// `leader_changes` and `coordinator_gap_ms` are gone, and the shared log's counters are at the end.
+/// `vote_msgs` counts Paxos phase 1 and `append_msgs` phase 2, learning and catch-up (D74). The
+/// directory's claim counters come last (D82); they are 0 in cloud mode.
+const RUN_HEADER: &str = "label,policy,effort,users,run,seed,throughput,mean_ms,p50_ms,p95_ms,p99_ms,failed,share1,share2,share3,fairness,vote_msgs,append_msgs,bid_msgs,reassignments,conflicts,retried,duplicates,max_gap_ms,recovery_ms,consistent,bid_bytes,vote_bytes,append_bytes,fault_ms,p99_during_fault_ms,completed,slow_fsyncs,fsync_ms,recovery_entries,recovered,consistent_nodes,answered_late,unmet_plans,bid_age_ms,first_reassigned_done_ms,cpu_cores,rss_mb,queue_spread,chaos_dropped,chaos_duplicated,proposals,slots_lost,paxos_rejects,gap_fills,catchup_slots,catchup_snapshots,dir_clients,claim_rounds,claim_held,claim_failed,refused_stale,refused_contest,claim_replans,claim_escalations,claim_not_accepted,claim_too_late,late_acceptances,claim_ms,late_bids,late_bid_stops,already_taken,rebids_suspicion,wrong_suspicions,jobs_cancelled,accept_conflicts,not_taken,take_resends,take_unacked,log_lag_ms";
 
 fn run_line(s: &RunSummary, run: usize) -> String {
     let sh: Vec<f64> = s.share_by_worker.values().copied().collect();
     format!(
-        "{},{},{},{},{},{},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{},{:.3},{},{},{:.2},{},{},{},{},{},{},{:.3},{:.1},{:.3},{:.1},{:.3},{},{}",
+        "{},{},{},{},{},{},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{:.3},{},{},{:.2},{},{},{},{},{},{:.3},{:.1},{:.3},{:.1},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{},{},{},{},{},{},{},{},{},{},{}",
         s.label,
         s.policy,
         s.plan_effort,
@@ -927,7 +1139,6 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.vote_msgs,
         s.append_msgs,
         s.bid_msgs,
-        s.elections,
         s.reassignments,
         s.conflicts,
         s.retried,
@@ -935,7 +1146,6 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.max_gap_ms.unwrap_or(0.0),
         s.last_recovery_ms,
         s.consistent.map_or("unknown", |c| if c { "yes" } else { "NO" }),
-        s.leader_changes,
         s.bid_bytes,
         s.vote_bytes,
         s.append_bytes,
@@ -949,14 +1159,42 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.consistent_nodes,
         s.answered_late,
         s.unmet_plans,
-        s.coordinator_gap_ms,
         s.bid_age_ms,
         s.first_reassigned_done_ms.unwrap_or(0.0),
         s.cpu_cores,
         s.rss_mb,
         s.queue_spread,
         s.chaos_dropped,
-        s.chaos_duplicated
+        s.chaos_duplicated,
+        s.proposals,
+        s.slots_lost,
+        s.paxos_rejects,
+        s.gap_fills,
+        s.catchup_slots,
+        s.catchup_snapshots,
+        s.dir_clients,
+        s.claim_rounds,
+        s.claim_held,
+        s.claim_failed,
+        s.refused_stale,
+        s.refused_contest,
+        s.claim_replans,
+        s.claim_escalations,
+        s.claim_not_accepted,
+        s.claim_too_late,
+        s.late_acceptances,
+        s.claim_ms,
+        s.late_bids,
+        s.late_bid_stops,
+        s.already_taken,
+        s.rebids_suspicion,
+        s.wrong_suspicions,
+        s.jobs_cancelled,
+        s.accept_conflicts,
+        s.not_taken,
+        s.take_resends,
+        s.take_unacked,
+        s.log_lag_ms
     )
 }
 
@@ -1023,6 +1261,7 @@ async fn main() {
             std::process::exit(2);
         }
     }
+    if !rescuemesh::trace::flush(Duration::from_secs(2)) { eprintln!("request trace flush timed out; retained trace may be incomplete"); }
 }
 
 /// Group the runs in a `runs.csv` by (label, users) and report mean and 95%
@@ -1110,7 +1349,9 @@ mod tests {
 
     #[test]
     fn a_node_to_inject_into_must_exist() {
-        assert!(node_target_ok("leader", 3, &["leader", "worker"]));
+        assert!(node_target_ok("worker", 3, &["worker", "any"]));
+        assert!(node_target_ok("any", 3, &["worker", "any"]));
+        assert!(!node_target_ok("leader", 3, &["worker", "any"]), "there is no coordinator to silence");
         assert!(node_target_ok("3", 3, &[]));
         for bad in ["0", "4", "leader", "-1", "x"] {
             assert!(!node_target_ok(bad, 3, &[]), "{bad}");

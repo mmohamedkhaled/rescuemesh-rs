@@ -1,0 +1,10 @@
+node 1 applied 25776 hash 63117d6bc9a042db
+node 2 applied 25776 hash 63117d6bc9a042db
+node 3 applied 25776 hash 63117d6bc9a042db
+CONSISTENT
+outcomes known: node 1 122695, node 2 122695, node 3 122695; on every node 122695; recorded differently 0
+OUTCOMES AGREE
+node working    suspects   record confirmed   late  stops  known  rebids  wrong cancel   takes  nottkn  confl  backlog  lag_ms
+1    1,2,3      -          background    122695   2147      1      0      70      1      0  122695       0      0        0       0
+2    1,2,3      -          background    122695   1154     21     33       0      0      0  122695      38      0        0       0
+3    1,2,3      -          background    122695   3211      7      0      70      0      0  122695       0      0        0       0

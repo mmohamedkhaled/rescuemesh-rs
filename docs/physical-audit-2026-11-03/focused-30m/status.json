@@ -1,0 +1,23 @@
+{
+  "status": "completed",
+  "completed": 30,
+  "schedule": {
+    "started_unix_s": 1793740531.997629,
+    "deadline_unix_s": 1793742331.997629,
+    "hours": 0.5,
+    "profile": "focused",
+    "intended_trials": 30,
+    "completion": "finite planned matrix",
+    "storage_audit_timeout_s": 300,
+    "controller_pid": 625438,
+    "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+    "port": 17941,
+    "source_identities": "source-identities.json",
+    "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261103-focused01/STOP",
+    "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+    "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+    "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+  },
+  "finished_unix_s": 1793741987.6982403,
+  "storage_audit_returncode": 0
+}

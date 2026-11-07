@@ -1,0 +1,3861 @@
+{
+  "stopped_nodes": 96,
+  "full_replay_refusals": 0,
+  "verified_applied_prefixes": 0,
+  "unresolved_failures": 0,
+  "scope": "Native retained-history replay; compacted history is outside the audit. Full replay refusals remain explicit even if a separately observed applied prefix is verified.",
+  "results": [
+    {
+      "trial": "0001-direct-membership-scale-metric-r1",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0001-direct-membership-scale-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9520,
+          "requested_applied_index": null,
+          "requests": 47245,
+          "resources": 0,
+          "retained_entries_replayed": 16275,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8000,
+          "stale_rejected": 0,
+          "started_records": 7113,
+          "state_hash": 434156729571344943,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 1770,
+          "taken_records": 7387
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7684549,
+          "sha256": "cedf0f72fc913c78b1a1e6f75baf73ca5bc59c96f8b0e08c96f9feefa0c30c0a"
+        },
+        "snapshot.bin": {
+          "size": 8619789,
+          "sha256": "e8857781b5bcd6231425f24b29124ba869e7635791212acbbe0456a5454f94f2"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0001-direct-membership-scale-metric-r1",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0001-direct-membership-scale-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9520,
+          "requested_applied_index": null,
+          "requests": 47245,
+          "resources": 0,
+          "retained_entries_replayed": 7298,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8800,
+          "stale_rejected": 0,
+          "started_records": 3095,
+          "state_hash": 434156729571344943,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 806,
+          "taken_records": 3395
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 5209536,
+          "sha256": "cd5915bb7e67bb645a1f0c1205c2a0b0247bbb71bac5003d68bc02602a96e965"
+        },
+        "snapshot.bin": {
+          "size": 9481010,
+          "sha256": "b11612c31d4df8be29d2d65f4e957e7ea8dc5eca3b8a39e6d20d6e7b1a5d382b"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0001-direct-membership-scale-metric-r1",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0001-direct-membership-scale-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 9520,
+          "requested_applied_index": null,
+          "requests": 47245,
+          "resources": 0,
+          "retained_entries_replayed": 25715,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 7200,
+          "stale_rejected": 0,
+          "started_records": 11160,
+          "state_hash": 434156729571344943,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 3117,
+          "taken_records": 11432
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 10393408,
+          "sha256": "63d89159ab1a0ca927bd9282859fec293d95864c7c535be956c9b6f60bb54f39"
+        },
+        "snapshot.bin": {
+          "size": 7746254,
+          "sha256": "fb0c19ff88f354bb2d02104f21e538d6d38d7c80797346c239281b3a79d76cf5"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0002-raft-scale-random-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 962,
+          "conflicts_rejected": 5,
+          "directory": "0002-raft-scale-random-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 225342,
+          "requests": 106175,
+          "resources": 3000,
+          "retained_entries_replayed": 1018,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 224324,
+          "stale_rejected": 2,
+          "state_hash": 15304277645698181300
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 570798,
+          "sha256": "8c36a147e8309e784b9b4d68ce7a2db2a8fc63d3d1b22385fcb0a530d6d77016"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "7cc15f3ca164271165e1e9172ffa9c348f1c556045511a92896658cb11e20749"
+        },
+        "snapshot.bin": {
+          "size": 19054371,
+          "sha256": "55686b0329b82e654f75e6523c1be15a36ee53f5c5d8b4f3bddb9300cdcf7c4d"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0002-raft-scale-random-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 436,
+          "conflicts_rejected": 2,
+          "directory": "0002-raft-scale-random-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 225342,
+          "requests": 106175,
+          "resources": 3000,
+          "retained_entries_replayed": 464,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 224878,
+          "stale_rejected": 0,
+          "state_hash": 15304277645698181300
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 487165,
+          "sha256": "87b04b02ca487b4af9a6c080393c81d672f956d0beeee759a20b64f0809aed36"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 19098961,
+          "sha256": "d888c146f4ee0b3afe1e3571741d6c715e77f4b8fa48ee00ad73764fb0cdca1d"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0002-raft-scale-random-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1680,
+          "conflicts_rejected": 43,
+          "directory": "0002-raft-scale-random-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 225343,
+          "requests": 106175,
+          "resources": 3000,
+          "retained_entries_replayed": 1952,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 223391,
+          "stale_rejected": 3,
+          "state_hash": 7973607475891738846
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 714170,
+          "sha256": "dcca75e54560d525f31855a44c36f7355a308d48e1e207c9b91ce949199a91a2"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 18978979,
+          "sha256": "9fec7344399de553bf9e300468a6c58cba9f7abcb5f965578711d53e88199036"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0003-direct-one-way-metric-r1",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 1,
+          "conflicts_rejected": 0,
+          "directory": "0003-direct-one-way-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 27384,
+          "requested_applied_index": null,
+          "requests": 136523,
+          "resources": 0,
+          "retained_entries_replayed": 16781,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26000,
+          "stale_rejected": 0,
+          "started_records": 7379,
+          "state_hash": 14714919639992129299,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2524,
+          "taken_records": 6861
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7592944,
+          "sha256": "a0c73e3c8474dc4a30eef5eec1dd4eb6b179ab193358fe2b8de93d6c35855747"
+        },
+        "snapshot.bin": {
+          "size": 22692739,
+          "sha256": "94d40c550778385d385d5098c4235925e2eacd4c926d1617a0ed0fc75bc9c1ba"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0003-direct-one-way-metric-r1",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0003-direct-one-way-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 27384,
+          "requested_applied_index": null,
+          "requests": 136523,
+          "resources": 0,
+          "retained_entries_replayed": 10982,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26400,
+          "stale_rejected": 0,
+          "started_records": 4789,
+          "state_hash": 14714919639992129299,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 1348,
+          "taken_records": 4836
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6222190,
+          "sha256": "ee2cf63fc198eead704e1982772b0e4fad47a913fa5cdab2b1d9b718b9466ab9"
+        },
+        "snapshot.bin": {
+          "size": 22588547,
+          "sha256": "b513463f250e14540c0a813b7fbc4805ab75ee1e713b62dbb4531f878ea18004"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0003-direct-one-way-metric-r1",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0003-direct-one-way-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 27384,
+          "requested_applied_index": null,
+          "requests": 136523,
+          "resources": 0,
+          "retained_entries_replayed": 10982,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26400,
+          "stale_rejected": 0,
+          "started_records": 4789,
+          "state_hash": 14714919639992129299,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 1348,
+          "taken_records": 4836
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6215043,
+          "sha256": "a51cea1d80aa44bbc1fb78eb7398bb227f04aa4ed2e74d6f677999a672bf5a4b"
+        },
+        "snapshot.bin": {
+          "size": 22588547,
+          "sha256": "b513463f250e14540c0a813b7fbc4805ab75ee1e713b62dbb4531f878ea18004"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0004-paxos-full-restart-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0004-paxos-full-restart-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 28004,
+          "requested_applied_index": null,
+          "requests": 78213,
+          "resources": 3000,
+          "retained_entries_replayed": 4,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 7245187809832692375,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2194137,
+          "sha256": "7212dfcb8828f23252cb92f0664e9afc0319082d71c9eefb4002e5f9b210c7b0"
+        },
+        "snapshot.bin": {
+          "size": 13697722,
+          "sha256": "ab71808eb702542b2577702975293902fc0aa04db6c6edc3da51b3b2ca81f6b8"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0004-paxos-full-restart-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4710,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 322,
+          "directory": "0004-paxos-full-restart-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 28004,
+          "requested_applied_index": null,
+          "requests": 78213,
+          "resources": 3000,
+          "retained_entries_replayed": 10073,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26400,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 7245187809832692375,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 5773746,
+          "sha256": "83b28c88af5cf8fb2ce526737f30a8bce8204c4142e534c140c05b2a4ef0c35d"
+        },
+        "snapshot.bin": {
+          "size": 13080834,
+          "sha256": "d6db884bc9fa84360e225b5861da4b5ee289de15bf922bc4cfef4056c476b9b5"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0004-paxos-full-restart-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4710,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 322,
+          "directory": "0004-paxos-full-restart-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 28004,
+          "requested_applied_index": null,
+          "requests": 78213,
+          "resources": 3000,
+          "retained_entries_replayed": 10073,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26400,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 7245187809832692375,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 5761907,
+          "sha256": "7a81216a0c8ead3666eabd98aca82172675942e02b644b8e99706978a270dbae"
+        },
+        "snapshot.bin": {
+          "size": 13080834,
+          "sha256": "d6db884bc9fa84360e225b5861da4b5ee289de15bf922bc4cfef4056c476b9b5"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0005-direct-scale-metric-r1",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 3,
+          "conflicts_rejected": 0,
+          "directory": "0005-direct-scale-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21890,
+          "requested_applied_index": null,
+          "requests": 98438,
+          "resources": 0,
+          "retained_entries_replayed": 19569,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 20000,
+          "stale_rejected": 0,
+          "started_records": 8780,
+          "state_hash": 10659332008688542410,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2469,
+          "taken_records": 8288
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7935859,
+          "sha256": "1e2ccb2a76573674686e1e345c21e028eccf7ebe75a41297aae7f6e98403f274"
+        },
+        "snapshot.bin": {
+          "size": 16292416,
+          "sha256": "3b746c57ede6b109e0eb483dac7539177e0e29a239cdc0267e226861e06603af"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0005-direct-scale-metric-r1",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 5,
+          "conflicts_rejected": 0,
+          "directory": "0005-direct-scale-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21890,
+          "requested_applied_index": null,
+          "requests": 98438,
+          "resources": 0,
+          "retained_entries_replayed": 21130,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 19800,
+          "stale_rejected": 0,
+          "started_records": 9395,
+          "state_hash": 10659332008688542410,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2491,
+          "taken_records": 9212
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 8403565,
+          "sha256": "0f4b1e7cb3c142fb4d3592751978ab5c4f725e0cb0682bf2a3c7c9c99c849b02"
+        },
+        "snapshot.bin": {
+          "size": 16112211,
+          "sha256": "b1996944e57498530cb730e8546cbc7cc8d5f6589d07651ddc343b627178bb2f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0005-direct-scale-metric-r1",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 1,
+          "conflicts_rejected": 0,
+          "directory": "0005-direct-scale-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21890,
+          "requested_applied_index": null,
+          "requests": 98438,
+          "resources": 0,
+          "retained_entries_replayed": 3011,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 21600,
+          "stale_rejected": 0,
+          "started_records": 1347,
+          "state_hash": 10659332008688542410,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 400,
+          "taken_records": 1237
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 3499650,
+          "sha256": "b67838c605316cdfefc0fb961ce634e1a64ba3fae4acf24a50198f94e0cf03dd"
+        },
+        "snapshot.bin": {
+          "size": 17255463,
+          "sha256": "02f47334fa4d46089e9e559223120efa575dd53c0e7c6d8811eb8d66f7b8e835"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0006-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 883,
+          "conflicts_rejected": 251,
+          "directory": "0006-raft-membership-scale-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 143820,
+          "requests": 60117,
+          "resources": 3000,
+          "retained_entries_replayed": 1419,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 142401,
+          "stale_rejected": 0,
+          "state_hash": 4130629043379881608
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 663908,
+          "sha256": "02f47d14710820801486dc580d83d90294f36c1c1656d0fc4afbe752c1d8a8aa"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "48bf6cc1ebe623b17d98f158b723fee1d945bcd48d797ba7fcf28265d2b8682a"
+        },
+        "snapshot.bin": {
+          "size": 13147388,
+          "sha256": "7bad4ee6b73e86ba701f0abea282cb90f96549f15c5c27e3fba5ad3fd825e246"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0006-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 412,
+          "conflicts_rejected": 108,
+          "directory": "0006-raft-membership-scale-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 143821,
+          "requests": 60117,
+          "resources": 3000,
+          "retained_entries_replayed": 583,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 143238,
+          "stale_rejected": 0,
+          "state_hash": 12354947243821841225
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 516416,
+          "sha256": "f349a934666dc3bbc312b05f3d8d45dfa9de3f72f04013339497dc8669611abb"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "48bf6cc1ebe623b17d98f158b723fee1d945bcd48d797ba7fcf28265d2b8682a"
+        },
+        "snapshot.bin": {
+          "size": 13218348,
+          "sha256": "dc06b02a5dcaa8f03ac9cd562646e5d7daa0ff6c53006e2c2d475e58a167b192"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0006-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1098,
+          "conflicts_rejected": 313,
+          "directory": "0006-raft-membership-scale-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 143819,
+          "requests": 60117,
+          "resources": 3000,
+          "retained_entries_replayed": 1977,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 141842,
+          "stale_rejected": 0,
+          "state_hash": 1257575859096540532
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 768210,
+          "sha256": "e3623b15941717c743cd77e44c6d7a8e16549b3fca1e5ba7ce848c699c06e47f"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "48bf6cc1ebe623b17d98f158b723fee1d945bcd48d797ba7fcf28265d2b8682a"
+        },
+        "snapshot.bin": {
+          "size": 13092338,
+          "sha256": "10c47f7378de213690317de8008af8306ef959e770762622cbd4a250d5daf84a"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0006-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 4,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 482,
+          "conflicts_rejected": 131,
+          "directory": "0006-raft-membership-scale-metric-r1/node4/raft",
+          "duplicates_ignored": 0,
+          "last_index": 143819,
+          "requests": 60117,
+          "resources": 3000,
+          "retained_entries_replayed": 693,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 143126,
+          "stale_rejected": 0,
+          "state_hash": 1257575859096540532
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 534720,
+          "sha256": "d47f69176a48d9a90f119842f699840f9010f3102c6c6e81b1b608db8116862e"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "470f7ed95f3fa443bf5e1ac89d7845df93c26ddc5821dcae027425ed5f19063a"
+        },
+        "snapshot.bin": {
+          "size": 13210972,
+          "sha256": "23f7e0e623d40d6df9e499a4063187f8227d23ea57d772fb6f63527b33d4b7ef"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0006-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 5,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 557,
+          "conflicts_rejected": 158,
+          "directory": "0006-raft-membership-scale-metric-r1/node5/raft",
+          "duplicates_ignored": 0,
+          "last_index": 143821,
+          "requests": 60117,
+          "resources": 3000,
+          "retained_entries_replayed": 867,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 142954,
+          "stale_rejected": 0,
+          "state_hash": 12354947243821841225
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 566128,
+          "sha256": "1af40855eef710a53d2a8ec398e8a26ad6d19a05440edad98957e724a9b80f2c"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "48bf6cc1ebe623b17d98f158b723fee1d945bcd48d797ba7fcf28265d2b8682a"
+        },
+        "snapshot.bin": {
+          "size": 13196651,
+          "sha256": "c151d368af45d77f49b6a74bbfd316de1ad765e510acee1ac52ea56ba5f97ecd"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0007-raft-scale-random-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 808,
+          "conflicts_rejected": 28,
+          "directory": "0007-raft-scale-random-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 209575,
+          "requests": 99111,
+          "resources": 3000,
+          "retained_entries_replayed": 1294,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 208281,
+          "stale_rejected": 0,
+          "state_hash": 9634214137172211838
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 553996,
+          "sha256": "c1fe11477b336ef609266da5b6ccfb0f5d134eb8e4a0dbb5922b76b91c01f50d"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 17786167,
+          "sha256": "2254c17da8d3f3bf5d21c1c4b9657056e3799c1e0ef29e6cbb9b1d8704eb6366"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0007-raft-scale-random-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 360,
+          "conflicts_rejected": 2,
+          "directory": "0007-raft-scale-random-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 209575,
+          "requests": 99111,
+          "resources": 3000,
+          "retained_entries_replayed": 387,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 209188,
+          "stale_rejected": 0,
+          "state_hash": 9634214137172211838
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 415085,
+          "sha256": "e8b59a8050abe9f8f0596deb2be6110c2cf798aaf003a56544f41ba5d3844a90"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 17876445,
+          "sha256": "532b2a45dd15aad88cbcb2a4b1e1ce231da94ef569c91c05bb684c0e317f527d"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0007-raft-scale-random-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 466,
+          "conflicts_rejected": 9,
+          "directory": "0007-raft-scale-random-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 209576,
+          "requests": 99111,
+          "resources": 3000,
+          "retained_entries_replayed": 587,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 208989,
+          "stale_rejected": 0,
+          "state_hash": 5689931340341441204
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 444536,
+          "sha256": "b080da43598521586d8fd9492cf285840f1999e1ada3cec71ceeb0a5d237e058"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 17854534,
+          "sha256": "e719415d902712b16337136d1eac88beacf6c624d9b4d4ac6f46ef6a0690cbb9"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0008-direct-cpu-metric-r1",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 2,
+          "conflicts_rejected": 0,
+          "directory": "0008-direct-cpu-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21905,
+          "requested_applied_index": null,
+          "requests": 101226,
+          "resources": 0,
+          "retained_entries_replayed": 19601,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 20000,
+          "stale_rejected": 0,
+          "started_records": 8639,
+          "state_hash": 6536164451067978166,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2270,
+          "taken_records": 8684
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 8305184,
+          "sha256": "5994becceccf021b9b16e57d8b61405379758338728ce254d70211efb6b143e8"
+        },
+        "snapshot.bin": {
+          "size": 16972680,
+          "sha256": "d6861e9bfb1a467f9a766626131bb1bfe3d7e6c39b46d09f47f43ee3f593ed80"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0008-direct-cpu-metric-r1",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 2,
+          "conflicts_rejected": 0,
+          "directory": "0008-direct-cpu-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21905,
+          "requested_applied_index": null,
+          "requests": 101226,
+          "resources": 0,
+          "retained_entries_replayed": 21716,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 19800,
+          "stale_rejected": 0,
+          "started_records": 9567,
+          "state_hash": 6536164451067978166,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2528,
+          "taken_records": 9612
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 8896715,
+          "sha256": "bb40cd429041af0d5dab4715b579e913ffafdc7dff71dd4ebedf8206e223948f"
+        },
+        "snapshot.bin": {
+          "size": 16772848,
+          "sha256": "a9d0b96a5f0977b4836baf79f5c45a0b53e1de82e30ff62e47b91a02175ff0d1"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0008-direct-cpu-metric-r1",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 1,
+          "conflicts_rejected": 0,
+          "directory": "0008-direct-cpu-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21905,
+          "requested_applied_index": null,
+          "requests": 101226,
+          "resources": 0,
+          "retained_entries_replayed": 4115,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 21600,
+          "stale_rejected": 0,
+          "started_records": 1875,
+          "state_hash": 6536164451067978166,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 834,
+          "taken_records": 1402
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 3792817,
+          "sha256": "d6b3ea6dbdf72867943a562d723db14d2d9a7a62071d6592d1cce73d0c80c53a"
+        },
+        "snapshot.bin": {
+          "size": 17898166,
+          "sha256": "13859fda59bf0b138d20a30dc3068748c8961341b060fa124fa0cb882ca36ad1"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0009-raft-cpu-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 517,
+          "conflicts_rejected": 39,
+          "directory": "0009-raft-cpu-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 211372,
+          "requests": 99638,
+          "resources": 3000,
+          "retained_entries_replayed": 1055,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 210317,
+          "stale_rejected": 0,
+          "state_hash": 9469398562219569822
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 618959,
+          "sha256": "1b101d40703f164f6274ea7e7f61ff2a55b9621acc7e29d9130668fc472db573"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "7cc15f3ca164271165e1e9172ffa9c348f1c556045511a92896658cb11e20749"
+        },
+        "snapshot.bin": {
+          "size": 17917548,
+          "sha256": "ea6a8ca68c28a106213a39127740ae91f7e4f68c63da326ad22d9683b7cde97a"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0009-raft-cpu-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1029,
+          "conflicts_rejected": 86,
+          "directory": "0009-raft-cpu-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 211372,
+          "requests": 99638,
+          "resources": 3000,
+          "retained_entries_replayed": 2135,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 209237,
+          "stale_rejected": 0,
+          "state_hash": 9469398562219569822
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 827308,
+          "sha256": "4a42a5fe1203b34db800f82511bd56d8f90e0d85701edc8493d6eca4933171bb"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 17806923,
+          "sha256": "9d081842814ee2e4f094f8e1eb755043ed1aac88633d719ad4c6daf304cdd996"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0009-raft-cpu-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1131,
+          "conflicts_rejected": 100,
+          "directory": "0009-raft-cpu-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 211372,
+          "requests": 99638,
+          "resources": 3000,
+          "retained_entries_replayed": 2356,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 209016,
+          "stale_rejected": 0,
+          "state_hash": 9469398562219569822
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 871268,
+          "sha256": "234f38542bb5912940df6f0aafcf0aec61db527e30ed30cf82f928287ca0410a"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 17787218,
+          "sha256": "3b4b751a748dddab74aacc6d2b011af594b01f73c2dc372dd8358b8676cc5870"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0010-paxos-asymmetric-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1447,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 102,
+          "directory": "0010-paxos-asymmetric-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 28514,
+          "requested_applied_index": null,
+          "requests": 78439,
+          "resources": 3000,
+          "retained_entries_replayed": 3094,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8424932680514685306,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 3267465,
+          "sha256": "5b15b0f2daeb98fda895da1c09e613aa410253af2f6954f20019e1ad625c078e"
+        },
+        "snapshot.bin": {
+          "size": 13692863,
+          "sha256": "21472d87610aa362af4682546045b9704a63d18fbda5dea2bf67b3cfd3e89dec"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0010-paxos-asymmetric-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 5841,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 394,
+          "directory": "0010-paxos-asymmetric-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 28514,
+          "requested_applied_index": null,
+          "requests": 78439,
+          "resources": 3000,
+          "retained_entries_replayed": 12464,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26476,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8424932680514685306,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6603028,
+          "sha256": "da70c5400734119480461d03335fe3a61dddc384a7c0db4373fe01ef82de36a4"
+        },
+        "snapshot.bin": {
+          "size": 13108680,
+          "sha256": "8d3374530e87692e7a6e6a472b974e2462e910dca2fcf67f30dabae23f3250fb"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0010-paxos-asymmetric-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 6041,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 412,
+          "directory": "0010-paxos-asymmetric-metric-r1/node3/paxos",
+          "duplicates_ignored": 1,
+          "last_index": 28514,
+          "requested_applied_index": null,
+          "requests": 78439,
+          "resources": 3000,
+          "retained_entries_replayed": 12905,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26400,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8424932680514685306,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6749665,
+          "sha256": "a7f4a45ef101f69310293602584b6d1fcc7c4ef55e6d89d60372da276e8c9562"
+        },
+        "snapshot.bin": {
+          "size": 13067514,
+          "sha256": "af0e4bfa329ca09b54c40f00b0d36669ad4f12c26adf349a79e5ae548c3ba0be"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0011-raft-scale-static-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1344,
+          "conflicts_rejected": 7,
+          "directory": "0011-raft-scale-static-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 79546,
+          "requests": 37272,
+          "resources": 3000,
+          "retained_entries_replayed": 1427,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 78119,
+          "stale_rejected": 0,
+          "state_hash": 15603398876202378429
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 609742,
+          "sha256": "8663dfbb140db3b0a31060e73b4516f8f31a2cad07f984dce1c0ad5a85698d90"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 6722553,
+          "sha256": "2e8c6d09f2c94d91b4c8b8c8f087eac2f78835f41bc87b24338e363448190207"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0011-raft-scale-static-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 91,
+          "conflicts_rejected": 1,
+          "directory": "0011-raft-scale-static-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 79546,
+          "requests": 37272,
+          "resources": 3000,
+          "retained_entries_replayed": 107,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 79439,
+          "stale_rejected": 0,
+          "state_hash": 15603398876202378429
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 409996,
+          "sha256": "de390689b1e55501307d69cb43915918adff3c33b7f9bc8f0a62d0fad147a7a0"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 6850065,
+          "sha256": "f6c216b3f72c3b8ebf302a2fe0d97916720b172e88df9c428f959074ee57ac66"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0011-raft-scale-static-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 274,
+          "conflicts_rejected": 2,
+          "directory": "0011-raft-scale-static-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 79546,
+          "requests": 37272,
+          "resources": 3000,
+          "retained_entries_replayed": 300,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 79246,
+          "stale_rejected": 0,
+          "state_hash": 15603398876202378429
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 439565,
+          "sha256": "fd0fa130d8fda39c4fd1fd1c1a81eae14ca55415b9c26ec41745cc7273778a6f"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 6831261,
+          "sha256": "79807c4ea332d8fdb79dbe6bc1dac5c984b10f70f8961bc493411d68539f715f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0012-direct-rolling-restart-metric-r1",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 15,
+          "conflicts_rejected": 0,
+          "directory": "0012-direct-rolling-restart-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 27953,
+          "requested_applied_index": null,
+          "requests": 134046,
+          "resources": 0,
+          "retained_entries_replayed": 21514,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26000,
+          "stale_rejected": 0,
+          "started_records": 9493,
+          "state_hash": 3435376155076643753,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2730,
+          "taken_records": 9274
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 9024847,
+          "sha256": "5c36abcc2fbf80da6e644ccfb1ef17205665e3d99ccde9658ec7c3dc9a74fe7f"
+        },
+        "snapshot.bin": {
+          "size": 21415115,
+          "sha256": "9743038900e61d89f1d7bd4c6407d0e14776ccbc66098b4555f3b35af094cf54"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0012-direct-rolling-restart-metric-r1",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 13,
+          "conflicts_rejected": 0,
+          "directory": "0012-direct-rolling-restart-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 27953,
+          "requested_applied_index": null,
+          "requests": 134046,
+          "resources": 0,
+          "retained_entries_replayed": 16905,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26401,
+          "stale_rejected": 0,
+          "started_records": 7408,
+          "state_hash": 3435376155076643753,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2130,
+          "taken_records": 7358
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7513935,
+          "sha256": "5fc73c776a0a7d7504dd245b026a50954c515003d859d48b6c5dbfdfdd15a229"
+        },
+        "snapshot.bin": {
+          "size": 21837504,
+          "sha256": "1d07d503cfb1c0a0e71ed47332dd255307e11549b316dab3e03a31c56f9ba809"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0012-direct-rolling-restart-metric-r1",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 13,
+          "conflicts_rejected": 0,
+          "directory": "0012-direct-rolling-restart-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 27953,
+          "requested_applied_index": null,
+          "requests": 134046,
+          "resources": 0,
+          "retained_entries_replayed": 16911,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26400,
+          "stale_rejected": 0,
+          "started_records": 7411,
+          "state_hash": 3435376155076643753,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2130,
+          "taken_records": 7361
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7508664,
+          "sha256": "cf399f910478402d8410e79a1ee6b9b4db7321b63fdeca11eb5116f3be6aa1fc"
+        },
+        "snapshot.bin": {
+          "size": 21836773,
+          "sha256": "45394784d378a5e40a1a63753e8c4b57c759587ae3e37f64c58e99de0b1fa330"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0013-paxos-delay-loss-duplicate-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1182,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 72,
+          "directory": "0013-paxos-delay-loss-duplicate-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 28424,
+          "requested_applied_index": null,
+          "requests": 79168,
+          "resources": 3000,
+          "retained_entries_replayed": 2525,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28006,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 1635682219035021514,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 3048192,
+          "sha256": "9513e5b7fcc5af4fc15c2cbd8104032f715bca0f340afddbbe04d6742145781d"
+        },
+        "snapshot.bin": {
+          "size": 13657342,
+          "sha256": "17353a5ab9df59c3a955f589f8fd61d671d00590006a00611606c571c5dcac5f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0013-paxos-delay-loss-duplicate-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 5740,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 372,
+          "directory": "0013-paxos-delay-loss-duplicate-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 28424,
+          "requested_applied_index": null,
+          "requests": 79168,
+          "resources": 3000,
+          "retained_entries_replayed": 12338,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26400,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 1635682219035021514,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6590490,
+          "sha256": "cdd9c103fdb82ed8bc9c6df161e80e73297d53a278988ce2cd35c1b1d839bbc5"
+        },
+        "snapshot.bin": {
+          "size": 13051791,
+          "sha256": "24896bcc87d854c4ba28f42e4400ac8cefeeddd1bb62b1b90e34748b1ae999b4"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0013-paxos-delay-loss-duplicate-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 5740,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 372,
+          "directory": "0013-paxos-delay-loss-duplicate-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 28424,
+          "requested_applied_index": null,
+          "requests": 79168,
+          "resources": 3000,
+          "retained_entries_replayed": 12338,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 26400,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 1635682219035021514,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6579381,
+          "sha256": "c7fdb67b32b286d8d44e2b2fa6fffd7911ec4f1949baffb65e4799606ec0d04c"
+        },
+        "snapshot.bin": {
+          "size": 13051791,
+          "sha256": "24896bcc87d854c4ba28f42e4400ac8cefeeddd1bb62b1b90e34748b1ae999b4"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0014-paxos-scale-random-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4730,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 987,
+          "directory": "0014-paxos-scale-random-r1/node1/paxos",
+          "duplicates_ignored": 3,
+          "last_index": 23444,
+          "requested_applied_index": null,
+          "requests": 70528,
+          "resources": 3000,
+          "retained_entries_replayed": 10690,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 22000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 12146332173681812157,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4993841,
+          "sha256": "383efdad668651626b7e6c01381a7879dc2507c46f50a733b17dca8accc8c544"
+        },
+        "snapshot.bin": {
+          "size": 12174043,
+          "sha256": "44985aed5cba74846b7053434655d04d28ca3b1bc0ce05a5271fd0d5211f419a"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0014-paxos-scale-random-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4730,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 987,
+          "directory": "0014-paxos-scale-random-r1/node2/paxos",
+          "duplicates_ignored": 3,
+          "last_index": 23444,
+          "requested_applied_index": null,
+          "requests": 70528,
+          "resources": 3000,
+          "retained_entries_replayed": 10690,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 22000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 12146332173681812157,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4994151,
+          "sha256": "ad2c8f90715787c8ab65fcfd23298ed47d70e9d7bbb6ae02c7389e198995a99e"
+        },
+        "snapshot.bin": {
+          "size": 12174043,
+          "sha256": "44985aed5cba74846b7053434655d04d28ca3b1bc0ce05a5271fd0d5211f419a"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0014-paxos-scale-random-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 5980,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 1298,
+          "directory": "0014-paxos-scale-random-r1/node3/paxos",
+          "duplicates_ignored": 5,
+          "last_index": 23444,
+          "requested_applied_index": null,
+          "requests": 70528,
+          "resources": 3000,
+          "retained_entries_replayed": 13796,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 21600,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 12146332173681812157,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 5818086,
+          "sha256": "58b35375f2bf43da33b575194470357a36c495a3f44ffdfb73aad99ddf1e1e13"
+        },
+        "snapshot.bin": {
+          "size": 11904168,
+          "sha256": "33ddc072f24ec7b9bc68aaac7e0472f72456567bbd6190a912b5f0ed84ea5b53"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0015-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 667,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 373,
+          "directory": "0015-paxos-membership-scale-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 12200,
+          "requested_applied_index": null,
+          "requests": 44565,
+          "resources": 3000,
+          "retained_entries_replayed": 1111,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 12001,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 12093007140058019733,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4087278,
+          "sha256": "8638e0d789dff3d671770ed1dc6d7e645056de6d2a0e3b5546b10f6761e1b601"
+        },
+        "snapshot.bin": {
+          "size": 9698209,
+          "sha256": "37dec4a2e79224903c0bf146b66765bf71e04f1154a6d06051e86ed92234295b"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0015-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4835,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 3268,
+          "directory": "0015-paxos-membership-scale-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 12202,
+          "requested_applied_index": null,
+          "requests": 44565,
+          "resources": 3000,
+          "retained_entries_replayed": 13271,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 11000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 13188209445138780027,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7921504,
+          "sha256": "8b182aca929cde46603f424b607d3158741f68a6f8331e9c025689742a2cd091"
+        },
+        "snapshot.bin": {
+          "size": 8811381,
+          "sha256": "cc17ecee62c8f0f6a6c8d9638739d256dc8ec1f030d8f86f026e57cd26837877"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0015-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 670,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 373,
+          "directory": "0015-paxos-membership-scale-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 12202,
+          "requested_applied_index": null,
+          "requests": 44565,
+          "resources": 3000,
+          "retained_entries_replayed": 1116,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 12000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 13188209445138780027,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4087993,
+          "sha256": "883863232d5e6832cd954d2cbd920b3ba5616d528fc18a928da76fe3e6d31eab"
+        },
+        "snapshot.bin": {
+          "size": 9697779,
+          "sha256": "8dce649a522ad5fa62aeeef157aad4004a08994a24ab2d275910fa9564473590"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0015-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 4,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 7092,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 4877,
+          "directory": "0015-paxos-membership-scale-metric-r1/node4/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 12200,
+          "requested_applied_index": null,
+          "requests": 44565,
+          "resources": 3000,
+          "retained_entries_replayed": 19461,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 10400,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 12093007140058019733,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 10155398,
+          "sha256": "fa66b207a199121253a7e307c5d4562215262fca82dc8c39800420dff20d5d51"
+        },
+        "snapshot.bin": {
+          "size": 8370210,
+          "sha256": "22e27a7c95a0669b5b9ca015bf7472bd34239551aa97b3f869246ae3a7be0c9f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0015-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 5,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4014,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 2544,
+          "directory": "0015-paxos-membership-scale-metric-r1/node5/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 12202,
+          "requested_applied_index": null,
+          "requests": 44565,
+          "resources": 3000,
+          "retained_entries_replayed": 10635,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 11200,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 13188209445138780027,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 7149668,
+          "sha256": "6772ed91496417596a840a9b73b92dea968fbf15c93e78fc938e3382a198d8d2"
+        },
+        "snapshot.bin": {
+          "size": 9007819,
+          "sha256": "39e256397c880ad413aa244905ad746c76a6509bfbe09ddfe393587b86b03111"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0016-raft-scale-static-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 57,
+          "conflicts_rejected": 1,
+          "directory": "0016-raft-scale-static-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 76162,
+          "requests": 35748,
+          "resources": 3000,
+          "retained_entries_replayed": 119,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 76043,
+          "stale_rejected": 0,
+          "state_hash": 18271659427848978481
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 330755,
+          "sha256": "6583b8049081e73d74199323c368ba315f06bb90402c7bb176bd4591c7c59888"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "7cc15f3ca164271165e1e9172ffa9c348f1c556045511a92896658cb11e20749"
+        },
+        "snapshot.bin": {
+          "size": 6610575,
+          "sha256": "9e35f0061616893a000b63659a76e42185e3150d1ad45356be55846335ede29b"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0016-raft-scale-static-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 636,
+          "conflicts_rejected": 2,
+          "directory": "0016-raft-scale-static-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 76163,
+          "requests": 35748,
+          "resources": 3000,
+          "retained_entries_replayed": 1302,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 74861,
+          "stale_rejected": 0,
+          "state_hash": 5543173523269010048
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 511144,
+          "sha256": "60dd5bcf938a3c30e95bb9fb126a2f123f1e9823d056fdfa57b0a9390a46cd68"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "d86cd898c2b74f4ffc84f502ae6115ab430abc19ef4ea77e36d947896eac6049"
+        },
+        "snapshot.bin": {
+          "size": 6657126,
+          "sha256": "7d7148b9c464bfb207feda1cbaa298384f33bcbfd11a342fa8eda4ca9cc20dd3"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0016-raft-scale-static-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 839,
+          "conflicts_rejected": 4,
+          "directory": "0016-raft-scale-static-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 76163,
+          "requests": 35748,
+          "resources": 3000,
+          "retained_entries_replayed": 1718,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 74445,
+          "stale_rejected": 0,
+          "state_hash": 5543173523269010048
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 574286,
+          "sha256": "c4043fc25af42575395761d51bb3834614c8d6e9f0c0903029e75cfabf781123"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "d86cd898c2b74f4ffc84f502ae6115ab430abc19ef4ea77e36d947896eac6049"
+        },
+        "snapshot.bin": {
+          "size": 6613659,
+          "sha256": "f4aff03b9acab41063e7dcd87ea6e595942ec95b29c18f6b2413cb7de09d6c6e"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0017-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 826,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 372,
+          "directory": "0017-paxos-membership-scale-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 10229,
+          "requested_applied_index": null,
+          "requests": 36698,
+          "resources": 3000,
+          "retained_entries_replayed": 1483,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 10000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 17383291879611206438,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4462298,
+          "sha256": "87247a9fbb2b4d3c1506695d5ee37d6c3152f59341846fa5512a02ecf2651278"
+        },
+        "snapshot.bin": {
+          "size": 8013542,
+          "sha256": "f4896572b6b3079f3327ac146bb1f2def4d25c113fab61110885823bad018b58"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0017-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 5867,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 3115,
+          "directory": "0017-paxos-membership-scale-metric-r1/node2/paxos",
+          "duplicates_ignored": 10,
+          "last_index": 10229,
+          "requested_applied_index": null,
+          "requests": 36698,
+          "resources": 3000,
+          "retained_entries_replayed": 15984,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 8800,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 17383291879611206438,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 9348055,
+          "sha256": "6a4586443ebdb2964d87f9b0311d6f1af16f8a5e4edad24dd68380a83a29f60e"
+        },
+        "snapshot.bin": {
+          "size": 6972882,
+          "sha256": "4c34bde57ce0435bee27248abf0919781f5f518e3fe13abc768278a53deb7d31"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0017-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 2544,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 1242,
+          "directory": "0017-paxos-membership-scale-metric-r1/node3/paxos",
+          "duplicates_ignored": 1,
+          "last_index": 10229,
+          "requested_applied_index": null,
+          "requests": 36698,
+          "resources": 3000,
+          "retained_entries_replayed": 6913,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 9601,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 17383291879611206438,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6213003,
+          "sha256": "0f2f4435a430cf949c43e4f07fdfc0a1429a6e0c9619361177e24fc95cd7eddb"
+        },
+        "snapshot.bin": {
+          "size": 7661132,
+          "sha256": "44e59c021679fe28c89417b54d4da6d0ad8ba33a011712b9e8c50090a34f5b25"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0017-paxos-membership-scale-metric-r1",
+      "engine": "paxos",
+      "node": 4,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 10243,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 5883,
+          "directory": "0017-paxos-membership-scale-metric-r1/node4/paxos",
+          "duplicates_ignored": 12,
+          "last_index": 10229,
+          "requested_applied_index": null,
+          "requests": 36698,
+          "resources": 3000,
+          "retained_entries_replayed": 29002,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 7800,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 17383291879611206438,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 13575068,
+          "sha256": "590b4bc83f687476556772644c6d15e70ce9f9cc42715887810a3db121792d2f"
+        },
+        "snapshot.bin": {
+          "size": 6024549,
+          "sha256": "48400e43fec5b6e28d3700a2cba81ddc2d3f14a2d7086c2f81575d0139ed0e24"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0018-raft-partition-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 131,
+          "conflicts_rejected": 5,
+          "directory": "0018-raft-partition-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 990261,
+          "requests": 120296,
+          "resources": 3000,
+          "retained_entries_replayed": 239,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 990022,
+          "stale_rejected": 0,
+          "state_hash": 8250674905109201867
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 460270,
+          "sha256": "ff0b21c3ec135dbddaa1642692c212f9bd847442224b682a6b52bc51d5cc04e1"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "46ee5a686a8fa57e1b04555d62044f1b2807987a8a4d01bacc8065a32c174edc"
+        },
+        "snapshot.bin": {
+          "size": 21008213,
+          "sha256": "f3f5375d30c2fc92b1fec001b0de7397a9a19714a4e08d16bdbf4a41a2ee49a8"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0018-raft-partition-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 909,
+          "conflicts_rejected": 65,
+          "directory": "0018-raft-partition-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 990259,
+          "requests": 120296,
+          "resources": 3000,
+          "retained_entries_replayed": 1870,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 988389,
+          "stale_rejected": 0,
+          "state_hash": 1398889286797875612
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 777446,
+          "sha256": "4bea2802b6d492eae195d72503638b8a78a5d642038089d06e00c309ea01d8ab"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "99e07e54cf9e729112cdb2021a20e6953067d86e1ac600c5fd9d56ae3501e23b"
+        },
+        "snapshot.bin": {
+          "size": 20840232,
+          "sha256": "60cb03f36dbcb7511fc220aa16fbfa1399b268fe204be1dd62bffd0ab05bda8b"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0018-raft-partition-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 197,
+          "conflicts_rejected": 7,
+          "directory": "0018-raft-partition-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 990261,
+          "requests": 120296,
+          "resources": 3000,
+          "retained_entries_replayed": 378,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 989883,
+          "stale_rejected": 0,
+          "state_hash": 8250674905109201867
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 487750,
+          "sha256": "d5a0295a8b555cb189fa32423cab3987b6bc921932e8f38d1ab4d03a4cf032e8"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "46ee5a686a8fa57e1b04555d62044f1b2807987a8a4d01bacc8065a32c174edc"
+        },
+        "snapshot.bin": {
+          "size": 20992530,
+          "sha256": "65714015663954311f425d806116339f3e071a36aaa4209d8fa21118722aacd3"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0019-paxos-rolling-restart-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4449,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 266,
+          "directory": "0019-paxos-rolling-restart-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 29543,
+          "requested_applied_index": null,
+          "requests": 82351,
+          "resources": 3000,
+          "retained_entries_replayed": 9514,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 13974676348101808948,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 5517152,
+          "sha256": "ca9d1571523f2201a1ea17c7bedd8649f1f45fb8d1d309ea3bdff56bc6f8fde1"
+        },
+        "snapshot.bin": {
+          "size": 13843224,
+          "sha256": "cad4f616dee861eb0a2d4eedb36359e77830c8cd00a198fda0312412ceace406"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0019-paxos-rolling-restart-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 2680,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 161,
+          "directory": "0019-paxos-rolling-restart-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 29543,
+          "requested_applied_index": null,
+          "requests": 82351,
+          "resources": 3000,
+          "retained_entries_replayed": 5737,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28600,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 13974676348101808948,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4184831,
+          "sha256": "c0ccf68c059e4b628921a59dbc2318cdfc0e1e5c609c1394196c348ebb7f1ca9"
+        },
+        "snapshot.bin": {
+          "size": 13863621,
+          "sha256": "4a2b539d282c4a3c113e0e1ef3672e4c1200fa84dfcfb4cc7c6793ec9506ec90"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0019-paxos-rolling-restart-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 2073,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 124,
+          "directory": "0019-paxos-rolling-restart-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 29543,
+          "requested_applied_index": null,
+          "requests": 82351,
+          "resources": 3000,
+          "retained_entries_replayed": 4431,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28800,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 13974676348101808948,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 3748124,
+          "sha256": "97f7a0dc2ec27b6e68947be3a15a8ae9d9c86c641cd3bd5407ce8717b25d6aff"
+        },
+        "snapshot.bin": {
+          "size": 13994930,
+          "sha256": "6b5de3c39d287fd1fef99ebdb13f5a587a391a27806c593ae0697f724ad7e2d0"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0020-direct-scale-random-r1",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0020-direct-scale-random-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21920,
+          "requested_applied_index": null,
+          "requests": 101116,
+          "resources": 0,
+          "retained_entries_replayed": 19329,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 20000,
+          "stale_rejected": 0,
+          "started_records": 8342,
+          "state_hash": 531606330776267905,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2314,
+          "taken_records": 8661
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 8265983,
+          "sha256": "3806417e5d20905ea0410a9372929b55ee76345e5d58d301109e7416e023144e"
+        },
+        "snapshot.bin": {
+          "size": 16975279,
+          "sha256": "bba01f6cce2188d02e27b86d7e0ddcef8363d7a2f1433567cc18acc2a0bae986"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0020-direct-scale-random-r1",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0020-direct-scale-random-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21920,
+          "requested_applied_index": null,
+          "requests": 101116,
+          "resources": 0,
+          "retained_entries_replayed": 21540,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 19800,
+          "stale_rejected": 0,
+          "started_records": 9354,
+          "state_hash": 531606330776267905,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 2549,
+          "taken_records": 9625
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 8834605,
+          "sha256": "98397792ba572fbd76f72a32b203aa74fd8a672abf77984a39ce6a906da54d4e"
+        },
+        "snapshot.bin": {
+          "size": 16765637,
+          "sha256": "574c8293d5cef0e79cac15655dae1f375418dec7a966b4e3820e70558838f11f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0020-direct-scale-random-r1",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0020-direct-scale-random-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 21920,
+          "requested_applied_index": null,
+          "requests": 101116,
+          "resources": 0,
+          "retained_entries_replayed": 2220,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 21600,
+          "stale_rejected": 0,
+          "started_records": 823,
+          "state_hash": 531606330776267905,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 254,
+          "taken_records": 1143
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 3527093,
+          "sha256": "5e8496dc945d049f6d82b99e11ac3074f29a96eb68a98b7e6b042c581627ca1c"
+        },
+        "snapshot.bin": {
+          "size": 17931513,
+          "sha256": "72901c36c7c5c27b6c27c9d8bd1195833510e3b3597cd15c1f4c1cdf4de056d8"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0021-paxos-scale-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 2681,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 597,
+          "directory": "0021-paxos-scale-metric-r1/node1/paxos",
+          "duplicates_ignored": 3,
+          "last_index": 22815,
+          "requested_applied_index": null,
+          "requests": 74328,
+          "resources": 3000,
+          "retained_entries_replayed": 4965,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 22000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 18444132699528106645,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4849253,
+          "sha256": "eea892bea33a10048a0d24b94fb41da51754926a5bd58cb81e1137115c12e845"
+        },
+        "snapshot.bin": {
+          "size": 13153251,
+          "sha256": "fe4315253bc50399ef01006249600c4bb3f23403e760b677b7716635f8e7076d"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0021-paxos-scale-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 2681,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 597,
+          "directory": "0021-paxos-scale-metric-r1/node2/paxos",
+          "duplicates_ignored": 3,
+          "last_index": 22815,
+          "requested_applied_index": null,
+          "requests": 74328,
+          "resources": 3000,
+          "retained_entries_replayed": 4965,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 22000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 18444132699528106645,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4846209,
+          "sha256": "8b28e5e9ca8e6b9941066daba2fc5ea9e0afbfb5c41c0bb696f716d88c1b2cfa"
+        },
+        "snapshot.bin": {
+          "size": 13153251,
+          "sha256": "fe4315253bc50399ef01006249600c4bb3f23403e760b677b7716635f8e7076d"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0021-paxos-scale-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4149,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 901,
+          "directory": "0021-paxos-scale-metric-r1/node3/paxos",
+          "duplicates_ignored": 3,
+          "last_index": 22815,
+          "requested_applied_index": null,
+          "requests": 74328,
+          "resources": 3000,
+          "retained_entries_replayed": 9384,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 21600,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 18444132699528106645,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 6359822,
+          "sha256": "d682873660ec46002d7429fb4aedf907bcc7df83f6730004b0f148b681b90a0c"
+        },
+        "snapshot.bin": {
+          "size": 12853599,
+          "sha256": "999de8546635bf9dce99a73a5839b3afce191b0e256b585f769782d06cd36069"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0022-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 950,
+          "conflicts_rejected": 163,
+          "directory": "0022-raft-membership-scale-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 119970,
+          "requests": 53409,
+          "resources": 3000,
+          "retained_entries_replayed": 1648,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 118322,
+          "stale_rejected": 0,
+          "state_hash": 16511835831376134569
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 712042,
+          "sha256": "a474d00933666876c9816205ba61cb4e1b35508c48414bf4edb7bb6af9edb702"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 11662809,
+          "sha256": "ef3d00ae7131986a14973210cc398edf8175b7826badd6376b630a08437bce56"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0022-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 523,
+          "conflicts_rejected": 95,
+          "directory": "0022-raft-membership-scale-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 119970,
+          "requests": 53409,
+          "resources": 3000,
+          "retained_entries_replayed": 939,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 119031,
+          "stale_rejected": 0,
+          "state_hash": 16511835831376134569
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 585057,
+          "sha256": "84d0500c40ca8ecac022f82d86bf30e2239a4c3a6c1a84f00d04464fa9a48d0c"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 11734919,
+          "sha256": "401d84532ec55486034f091ffe3359fbec6d30bc15ed6d0bbdc2e8a982bed440"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0022-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1164,
+          "conflicts_rejected": 198,
+          "directory": "0022-raft-membership-scale-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 119970,
+          "requests": 53409,
+          "resources": 3000,
+          "retained_entries_replayed": 2207,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 117763,
+          "stale_rejected": 0,
+          "state_hash": 16511835831376134569
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 815471,
+          "sha256": "9ef17627eca0b348f11df2511626f805c1b1b97eb8efd99f250be980be437fdb"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 11608213,
+          "sha256": "6bed5b6c0a6b3ec2e06e65ddebc3fa9737f181d66ac5ad6e79aa91e784304272"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0022-raft-membership-scale-metric-r1",
+      "engine": "raft",
+      "node": 4,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 162,
+          "conflicts_rejected": 30,
+          "directory": "0022-raft-membership-scale-metric-r1/node4/raft",
+          "duplicates_ignored": 0,
+          "last_index": 119970,
+          "requests": 53409,
+          "resources": 3000,
+          "retained_entries_replayed": 205,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 119765,
+          "stale_rejected": 0,
+          "state_hash": 16511835831376134569
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 453711,
+          "sha256": "05edca56edd91274dc6e3dab6c3a99ce6a74299e9471c474f95e750dfd6878d3"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "470f7ed95f3fa443bf5e1ac89d7845df93c26ddc5821dcae027425ed5f19063a"
+        },
+        "snapshot.bin": {
+          "size": 11803098,
+          "sha256": "533f213fd5cdcbd55c095456b2e8922eb5e29be1f48468c65613451780fc8fbb"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0023-raft-rolling-restart-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 54,
+          "conflicts_rejected": 3,
+          "directory": "0023-raft-rolling-restart-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 277291,
+          "requests": 131134,
+          "resources": 3000,
+          "retained_entries_replayed": 91,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 277200,
+          "stale_rejected": 0,
+          "state_hash": 17588730363971192192
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 431943,
+          "sha256": "79b2d3a8a7c0e50175f4f088402a909c4cf192695a73591afe90f54486f1e27b"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "09c8048c70b1581f847b6f95cecd74436c646917e913539acc3641a1bca7e715"
+        },
+        "snapshot.bin": {
+          "size": 22722720,
+          "sha256": "9ebc73fdd5603075409846b4f83f315b0028f638af9512db4eba17feaeedc1da"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0023-raft-rolling-restart-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 117,
+          "conflicts_rejected": 10,
+          "directory": "0023-raft-rolling-restart-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 277292,
+          "requests": 131134,
+          "resources": 3000,
+          "retained_entries_replayed": 215,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 277077,
+          "stale_rejected": 0,
+          "state_hash": 1996062755637505784
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 453931,
+          "sha256": "0246fffd192990a996ff9179af9338abc7b1e2316c0c6ac6d8b7e3664c5066ab"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "09c8048c70b1581f847b6f95cecd74436c646917e913539acc3641a1bca7e715"
+        },
+        "snapshot.bin": {
+          "size": 22711724,
+          "sha256": "e01a27ef69f7997ffa5de25723ecff76bbab8fc2b07f583ea6b34953d54df071"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0023-raft-rolling-restart-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 665,
+          "conflicts_rejected": 37,
+          "directory": "0023-raft-rolling-restart-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 277292,
+          "requests": 131134,
+          "resources": 3000,
+          "retained_entries_replayed": 1346,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 275946,
+          "stale_rejected": 0,
+          "state_hash": 1996062755637505784
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 673051,
+          "sha256": "b471a2269c03733df72d5e8712f7e3bc2c564675faf810e25c707c3fb0625216"
+        },
+        "meta.bin": {
+          "size": 9,
+          "sha256": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3"
+        },
+        "snapshot.bin": {
+          "size": 22589953,
+          "sha256": "f15bafa926ccf9256bfb06333d01825c69ccc999be5dea6377088b9cfa6b9d33"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0024-direct-forced-snapshot-metric-r1",
+      "engine": "direct",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 0,
+          "directory": "0024-direct-forced-snapshot-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 20038,
+          "requested_applied_index": null,
+          "requests": 95325,
+          "resources": 0,
+          "retained_entries_replayed": 0,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 20038,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 1305901595224184760,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2834632,
+          "sha256": "7d885fb4184261d265eea4080c4290029b646fa1b3ae5b39786aa65e5cf6840f"
+        },
+        "snapshot.bin": {
+          "size": 17323416,
+          "sha256": "67011c330cadebbe632b239338d8bfe6017a62b7afb97fcab91eba47923e53d2"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0024-direct-forced-snapshot-metric-r1",
+      "engine": "direct",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 3,
+          "conflicts_rejected": 0,
+          "directory": "0024-direct-forced-snapshot-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 20038,
+          "requested_applied_index": null,
+          "requests": 95325,
+          "resources": 0,
+          "retained_entries_replayed": 362,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 20020,
+          "stale_rejected": 0,
+          "started_records": 123,
+          "state_hash": 1305901595224184760,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 95,
+          "taken_records": 144
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 2927185,
+          "sha256": "0160c6abf3285d7cee3eececeba1a9570b29bebcb8688f5df66b0bf8900f163f"
+        },
+        "snapshot.bin": {
+          "size": 17295574,
+          "sha256": "2c00d2b5fd34903ea6d5a1fc41d13c55d42f03bc43caf055a32923a30a560e5f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0024-direct-forced-snapshot-metric-r1",
+      "engine": "direct",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "attempts_started_twice": 4,
+          "conflicts_rejected": 0,
+          "directory": "0024-direct-forced-snapshot-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 20038,
+          "requested_applied_index": null,
+          "requests": 95325,
+          "resources": 0,
+          "retained_entries_replayed": 883,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 19965,
+          "stale_rejected": 0,
+          "started_records": 368,
+          "state_hash": 1305901595224184760,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 125,
+          "taken_records": 390
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 3053554,
+          "sha256": "bec45979cbd45b928cffcf6861134636ed3c986f896b62a59d87b942996f5a32"
+        },
+        "snapshot.bin": {
+          "size": 17242370,
+          "sha256": "8960db4be544fa7baddb8fd28dea00d999d98591ac20e57ea3fafb8c0bb44452"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0025-paxos-scale-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1537,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 23,
+          "directory": "0025-paxos-scale-metric-r1/node1/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 25625,
+          "requested_applied_index": null,
+          "requests": 23799,
+          "resources": 3000,
+          "retained_entries_replayed": 3336,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 24000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 4223138430371903555,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 1990975,
+          "sha256": "d8e919f44ebd1a675e0a2ac7ba912d5bedf2385487ecd5e01bf8cd78acd2a327"
+        },
+        "snapshot.bin": {
+          "size": 4298471,
+          "sha256": "0fcc7f20d6c8b24a5d8ecf14d98ce67a556c2016615c7696072b0aacf6f2853f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0025-paxos-scale-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1339,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 22,
+          "directory": "0025-paxos-scale-metric-r1/node2/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 25625,
+          "requested_applied_index": null,
+          "requests": 23799,
+          "resources": 3000,
+          "retained_entries_replayed": 2909,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 24200,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 4223138430371903555,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 1833142,
+          "sha256": "3f389c97005c59a3504cc3234039d27617818c8ebc2cf0d486dcf043fdb3a36a"
+        },
+        "snapshot.bin": {
+          "size": 4341143,
+          "sha256": "557a5b4e812213ac33c7ad51496531c1c4ae1a3bf92c4c974e0f8e8323cc0f94"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0025-paxos-scale-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 1537,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 23,
+          "directory": "0025-paxos-scale-metric-r1/node3/paxos",
+          "duplicates_ignored": 0,
+          "last_index": 25625,
+          "requested_applied_index": null,
+          "requests": 23799,
+          "resources": 3000,
+          "retained_entries_replayed": 3336,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 24000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 4223138430371903555,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 1983725,
+          "sha256": "45753d8f01288e29ed3a2ab46ccf7583942fd537bd3da79d7907d4b85396771f"
+        },
+        "snapshot.bin": {
+          "size": 4298471,
+          "sha256": "0fcc7f20d6c8b24a5d8ecf14d98ce67a556c2016615c7696072b0aacf6f2853f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0026-raft-crash-recovery-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 616,
+          "conflicts_rejected": 56,
+          "directory": "0026-raft-crash-recovery-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 278147,
+          "requests": 131177,
+          "resources": 3000,
+          "retained_entries_replayed": 1091,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 277056,
+          "stale_rejected": 0,
+          "state_hash": 16478335656931937992
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 589041,
+          "sha256": "21f9a81d3dd959edfa45eea1e43fd2c4a7d505dbd1cb98e4a99246c38257d8ed"
+        },
+        "meta.bin": {
+          "size": 9,
+          "sha256": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3"
+        },
+        "snapshot.bin": {
+          "size": 22507976,
+          "sha256": "06ab2dfe70ecdc7f799b2342385232671c8f54586db4e645b2ad09e2cce2bda0"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0026-raft-crash-recovery-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 90,
+          "conflicts_rejected": 6,
+          "directory": "0026-raft-crash-recovery-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 278147,
+          "requests": 131177,
+          "resources": 3000,
+          "retained_entries_replayed": 155,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 277992,
+          "stale_rejected": 0,
+          "state_hash": 16478335656931937992
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 417719,
+          "sha256": "be7ee019495e3cdcd60049819780b419e7732f09f807f5ef0cf4150c896fb6aa"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "09c8048c70b1581f847b6f95cecd74436c646917e913539acc3641a1bca7e715"
+        },
+        "snapshot.bin": {
+          "size": 22598520,
+          "sha256": "03d75ea5f720f0bd2c46152a741cf049878a5c7d84fd9178991b70eb17d69786"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0026-raft-crash-recovery-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 598,
+          "conflicts_rejected": 56,
+          "directory": "0026-raft-crash-recovery-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 278147,
+          "requests": 131177,
+          "resources": 3000,
+          "retained_entries_replayed": 1067,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 277080,
+          "stale_rejected": 0,
+          "state_hash": 16478335656931937992
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 584982,
+          "sha256": "60fbd2de25d81c64cf140bda2ddc76c0881782b527d03de12194f7dcabcc2c27"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "09c8048c70b1581f847b6f95cecd74436c646917e913539acc3641a1bca7e715"
+        },
+        "snapshot.bin": {
+          "size": 22511507,
+          "sha256": "016cc71413e3451f46509fe2aaec8776f24c2e6c59ad55a54e69b5dae74300c0"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0027-raft-full-restart-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 332,
+          "conflicts_rejected": 23,
+          "directory": "0027-raft-full-restart-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 253034,
+          "requests": 119611,
+          "resources": 3000,
+          "retained_entries_replayed": 662,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 252372,
+          "stale_rejected": 0,
+          "state_hash": 13885097810701796604
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 541253,
+          "sha256": "96fa5d45a09c6c59f589bd45560ada2ffb22b493195658f8859ce553e916b78f"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "3248b65d50280e7dfe4072bd6ea6f6ea7dcef2b8791f8a6274f1df47ea61e11c"
+        },
+        "snapshot.bin": {
+          "size": 20872490,
+          "sha256": "b6b269e372ddb3111a6f21e5dc82e75c4691d264ff2b71d208917eff8a804364"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0027-raft-full-restart-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 972,
+          "conflicts_rejected": 62,
+          "directory": "0027-raft-full-restart-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 253034,
+          "requests": 119611,
+          "resources": 3000,
+          "retained_entries_replayed": 1997,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 251037,
+          "stale_rejected": 0,
+          "state_hash": 13885097810701796604
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 800598,
+          "sha256": "f8217b9a3f4cd0909e4ab1b2ca4ac6d7c5b0f209b1623b13586ef72e97c9be29"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "3248b65d50280e7dfe4072bd6ea6f6ea7dcef2b8791f8a6274f1df47ea61e11c"
+        },
+        "snapshot.bin": {
+          "size": 20734510,
+          "sha256": "57e796a9982ffced2127a9468bee82003a32110e3b8a9b86763851aed61eff1f"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0027-raft-full-restart-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 371,
+          "conflicts_rejected": 29,
+          "directory": "0027-raft-full-restart-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 253034,
+          "requests": 119611,
+          "resources": 3000,
+          "retained_entries_replayed": 751,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 252283,
+          "stale_rejected": 0,
+          "state_hash": 13885097810701796604
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 557190,
+          "sha256": "2d3648acae40e33f29ea7c5e1141413593f91c8feb9c714a306d8d0784ab2e33"
+        },
+        "meta.bin": {
+          "size": 9,
+          "sha256": "dc4c8669df128318c5790c414c870cc76c585268552851e78d3ee8604dbec0e3"
+        },
+        "snapshot.bin": {
+          "size": 20862032,
+          "sha256": "7cf082c16b5b5d7193edf6cd1f31a06192f5412b4354ffac058cb79db8cf3bc3"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0028-paxos-one-way-metric-r1",
+      "engine": "paxos",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 4920,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 388,
+          "directory": "0028-paxos-one-way-metric-r1/node1/paxos",
+          "duplicates_ignored": 17,
+          "last_index": 29727,
+          "requested_applied_index": null,
+          "requests": 81474,
+          "resources": 3000,
+          "retained_entries_replayed": 10540,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28000,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8972129034791141925,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 5811265,
+          "sha256": "d8ce3aeba737c899a467e5b4ba8fe72731eb51db8d193cfaa27d7322264f8602"
+        },
+        "snapshot.bin": {
+          "size": 13621782,
+          "sha256": "6cc013b109438337cbc0c2825e2aed92d12ef760a246cb470dcd899be41da437"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0028-paxos-one-way-metric-r1",
+      "engine": "paxos",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 3161,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 266,
+          "directory": "0028-paxos-one-way-metric-r1/node2/paxos",
+          "duplicates_ignored": 17,
+          "last_index": 29727,
+          "requested_applied_index": null,
+          "requests": 81474,
+          "resources": 3000,
+          "retained_entries_replayed": 6801,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28601,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8972129034791141925,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4553281,
+          "sha256": "48fbf489a39bf99e5e2d1a8e74fe8d5321a1bda046ef6cc0530cf0fc6f446def"
+        },
+        "snapshot.bin": {
+          "size": 13642304,
+          "sha256": "405a753a84f465d5bc87cd80fbd28c5edb522e23110400c713aca05791a9899a"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0028-paxos-one-way-metric-r1",
+      "engine": "paxos",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 2601,
+          "attempts_started_twice": 0,
+          "conflicts_rejected": 215,
+          "directory": "0028-paxos-one-way-metric-r1/node3/paxos",
+          "duplicates_ignored": 17,
+          "last_index": 29727,
+          "requested_applied_index": null,
+          "requests": 81474,
+          "resources": 3000,
+          "retained_entries_replayed": 5584,
+          "safe": true,
+          "scope": "chosen slots retained on this node's disk; pruned snapshot history is not rechecked",
+          "snapshot_index": 28800,
+          "stale_rejected": 0,
+          "started_records": 0,
+          "state_hash": 8972129034791141925,
+          "tail_chosen_slots_excluded": 0,
+          "taken_copies": 0,
+          "taken_records": 0
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 4099114,
+          "sha256": "afd5ecfa6f3b09067ce17e9eb5e9dcf2728151802a952f60494a006d67c9d4b2"
+        },
+        "snapshot.bin": {
+          "size": 13756917,
+          "sha256": "6b64b9285bdc39c53a7907606b9bebe473187f180cd34570c48e32bfc84194b9"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0029-raft-scale-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 731,
+          "conflicts_rejected": 52,
+          "directory": "0029-raft-scale-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 209715,
+          "requests": 98626,
+          "resources": 3000,
+          "retained_entries_replayed": 1351,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 208364,
+          "stale_rejected": 0,
+          "state_hash": 18223668128044443568
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 638244,
+          "sha256": "46a203964de557cd1c63de62c226acaaac3a4700ca8e393168a4101a0fd1db07"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 17682971,
+          "sha256": "f5e272451098bc0f9353c7ee1bfd38172c027c3f3d9a86c3fb849a2634e6cf64"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0029-raft-scale-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 298,
+          "conflicts_rejected": 17,
+          "directory": "0029-raft-scale-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 209715,
+          "requests": 98626,
+          "resources": 3000,
+          "retained_entries_replayed": 438,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 209277,
+          "stale_rejected": 0,
+          "state_hash": 18223668128044443568
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 471190,
+          "sha256": "3f77f5315e4dcf76b03feb94f309724a25556cccb8c418baaedfdb458fa677ad"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 17776865,
+          "sha256": "88a9c00c187cc7f48a764c58de0238973cfee378988924a4c9bf43ce88b2b188"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0029-raft-scale-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 433,
+          "conflicts_rejected": 31,
+          "directory": "0029-raft-scale-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 209715,
+          "requests": 98626,
+          "resources": 3000,
+          "retained_entries_replayed": 715,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 209000,
+          "stale_rejected": 0,
+          "state_hash": 18223668128044443568
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 522407,
+          "sha256": "6f7e8ee5de87a5c0d139bbd355b66ca1fb92f5bdc54dbc595ba2ef9787db87ec"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 17749126,
+          "sha256": "d260fec489b38bd247c97a3126282e15dc7f2a7b0de1376c50c49329d477e253"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0030-raft-forced-snapshot-metric-r1",
+      "engine": "raft",
+      "node": 1,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 52,
+          "conflicts_rejected": 1,
+          "directory": "0030-raft-forced-snapshot-metric-r1/node1/raft",
+          "duplicates_ignored": 0,
+          "last_index": 131047,
+          "requests": 62059,
+          "resources": 3000,
+          "retained_entries_replayed": 104,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 130943,
+          "stale_rejected": 0,
+          "state_hash": 8121413669374772167
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 402788,
+          "sha256": "5992f80083894e0a48065b43a25a425711549238cfd4ed2eca4e4fff058be48b"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "46ee5a686a8fa57e1b04555d62044f1b2807987a8a4d01bacc8065a32c174edc"
+        },
+        "snapshot.bin": {
+          "size": 11178397,
+          "sha256": "ae2c4219a28c00744fdd0cd10016a01bbd47f044da2d095e050c5190cfb0c9d6"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0030-raft-forced-snapshot-metric-r1",
+      "engine": "raft",
+      "node": 2,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 83,
+          "conflicts_rejected": 1,
+          "directory": "0030-raft-forced-snapshot-metric-r1/node2/raft",
+          "duplicates_ignored": 0,
+          "last_index": 131047,
+          "requests": 62059,
+          "resources": 3000,
+          "retained_entries_replayed": 139,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 130908,
+          "stale_rejected": 0,
+          "state_hash": 8121413669374772167
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 408763,
+          "sha256": "496bc95586ac7ada51c41975762897a5936e67e8c9c1daddf80a3a5a992ea6f3"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "46ee5a686a8fa57e1b04555d62044f1b2807987a8a4d01bacc8065a32c174edc"
+        },
+        "snapshot.bin": {
+          "size": 11173193,
+          "sha256": "e4defd9e8dfdc87bbd0fa19841908fe4c5ce857900f310d95bb02ac0375327da"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    },
+    {
+      "trial": "0030-raft-forced-snapshot-metric-r1",
+      "engine": "raft",
+      "node": 3,
+      "returncode": 0,
+      "audit": [
+        {
+          "accepted_completions_checked": 0,
+          "conflicts_rejected": 0,
+          "directory": "0030-raft-forced-snapshot-metric-r1/node3/raft",
+          "duplicates_ignored": 0,
+          "last_index": 3002,
+          "requests": 0,
+          "resources": 3000,
+          "retained_entries_replayed": 107,
+          "safe": true,
+          "scope": "retained persisted log, possibly including an uncommitted tail; pruned snapshot history is not rechecked",
+          "snapshot_index": 2895,
+          "stale_rejected": 0,
+          "state_hash": 18088274442018105268
+        }
+      ],
+      "files": {
+        "log.bin": {
+          "size": 183309,
+          "sha256": "b9d3b863d1cf943647fa2251d08f50a7ca4d7a0f78d4fdce47d4aec71a8778ff"
+        },
+        "meta.bin": {
+          "size": 10,
+          "sha256": "624406c0fd5d5e1263a80d558208ed049b0e59f4073f19e21817544c9863d9c4"
+        },
+        "snapshot.bin": {
+          "size": 264574,
+          "sha256": "8f1d9684472762b6d67257711042903c05e086eae229b28f307d62c2ae7647d8"
+        }
+      },
+      "applied_prefix": null,
+      "error": null
+    }
+  ]
+}

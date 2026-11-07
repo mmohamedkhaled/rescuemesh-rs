@@ -1,0 +1,133 @@
+{
+  "captured_at": "2026-11-04T15:36:06.437298+02:00",
+  "base_revision": "02b6df2770e9bbcac283ce0902b2e4fc5998ee99",
+  "source_state": "Raw trials retain their own binary/source identities. foundation_revision contains the implemented checks; source_sha256 records exact sources captured before later CLI-only additions.",
+  "source_sha256": {
+    "Cargo.toml": "d4562bcb78965f3945877e50d5c5ee2c50594a8b8a2147e5e3c2965cfe946d22",
+    "Cargo.lock": "1cb2d2dc98e8dc1dfd6d52d726501e15bcce748118fdb8f373546c56d65a1b62",
+    "src/bin/rm-history.rs": "a3040a86dfada31d65d73d7af51b5f76e81380cac1a5174d3e4410e81fb105f6",
+    "src/bin/rm-owner-check.rs": "7cf4798c5dc9e492abb9e5b9bdcdf3c104f179f591236c33f34aaea7d5360cf1",
+    "src/directory/net.rs": "485e209d14d81614ebe74f5b89d558bf0730cd04bf67bf9c98accb189d6ff3c4",
+    "src/directory/claim.rs": "80ead94aa4b6ae740354339db96ba79f5d69d6c0965dfefca0115efc14931e63",
+    "src/directory/durable.rs": "3153fca662e497300609c18db66fa966504732db9b912bdbed8adb240a95b39e",
+    "tools/check_client_history.py": "fe68ce5550e1cf19a6a1cd17653bddbf7634032b58ec46f3c281cdfde526ef4e",
+    "tools/verify_client_history.py": "b23b56042eb9652004cfb954a7d5c424a1114bee441730598dd3d4016802f375",
+    "tools/verify_storage_faults.py": "c160a75eb2a4598e417d325fbe82a340c71e0c811c09fe22c365db6822121d07",
+    "tools/io_fault.c": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
+    ".github/workflows/physical-harness.yml": "d6c24eb0299d9d1005f80785c5d0818b22ed10331d73f710736f2262047b70bc"
+  },
+  "rust_suite": {
+    "passed": 249,
+    "failed": 0
+  },
+  "client_history": {
+    "passed_histories": 36,
+    "methods": [
+      "raft",
+      "paxos",
+      "direct"
+    ],
+    "seeds": 3,
+    "conditions": [
+      "baseline",
+      "silence",
+      "chaos",
+      "wal-restart"
+    ],
+    "operations": 2304,
+    "stale_read_mutations_caught": 36
+  },
+  "storage_faults": {
+    "passed": 4,
+    "operations": [
+      "write",
+      "sync"
+    ],
+    "errors": [
+      "EIO",
+      "ENOSPC"
+    ]
+  },
+  "scope": "Local TCP, process crash and scoped storage-error injection. Historical six-PC results are separate; no physical power-cut or general service linearizability claim.",
+  "initial_raft_harness_finding": "Single-follower authoritative reads do not match historical Raft multicast API. Initial bounded attempt retained separately; corrected runs use matching middleware routing. No protocol safety violation inferred.",
+  "foundation_revision": "dd065fbba62ecad9240dbc0be6649b6f7374cc85",
+  "protocol_storage": {
+    "passed_cases": 8,
+    "engines": [
+      "raft",
+      "paxos"
+    ],
+    "operations": [
+      "write",
+      "sync"
+    ],
+    "errors": [
+      "EIO",
+      "ENOSPC"
+    ],
+    "faulted_nodes_each": 3,
+    "acknowledged_results_survived_all_cases": true
+  },
+  "foundation_source_sha256": {
+    "Cargo.toml": "d4562bcb78965f3945877e50d5c5ee2c50594a8b8a2147e5e3c2965cfe946d22",
+    "Cargo.lock": "1cb2d2dc98e8dc1dfd6d52d726501e15bcce748118fdb8f373546c56d65a1b62",
+    "src/bin/rm-history.rs": "3f9cf95c019ec698c5ce34d87e86bcbc09b2259ab02df860853c151bbf0741cd",
+    "src/bin/rm-owner-check.rs": "7cf4798c5dc9e492abb9e5b9bdcdf3c104f179f591236c33f34aaea7d5360cf1",
+    "src/directory/net.rs": "485e209d14d81614ebe74f5b89d558bf0730cd04bf67bf9c98accb189d6ff3c4",
+    "src/directory/claim.rs": "80ead94aa4b6ae740354339db96ba79f5d69d6c0965dfefca0115efc14931e63",
+    "src/directory/durable.rs": "3153fca662e497300609c18db66fa966504732db9b912bdbed8adb240a95b39e",
+    "tools/check_client_history.py": "fe68ce5550e1cf19a6a1cd17653bddbf7634032b58ec46f3c281cdfde526ef4e",
+    "tools/verify_client_history.py": "906070eab1fe142532a62d8e23c194e7e5afea9e9219bb777853585f71378740",
+    "tools/verify_storage_faults.py": "c160a75eb2a4598e417d325fbe82a340c71e0c811c09fe22c365db6822121d07",
+    "tools/verify_protocol_storage_faults.py": "cd1132a9cde5140f341ee8e1656371d83e76f83fb58362099196a59a5ba002ff",
+    "tools/io_fault.c": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
+    ".github/workflows/physical-harness.yml": "273ac8c76ba39cfab045ced11c5e5f3e33f962e49accaec7d5889af49c41e809"
+  },
+  "harness_regressions": 81,
+  "history_checker_regressions": 17,
+  "owner_churn": {
+    "seeds": 200,
+    "restarts": 10000,
+    "negative_control_caught": true
+  },
+  "current_regression_revision": "6ad43086a3d92eab4c69e45df5ed798af2cef7e3",
+  "controller_compatibility": {
+    "histories": 12,
+    "stopped_stores": 36,
+    "scope": "loopback orchestration only"
+  },
+  "current_regression_source_sha256": {
+    ".github/workflows/physical-harness.yml": "273ac8c76ba39cfab045ced11c5e5f3e33f962e49accaec7d5889af49c41e809",
+    "Cargo.lock": "1cb2d2dc98e8dc1dfd6d52d726501e15bcce748118fdb8f373546c56d65a1b62",
+    "Cargo.toml": "d4562bcb78965f3945877e50d5c5ee2c50594a8b8a2147e5e3c2965cfe946d22",
+    "src/bin/rm-history.rs": "3f9cf95c019ec698c5ce34d87e86bcbc09b2259ab02df860853c151bbf0741cd",
+    "src/bin/rm-owner-check.rs": "7cf4798c5dc9e492abb9e5b9bdcdf3c104f179f591236c33f34aaea7d5360cf1",
+    "src/directory/claim.rs": "80ead94aa4b6ae740354339db96ba79f5d69d6c0965dfefca0115efc14931e63",
+    "src/directory/durable.rs": "abf264c56d71862608a57c955e8c11ea5a71d3599344d1ce3f37724ec8bf3f47",
+    "src/directory/net.rs": "485e209d14d81614ebe74f5b89d558bf0730cd04bf67bf9c98accb189d6ff3c4",
+    "tools/check_client_history.py": "fe68ce5550e1cf19a6a1cd17653bddbf7634032b58ec46f3c281cdfde526ef4e",
+    "tools/io_fault.c": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
+    "tools/verify_client_history.py": "906070eab1fe142532a62d8e23c194e7e5afea9e9219bb777853585f71378740",
+    "tools/verify_protocol_storage_faults.py": "cd1132a9cde5140f341ee8e1656371d83e76f83fb58362099196a59a5ba002ff",
+    "tools/verify_storage_faults.py": "c160a75eb2a4598e417d325fbe82a340c71e0c811c09fe22c365db6822121d07"
+  },
+  "updated_at": "2026-11-04T18:06:19.685945+02:00",
+  "report_optimization": "sustained-analysis-validation.json",
+  "regression_note": "249 Rust / 17 history checks belong to current_regression_revision. Subsequent Python-only changes have 81 harness regressions; the frozen sustained01 attempt aborted before trials and is not successful physical evidence.",
+  "later_python_source_sha256": {
+    "tools/physical_openloop_publish.py": "f617cf067c3eb74a6a8c0c3262a7b11b966b9743631f3c36563159a99db3cab3",
+    "tools/physical_openloop_report.py": "6b9fc722c2208e65f22f78c8e84d6a64f9f4e126263dba2f79fdb652bab6174d",
+    "tools/test_physical_openloop.py": "42d9d11398a08826742c1278fa5abc2e82ee3637091f29a81860474702963a66",
+    "tools/test_physical_publish.py": "0c8b4c730f3e8a79409e90056ff61ca11fb9f9de1943c00130fb1f44a7a3ded5",
+    "tools/physical_openloop_prepare.py": "94ad39511a3a9cb11c35557694bb8d1ccc3517be30a845fc328f85d0910d532f",
+    "tools/physical_openloop_stage.py": "caeedda8927b5427246de311ff8891ed77aa5ff1bafc0dc8975a2dd847be713c",
+    "tools/physical_openloop.py": "fd3047263ce9e52c3a4aed32eacfa629369d301d1c3fad249ff59d3681dd7a3a",
+    "tools/test_physical_staging.py": "91f04fcf1de634ece7f253223807fc904f94d800138ab4db5adfb96f550b6b57"
+  },
+  "github_ci_foundation": {
+    "revision": "fb84346a4df2330a9703cda6bc88b3173c096105",
+    "run": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41864956251",
+    "conclusion": "success",
+    "scope": "Protocol cores, TCP histories, owner/storage failures and native pacing; the later publisher-only regressions have separate local outputs and CI runs."
+  }
+}

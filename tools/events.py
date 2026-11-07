@@ -15,6 +15,6 @@ se = [e for e in ev if e["ev"] == "silent_end"]
 if se:
     t0 = se[-1]["t_ms"]
     for e in ev:
-        if t0 - before * 1000 <= e["t_ms"] <= t0 + after * 1000 and e["ev"] not in ("leader", "slow_loop"):
+        if t0 - before * 1000 <= e["t_ms"] <= t0 + after * 1000 and e["ev"] not in ("leader", "slow_loop", "gap_fill"):
             x = {k: v for k, v in e.items() if k not in ("t_ms", "node", "ev")}
             print(e["t_ms"] - t0, "n%d" % e["node"], e["ev"], x)

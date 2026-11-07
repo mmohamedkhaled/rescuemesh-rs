@@ -6,12 +6,77 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import server
 from audit_campaigns import condition_errors
 
 
 class DashboardTests(unittest.TestCase):
+    def test_lab_routes_keep_host_origin_and_input_validation(self):
+        from lab_monitor import LabMonitor
+        from types import SimpleNamespace
+        monitor=LabMonitor(runner=lambda config:{'campaigns':[]})
+        httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        thread=threading.Thread(target=httpd.serve_forever,daemon=True);thread.start()
+        base=f'http://127.0.0.1:{httpd.server_port}'
+        try:
+            with patch.object(server.Handler,'engine',SimpleNamespace(lab=monitor),create=True):
+                with urlopen(base+'/api/lab/state') as response:
+                    self.assertEqual(json.load(response)['connection'],'disconnected')
+                for headers,body,code in [
+                    ({'Origin':'http://external.example'}, {},403),
+                    ({'Host':'external.example'}, {},403),
+                    ({'Sec-Fetch-Site':'cross-site'}, {},403),
+                    ({}, {'campaign':'rescuemesh-rs-campaign-$(echo injected)'},400),
+                    ({}, {'trial':'../secret'},400),
+                ]:
+                    req=Request(base+'/api/lab/connect',data=json.dumps(body).encode(),headers={'Content-Type':'application/json',**headers})
+                    with self.assertRaises(HTTPError) as error: urlopen(req)
+                    self.assertEqual(error.exception.code,code)
+                req=Request(base+'/api/lab/disconnect',data=b'{}',headers={'Content-Type':'application/json'})
+                with urlopen(req) as response: self.assertTrue(json.load(response)['ok'])
+        finally:
+            monitor.close();httpd.shutdown();httpd.server_close();thread.join(5)
+
+    def test_physical_json_download_and_report_file_whitelist(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(server,'ROOT',Path(temp)):
+            report=Path(temp)/'docs/physical-audit-2026-11-03'
+            report.mkdir(parents=True)
+            (report/'audit.json').write_text('{"summary":{"audited_trials":171}}')
+            (report/'private.txt').write_text('not an exposed artifact')
+            for child in ['resilience','resilience/retest','performance']:
+                directory=report/child;directory.mkdir(parents=True,exist_ok=True)
+                (directory/'verification.json').write_text('{"status":"verified"}')
+                (directory/'private.txt').write_text('not exposed')
+            retest=report/'performance/raft-status-retest';retest.mkdir()
+            (retest/'summary.json').write_text('{"trials":6}')
+            (retest/'diagnostic-source.patch').write_text('--- old\n+++ corrected\n')
+            httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+            thread=threading.Thread(target=httpd.serve_forever,daemon=True)
+            thread.start()
+            base=f'http://127.0.0.1:{httpd.server_port}'
+            try:
+                with urlopen(base+'/physical-audit/audit.json') as response:
+                    self.assertEqual(response.headers.get_content_type(),'application/json')
+                    self.assertEqual(json.load(response),{'summary':{'audited_trials':171}})
+                for child in ['resilience','resilience/retest','performance']:
+                    with urlopen(base+'/physical-audit/'+child+'/verification.json') as response:
+                        self.assertEqual(response.headers.get_content_type(),'application/json')
+                        self.assertEqual(json.load(response),{'status':'verified'})
+                with urlopen(base+'/physical-audit/performance/raft-status-retest/summary.json') as response:
+                    self.assertEqual(json.load(response),{'trials':6})
+                with urlopen(base+'/physical-audit/performance/raft-status-retest/diagnostic-source.patch') as response:
+                    self.assertEqual(response.headers.get_content_type(),'text/plain')
+                    self.assertEqual(response.read(),b'--- old\n+++ corrected\n')
+                for path in ['private.txt','resilience/private.txt','resilience/retest/private.txt','performance/private.txt','../../Cargo.toml','%2e%2e/Cargo.toml']:
+                    with self.subTest(path=path),self.assertRaises(HTTPError) as error:
+                        urlopen(base+'/physical-audit/'+path)
+                    self.assertEqual(error.exception.code,404)
+            finally:
+                httpd.shutdown();httpd.server_close();thread.join(timeout=5)
+
     def test_atomic_json_retries_a_windows_reader_lock_without_truncating_the_old_file(self):
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp)/'audit.json'
@@ -87,7 +152,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(sorted(s['seed'] for s in observed),[1234,1234,1235,1235])
 
     def test_scheduled_conditions_cannot_finish_before_the_injection(self):
-        for scenario in ['imbalance','failure','recovery','periodic','transfer','prevote']:
+        for scenario in ['imbalance','failure','recovery','periodic']:
             with self.subTest(scenario=scenario), self.assertRaises(ValueError):
                 server.validate_scenario(server.workload({'requests':50}),scenario,1000)
         server.validate_scenario(server.workload({'requests':10000}),'normal',8000)
@@ -111,9 +176,11 @@ class DashboardTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 server.workload({'users':value})
 
-    def test_heartbeat_must_fit_the_election_window(self):
-        for data in [{'heartbeat':150},{'election_min':400,'election_max':300}]:
-            with self.assertRaises(ValueError): server.startup(data)
+    def test_engine_settings_have_no_coordinator_timers(self):
+        # The shared log has no coordinator; Raft's election timers and switches are gone.
+        settings=server.startup({'election_min':400,'heartbeat':150,'pre_vote':False})
+        self.assertEqual(sorted(settings),['bid_window','fsync','suspect_ms','workers'])
+        with self.assertRaises(ValueError): server.startup({'fsync':'yes'})
 
     def test_confidence_interval_uses_runs_not_request_count(self):
         mean, half=server.confidence([2,4,6,8])

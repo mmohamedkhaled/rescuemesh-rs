@@ -1,0 +1,18 @@
+{
+  "status": "passed",
+  "engine": "raft",
+  "scenario": "wal-restart",
+  "seed": 1,
+  "keys": 8,
+  "read_routing": "multicast",
+  "operations": 88,
+  "uncertain_submits": 0,
+  "stale_read_negative_control_caught": true,
+  "restart_contract": "Direct after background recording drains; consensus methods after successful replies",
+  "binaries": {
+    "rm-node": "4ab6b430c1e28ca6133b27ac444115a37023ea11060430976a3405274e026389",
+    "rm-ctl": "adf9d33963148882f051a0f2f1e626b908d7bf69a10936a37f318ae736dd133b",
+    "rm-history": "f8d12cca1b69235002a819a23579a511f1cd4666a917e464ae82aaefe791e935"
+  },
+  "scope": "Local TCP semantic regression; not six-PC performance or general service linearizability"
+}

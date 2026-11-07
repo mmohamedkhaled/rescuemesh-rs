@@ -1,0 +1,1518 @@
+{
+  "trial": "0040-raft-10000rps-r3",
+  "engine": "raft",
+  "target_rps": 10000,
+  "repetition": 3,
+  "full_arrival_accounting": true,
+  "issues": [],
+  "partial": false,
+  "clients": [
+    {
+      "client_index": 0,
+      "expected_arrivals": 71167,
+      "metrics": {
+        "rows": 71167,
+        "dispatched": 71167,
+        "outcomes": {
+          "ok": 2992,
+          "request_timeout": 68175
+        },
+        "generator_dropped": 0,
+        "timed_out": 68175
+      },
+      "issues": [],
+      "native": {
+        "dispatched": 71167,
+        "duplicates": 5529,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 225001.69768699998,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 2992,
+          "request_timeout": 68175
+        },
+        "peak_inflight": 65543,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 71167,
+        "take_unacked": null,
+        "timed_out": 68175
+      },
+      "params": {
+        "journal_version": 1,
+        "nodes": [
+          "10.7.57.146:18201",
+          "10.7.57.18:18201",
+          "10.7.57.72:18201"
+        ],
+        "out": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/client-data/0040-raft-10000rps-r3/client1",
+        "client_index": 0,
+        "clients": 3,
+        "stages": [
+          {
+            "name": "baseline",
+            "rate_rps": 100,
+            "duration_ms": 15000
+          },
+          {
+            "name": "target",
+            "rate_rps": 10000,
+            "duration_ms": 20000
+          },
+          {
+            "name": "recovery",
+            "rate_rps": 100,
+            "duration_ms": 120000
+          }
+        ],
+        "max_inflight": 150000,
+        "max_lag_us": 20000,
+        "transports": 16,
+        "seed": 510031,
+        "directory": false,
+        "resource_clients": 1000,
+        "claims_listen": "127.0.0.1:0",
+        "claims_advertise": null,
+        "go_file": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/client-data/0040-raft-10000rps-r3/client1/go.json",
+        "calibrate": false,
+        "synthetic_latency_ms": 5,
+        "drain_ms": 70000
+      },
+      "dispatch_journal": {
+        "present": true,
+        "rows": 71167,
+        "by_stage": {
+          "0": {
+            "dispatched": 500,
+            "within_window": 500
+          },
+          "1": {
+            "dispatched": 66667,
+            "within_window": 66664
+          },
+          "2": {
+            "dispatched": 4000,
+            "within_window": 4000
+          }
+        },
+        "missing_outcomes": 0
+      },
+      "input_sha256": {
+        "requests.csv": "7a373e67516f5b9eb1e6d892aa3191d4b649eba05c956d3b4790ccf0bf0c7205",
+        "params.json": "ae3971fbe215e0b77e449c25103f38e3994e9a26329eff9b896ce1995831c3c3",
+        "summary.json": "852e112a2356bf4d068785142d3fb7bf93461b8f4c31c1b0fd7204e6b87a2ffa",
+        "dispatches.csv": "6aa8c4b956c6f51ff06f21180111d75db0d575c9682e9bc84652f78d6fcdfce7"
+      }
+    },
+    {
+      "client_index": 1,
+      "expected_arrivals": 71167,
+      "metrics": {
+        "rows": 71167,
+        "dispatched": 71167,
+        "outcomes": {
+          "ok": 3062,
+          "request_timeout": 68105
+        },
+        "generator_dropped": 0,
+        "timed_out": 68105
+      },
+      "issues": [],
+      "native": {
+        "dispatched": 71167,
+        "duplicates": 5644,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 225002.253594,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 3062,
+          "request_timeout": 68105
+        },
+        "peak_inflight": 65469,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 71167,
+        "take_unacked": null,
+        "timed_out": 68105
+      },
+      "params": {
+        "journal_version": 1,
+        "nodes": [
+          "10.7.57.146:18201",
+          "10.7.57.18:18201",
+          "10.7.57.72:18201"
+        ],
+        "out": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/client-data/0040-raft-10000rps-r3/client2",
+        "client_index": 1,
+        "clients": 3,
+        "stages": [
+          {
+            "name": "baseline",
+            "rate_rps": 100,
+            "duration_ms": 15000
+          },
+          {
+            "name": "target",
+            "rate_rps": 10000,
+            "duration_ms": 20000
+          },
+          {
+            "name": "recovery",
+            "rate_rps": 100,
+            "duration_ms": 120000
+          }
+        ],
+        "max_inflight": 150000,
+        "max_lag_us": 20000,
+        "transports": 16,
+        "seed": 510032,
+        "directory": false,
+        "resource_clients": 1000,
+        "claims_listen": "127.0.0.1:0",
+        "claims_advertise": null,
+        "go_file": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/client-data/0040-raft-10000rps-r3/client2/go.json",
+        "calibrate": false,
+        "synthetic_latency_ms": 5,
+        "drain_ms": 70000
+      },
+      "dispatch_journal": {
+        "present": true,
+        "rows": 71167,
+        "by_stage": {
+          "0": {
+            "dispatched": 500,
+            "within_window": 500
+          },
+          "1": {
+            "dispatched": 66667,
+            "within_window": 66666
+          },
+          "2": {
+            "dispatched": 4000,
+            "within_window": 4000
+          }
+        },
+        "missing_outcomes": 0
+      },
+      "input_sha256": {
+        "requests.csv": "9a3c1623b161cad3248ad80bf13a5db13ca9717838e9bbe4fa0f351ef8364866",
+        "params.json": "f349538a2888faf05af42be62b7ff25ab40cf6da3dde30b9b248ee6380209aa3",
+        "summary.json": "d176a2d4f687e05363cb4f84026baf331daa489ab656f70b1e64307154644b6c",
+        "dispatches.csv": "0e1839f42f4502b5cf7a883398eac83d661c6acd58153a9fe1564f326fb0f58f"
+      }
+    },
+    {
+      "client_index": 2,
+      "expected_arrivals": 71166,
+      "metrics": {
+        "rows": 71166,
+        "dispatched": 71166,
+        "outcomes": {
+          "ok": 3007,
+          "request_timeout": 68159
+        },
+        "generator_dropped": 0,
+        "timed_out": 68159
+      },
+      "issues": [],
+      "native": {
+        "dispatched": 71166,
+        "duplicates": 5553,
+        "explicit_server_rejections": null,
+        "finished_elapsed_ms": 225002.097929,
+        "generator_dropped": 0,
+        "outcomes": {
+          "ok": 3007,
+          "request_timeout": 68159
+        },
+        "peak_inflight": 65520,
+        "rejection_note": "The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics.",
+        "rows": 71166,
+        "take_unacked": null,
+        "timed_out": 68159
+      },
+      "params": {
+        "journal_version": 1,
+        "nodes": [
+          "10.7.57.146:18201",
+          "10.7.57.18:18201",
+          "10.7.57.72:18201"
+        ],
+        "out": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/client-data/0040-raft-10000rps-r3/client3",
+        "client_index": 2,
+        "clients": 3,
+        "stages": [
+          {
+            "name": "baseline",
+            "rate_rps": 100,
+            "duration_ms": 15000
+          },
+          {
+            "name": "target",
+            "rate_rps": 10000,
+            "duration_ms": 20000
+          },
+          {
+            "name": "recovery",
+            "rate_rps": 100,
+            "duration_ms": 120000
+          }
+        ],
+        "max_inflight": 150000,
+        "max_lag_us": 20000,
+        "transports": 16,
+        "seed": 510033,
+        "directory": false,
+        "resource_clients": 1000,
+        "claims_listen": "127.0.0.1:0",
+        "claims_advertise": null,
+        "go_file": "/home/cse1/rescuemesh-rs-campaign-20261104-openloop01/client-data/0040-raft-10000rps-r3/client3/go.json",
+        "calibrate": false,
+        "synthetic_latency_ms": 5,
+        "drain_ms": 70000
+      },
+      "dispatch_journal": {
+        "present": true,
+        "rows": 71166,
+        "by_stage": {
+          "0": {
+            "dispatched": 500,
+            "within_window": 500
+          },
+          "1": {
+            "dispatched": 66666,
+            "within_window": 66665
+          },
+          "2": {
+            "dispatched": 4000,
+            "within_window": 4000
+          }
+        },
+        "missing_outcomes": 0
+      },
+      "input_sha256": {
+        "requests.csv": "fc533645c663da91aea498038ee80296b50a802f1c3eda20abc27a3c19d16f07",
+        "params.json": "c3322e3623f1b83fde837d90d4d536269f5701e1c1bbcba1cbb20e9f327bafa4",
+        "summary.json": "c10b64a554b5fcf55370a7c7058ab6b6e58fd96e5eca381333869cbbc1f67a40",
+        "dispatches.csv": "9125587e53094b42dd20f6985ea1a184b2a90a1af4d6afea2e3f56c5ca33f53d"
+      }
+    }
+  ],
+  "stages": [
+    {
+      "name": "baseline",
+      "target_rps": 100,
+      "duration_s": 15.0,
+      "planned": 1500,
+      "dispatched": 1500,
+      "dispatched_in_window": 1500,
+      "actual_rpc_start_rps": 100.0,
+      "arrival_coverage": 1.0,
+      "generator_misses": 0,
+      "outcomes": {
+        "ok": 1500
+      },
+      "successful_eventually": 1500,
+      "successful_within_stage": 1499,
+      "successful_after_stage": 1,
+      "completed_during_window": 1499,
+      "completion_rps": 99.93333333333334,
+      "timeouts": 0,
+      "native_request_timeouts": 0,
+      "observer_deadline_overruns": 0,
+      "unmet_plans": 0,
+      "retries": 0,
+      "explicit_server_rejections": null,
+      "pacing_qualified": true,
+      "scheduling_lag_ms": {
+        "p50": 1.56,
+        "p95": 2.11305,
+        "p99": 2.2231899999999998,
+        "p100": 2.326
+      },
+      "response_latency_ms": {
+        "p50": 9.5415,
+        "p95": 30.560449999999996,
+        "p99": 34.37706,
+        "p100": 36.416
+      },
+      "scheduled_to_reply_ms": {
+        "p50": 11.217500000000001,
+        "p95": 32.0885,
+        "p99": 36.07204,
+        "p100": 37.723
+      },
+      "per_second": [
+        {
+          "second": 0,
+          "dispatched": 100,
+          "completed": 99
+        },
+        {
+          "second": 1,
+          "dispatched": 100,
+          "completed": 100
+        },
+        {
+          "second": 2,
+          "dispatched": 100,
+          "completed": 99
+        },
+        {
+          "second": 3,
+          "dispatched": 100,
+          "completed": 101
+        },
+        {
+          "second": 4,
+          "dispatched": 100,
+          "completed": 99
+        },
+        {
+          "second": 5,
+          "dispatched": 100,
+          "completed": 101
+        },
+        {
+          "second": 6,
+          "dispatched": 100,
+          "completed": 100
+        },
+        {
+          "second": 7,
+          "dispatched": 100,
+          "completed": 100
+        },
+        {
+          "second": 8,
+          "dispatched": 100,
+          "completed": 99
+        },
+        {
+          "second": 9,
+          "dispatched": 100,
+          "completed": 100
+        },
+        {
+          "second": 10,
+          "dispatched": 100,
+          "completed": 101
+        },
+        {
+          "second": 11,
+          "dispatched": 100,
+          "completed": 100
+        },
+        {
+          "second": 12,
+          "dispatched": 100,
+          "completed": 101
+        },
+        {
+          "second": 13,
+          "dispatched": 100,
+          "completed": 99
+        },
+        {
+          "second": 14,
+          "dispatched": 100,
+          "completed": 100
+        }
+      ],
+      "rate_is_lower_bound": false
+    },
+    {
+      "name": "target",
+      "target_rps": 10000,
+      "duration_s": 20.0,
+      "planned": 200000,
+      "dispatched": 200000,
+      "dispatched_in_window": 199995,
+      "actual_rpc_start_rps": 9999.75,
+      "arrival_coverage": 1.0,
+      "generator_misses": 0,
+      "outcomes": {
+        "ok": 7561,
+        "request_timeout": 192439
+      },
+      "successful_eventually": 7561,
+      "successful_within_stage": 7561,
+      "successful_after_stage": 0,
+      "completed_during_window": 7562,
+      "completion_rps": 378.1,
+      "timeouts": 192439,
+      "native_request_timeouts": 192439,
+      "observer_deadline_overruns": 0,
+      "unmet_plans": 0,
+      "retries": 2703959,
+      "explicit_server_rejections": null,
+      "pacing_qualified": true,
+      "scheduling_lag_ms": {
+        "p50": 0.612,
+        "p95": 1.176,
+        "p99": 1.89,
+        "p100": 5.611
+      },
+      "response_latency_ms": {
+        "p50": 1878.956,
+        "p95": 5947.815,
+        "p99": 7352.145799999989,
+        "p100": 10124.717
+      },
+      "scheduled_to_reply_ms": {
+        "p50": 1879.767,
+        "p95": 5948.003,
+        "p99": 7352.746599999989,
+        "p100": 10125.764
+      },
+      "per_second": [
+        {
+          "second": 0,
+          "dispatched": 9994,
+          "completed": 1467
+        },
+        {
+          "second": 1,
+          "dispatched": 10000,
+          "completed": 1360
+        },
+        {
+          "second": 2,
+          "dispatched": 10002,
+          "completed": 1268
+        },
+        {
+          "second": 3,
+          "dispatched": 9996,
+          "completed": 1139
+        },
+        {
+          "second": 4,
+          "dispatched": 10000,
+          "completed": 505
+        },
+        {
+          "second": 5,
+          "dispatched": 10001,
+          "completed": 494
+        },
+        {
+          "second": 6,
+          "dispatched": 9998,
+          "completed": 620
+        },
+        {
+          "second": 7,
+          "dispatched": 10006,
+          "completed": 149
+        },
+        {
+          "second": 8,
+          "dispatched": 10001,
+          "completed": 442
+        },
+        {
+          "second": 9,
+          "dispatched": 9999,
+          "completed": 70
+        },
+        {
+          "second": 10,
+          "dispatched": 9997,
+          "completed": 48
+        },
+        {
+          "second": 11,
+          "dispatched": 9999,
+          "completed": 0
+        },
+        {
+          "second": 12,
+          "dispatched": 9999,
+          "completed": 0
+        },
+        {
+          "second": 13,
+          "dispatched": 10004,
+          "completed": 0
+        },
+        {
+          "second": 14,
+          "dispatched": 9994,
+          "completed": 0
+        },
+        {
+          "second": 15,
+          "dispatched": 10005,
+          "completed": 0
+        },
+        {
+          "second": 16,
+          "dispatched": 9999,
+          "completed": 0
+        },
+        {
+          "second": 17,
+          "dispatched": 10002,
+          "completed": 0
+        },
+        {
+          "second": 18,
+          "dispatched": 9997,
+          "completed": 0
+        },
+        {
+          "second": 19,
+          "dispatched": 10002,
+          "completed": 0
+        }
+      ],
+      "rate_is_lower_bound": false
+    },
+    {
+      "name": "recovery",
+      "target_rps": 100,
+      "duration_s": 120.0,
+      "planned": 12000,
+      "dispatched": 12000,
+      "dispatched_in_window": 12000,
+      "actual_rpc_start_rps": 100.0,
+      "arrival_coverage": 1.0,
+      "generator_misses": 0,
+      "outcomes": {
+        "request_timeout": 12000
+      },
+      "successful_eventually": 0,
+      "successful_within_stage": 0,
+      "successful_after_stage": 0,
+      "completed_during_window": 0,
+      "completion_rps": 0.0,
+      "timeouts": 12000,
+      "native_request_timeouts": 12000,
+      "observer_deadline_overruns": 0,
+      "unmet_plans": 0,
+      "retries": 168249,
+      "explicit_server_rejections": null,
+      "pacing_qualified": true,
+      "scheduling_lag_ms": {
+        "p50": 1.265,
+        "p95": 1.793,
+        "p99": 1.897,
+        "p100": 7.761
+      },
+      "response_latency_ms": {
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "p100": null
+      },
+      "scheduled_to_reply_ms": {
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "p100": null
+      },
+      "per_second": [
+        {
+          "second": 0,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 1,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 2,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 3,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 4,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 5,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 6,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 7,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 8,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 9,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 10,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 11,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 12,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 13,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 14,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 15,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 16,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 17,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 18,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 19,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 20,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 21,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 22,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 23,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 24,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 25,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 26,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 27,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 28,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 29,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 30,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 31,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 32,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 33,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 34,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 35,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 36,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 37,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 38,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 39,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 40,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 41,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 42,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 43,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 44,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 45,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 46,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 47,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 48,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 49,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 50,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 51,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 52,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 53,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 54,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 55,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 56,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 57,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 58,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 59,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 60,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 61,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 62,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 63,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 64,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 65,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 66,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 67,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 68,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 69,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 70,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 71,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 72,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 73,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 74,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 75,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 76,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 77,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 78,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 79,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 80,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 81,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 82,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 83,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 84,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 85,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 86,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 87,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 88,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 89,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 90,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 91,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 92,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 93,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 94,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 95,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 96,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 97,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 98,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 99,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 100,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 101,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 102,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 103,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 104,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 105,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 106,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 107,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 108,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 109,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 110,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 111,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 112,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 113,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 114,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 115,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 116,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 117,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 118,
+          "dispatched": 100,
+          "completed": 0
+        },
+        {
+          "second": 119,
+          "dispatched": 100,
+          "completed": 0
+        }
+      ],
+      "rate_is_lower_bound": false
+    }
+  ],
+  "resources": {
+    "samples": 146,
+    "complete_samples": 22,
+    "missing_peer_samples": 124,
+    "peak_queue": 5264,
+    "peak_log_gap": 17337,
+    "peak_cluster_rss_mb": 287.31640625,
+    "received_client_frames_delta": 510504,
+    "received_client_bytes_delta": 32161752,
+    "replica_rejected_command_events": 47826,
+    "max_accept_conflicts": 0
+  },
+  "recovery": {
+    "baseline_p95_ms": 30.5246,
+    "probe_p95_limit_ms": 61.0492,
+    "server_queue_limit": 5,
+    "server_log_gap_limit": 100,
+    "window_s": 5,
+    "required_consecutive_windows": 3,
+    "recovered": false,
+    "recovery": null,
+    "observation_window_s": 120.0,
+    "windows": [
+      {
+        "from_drop_s": 0.0,
+        "to_drop_s": 5.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 192439,
+        "server_samples": 5,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 5.0,
+        "to_drop_s": 10.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 192439,
+        "server_samples": 4,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 10.0,
+        "to_drop_s": 15.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 192439,
+        "server_samples": 5,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 15.0,
+        "to_drop_s": 20.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 192439,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 20.0,
+        "to_drop_s": 25.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 192439,
+        "server_samples": 2,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 25.0,
+        "to_drop_s": 30.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 192439,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 30.0,
+        "to_drop_s": 35.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 192439,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 35.0,
+        "to_drop_s": 40.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 192439,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 40.0,
+        "to_drop_s": 45.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 171427,
+        "server_samples": 2,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 45.0,
+        "to_drop_s": 50.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 122869,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 50.0,
+        "to_drop_s": 55.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 73576,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 55.0,
+        "to_drop_s": 60.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 22289,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 60.0,
+        "to_drop_s": 65.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 65.0,
+        "to_drop_s": 70.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 70.0,
+        "to_drop_s": 75.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 75.0,
+        "to_drop_s": 80.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 80.0,
+        "to_drop_s": 85.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 85.0,
+        "to_drop_s": 90.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 90.0,
+        "to_drop_s": 95.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 95.0,
+        "to_drop_s": 100.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 100.0,
+        "to_drop_s": 105.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 2,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 105.0,
+        "to_drop_s": 110.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 110.0,
+        "to_drop_s": 115.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      },
+      {
+        "from_drop_s": 115.0,
+        "to_drop_s": 120.0,
+        "scheduled": 500,
+        "completed_by_window_end": 0,
+        "probe_p95_ms": null,
+        "target_rpc_pending": 0,
+        "server_samples": 3,
+        "server_backlog_healthy": false,
+        "healthy": false
+      }
+    ],
+    "definition": "Three consecutive 5s windows: >=99% scheduled low-rate probes finish by window end, p95 <= max(2x baseline p95,20ms), no outstanding target RPCs, and all sampled server queues/log gaps return to baseline bounds. Client timeout is not server recovery."
+  },
+  "take_unacked": null,
+  "rate_semantics": "Actual rate counts application RPC starts within the target window, not server acceptance. Middleware multicasts to peers and retries. Server client-frame counters also include retried requests and direct Take/NotTaken messages.",
+  "latency_semantics": "Successful-response percentiles are conditional on success; request timeouts, generator misses and scheduled-to-response delay are explicit. Timed-out requests are not silently removed from counts.",
+  "explicit_server_rejections": null,
+  "rejection_note": "No explicit overload rejection response exists in the public client protocol. Internal rejected-command events are separate and may be replicated.",
+  "input_sha256": {
+    "client1/nodes-timeline.jsonl": "c3de1f5f2354a2a53dd9c721aa7c6bc9553bb4e7a8a640283b65fbe3be5dae26",
+    "nodes-before.json": "d85846f366586618215f13a0bc2b208a960a331e207b0567d74359683daaefc0",
+    "check.txt": "d7fd711d39d2f6265e039a79bc3b7a72521bfc746718554b6fe1fdf5a3b9305e"
+  }
+}

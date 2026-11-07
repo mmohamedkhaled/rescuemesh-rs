@@ -1,0 +1,1204 @@
+{
+  "kind": "physical-openloop",
+  "plan": [
+    {
+      "id": "0001-paxos-1000rps-r1",
+      "engine": "paxos",
+      "target_rps": 1000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0002-direct-1000rps-r1",
+      "engine": "direct",
+      "target_rps": 1000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0003-raft-1000rps-r1",
+      "engine": "raft",
+      "target_rps": 1000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0004-paxos-2000rps-r1",
+      "engine": "paxos",
+      "target_rps": 2000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0005-direct-2000rps-r1",
+      "engine": "direct",
+      "target_rps": 2000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0006-raft-2000rps-r1",
+      "engine": "raft",
+      "target_rps": 2000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0007-paxos-5000rps-r1",
+      "engine": "paxos",
+      "target_rps": 5000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0008-direct-5000rps-r1",
+      "engine": "direct",
+      "target_rps": 5000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0009-raft-5000rps-r1",
+      "engine": "raft",
+      "target_rps": 5000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0010-paxos-10000rps-r1",
+      "engine": "paxos",
+      "target_rps": 10000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0011-direct-10000rps-r1",
+      "engine": "direct",
+      "target_rps": 10000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0012-raft-10000rps-r1",
+      "engine": "raft",
+      "target_rps": 10000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0013-paxos-20000rps-r1",
+      "engine": "paxos",
+      "target_rps": 20000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0014-direct-20000rps-r1",
+      "engine": "direct",
+      "target_rps": 20000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0015-raft-20000rps-r1",
+      "engine": "raft",
+      "target_rps": 20000,
+      "repetition": 1,
+      "seed": 51001,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0016-direct-1000rps-r2",
+      "engine": "direct",
+      "target_rps": 1000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0017-raft-1000rps-r2",
+      "engine": "raft",
+      "target_rps": 1000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0018-paxos-1000rps-r2",
+      "engine": "paxos",
+      "target_rps": 1000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0019-direct-2000rps-r2",
+      "engine": "direct",
+      "target_rps": 2000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0020-raft-2000rps-r2",
+      "engine": "raft",
+      "target_rps": 2000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0021-paxos-2000rps-r2",
+      "engine": "paxos",
+      "target_rps": 2000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0022-direct-5000rps-r2",
+      "engine": "direct",
+      "target_rps": 5000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0023-raft-5000rps-r2",
+      "engine": "raft",
+      "target_rps": 5000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0024-paxos-5000rps-r2",
+      "engine": "paxos",
+      "target_rps": 5000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0025-direct-10000rps-r2",
+      "engine": "direct",
+      "target_rps": 10000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0026-raft-10000rps-r2",
+      "engine": "raft",
+      "target_rps": 10000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0027-paxos-10000rps-r2",
+      "engine": "paxos",
+      "target_rps": 10000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0028-direct-20000rps-r2",
+      "engine": "direct",
+      "target_rps": 20000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0029-raft-20000rps-r2",
+      "engine": "raft",
+      "target_rps": 20000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0030-paxos-20000rps-r2",
+      "engine": "paxos",
+      "target_rps": 20000,
+      "repetition": 2,
+      "seed": 51002,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0031-raft-1000rps-r3",
+      "engine": "raft",
+      "target_rps": 1000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0032-paxos-1000rps-r3",
+      "engine": "paxos",
+      "target_rps": 1000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0033-direct-1000rps-r3",
+      "engine": "direct",
+      "target_rps": 1000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0034-raft-2000rps-r3",
+      "engine": "raft",
+      "target_rps": 2000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0035-paxos-2000rps-r3",
+      "engine": "paxos",
+      "target_rps": 2000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0036-direct-2000rps-r3",
+      "engine": "direct",
+      "target_rps": 2000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0037-raft-5000rps-r3",
+      "engine": "raft",
+      "target_rps": 5000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0038-paxos-5000rps-r3",
+      "engine": "paxos",
+      "target_rps": 5000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0039-direct-5000rps-r3",
+      "engine": "direct",
+      "target_rps": 5000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0040-raft-10000rps-r3",
+      "engine": "raft",
+      "target_rps": 10000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0041-paxos-10000rps-r3",
+      "engine": "paxos",
+      "target_rps": 10000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0042-direct-10000rps-r3",
+      "engine": "direct",
+      "target_rps": 10000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0043-raft-20000rps-r3",
+      "engine": "raft",
+      "target_rps": 20000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0044-paxos-20000rps-r3",
+      "engine": "paxos",
+      "target_rps": 20000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    },
+    {
+      "id": "0045-direct-20000rps-r3",
+      "engine": "direct",
+      "target_rps": 20000,
+      "repetition": 3,
+      "seed": 51003,
+      "scenario": "openloop-overload-recovery",
+      "policy": "metric",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "baseline_ms": 15000,
+      "load_ms": 20000,
+      "recovery_ms": 120000,
+      "drain_ms": 70000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "900000"
+      ]
+    }
+  ],
+  "cloud": [
+    "10.7.57.146",
+    "10.7.57.18",
+    "10.7.57.72"
+  ],
+  "clients": [
+    "10.7.57.215",
+    "10.7.57.225",
+    "10.7.57.21"
+  ],
+  "schedule": {
+    "queued_unix_s": 1793793318.2950344,
+    "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+    "latest_start_unix_s": 1793809008.898068,
+    "max_workload_hours": 5,
+    "absolute_hard_deadline_unix_s": 1793827008.898068,
+    "controller_pid": 1249750,
+    "port": 18201,
+    "planned_trials": 45,
+    "repeats": 3,
+    "rate_targets": [
+      1000,
+      2000,
+      5000,
+      10000,
+      20000
+    ],
+    "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
+  }
+}

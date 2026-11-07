@@ -1,0 +1,91 @@
+name: Physical campaign harness
+
+on:
+  push:
+    paths:
+      - 'tools/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'docs/physical-audit-2026-11-03/autonomous-24h/failed-trial/nodes-before.json'
+      - '.github/workflows/physical-harness.yml'
+  pull_request:
+    paths:
+      - 'tools/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'docs/physical-audit-2026-11-03/autonomous-24h/failed-trial/nodes-before.json'
+      - '.github/workflows/physical-harness.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Protocol cores and TCP integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test both consensus cores, middleware, storage and integration targets
+        # TCP integration tests have time bounds: run test cases sequentially so
+        # unrelated CPU-heavy simulations do not turn scheduling delay into failures.
+        run: cargo test --locked --release --all-targets -- --test-threads=1
+      - name: Build the native semantic-history driver and cluster tools
+        run: cargo build --locked --release --bins
+      - name: Check faulted TCP histories and original-WAL recovery
+        env:
+          PYTHONPATH: tools
+        run: python3 tools/verify_client_history.py --out results/client-history-ci --keys 4 --seeds 1
+      - name: Check resource-owner grants across abrupt process restart
+        run: target/release/rm-owner-check --out results/owner-crash-ci
+      - name: Check grants fail closed on write and sync errors
+        run: python3 tools/verify_storage_faults.py --out results/storage-fault-ci
+      - name: Check acknowledged consensus results survive subsequent storage errors
+        env:
+          PYTHONPATH: tools
+        run: python3 tools/verify_protocol_storage_faults.py --out results/protocol-storage-ci
+
+  harness:
+    name: Snapshot schema and campaign lifecycle regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check harness syntax
+        run: >-
+          python3 -m py_compile tools/physical_campaign.py tools/physical_report.py
+          tools/physical_24h.py tools/physical_24h_analysis.py tools/physical_campaign_monitor.py tools/physical_openloop.py tools/physical_openloop_report.py
+      - name: Run physical harness regressions without lab access
+        env:
+          PYTHONPATH: tools
+        run: python3 -m unittest discover -s tools -p 'test_physical*.py' -v
+      - name: Test the independent client-history checker against adversarial histories
+        env:
+          PYTHONPATH: tools
+        run: python3 -m unittest discover -s tools -p 'test_client_history.py' -v
+
+  openloop:
+    name: Native independent-arrival generator
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test exact strided arrival allocation
+        run: cargo test --locked --release --bin rm-openloop
+      - name: Build native generator
+        run: cargo build --locked --release --bin rm-openloop
+      - name: Verify 1k through 20k arrivals with slow replies and explicit cap accounting
+        env:
+          PYTHONPATH: tools
+        run: python3 tools/verify_openloop_generator.py --binary target/release/rm-openloop --out results/openloop-generator-validation

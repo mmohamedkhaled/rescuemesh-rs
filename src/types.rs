@@ -3,16 +3,19 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::raft::RaftMsg;
+use crate::directory::msg::{ClaimMsg, DirMsg, ResourceRef};
+use crate::directory::DirStats;
+use crate::paxos::PaxosMsg;
 
 pub type NodeId = u8;
+/// A Raft term (used only by `src/raft`, kept for comparison).
 pub type Term = u64;
 pub type Index = u64;
 pub type ZoneId = u16;
 pub type ResourceId = u64;
 
 /// Identifies one client operation. It stays the same across client retries and
-/// coordinator changes, which is what makes retries idempotent.
+/// whichever peer answers, which is what makes retries idempotent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RequestId {
     pub client: u64,
@@ -329,7 +332,8 @@ pub struct Command {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CmdKind {
-    /// Appended by a new coordinator so entries from its term can commit.
+    /// Changes nothing. Fills a gap in the shared log, and serves as the barrier for a status
+    /// read: everything chosen before the read started is applied before it.
     Noop,
     /// AssignIfUnassigned: create attempt 1 unless the request already exists.
     Assign {
@@ -376,6 +380,34 @@ pub enum CmdKind {
     Gc {
         before_ms: u64,
     },
+    /// Directory mode (design log D82): accept a plan if the attempt is current. Every resource in it
+    /// was claimed from its owner, which granted it, before this was proposed; `claimed[i]` names
+    /// `plan.items[i]`. The log checks no resource and keeps no lease: the owners hold them.
+    CompleteClaimed {
+        request: RequestId,
+        attempt: u32,
+        plan: Plan,
+        claimed: Vec<ResourceRef>,
+    },
+    /// Directory mode (design log D84-): a record, written in the background, that `worker` started
+    /// planning `attempt`. Nobody waits for it, and it is never refused because of order: two for one
+    /// attempt (a late bid) are both recorded.
+    Started {
+        request: RequestId,
+        attempt: u32,
+        worker: NodeId,
+        incident: IncidentSpec,
+    },
+    /// Directory mode: the client took this plan. Proposed by the taken worker when the client's `Take`
+    /// arrives (with `claimed`, as `CompleteClaimed` has it), or by another server that holds the
+    /// outcome if it has not been applied after a while (with `claimed` empty).
+    Taken {
+        request: RequestId,
+        attempt: u32,
+        worker: NodeId,
+        plan: Plan,
+        claimed: Vec<ResourceRef>,
+    },
 }
 
 /// Result of applying one command to the state machine.
@@ -398,17 +430,21 @@ pub enum Outcome {
 /// Everything that travels on a TCP connection is one of these.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Frame {
-    Peer { from: NodeId, msg: PeerMsg },
+    Peer {
+        from: NodeId,
+        msg: PeerMsg,
+    },
     Client(ClientMsg),
     Reply(NodeReply),
+    /// To and from a resource client's own listener: claims and their answers (design log D78).
+    Claim(ClaimMsg),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PeerMsg {
-    Raft(RaftMsg),
+    /// The shared log: per-slot Paxos, `Alive`, catch-up.
+    Paxos(PaxosMsg),
     Bid(Bid),
-    /// A command sent to the current coordinator for ordering.
-    Forward(Command),
     Ping {
         seq: u64,
         sent_us: u64,
@@ -417,12 +453,15 @@ pub enum PeerMsg {
         seq: u64,
         sent_us: u64,
     },
-    /// "A round for this request is open; bid if you can." Sent by the coordinator when it opens
-    /// a round for overdue work and has no bid of its own to announce the round with.
-    CallForBids {
+    /// The directory between servers: a returning server asks a peer for its table.
+    Dir(DirMsg),
+    /// Directory mode: the answer to a bid for a request whose outcome this server already knows. The
+    /// bidder treats it like the client's `Take`.
+    AlreadyTaken {
         request: RequestId,
+        worker: NodeId,
         attempt: u32,
-        round: u32,
+        plan: Plan,
     },
 }
 
@@ -434,6 +473,9 @@ pub struct Bid {
     pub attempt: u32,
     pub round: u32,
     pub entry: BidEntry,
+    /// Directory mode: the server this attempt leaves out (the previous worker), so that a server that
+    /// has not suspected it yet can join the round. No log record names the previous worker any more.
+    pub exclude: Option<NodeId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -446,14 +488,44 @@ pub enum ClientOp {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ClientMsg {
-    Request { id: RequestId, op: ClientOp },
+    Request {
+        id: RequestId,
+        op: ClientOp,
+    },
     Admin(AdminReq),
+    /// A client's own row (publish, heartbeat, leave) or a directory query.
+    Dir(DirMsg),
+    /// The client middleware took this plan for `request` (the first to arrive). Sent to every server
+    /// before the plan is handed to the application, and again until each acknowledges.
+    Take {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
+    /// The answer to a plan that arrived after another was taken: it names the plan that was taken.
+    NotTaken {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum NodeReply {
-    Response { id: RequestId, node: NodeId, result: OpResult },
+    Response {
+        id: RequestId,
+        node: NodeId,
+        result: OpResult,
+    },
     Admin(AdminResp),
+    /// The answer to a directory query, from this server's copy.
+    Dir(DirMsg),
+    /// A server has the client's `Take` for this request.
+    TakeAck {
+        request: RequestId,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -493,16 +565,12 @@ pub enum AdminReq {
         delay_ms: u64,
         duration_ms: u64,
     },
-    /// Ask the cluster to agree on a victim now (`None` lets the coordinator pick).
+    /// Ask the cluster to agree on a victim now (`None` lets the peer asked pick one).
     Fault {
         victim: Option<NodeId>,
         duration_ms: Option<u64>,
     },
     SetConfig(SharedConfig),
-    /// Ask the coordinator to hand its role to `to`: a planned change, not a failure.
-    Transfer {
-        to: NodeId,
-    },
     /// Make this node's links to its peers lossy for a while: each outgoing peer message is
     /// dropped with probability `drop_permille` / 1000, and otherwise sent twice with
     /// probability `dup_permille` / 1000.
@@ -511,6 +579,8 @@ pub enum AdminReq {
         dup_permille: u32,
         duration_ms: u64,
     },
+    /// Directory mode: this server's own records of confirmed requests, for `rm-ctl check`.
+    Confirmed,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -518,6 +588,17 @@ pub enum AdminResp {
     Status(Box<NodeStatus>),
     Ok,
     Err(String),
+    Confirmed(Vec<ConfirmedRow>),
+}
+
+/// One request a server knows the outcome of: which plan the client took. `plan_hash` stands for the
+/// plan itself, so that copies on different servers can be compared.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfirmedRow {
+    pub request: RequestId,
+    pub worker: NodeId,
+    pub attempt: u32,
+    pub plan_hash: u64,
 }
 
 /// Per-class message counters: `(messages, bytes)`.
@@ -531,17 +612,54 @@ pub struct NetCounters {
     pub ping: (u64, u64),
     pub client_in: (u64, u64),
     pub client_out: (u64, u64),
+    /// Directory messages from clients (rows, heartbeats, leaves, queries), counted as received.
+    pub dir_in: (u64, u64),
+    /// Directory messages sent: query answers to clients, tables to and from peers.
+    pub dir_out: (u64, u64),
+    /// Claims and releases sent to resources.
+    pub claim: (u64, u64),
+}
+
+/// What a server's directory-mode worker did with claims (design log D82).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ClaimCounters {
+    /// Claim rounds started (one per plan that needs resources), and how they ended.
+    pub rounds: u64,
+    pub held: u64,
+    pub failed: u64,
+    /// Refused items, by reason.
+    pub refused_held: u64,
+    pub refused_superseded: u64,
+    pub refused_unknown: u64,
+    /// The `refused_held` split by when the holder got the item: before this node read its copy of the
+    /// directory (the copy was stale: it still showed the item free), or after (two claimers at once).
+    pub refused_stale: u64,
+    pub refused_contest: u64,
+    /// Rounds that held every item with less than the margin left: released, and planned again.
+    pub too_late: u64,
+    /// Plans the log accepted after this server's count of the lease had run out.
+    pub late_acceptances: u64,
+    /// Plans the log did not accept (stale, rejected, or another attempt's plan was accepted).
+    pub not_accepted: u64,
+    /// Plans made again after a failed or too-late round, and requests given up on (escalated).
+    pub replans: u64,
+    pub escalations: u64,
+    /// Release messages sent.
+    pub releases: u64,
+    /// Time from starting a round to holding every item, summed over `held` rounds.
+    pub claim_us: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct NodeStatus {
     pub id: NodeId,
-    pub role: String,
-    pub term: Term,
-    pub leader: Option<NodeId>,
-    pub commit: Index,
+    /// Every slot up to here is chosen and known to this node.
+    pub chosen_upto: Index,
+    /// Every slot up to here is applied.
     pub applied: Index,
-    pub last_index: Index,
+    /// Highest slot seen in any message.
+    pub max_slot_seen: Index,
+    /// Slots at or below this were compacted into the snapshot.
     pub base_index: Index,
     pub silent: bool,
     /// Locally caught up and allowed to bid.
@@ -555,8 +673,17 @@ pub struct NodeStatus {
     pub cost: u32,
     pub components: [u32; 6],
     pub sent: NetCounters,
-    pub elections_started: u64,
-    pub times_leader: u64,
+    /// Shared log: own proposals started (phase 1, retries included), own proposals whose slot
+    /// went to another value (collisions), rejections received, gaps filled.
+    pub proposals: u64,
+    pub slots_lost: u64,
+    pub paxos_rejects: u64,
+    pub gap_fills: u64,
+    /// Slots and snapshots received through catch-up.
+    pub catchup_slots: u64,
+    pub catchup_snapshots: u64,
+    /// The disk was lost; this node does not vote yet.
+    pub amnesic: bool,
     pub jobs_done: u64,
     pub jobs_stale: u64,
     pub jobs_conflict: u64,
@@ -564,7 +691,7 @@ pub struct NodeStatus {
     pub bid_retries: u64,
     pub recoveries: u64,
     pub last_recovery_ms: u64,
-    /// Log entries applied between rejoining and being caught up, for the latest recovery.
+    /// Slots applied between rejoining and being caught up, for the latest recovery.
     pub last_recovery_entries: u64,
     /// Client requests and bids dropped while this node was catching up.
     pub shed: u64,
@@ -582,10 +709,6 @@ pub struct NodeStatus {
     pub stale_completions: u64,
     pub rejected: u64,
     pub log_bytes: u64,
-    /// How often this node was without a coordinator, and how long the latest time lasted, on
-    /// its own clock (from giving up on the old one to hearing from the new one).
-    pub leader_losses: u64,
-    pub last_leaderless_ms: u64,
     /// Bid age: time from making a winning bid to starting the work, summed over `bid_age_n` jobs.
     pub bid_age_us: u64,
     pub bid_age_n: u64,
@@ -598,6 +721,42 @@ pub struct NodeStatus {
     /// Peer messages dropped and duplicated on purpose (`AdminReq::Chaos`).
     pub chaos_dropped: u64,
     pub chaos_duplicated: u64,
+    /// The directory copy (design log D77): live rows, the fingerprint of their keys, and whether
+    /// one heartbeat period has passed since the copy started or took in a peer's table.
+    pub dir_rows: u64,
+    pub dir_hash: u64,
+    pub dir_settled: bool,
+    pub dir: DirStats,
+    /// Where this node plans from: "cloud" (resources in the log) or "directory".
+    pub resource_source: String,
+    pub claims: ClaimCounters,
+    // Directory mode without the log in the request path (design log D84-).
+    /// Bids for an attempt that arrived after this server had decided it, and the plans they stopped.
+    pub late_bids: u64,
+    pub late_bid_stops: u64,
+    /// Bids answered with `AlreadyTaken`.
+    pub already_taken_replies: u64,
+    /// Requests bid again because their worker was suspected, and suspicions that proved wrong (the
+    /// peer was heard from again within 2 s).
+    pub rebids_after_suspicion: u64,
+    pub wrong_suspicions: u64,
+    /// Plans stopped while the planner was running them.
+    pub jobs_cancelled: u64,
+    /// `Taken` records that named a different plan than the one already recorded (should stay 0).
+    pub accept_conflicts: u64,
+    /// `Take` and `NotTaken` messages received from clients.
+    pub takes: u64,
+    pub not_taken_in: u64,
+    /// Requests this server knows the outcome of (its own records).
+    pub confirmed: u64,
+    /// This node's commands waiting for the log, and how long the oldest has waited.
+    pub log_backlog: u64,
+    pub log_lag_ms: u64,
+    /// Peers this server suspects now, and the servers it counts as candidates.
+    pub suspected: Vec<NodeId>,
+    pub working: Vec<NodeId>,
+    /// "background" or "off" (`rm-node --record`).
+    pub record: String,
 }
 
 #[cfg(test)]

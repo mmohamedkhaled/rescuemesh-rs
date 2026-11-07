@@ -14,6 +14,9 @@ use crate::types::*;
 
 const EWMA: f64 = 0.2;
 
+/// How long a node with no work keeps the service time of its last job before it starts to fade.
+pub const SERVICE_IDLE_MS: u64 = 1_000;
+
 fn ewma(old: f64, sample: f64) -> f64 {
     if old == 0.0 {
         sample
@@ -37,6 +40,8 @@ pub struct LoadMon {
     cpu: f64,
     last_cpu: Option<(u64, u64, Instant)>,
     service_us: f64,
+    /// When the last job finished, on the node's clock in ms.
+    service_at_ms: u64,
     fsync_us: f64,
     rtt_us: HashMap<NodeId, f64>,
     reliability: HashMap<NodeId, f64>,
@@ -53,6 +58,7 @@ impl LoadMon {
             cpu: 0.0,
             last_cpu: None,
             service_us: 0.0,
+            service_at_ms: 0,
             fsync_us: 0.0,
             rtt_us: HashMap::new(),
             reliability: HashMap::new(),
@@ -90,8 +96,21 @@ impl LoadMon {
         self.last_cpu = Some((busy, total, now));
     }
 
-    pub fn record_service(&mut self, us: u64) {
+    /// A job finished at `now_ms` (the node's clock) after `us` microseconds.
+    pub fn record_service(&mut self, us: u64, now_ms: u64) {
         self.service_us = ewma(self.service_us, us as f64);
+        self.service_at_ms = now_ms;
+    }
+
+    /// Called with every CPU sample (design log D95). The service time is an average over finished jobs,
+    /// so a node that wins nothing keeps the value of its last jobs: one that was slow would cost more
+    /// than its peers and lose every round for good, although it is fast again. Once it has finished
+    /// nothing for `SERVICE_IDLE_MS` and has no job queued or running, the value fades by one EWMA step
+    /// per sample (60 ms becomes about 13 ms in 1.4 s), until the node wins a job and measures again.
+    pub fn fade_idle_service(&mut self, now_ms: u64) {
+        if self.queue_len() == 0 && now_ms.saturating_sub(self.service_at_ms) >= SERVICE_IDLE_MS {
+            self.service_us -= EWMA * self.service_us;
+        }
     }
 
     pub fn record_fsync(&mut self, us: u64) {
@@ -215,7 +234,7 @@ mod tests {
         let mut m = LoadMon::new(2, false);
         assert_eq!(m.components(&cfg, 0), [0; 6], "an idle node costs nothing");
         m.queue.store(cfg.max_queue * 3, Ordering::Relaxed);
-        m.record_service(cfg.service_limit_us as u64 / 2);
+        m.record_service(cfg.service_limit_us as u64 / 2, 1);
         m.record_ping(2, false);
         let c = m.components(&cfg, 0);
         assert_eq!(c[W_QUEUE], COST_ONE);
@@ -275,6 +294,47 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert!(rss_kb() > 1_000, "a running process holds more than a megabyte");
         }
+    }
+
+    /// The service-time component, for a node whose service time is all that differs from idle.
+    fn service(m: &LoadMon) -> u32 {
+        m.components(&SharedConfig::default(), 0)[W_SERVICE]
+    }
+
+    #[test]
+    fn a_slow_service_time_fades_once_the_node_is_idle() {
+        // Node 3 after demo scenario 2: its last jobs took 60 ms (0.3 of the 200 ms limit), then it
+        // wins nothing, so no finished job can lower the average. It fades instead, one step per sample.
+        let mut m = LoadMon::new(2, false);
+        m.record_service(60_000, 10_000);
+        assert_eq!(service(&m), 300_000);
+        m.fade_idle_service(10_999);
+        assert_eq!(service(&m), 300_000, "idle for less than a second: unchanged");
+        m.fade_idle_service(11_000);
+        assert_eq!(service(&m), 240_000, "48 ms");
+        m.fade_idle_service(11_200);
+        assert_eq!(service(&m), 192_000, "38.4 ms");
+    }
+
+    #[test]
+    fn a_node_with_work_in_hand_keeps_its_service_time() {
+        // A job still queued or running may be as slow as the last ones: no fading while there is one.
+        let mut m = LoadMon::new(2, false);
+        m.record_service(60_000, 10_000);
+        m.queue.store(1, Ordering::Relaxed);
+        m.fade_idle_service(15_000);
+        assert_eq!(service(&m), 300_000);
+    }
+
+    #[test]
+    fn a_finished_job_restarts_the_idle_wait() {
+        let mut m = LoadMon::new(2, false);
+        m.record_service(60_000, 10_000);
+        m.record_service(60_000, 10_800);
+        m.fade_idle_service(11_500);
+        assert_eq!(service(&m), 300_000, "the last job finished 0.7 s ago");
+        m.fade_idle_service(11_800);
+        assert_eq!(service(&m), 240_000, "now 1 s ago");
     }
 
     #[test]

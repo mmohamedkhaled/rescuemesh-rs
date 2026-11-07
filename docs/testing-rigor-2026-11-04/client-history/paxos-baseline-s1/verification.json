@@ -1,0 +1,17 @@
+{
+  "status": "passed",
+  "engine": "paxos",
+  "scenario": "baseline",
+  "seed": 1,
+  "keys": 8,
+  "operations": 56,
+  "uncertain_submits": 0,
+  "stale_read_negative_control_caught": true,
+  "restart_contract": "Direct after background recording drains; consensus methods after successful replies",
+  "binaries": {
+    "rm-node": "b0c7e81d3ea7d9a0a5ca04329af9195a7fb851a75326faf4f6c8f9de8b1b7237",
+    "rm-ctl": "4f817d74ea9d82f7fd7bae57e49f90a52cc9fe07e335a363a2c5843b96825fa2",
+    "rm-history": "984909075bc25947c6581c5cdafd1da89d649618c93e805ad773f88682b44a7b"
+  },
+  "scope": "Local TCP semantic regression; not six-PC performance or general service linearizability"
+}

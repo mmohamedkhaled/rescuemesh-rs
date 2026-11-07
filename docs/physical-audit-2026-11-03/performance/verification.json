@@ -1,0 +1,64 @@
+{
+  "status": "verified-qualifying-matrix-with-preserved-original-diagnostic-findings",
+  "summary": {
+    "executed_trials": 171,
+    "executed_client_streams": 459,
+    "original_trials": 165,
+    "original_strict_trial_audits": 161,
+    "original_diagnostic_findings": 4,
+    "diagnostic_retests": 6,
+    "qualifying_matrix_trials": 165,
+    "qualifying_client_streams": 441,
+    "measured_completions_all_executions": 5578317,
+    "qualifying_measured_completions": 5220258,
+    "failed_requests": 0,
+    "successful_late_answers": 119214,
+    "unmet_plans": 16430,
+    "stopped_storage_copies": 540,
+    "full_replay_refusals": 2,
+    "verified_applied_prefixes": 2,
+    "unresolved_storage_findings": 0,
+    "studio_scenes": 189,
+    "inspected_studio_frames": 1323
+  },
+  "original_findings": {
+    "0038-raft-quorum-recovery-metric-u128-r1": [
+      "Raft live diagnostic pairs are incomparable: the historical reported index can precede state-machine application"
+    ],
+    "0044-raft-crash-recovery-metric-u128-r1": [
+      "Raft live diagnostic pairs are incomparable: the historical reported index can precede state-machine application"
+    ],
+    "0091-raft-quorum-recovery-metric-u128-r3": [
+      "Raft live diagnostic pairs are incomparable: the historical reported index can precede state-machine application"
+    ],
+    "0123-raft-crash-recovery-metric-u128-r3": [
+      "Raft live diagnostic pairs are incomparable: the historical reported index can precede state-machine application"
+    ]
+  },
+  "replacements": {
+    "0038-raft-quorum-recovery-metric-u128-r1": "0001-raft-quorum-recovery-metric-u128-r1",
+    "0044-raft-crash-recovery-metric-u128-r1": "0002-raft-crash-recovery-metric-u128-r1",
+    "0048-raft-quorum-recovery-metric-u128-r2": "0003-raft-quorum-recovery-metric-u128-r2",
+    "0056-raft-crash-recovery-metric-u128-r2": "0004-raft-crash-recovery-metric-u128-r2",
+    "0091-raft-quorum-recovery-metric-u128-r3": "0005-raft-quorum-recovery-metric-u128-r3",
+    "0123-raft-crash-recovery-metric-u128-r3": "0006-raft-crash-recovery-metric-u128-r3"
+  },
+  "artifact_sha256": {
+    "dashboard/test-artifacts/flow-studio-final/studio-browser-check.json": "a3088b4e6e945c4783789c6a45dd9442f711028c32608af90a434b31709021ba",
+    "dashboard/test-artifacts/flow-studio-live-final/browser-check.json": "f1805606a1369d4cce9c90f0c496cc9a9a27ef6050c9a114892edde4b0bb019f",
+    "docs/physical-audit-2026-11-03/performance/stopped-processes.json": "f926b85550406b8d20a0dd3723a87a409e42369498ead4fedb65cfa847198659",
+    "docs/physical-audit-2026-11-03/performance/audit.json": "72aff10ac7d08625aa3fe1d30cb475706fb61fe7b6f12829eb0a868302de23a5",
+    "docs/physical-audit-2026-11-03/performance/summary.json": "1f5854ac6e8387acb0e9a930f3ef354abb33e16cd6d3cfdea8eec28a89822066",
+    "docs/physical-audit-2026-11-03/performance/storage-audit.json": "e8a88d4143a277b12924e351129392f77722ea509f6cb29de45c32987120bca7",
+    "docs/physical-audit-2026-11-03/performance/topology-storage-audit.json": "8856093d170fbc9a98f145e4d33c903de843aa488061107485aedb3913cd690f",
+    "docs/physical-audit-2026-11-03/performance/raft-status-retest/audit.json": "5542d8a837521ac8a9c5fce8a5dbfe6a84f42372370126558bef9ba3ef18abc0",
+    "docs/physical-audit-2026-11-03/performance/raft-status-retest/storage-audit.json": "4cb345f7bb2437538992a76c61590c3de2723220ec67358ba996113c6ae6bb6c"
+  },
+  "analysis_source_sha256": {
+    "/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/physical_performance_verify.py": "3c5b40f57e2515bdc342997f9b70e3379274a73547a42adc089f20a5eed81b53",
+    "/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/physical_performance_report.py": "546f8e2bb831b86539ddb2883320579343a3da6bb8228393014a9fd80c7c58b6",
+    "/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/physical_storage_audit.py": "842563fac80bab6e35954cf8ea0450af0c1998312026837b4d1b97d3b5d64a01",
+    "/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/raft_status_regression.rs": "f3fcb8d9b8f0abeeecc4f0207116abd032d5f17c27dc198361403beb2da912fa"
+  },
+  "limits": "Original performance estimates and corrected diagnostic retests remain separate. Clock/setup uncertainty and one-second recovery bins remain explicit. Retained-history replay excludes compacted history; SIGKILL does not establish power-loss durability. Owner grants remain unfenced across owner restart."
+}

@@ -1,0 +1,37 @@
+{
+  "engine": "raft",
+  "workers": 2,
+  "seed_resources": 3000,
+  "resource_clients": 1000,
+  "node_flags": [
+    "--snapshot-every",
+    "2000"
+  ],
+  "config_flags": [
+    "--lease-ms",
+    "500",
+    "--retain-ms",
+    "5400000"
+  ],
+  "policy": "metric",
+  "effort": 300,
+  "warmup": 10,
+  "sample_ms": 1000,
+  "repetition": 1,
+  "seed": 31001,
+  "victim": 1,
+  "users": 16,
+  "duration": 60,
+  "scenario": "forced-snapshot",
+  "runner": "native",
+  "id": "0030-raft-forced-snapshot-metric-r1",
+  "status": "failed",
+  "started": 1793715317.5824337,
+  "error": "'max_slot_seen'",
+  "completed": 52075,
+  "failed_requests": 0,
+  "throughput": 867.8955565363684,
+  "answered_late": 46,
+  "unmet_plans": 0,
+  "ended": 1793715399.3390374
+}

@@ -1,23 +1,30 @@
 #!/usr/bin/env bash
-# Start, stop and inspect the three cloud peers on three separate machines, over SSH.
-# It has the same commands as scripts/cluster.sh and scripts/sim6.sh, so the demo and the
-# experiments run unchanged on real machines:
+# Start, stop and inspect the three cloud peers on three separate machines over SSH, and run the
+# load from the client machines. It has the same commands as scripts/cluster.sh and
+# scripts/sim6.sh, so the demo and the experiments run unchanged on real machines:
 #
-#   export CLOUD_HOSTS=me@10.0.0.1,me@10.0.0.2,me@10.0.0.3      # SSH targets, node 1, 2, 3 in order
+#   export CLOUD_HOSTS=cloud1,cloud2,cloud3                     # SSH targets, node 1, 2, 3 in order
 #   export NODES=10.0.0.1:7001,10.0.0.2:7001,10.0.0.3:7001      # where the nodes listen
+#   export CLIENT_HOSTS=client1,client2,client3                 # SSH targets of the load machines
 #   export CLUSTER=scripts/ssh-cluster.sh MANAGED=1
-#   scripts/ssh-cluster.sh deploy          # copy the sources to every cloud machine and build there
+#   scripts/ssh-cluster.sh deploy          # copy the sources to every machine and build there
 #   scripts/ssh-cluster.sh clocks          # how far apart the machines' clocks are
 #   scripts/ssh-cluster.sh start           # start rm-node on every cloud machine
-#   scripts/demo.sh  /  scripts/experiments.sh full  /  target/release/rm-ctl --nodes $NODES status
-#   scripts/ssh-cluster.sh collect results/real-events   # fetch every node's event log
+#   scripts/ssh-cluster.sh ctl status      # rm-ctl, run on the first client machine
+#   scripts/ssh-cluster.sh load r1 --users 32 --duration 60   # rm-load on every client machine at once
+#   scripts/ssh-cluster.sh fetch results/physical             # the client machines' results
+#   scripts/ssh-cluster.sh collect results/real-events        # every node's event log
 #
 # Commands: deploy | deploy-bin | clocks | start [rm-node options] | stop | kill N |
-#           restart N [rm-node options] | clean | status | collect DIR
+#           restart N [rm-node options] | clean | status | collect DIR |
+#           ctl COMMAND | load LABEL [rm-load options] | fetch DIR
 #
-# Environment: CLOUD_HOSTS, NODES (required); REMOTE_DIR (default rescuemesh, relative to the
-# remote home), RM_DATA (default data), NODE_FLAGS (default --system-cpu: each node measures its
-# whole machine), SSH (default "ssh -o BatchMode=yes -o ConnectTimeout=5").
+# Environment: CLOUD_HOSTS, NODES (required); CLIENT_HOSTS (for ctl, load and fetch; deploy and
+# clocks include them); REMOTE_DIR (default rescuemesh, relative to the remote home); RM_DATA
+# (default data); NODE_FLAGS (default --system-cpu: each node measures its whole machine; add
+# --resources directory for directory mode, and load then hosts DIR_CLIENTS resource clients,
+# default 700, on each client machine); RESOURCES (cloud mode: the pool load tops up first,
+# default 4000); SSH (default "ssh -o BatchMode=yes -o ConnectTimeout=5").
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,13 +36,28 @@ FLAGS=${NODE_FLAGS:---system-cpu}
 SSH=${SSH:-ssh -o BatchMode=yes -o ConnectTimeout=5}
 IFS=, read -ra HOSTS <<<"$CLOUD_HOSTS"
 IFS=, read -ra ADDRS <<<"$NODES"
+IFS=, read -ra CLIENTS <<<"${CLIENT_HOSTS:-}"
 [[ ${#HOSTS[@]} == 3 && ${#ADDRS[@]} == 3 ]] || { echo "CLOUD_HOSTS and NODES must name three machines each"; exit 2; }
 CL="1=${ADDRS[0]},2=${ADDRS[1]},3=${ADDRS[2]}"
+# The cloud machines, then the clients. Bash 3.2 (macOS) calls an empty array unbound, hence the +.
+ALL=("${HOSTS[@]}" ${CLIENTS[@]+"${CLIENTS[@]}"})
 
-on() { # on N command...   run a shell command on the machine of node N, in the remote directory
-  local i=$1; shift
-  $SSH "${HOSTS[$((i - 1))]}" "mkdir -p $DIR && cd $DIR && $*" </dev/null
+run_on() { # run_on HOST command...   run a shell command on HOST, in the remote directory
+  local h=$1; shift
+  $SSH "$h" "mkdir -p $DIR && cd $DIR && $*" </dev/null
 }
+
+on() { # on N command...   the same on the machine of node N
+  local i=$1; shift
+  run_on "${HOSTS[$((i - 1))]}" "$@"
+}
+
+need_clients() {
+  [[ ${#CLIENTS[@]} -gt 0 ]] || { echo "set CLIENT_HOSTS=client1,client2,client3 (SSH targets of the load machines)"; exit 2; }
+}
+
+# Milliseconds on this machine. Not date +%s%N: macOS date has no %N.
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 
 start_node() {
   local i=$1; shift
@@ -47,16 +69,40 @@ stop_node() {
   on "$1" "if [ -f $DATA/node$1/pid ]; then kill \$(cat $DATA/node$1/pid) 2>/dev/null || true; rm -f $DATA/node$1/pid; fi"
 }
 
+deploy_to() { # deploy_to HOST   the sources to HOST, then a release build there
+  local h=$1
+  $SSH "$h" "mkdir -p $DIR" </dev/null
+  # What git would commit, uncommitted edits included. Files the repository ignores (build output,
+  # data, results, private notes) stay on this machine, and are kept, not deleted, on the other.
+  rsync -az -e "$SSH" --delete --filter=':- .gitignore' --exclude .git ./ "$h:$DIR/"
+  # A non-interactive SSH shell stops early in ~/.bashrc, before the line that puts cargo on the PATH.
+  run_on "$h" "echo '$REV' >REVISION; . \$HOME/.cargo/env 2>/dev/null; cargo build --release --locked >build.log 2>&1 && echo \"built $REV with \$(rustc --version)\" || { tail -20 build.log; exit 1; }"
+}
+
+client_addr() { # client_addr INDEX HOST   the address the cloud machines reach that client at
+  if [[ -n ${CLIENT_ADDRS:-} ]]; then
+    local a
+    IFS=, read -ra a <<<"$CLIENT_ADDRS"
+    echo "${a[$1]}"
+  else
+    run_on "$2" "ip route get ${ADDRS[0]%:*} | sed -n 's/.* src \([0-9.]*\).*/\1/p'"
+  fi
+}
+
 cmd=${1:-}; shift || true
 case "$cmd" in
   deploy)
-    # Sources only; each machine builds its own binaries (needs Rust there).
-    for i in 1 2 3; do
-      h=${HOSTS[$((i - 1))]}
-      $SSH "$h" "mkdir -p $DIR" </dev/null
-      rsync -az -e "$SSH" --delete --exclude target --exclude .git --exclude data --exclude 'data-*' --exclude results ./ "$h:$DIR/"
-      on "$i" "cargo build --release 2>&1 | tail -1"
-    done ;;
+    # Every machine at once; each builds its own binaries (needs Rust there).
+    REV=$(git describe --always --dirty 2>/dev/null || echo unknown)
+    pids=()
+    for h in "${ALL[@]}"; do
+      ( deploy_to "$h" 2>&1 | sed "s/^/$h: /" ) &
+      pids+=($!)
+    done
+    ok=1
+    for p in "${pids[@]}"; do wait "$p" || ok=0; done
+    [[ $ok == 1 ]] || { echo "the deploy failed on a machine above"; exit 1; }
+    echo "$REV built on ${#ALL[@]} machines" ;;
   deploy-bin)
     # Ready-made binaries from this machine (same CPU architecture and C library as the cloud machines).
     for i in 1 2 3; do
@@ -66,12 +112,12 @@ case "$cmd" in
     done ;;
   clocks)
     # Each line: the remote clock minus this machine's, in ms, including half an SSH round trip.
-    for i in 1 2 3; do
+    for h in "${ALL[@]}"; do
       # Nanoseconds divided down, not %3N: some date implementations ignore the width.
-      before=$(( $(date +%s%N) / 1000000 )); remote=$(on "$i" 'echo $(( $(date +%s%N) / 1000000 ))'); after=$(( $(date +%s%N) / 1000000 ))
-      echo "node $i (${HOSTS[$((i - 1))]}): $(( remote - (before + after) / 2 )) ms (round trip $(( after - before )) ms)"
+      before=$(now_ms); remote=$(run_on "$h" 'echo $(( $(date +%s%N) / 1000000 ))'); after=$(now_ms)
+      echo "$h: $(( remote - (before + after) / 2 )) ms (round trip $(( after - before )) ms)"
     done
-    echo "Clocks should agree to well within a second (chrony or NTP; check with: chronyc tracking)." ;;
+    echo "The lines should agree with each other to well within a second (on each machine: timedatectl)." ;;
   start) for i in 1 2 3; do start_node "$i" "$@"; done; echo "started 3 nodes: $CL" ;;
   stop) for i in 1 2 3; do stop_node "$i"; done ;;
   kill) stop_node "$1" ;;
@@ -85,5 +131,59 @@ case "$cmd" in
       rsync -az -e "$SSH" "${HOSTS[$((i - 1))]}:$DIR/$DATA/node$i/events.jsonl" "${HOSTS[$((i - 1))]}:$DIR/$DATA/node$i/stderr.log" "$out/node$i/" || true
     done
     echo "event logs in $out/node1..3" ;;
-  *) sed -n '2,21p' "$0"; exit 2 ;;
+  ctl)
+    # On the first client machine, which reaches the nodes' port even when this machine's network
+    # does not. -t gives it a terminal, so Ctrl+C stops "ctl watch" there too.
+    need_clients
+    $SSH -t "${CLIENTS[0]}" "cd $DIR && target/release/rm-ctl --nodes $NODES $*" ;;
+  load)
+    # rm-load on every client machine at once, each with its own seed. The raw results stay on each
+    # machine in results/physical/clientN/LABEL until fetch; the printed output comes here.
+    label=${1:?load LABEL [rm-load options]}; shift
+    need_clients
+    extra="$*"
+    if [[ " $FLAGS " == *" --resources directory "* ]]; then
+      mode=directory
+    else
+      mode=cloud
+      # The shared pool, topped up once from one machine; the runs then offer none (--resources 0).
+      have=$(run_on "${CLIENTS[0]}" "target/release/rm-ctl --nodes $NODES json" | python3 -c 'import json, sys; print(max([s["resources"] for s in json.load(sys.stdin) if s] or [0]))')
+      want=${RESOURCES:-4000}
+      if (( have < want )); then run_on "${CLIENTS[0]}" "target/release/rm-load --nodes $NODES seed --resources $((want - have)) --seed 100"; fi
+    fi
+    pids=()
+    for i in "${!CLIENTS[@]}"; do
+      h=${CLIENTS[$i]}; n=$((i + 1)); out=results/physical/client$n/$label
+      if run_on "$h" "test -e $out"; then echo "$h already has $out: choose a new label"; exit 2; fi
+      opts="--seed $((n * 101)) --label ${label}_client$n --out $out --resources 0"
+      if [[ $mode == directory ]]; then
+        # This machine hosts resource clients, and the servers connect to it to claim them: it must
+        # advertise its LAN address, not rm-load's default 127.0.0.1.
+        addr=$(client_addr "$i" "$h")
+        [[ -n $addr ]] || { echo "cannot tell which address $h uses toward ${ADDRS[0]%:*}"; exit 2; }
+        port=$((7099 + n))
+        opts+=" --resource-clients ${DIR_CLIENTS:-700} --claims-listen 0.0.0.0:$port --claims-advertise $addr:$port"
+      fi
+      mkdir -p "results/physical/client$n"
+      echo "$h ($mode mode): rm-load run $opts $extra"
+      run_on "$h" "target/release/rm-load --nodes $NODES run $opts $extra" >"results/physical/client$n/$label.out" 2>&1 &
+      pids+=($!)
+    done
+    ok=1
+    for p in "${pids[@]}"; do wait "$p" || ok=0; done
+    for i in "${!CLIENTS[@]}"; do echo "== ${CLIENTS[$i]}"; tail -n 4 "results/physical/client$((i + 1))/$label.out"; done
+    [[ $ok == 1 ]] || { echo "rm-load failed on a machine above: results/physical/client*/$label.out"; exit 1; }
+    echo "the raw results are still on the client machines: $0 fetch results/physical" ;;
+  fetch)
+    # Each client machine's results/physical/clientN into DIR/clientN: kept apart, since each
+    # machine has its own runs.csv.
+    out=${1:?fetch DIR}
+    need_clients
+    for i in "${!CLIENTS[@]}"; do
+      n=$((i + 1))
+      mkdir -p "$out/client$n"
+      rsync -az -e "$SSH" "${CLIENTS[$i]}:$DIR/results/physical/client$n/" "$out/client$n/" || true
+    done
+    echo "results in $out/client1..${#CLIENTS[@]}; recomputed from the raw data by: python3 tools/verify_run.py --all $out" ;;
+  *) sed -n '2,27p' "$0"; exit 2 ;;
 esac

@@ -1,0 +1,131 @@
+{
+  "checked_unix_s": 1793801881.5149696,
+  "deadline_unix_s": 1793801808.898068,
+  "state": {
+    "status": "completed",
+    "completed": 163,
+    "schedule": {
+      "started_unix_s": 1793773008.898068,
+      "deadline_unix_s": 1793801808.898068,
+      "hours": 8.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 785274,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18101,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
+      "continue_performance_findings": true
+    },
+    "finished_unix_s": 1793801843.8561,
+    "storage_audit_returncode": 0
+  },
+  "heartbeat": {
+    "time": 1793801809.1822293,
+    "phase": "finalizing"
+  },
+  "processes": {
+    "supervisor": [],
+    "guard": [],
+    "analysis": [
+      785291
+    ]
+  },
+  "hosts": [
+    {
+      "host": "10.7.57.146",
+      "reachable": true,
+      "disk_free_bytes": 446086045696,
+      "available_kb": 13965984,
+      "processes": [],
+      "cpu_busy_ticks": 9660237,
+      "cpu_total_ticks": 3314144011,
+      "loadavg": [
+        "0.21",
+        "1.51",
+        "2.37"
+      ]
+    },
+    {
+      "host": "10.7.57.18",
+      "reachable": true,
+      "disk_free_bytes": 913658220544,
+      "available_kb": 12213160,
+      "processes": [],
+      "cpu_busy_ticks": 11584292,
+      "cpu_total_ticks": 3314001960,
+      "loadavg": [
+        "0.04",
+        "1.41",
+        "2.40"
+      ]
+    },
+    {
+      "host": "10.7.57.72",
+      "reachable": true,
+      "disk_free_bytes": 457687183360,
+      "available_kb": 10733304,
+      "processes": [],
+      "cpu_busy_ticks": 15378399,
+      "cpu_total_ticks": 3316210715,
+      "loadavg": [
+        "0.11",
+        "1.63",
+        "2.68"
+      ]
+    },
+    {
+      "host": "10.7.57.215",
+      "reachable": true,
+      "disk_free_bytes": 454597885952,
+      "available_kb": 13475972,
+      "processes": [],
+      "cpu_busy_ticks": 1315177,
+      "cpu_total_ticks": 616494052,
+      "loadavg": [
+        "0.71",
+        "0.33",
+        "0.21"
+      ]
+    },
+    {
+      "host": "10.7.57.225",
+      "reachable": true,
+      "disk_free_bytes": 476841422848,
+      "available_kb": 13488704,
+      "processes": [],
+      "cpu_busy_ticks": 898950,
+      "cpu_total_ticks": 622936125,
+      "loadavg": [
+        "0.12",
+        "0.14",
+        "0.17"
+      ]
+    },
+    {
+      "host": "10.7.57.21",
+      "reachable": true,
+      "disk_free_bytes": 929164820480,
+      "available_kb": 13372056,
+      "processes": [],
+      "cpu_busy_ticks": 1106290,
+      "cpu_total_ticks": 614152733,
+      "loadavg": [
+        "0.01",
+        "0.09",
+        "0.08"
+      ]
+    }
+  ],
+  "executions": 163,
+  "passed": 163,
+  "failed": 0,
+  "failed_requests": 0,
+  "continued_findings": 0,
+  "alerts": []
+}

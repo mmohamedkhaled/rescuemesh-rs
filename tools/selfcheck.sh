@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build and test a separate copy (~/rm-test), then check the measurement code against raw data:
-# two short runs on a local cluster (one with a silenced coordinator), recomputed by verify_run.py.
+# two short runs on a local cluster (one with a silenced worker), recomputed by verify_run.py.
 # Safe to run while an experiment is using ~/rm: other directory, loopback ports, two spare cores.
 set -euo pipefail
 mkdir -p ~/rm-test
@@ -18,7 +18,7 @@ taskset -c $CORES scripts/cluster.sh clean
 taskset -c $CORES scripts/cluster.sh start
 sleep 2
 taskset -c $CORES target/release/rm-load --nodes $N run --users 8 --requests 2000 --warmup 1 --label plain --out results/selfcheck/plain | tail -1 | cut -c1-150
-taskset -c $CORES target/release/rm-load --nodes $N run --users 8 --duration 10 --warmup 1 --silence-at 2 --silence-node leader --silence-ms 3000 --label fault --out results/selfcheck/fault | tail -2 | cut -c1-170
+taskset -c $CORES target/release/rm-load --nodes $N run --users 8 --duration 10 --warmup 1 --silence-at 2 --silence-node worker --silence-ms 3000 --label fault --out results/selfcheck/fault | tail -2 | cut -c1-170
 scripts/cluster.sh clean
 python3 tools/verify_run.py results/selfcheck/plain results/selfcheck/fault
 head -1 results/selfcheck/runs.csv | tr ',' '\n' | tail -6 | tr '\n' ' '; echo

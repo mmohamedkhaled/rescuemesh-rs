@@ -19,6 +19,7 @@ import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+from lab_monitor import LabMonitor, TraceCache, local_traces
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -49,11 +50,9 @@ def choose(data, key, default, values):
 
 def startup(data):
     out = {key: number(data, key, default, low, high, True) for key, default, low, high in [
-        ('workers', 2, 1, 8), ('election_min', 150, 50, 2000), ('election_max', 300, 75, 4000),
-        ('heartbeat', 50, 10, 500), ('bid_window', 20, 1, 500), ('suspect_ms', 400, 100, 5000)]}
-    if out['election_min'] >= out['election_max'] or out['heartbeat'] >= out['election_min']:
-        raise ValueError('Require heartbeat < election minimum < election maximum')
-    for key in ['fsync', 'pre_vote', 'check_quorum']:
+        ('workers', 2, 1, 8), ('bid_window', 20, 1, 500), ('suspect_ms', 400, 100, 5000)]}
+    # The shared log has no coordinator: no election timers, pre-vote or check-quorum (tag raft-final has them).
+    for key in ['fsync']:
         if not isinstance(data.get(key, True), bool):
             raise ValueError(f'{key} must be true or false')
         out[key] = data.get(key, True)
@@ -68,11 +67,11 @@ def workload(data):
 
 
 def validate_scenario(settings, scenario, fault_ms):
-    timed = ['imbalance', 'failure', 'recovery', 'periodic', 'transfer', 'prevote']
+    timed = ['imbalance', 'failure', 'recovery', 'periodic']
     if settings['requests'] and scenario in timed:
         raise ValueError('Use a timed run (request budget 0) for scheduled conditions; a request budget can end before the fault or outlast the slowdown')
     minimum = fault_ms / 1000 + (16 if scenario == 'periodic' else 6)
-    if scenario in ['failure', 'recovery', 'prevote', 'periodic'] and settings['duration'] < minimum:
+    if scenario in ['failure', 'recovery', 'periodic'] and settings['duration'] < minimum:
         raise ValueError(f'This scenario requires at least {minimum:g} measured seconds to observe a fault and recovery')
 
 
@@ -139,6 +138,9 @@ def confidence(values):
 class Engine:
     def __init__(self):
         (RUNTIME / 'runs').mkdir(parents=True, exist_ok=True)
+        self.lab = LabMonitor()
+        self.trace_cache = TraceCache()
+        self.trace_permille = 0
         self.lock = threading.RLock()
         self.lifecycle = threading.RLock()
         self.nodes, self.addrs, self.samples, self.history, self.events = [], [], [], [], []
@@ -158,12 +160,32 @@ class Engine:
                 self.jobs[data['id']] = data
         threading.Thread(target=self.sampler, daemon=True).start()
 
+    def trace_env(self, name):
+        env = dict(os.environ)
+        for key in ["RM_TRACE_DIR", "RM_TRACE_SAMPLE_PERMILLE", "RM_TRACE_REQUEST", "RM_TRACE_NODE"]:
+            env.pop(key, None)
+        if self.trace_permille and self.session:
+            env.update(RM_TRACE_DIR=str(self.session/name/"trace"), RM_TRACE_SAMPLE_PERMILLE=str(self.trace_permille), RM_TRACE_NODE=name)
+        return env
+
+    def tracing(self, data):
+        if any(p.poll() is None for p in self.nodes):
+            raise ValueError("Stop the local cluster before changing trace sampling")
+        self.trace_permille = number(data, "sample_permille", 1, 0, 1000, True)
+        self.trace_cache = TraceCache()
+        return {"sample_permille":self.trace_permille}
+
+    def local_trace_state(self):
+        with self.lock:
+            return {"source":"local", "sample_permille":self.trace_permille, "running":any(p.poll() is None for p in self.nodes),
+                "session":self.session.name if self.session else None, "traces":local_traces(self.session,self.trace_cache)}
+
     def bridge(self, action, **kwargs):
         if not self.addrs:
             raise ValueError('Start the cluster first')
         payload = dict(action=action, nodes=list(self.addrs), **kwargs)
         result = subprocess.run([str(BIN / ('rm-dashboard-bridge' + EXT))], input=json.dumps(payload),
-            capture_output=True, text=True, timeout=40, creationflags=FLAGS, cwd=ROOT)
+            capture_output=True, text=True, timeout=40, creationflags=FLAGS, cwd=ROOT, env=self.trace_env("clients") if action=="request" else self.trace_env("observer"))
         try:
             data = json.loads(result.stdout)
         except ValueError:
@@ -199,6 +221,7 @@ class Engine:
                         sock.close()
                 self.session = RUNTIME / 'clusters' / uuid.uuid4().hex
                 self.session.mkdir(parents=True)
+                self.trace_cache = TraceCache()
                 self.config, self.addrs, self.history, self.events, self.offsets, self.replies = settings, addrs, [], [], {}, []
                 cluster = ','.join(f'{i+1}={addr}' for i, addr in enumerate(addrs))
                 for i, addr in enumerate(addrs, 1):
@@ -206,19 +229,18 @@ class Engine:
                     directory.mkdir()
                     args = [str(BIN / ('rm-node' + EXT)), '--id', str(i), '--cluster', cluster,
                             '--listen', addr, '--data', str(directory)]
-                    for key, flag in [('workers','workers'), ('election_min','election-min'), ('election_max','election-max'),
-                                      ('heartbeat','heartbeat'), ('bid_window','bid-window'), ('suspect_ms','suspect-ms')]:
+                    for key, flag in [('workers','workers'), ('bid_window','bid-window'), ('suspect_ms','suspect-ms')]:
                         args += ['--'+flag, str(settings[key])]
-                    for key, flag in [('fsync','no-fsync'), ('pre_vote','no-pre-vote'), ('check_quorum','no-check-quorum')]:
+                    for key, flag in [('fsync','no-fsync')]:
                         if not settings[key]:
                             args.append('--'+flag)
                     with (directory / 'console.log').open('w', encoding='utf-8') as out:
-                        self.nodes.append(subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, creationflags=FLAGS, cwd=ROOT))
+                        self.nodes.append(subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, creationflags=FLAGS, cwd=ROOT, env=self.trace_env(f"node{i}")))
                 for _ in range(30):
                     if any(p.poll() is not None for p in self.nodes):
                         raise ValueError('A Rust node exited during startup; inspect dashboard/runtime/clusters logs')
                     sample = self.bridge('sample')['nodes']
-                    if len(sample) == 3 and all(s and s['ready'] and s['leader'] for s in sample):
+                    if len(sample) == 3 and all(s and s['ready'] for s in sample):
                         self.samples, self.error = sample, None
                         self.note('cluster_started')
                         return {'ok': True}
@@ -283,7 +305,7 @@ class Engine:
     def control(self, data):
         if self.campaign and self.campaign['status'] == 'running':
             raise ValueError('Manual fault controls are locked during a controlled campaign')
-        action = choose(data,'action','silence',['silence','slow','burn','fault','transfer','chaos'])
+        action = choose(data,'action','silence',['silence','slow','burn','fault','chaos'])
         node = number(data,'node',1,1,3,True)
         ms = number(data,'ms',8000,0,20000,True)
         if action == 'silence':
@@ -294,8 +316,6 @@ class Engine:
             req = {'Burn': {'duration_ms': ms, 'threads': number(data,'threads',1,1,4,True)}}
         elif action == 'fault':
             req, node = {'Fault': {'victim': None, 'duration_ms': ms}}, None
-        elif action == 'transfer':
-            req, node = {'Transfer': {'to': node}}, None
         else:
             req = {'Chaos': {'duration_ms': ms, 'drop_permille': int(number(data,'drop',0,0,20)*10),
                              'dup_permille': int(number(data,'dup',0,0,20)*10)}}
@@ -352,17 +372,15 @@ class Engine:
         if params['requests']:
             args += ['--requests',str(params['requests'])]
         at = min(3, max(1, params['duration']/4))
-        if scenario in ['failure','recovery','prevote']:
-            args += ['--silence-at',str(at),'--silence-node','leader','--silence-ms',str(fault_ms)]
+        if scenario in ['failure','recovery']:
+            args += ['--silence-at',str(at),'--silence-node','worker','--silence-ms',str(fault_ms)]
         elif scenario == 'imbalance':
             args += ['--slow-at',str(at),'--slow-node','3','--slow-delay-ms',str(slow_ms),'--slow-ms',str(int(params['duration']*1000))]
-        elif scenario == 'transfer':
-            args += ['--transfer-at',str(at)]
         elif scenario == 'lossy':
             args += ['--chaos-drop',str(drop),'--chaos-dup',str(dup)]
         meta['command'] = args
         with (directory/'console.log').open('w',encoding='utf-8') as output:
-            proc = subprocess.Popen(args,stdout=output,stderr=subprocess.STDOUT,creationflags=FLAGS,cwd=ROOT)
+            proc = subprocess.Popen(args,stdout=output,stderr=subprocess.STDOUT,creationflags=FLAGS,cwd=ROOT,env=self.trace_env("clients"))
         meta['_proc'] = proc
         with self.lock:
             self.jobs[run_id] = meta
@@ -433,7 +451,7 @@ class Engine:
             raise ValueError('Client-load levels must be distinct')
         repeats = number(data,'repeats',3,1,30,True)
         settings = workload(data)
-        scenario = choose(data,'scenario','normal',['normal','imbalance','failure','recovery','periodic','lossy','transfer','prevote','durability'])
+        scenario = choose(data,'scenario','normal',['normal','imbalance','failure','recovery','periodic','lossy','durability'])
         fault_ms = number(data,'fault_ms',8000,1000,20000,True)
         slow_ms = number(data,'slow_ms',60,1,500,True)
         drop, dup = number(data,'drop',5,0,20), number(data,'dup',5,0,20)
@@ -441,7 +459,7 @@ class Engine:
         if settings['seed'] + repeats - 1 > 2**31-1:
             raise ValueError('Starting seed plus repetitions exceeds the supported seed range')
         config = startup(data.get('engine',self.config))
-        variants = [True,False] if scenario in ['prevote','durability'] else [None]
+        variants = [True,False] if scenario in ['durability'] else [None]
         total = len(policies)*len(levels)*repeats*len(variants)
         if total > 720:
             raise ValueError('Limit the experiment to 720 runs')
@@ -454,7 +472,6 @@ class Engine:
                 for policy, users, repeat, variant in order:
                     if self.campaign_cancel.is_set(): break
                     engine = config.copy()
-                    if scenario=='prevote': engine['pre_vote']=variant
                     if scenario=='durability': engine['fsync']=variant
                     self.start(engine,internal=True)
                     if self.campaign_cancel.is_set(): break
@@ -495,7 +512,7 @@ class Engine:
                 counts = dict(canonical['completed_by_node'])
                 point = dict(t=time.time()*1000,total=sum(counts.values()),queue=sum(s['queue_len'] for s in valid),
                              cpu=sum(s['components'][1]/10000 for s in valid),counts=counts,
-                             elections=sum(s['elections_started'] for s in valid))
+                             collisions=sum(s.get('slots_lost',0) for s in valid))
                 with self.lock:
                     old = self.history[-1] if self.history else point
                     point['rate'] = max(0,(point['total']-old['total'])/max(.1,(point['t']-old['t'])/1000))
@@ -557,6 +574,7 @@ class Engine:
         return data
 
     def close(self):
+        self.lab.close()
         self.closed.set()
         self.campaign_cancel.set()
         self.stop()
@@ -581,6 +599,8 @@ class Handler(BaseHTTPRequestHandler):
             if urlparse('http://'+self.headers.get('Host','')).hostname not in ('127.0.0.1','localhost'):
                 return self.output({'error':'Use the localhost dashboard address'},403)
             path=urlparse(self.path).path
+            if path=='/api/lab/state': return self.output(self.engine.lab.snapshot())
+            if path=='/api/traces/local': return self.output(self.engine.local_trace_state())
             if path=='/api/state': return self.output(self.engine.state())
             if path=='/api/health': return self.output({'ok':True,'app':'rescuemesh-dashboard','pid':os.getpid()})
             parts=path.strip('/').split('/')
@@ -595,6 +615,28 @@ class Handler(BaseHTTPRequestHandler):
                         for file in directory.iterdir():
                             if file.is_file(): archive.write(file,file.name)
                     return self.output(stream.getvalue(),content_type='application/zip',filename=f'rescuemesh-{run_id[:8]}.zip')
+            if path.startswith('/physical-audit/'):
+                name=path[len('/physical-audit/'):] or 'index.html'
+                if name in ['resilience/','resilience/retest/','performance/','performance/raft-status-retest/']: name+='index.html'
+                if name=='supplement/': name='supplement/index.html'
+                if name=='snapshots/': name='snapshots/index.html'
+                if name=='snapshots-preliminary/': name='snapshots-preliminary/index.html'
+                allowed={'index.html','report.md','conditions.csv','audit.json','scale.svg','latency.svg',
+                         'verification.md','verification.json','storage-audit.json','mutation-check.txt','clocks.txt',
+                         'supplement/index.html','supplement/report.md','supplement/conditions.csv',
+                         'supplement/audit.json','supplement/storage-audit.json'}
+                allowed.update({'snapshots/'+file for file in ['index.html','report.md','conditions.csv','audit.json','storage-audit.json']})
+                allowed.update({'snapshots-preliminary/'+file for file in ['index.html','report.md','conditions.csv','audit.json']})
+                allowed.update({prefix+file for prefix in ['resilience/','resilience/retest/'] for file in ['index.html','report.md','conditions.csv','audit.json','storage-audit.json','verification.json','verification.md','model-tests.txt','source-identities.json','stopped-processes.json']})
+                allowed.update({'resilience/test-logs/'+host+'.txt' for host in ['10.7.57.146','10.7.57.18','10.7.57.72','10.7.57.215','10.7.57.225','10.7.57.21']})
+                allowed.update({'performance/'+file for file in ['index.html','report.md','conditions.csv','trials.csv','summary.json','audit.json','storage-audit.json','topology-storage-audit.json','verification.json','verification.md','source-identities.json','stopped-processes.json','clock-audit-stream-early.json','clock-audit-stream-final.json','scale-throughput.svg','scale-latency.svg','scale-fulfilled.svg','scale-memory.svg','scale-cpu.svg','stress.svg','recovery.svg','soak.svg','membership-scale.svg']})
+                allowed.update({'performance/raft-status-retest/'+file for file in ['index.html','report.md','conditions.csv','trials.csv','summary.json','audit.json','storage-audit.json','source-identities.json','recovery.svg','original-regression.txt','corrected-regression.txt','diagnostic-source.patch']})
+                file=ROOT/'docs'/'physical-audit-2026-11-03'/name
+                if name not in allowed or not file.is_file():
+                    return self.output({'error':'Physical campaign artifact not available'},404)
+                mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
+                      '.csv':'text/csv; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.patch':'text/plain; charset=utf-8'}
+                return self.output(file.read_bytes(),content_type=mime[file.suffix])
             if path.startswith('/audit/'):
                 name=path[len('/audit/'):] or 'index.html'
                 allowed={'index.html','report.md','report.pdf','figures.pdf','runs.csv','recovery-order.csv',
@@ -607,7 +649,7 @@ class Handler(BaseHTTPRequestHandler):
                 mime={'.html':'text/html; charset=utf-8','.md':'text/plain; charset=utf-8',
                       '.csv':'text/csv; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.pdf':'application/pdf'}
                 return self.output(file.read_bytes(),content_type=mime[file.suffix])
-            files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/favicon.svg':'favicon.svg'}
+            files={'/lab-monitor.js':'lab-monitor.js','/lab-monitor.css':'lab-monitor.css','/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/flow.js':'flow.js','/flow-lab.js':'flow-lab.js','/flow.css':'flow.css','/flow-director.js':'flow-director.js','/flow-studio.js':'flow-studio.js','/flow-studio.css':'flow-studio.css','/favicon.svg':'favicon.svg'}
             if path in files:
                 mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'}
                 file=HERE/'static'/files[path]
@@ -627,7 +669,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.headers.get('Content-Type','').startswith('application/json'):
                 raise ValueError('Expected application/json')
             size=int(self.headers.get('Content-Length',0))
-            if size>65536: raise ValueError('Request body too large')
+            if not 0 <= size <= 65536: raise ValueError('Request body size must be between 0 and 65536')
             data=json.loads(self.rfile.read(size) or b'{}')
             if not isinstance(data,dict): raise ValueError('Expected a JSON object')
             path=urlparse(self.path).path
@@ -636,7 +678,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.output({'ok':True})
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
                 return
-            routes={'/api/cluster/start':lambda:self.engine.start(data),'/api/cluster/stop':lambda:self.engine.stop(),
+            routes={'/api/lab/connect':lambda:self.engine.lab.connect(data),'/api/lab/disconnect':lambda:self.engine.lab.disconnect(),
+                '/api/traces/config':lambda:self.engine.tracing(data),'/api/cluster/start':lambda:self.engine.start(data),'/api/cluster/stop':lambda:self.engine.stop(),
                 '/api/cluster/config':lambda:self.engine.configure(data),'/api/control':lambda:self.engine.control(data),
                 '/api/check':lambda:self.engine.bridge('check'),'/api/request':lambda:self.engine.request(data),
                 '/api/cohort':lambda:self.engine.cohort(data),'/api/run/stop':lambda:self.engine.cancel(data.get('id')),
@@ -651,11 +694,16 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=8765)
+    parser.add_argument('--lab-host',default='cse1@10.7.57.215')
+    parser.add_argument('--lab-key',default='~/.ssh/flagship_fanout')
+    parser.add_argument('--trace-sample-permille',type=int,default=0,choices=range(1001),metavar='0..1000')
     args=parser.parse_args()
     for name in ['rm-node','rm-load','rm-dashboard-bridge']:
         if not (BIN/(name+EXT)).exists():
             raise SystemExit('Build the Rust executables first: cargo build --release --bins')
     engine=Engine()
+    engine.lab.host, engine.lab.key = args.lab_host, str(Path(args.lab_key).expanduser())
+    engine.trace_permille = args.trace_sample_permille
     Handler.engine=engine
     server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler)
     atexit.register(engine.close)

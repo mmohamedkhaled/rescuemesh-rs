@@ -1,0 +1,234 @@
+{
+  "conclusion": "success",
+  "headSha": "fb84346a4df2330a9703cda6bc88b3173c096105",
+  "jobs": [
+    {
+      "completedAt": "0001-01-01T00:00:00Z",
+      "conclusion": "",
+      "databaseId": 126696715408,
+      "name": "Snapshot schema and campaign lifecycle regression",
+      "startedAt": "2026-11-04T16:12:24Z",
+      "status": "in_progress",
+      "steps": [
+        {
+          "completedAt": "2026-11-04T16:12:25Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-04T16:12:24Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:12:27Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 2,
+          "startedAt": "2026-11-04T16:12:25Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:12:27Z",
+          "conclusion": "success",
+          "name": "Check harness syntax",
+          "number": 3,
+          "startedAt": "2026-11-04T16:12:27Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:12:28Z",
+          "conclusion": "success",
+          "name": "Run physical harness regressions without lab access",
+          "number": 4,
+          "startedAt": "2026-11-04T16:12:27Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:12:28Z",
+          "conclusion": "success",
+          "name": "Test the independent client-history checker against adversarial histories",
+          "number": 5,
+          "startedAt": "2026-11-04T16:12:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:12:28Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 10,
+          "startedAt": "2026-11-04T16:12:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:12:28Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 11,
+          "startedAt": "2026-11-04T16:12:28Z",
+          "status": "completed"
+        }
+      ],
+      "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41864956251/job/126696715408"
+    },
+    {
+      "completedAt": "2026-11-04T16:18:15Z",
+      "conclusion": "success",
+      "databaseId": 126696715544,
+      "name": "Protocol cores and TCP integration",
+      "startedAt": "2026-11-04T16:12:24Z",
+      "status": "completed",
+      "steps": [
+        {
+          "completedAt": "2026-11-04T16:12:25Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-04T16:12:24Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:12:27Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 2,
+          "startedAt": "2026-11-04T16:12:25Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:16:43Z",
+          "conclusion": "success",
+          "name": "Test both consensus cores, middleware, storage and integration targets",
+          "number": 3,
+          "startedAt": "2026-11-04T16:12:27Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:16:43Z",
+          "conclusion": "success",
+          "name": "Build the native semantic-history driver and cluster tools",
+          "number": 4,
+          "startedAt": "2026-11-04T16:16:43Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:17:16Z",
+          "conclusion": "success",
+          "name": "Check faulted TCP histories and original-WAL recovery",
+          "number": 5,
+          "startedAt": "2026-11-04T16:16:43Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:17:21Z",
+          "conclusion": "success",
+          "name": "Check resource-owner grants across abrupt process restart",
+          "number": 6,
+          "startedAt": "2026-11-04T16:17:16Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:17:43Z",
+          "conclusion": "success",
+          "name": "Check grants fail closed on write and sync errors",
+          "number": 7,
+          "startedAt": "2026-11-04T16:17:21Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:18:13Z",
+          "conclusion": "success",
+          "name": "Check acknowledged consensus results survive subsequent storage errors",
+          "number": 8,
+          "startedAt": "2026-11-04T16:17:43Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:18:13Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 16,
+          "startedAt": "2026-11-04T16:18:13Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:18:13Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 17,
+          "startedAt": "2026-11-04T16:18:13Z",
+          "status": "completed"
+        }
+      ],
+      "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41864956251/job/126696715544"
+    },
+    {
+      "completedAt": "2026-11-04T16:13:38Z",
+      "conclusion": "success",
+      "databaseId": 126696715901,
+      "name": "Native independent-arrival generator",
+      "startedAt": "2026-11-04T16:12:24Z",
+      "status": "completed",
+      "steps": [
+        {
+          "completedAt": "2026-11-04T16:12:25Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-04T16:12:25Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:12:28Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 2,
+          "startedAt": "2026-11-04T16:12:26Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:13:04Z",
+          "conclusion": "success",
+          "name": "Test exact strided arrival allocation",
+          "number": 3,
+          "startedAt": "2026-11-04T16:12:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:13:10Z",
+          "conclusion": "success",
+          "name": "Build native generator",
+          "number": 4,
+          "startedAt": "2026-11-04T16:13:04Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:13:37Z",
+          "conclusion": "success",
+          "name": "Verify 1k through 20k arrivals with slow replies and explicit cap accounting",
+          "number": 5,
+          "startedAt": "2026-11-04T16:13:10Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:13:37Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "number": 10,
+          "startedAt": "2026-11-04T16:13:37Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-04T16:13:37Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 11,
+          "startedAt": "2026-11-04T16:13:37Z",
+          "status": "completed"
+        }
+      ],
+      "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41864956251/job/126696715901"
+    }
+  ],
+  "status": "completed",
+  "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/actions/runs/41864956251",
+  "captured_at": "2026-11-04T18:27:55.229234+02:00"
+}

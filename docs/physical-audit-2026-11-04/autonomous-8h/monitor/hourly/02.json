@@ -1,0 +1,334 @@
+{
+  "checked_unix_s": 1793780221.343873,
+  "deadline_unix_s": 1793801808.898068,
+  "state": {
+    "status": "running",
+    "schedule": {
+      "started_unix_s": 1793773008.898068,
+      "deadline_unix_s": 1793801808.898068,
+      "hours": 8.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 785274,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18101,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden",
+      "continue_performance_findings": true
+    },
+    "completed": 43,
+    "current": {
+      "engine": "paxos",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "5400000"
+      ],
+      "policy": "metric",
+      "effort": 300,
+      "warmup": 10,
+      "sample_ms": 1000,
+      "repetition": 1,
+      "seed": 31001,
+      "victim": 1,
+      "users": 1024,
+      "duration": 180,
+      "scenario": "stress",
+      "id": "0044-paxos-stress-metric-r1"
+    }
+  },
+  "heartbeat": {
+    "time": 1793780221.0449207,
+    "phase": "trial",
+    "trial": "0044-paxos-stress-metric-r1",
+    "worker_pid": 955794,
+    "worker_deadline_unix_s": 1793780671.0374005
+  },
+  "processes": {
+    "supervisor": [
+      785274
+    ],
+    "guard": [
+      785275
+    ],
+    "analysis": [
+      785291
+    ]
+  },
+  "hosts": [
+    {
+      "host": "10.7.57.146",
+      "reachable": true,
+      "disk_free_bytes": 448998916096,
+      "available_kb": 13781420,
+      "processes": [
+        {
+          "pid": 847358,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "1",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0044-paxos-stress-metric-r1/node1",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 155752,
+          "cpu_centis": 5270,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 5992293,
+      "cpu_total_ticks": 3262288499,
+      "loadavg": [
+        "2.38",
+        "2.81",
+        "3.02"
+      ]
+    },
+    {
+      "host": "10.7.57.18",
+      "reachable": true,
+      "disk_free_bytes": 916323815424,
+      "available_kb": 12122928,
+      "processes": [
+        {
+          "pid": 931487,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "2",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0044-paxos-stress-metric-r1/node2",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 125040,
+          "cpu_centis": 7751,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 7838135,
+      "cpu_total_ticks": 3262180061,
+      "loadavg": [
+        "2.80",
+        "2.94",
+        "3.09"
+      ]
+    },
+    {
+      "host": "10.7.57.72",
+      "reachable": true,
+      "disk_free_bytes": 460343230464,
+      "available_kb": 10688152,
+      "processes": [
+        {
+          "pid": 1974838,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-node",
+            "--id",
+            "3",
+            "--cluster",
+            "1=10.7.57.146:18101,2=10.7.57.18:18101,3=10.7.57.72:18101",
+            "--data",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/node-data/0044-paxos-stress-metric-r1/node3",
+            "--system-cpu",
+            "--workers",
+            "2",
+            "--snapshot-every",
+            "2000"
+          ],
+          "rss_kb": 120236,
+          "cpu_centis": 8147,
+          "threads": 29
+        }
+      ],
+      "cpu_busy_ticks": 11326447,
+      "cpu_total_ticks": 3264312086,
+      "loadavg": [
+        "3.77",
+        "3.55",
+        "3.34"
+      ]
+    },
+    {
+      "host": "10.7.57.215",
+      "reachable": true,
+      "disk_free_bytes": 463302402048,
+      "available_kb": 13824188,
+      "processes": [
+        {
+          "pid": 955990,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-load",
+            "--nodes",
+            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
+            "run",
+            "--users",
+            "1024",
+            "--duration",
+            "180",
+            "--warmup",
+            "10",
+            "--resources",
+            "0",
+            "--offer-ratio",
+            "0",
+            "--effort",
+            "300",
+            "--seed",
+            "310011",
+            "--run",
+            "1",
+            "--label",
+            "0044-paxos-stress-metric-r1-c1",
+            "--out",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0044-paxos-stress-metric-r1/client1",
+            "--sample-ms",
+            "1000"
+          ],
+          "rss_kb": 16120,
+          "cpu_centis": 112,
+          "threads": 25
+        }
+      ],
+      "cpu_busy_ticks": 901945,
+      "cpu_total_ticks": 564621706,
+      "loadavg": [
+        "0.18",
+        "0.23",
+        "0.20"
+      ]
+    },
+    {
+      "host": "10.7.57.225",
+      "reachable": true,
+      "disk_free_bytes": 477014097920,
+      "available_kb": 13574676,
+      "processes": [
+        {
+          "pid": 529416,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-load",
+            "--nodes",
+            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
+            "run",
+            "--users",
+            "1024",
+            "--duration",
+            "180",
+            "--warmup",
+            "10",
+            "--resources",
+            "0",
+            "--offer-ratio",
+            "0",
+            "--effort",
+            "300",
+            "--seed",
+            "310012",
+            "--run",
+            "1",
+            "--label",
+            "0044-paxos-stress-metric-r1-c2",
+            "--out",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0044-paxos-stress-metric-r1/client2",
+            "--sample-ms",
+            "1000"
+          ],
+          "rss_kb": 15936,
+          "cpu_centis": 198,
+          "threads": 25
+        }
+      ],
+      "cpu_busy_ticks": 627866,
+      "cpu_total_ticks": 571093342,
+      "loadavg": [
+        "0.10",
+        "0.13",
+        "0.10"
+      ]
+    },
+    {
+      "host": "10.7.57.21",
+      "reachable": true,
+      "disk_free_bytes": 929440849920,
+      "available_kb": 13441828,
+      "processes": [
+        {
+          "pid": 552534,
+          "argv": [
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/direct/target/release/rm-load",
+            "--nodes",
+            "10.7.57.146:18101,10.7.57.18:18101,10.7.57.72:18101",
+            "run",
+            "--users",
+            "1024",
+            "--duration",
+            "180",
+            "--warmup",
+            "10",
+            "--resources",
+            "0",
+            "--offer-ratio",
+            "0",
+            "--effort",
+            "300",
+            "--seed",
+            "310013",
+            "--run",
+            "1",
+            "--label",
+            "0044-paxos-stress-metric-r1-c3",
+            "--out",
+            "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01/client-data/0044-paxos-stress-metric-r1/client3",
+            "--sample-ms",
+            "1000"
+          ],
+          "rss_kb": 18560,
+          "cpu_centis": 180,
+          "threads": 25
+        }
+      ],
+      "cpu_busy_ticks": 879072,
+      "cpu_total_ticks": 562323821,
+      "loadavg": [
+        "0.10",
+        "0.17",
+        "0.16"
+      ]
+    }
+  ],
+  "executions": 43,
+  "passed": 43,
+  "failed": 0,
+  "failed_requests": 0,
+  "continued_findings": 0,
+  "alerts": [],
+  "hour": 2,
+  "scheduled_unix_s": 1793780208.898068,
+  "delay_s": 12.445805072784424
+}

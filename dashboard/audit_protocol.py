@@ -46,20 +46,20 @@ def main():
         call('/api/cluster/start',{})
         state=call('/api/state')
         nodes=state['nodes']
-        assert len(nodes)==3 and all(n['ready'] and n['leader'] for n in nodes)
-        assert len({n['leader'] for n in nodes})==1
+        # The shared log has no coordinator to wait for: a cold start is done when all three are ready.
+        assert len(nodes)==3 and all(n['ready'] for n in nodes)
         ready_ms=(time.monotonic()-started)*1000
         call('/api/cluster/stop',{})
-        record=dict(repetition=repeat+1, ready_ms=ready_ms,
-                    leader=nodes[0]['leader'], terms=[n['term'] for n in nodes], events=events())
+        record=dict(repetition=repeat+1, ready_ms=ready_ms, events=events())
         results['cold_start'].append(record)
         write(args.out/'protocol.json',results)
-        print(f"COLD START {repeat+1}/{args.cold_starts}: leader {record['leader']} terms {record['terms']}",flush=True)
+        print(f"COLD START {repeat+1}/{args.cold_starts}: ready after {ready_ms:.0f} ms",flush=True)
 
     for repeat in range(args.quorum_repeats):
         call('/api/cluster/start',{})
         state=call('/api/state')
-        leader=next(n['id'] for n in state['nodes'] if n['role']=='leader')
+        # Any peer will do as the one left alone: there is no coordinator.
+        leader=1
         for node in range(1,4):
             if node!=leader:call('/api/control',dict(action='silence',node=node,ms=8000))
         time.sleep(1.3)

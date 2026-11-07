@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use rescuemesh::node::{self, NodeConfig};
+use rescuemesh::node::{self, NodeConfig, RecordMode, ResourceSource};
 use rescuemesh::types::NodeId;
 use rescuemesh::util::Args;
 
@@ -15,17 +15,21 @@ rm-node --id N --cluster 1=host:port,2=host:port,3=host:port [options]
   --listen ADDR          bind address (default: 0.0.0.0 on this node's cluster port)
   --workers N            planner threads (default 2)
   --no-fsync             do not fsync the log (faster, loses the durability guarantee)
-  --election-min MS      election timeout range (default 150..300)
-  --election-max MS
-  --heartbeat MS         coordinator heartbeat period (default 50)
-  --no-pre-vote          disable the pre-vote phase
-  --no-check-quorum      disable coordinator step-down and vote stickiness
-  --snapshot-every N     entries between snapshots (default 20000)
+  --snapshot-every N     slots between snapshots (default 20000)
   --bid-window MS        wait for peers' bids (default 20)
-  --assign-timeout MS    wait for an assignment to commit before re-bidding (default 250)
+  --assign-timeout MS    wait for an assignment to commit before re-bidding (default 250; cloud
+                         mode only: in directory mode the winner starts at once)
   --suspect-ms MS        silence before a peer is suspected (default 400)
   --system-cpu           measure machine-wide CPU instead of this process
   --events FILE          JSON-lines event log (default <data>/events.jsonl)
+  --resources SOURCE     where workers find resources: cloud (offered through the log, the
+                         default) or directory (published by resource clients, claimed from them)
+  --dir-heartbeat-ms MS  how often clients re-send their directory row (default 2000)
+  --dir-expiry-ms MS     a row is deleted after this long without a word (default 6000)
+  --claim-margin-ms MS   directory mode: propose a plan only with this much of its leases left
+                         (default 500; at most half the lease)
+  --record MODE          directory mode: background (the default) records Started and Taken in the
+                         shared log, which nobody waits for; off records neither (for measurement)
 ";
 
 #[tokio::main]
@@ -58,19 +62,36 @@ async fn main() {
     let listen = args.string("listen", &format!("0.0.0.0:{port}"));
 
     let data = PathBuf::from(args.string("data", &format!("data/node{id}")));
+    std::env::set_var("RM_TRACE_NODE", id.to_string());
     let mut cfg = NodeConfig::new(id, peers, data.clone());
     cfg.fsync = !args.flag("no-fsync");
     cfg.workers = args.num("workers", cfg.workers);
-    cfg.election_min_ms = args.num("election-min", cfg.election_min_ms);
-    cfg.election_max_ms = args.num("election-max", cfg.election_max_ms);
-    cfg.heartbeat_ms = args.num("heartbeat", cfg.heartbeat_ms);
-    cfg.pre_vote = !args.flag("no-pre-vote");
-    cfg.check_quorum = !args.flag("no-check-quorum");
+    for gone in ["election-min", "election-max", "heartbeat", "no-pre-vote", "no-check-quorum"] {
+        if args.has(gone) {
+            eprintln!("--{gone} belongs to the Raft build (tag raft-final); this build has no coordinator");
+            std::process::exit(2);
+        }
+    }
     cfg.snapshot_every = args.num("snapshot-every", cfg.snapshot_every);
     cfg.bid_window_ms = args.num("bid-window", cfg.bid_window_ms);
     cfg.assign_timeout_ms = args.num("assign-timeout", cfg.assign_timeout_ms);
     cfg.suspect_ms = args.num("suspect-ms", cfg.suspect_ms);
     cfg.system_cpu = args.flag("system-cpu");
+    cfg.resources = args.string("resources", "cloud").parse::<ResourceSource>().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    cfg.dir_heartbeat_ms = args.num("dir-heartbeat-ms", cfg.dir_heartbeat_ms);
+    cfg.dir_expiry_ms = args.num("dir-expiry-ms", cfg.dir_expiry_ms);
+    cfg.claim_margin_ms = args.num("claim-margin-ms", cfg.claim_margin_ms);
+    cfg.record = args.string("record", "background").parse::<RecordMode>().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    if cfg.dir_heartbeat_ms == 0 || cfg.dir_expiry_ms <= cfg.dir_heartbeat_ms {
+        eprintln!("--dir-expiry-ms must be longer than --dir-heartbeat-ms, and both above 0");
+        std::process::exit(2);
+    }
     cfg.event_log = Some(PathBuf::from(args.string("events", data.join("events.jsonl").to_str().unwrap())));
 
     let listener = match tokio::net::TcpListener::bind(&listen).await {
@@ -80,7 +101,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    eprintln!("node {id} listening on {listen}, data in {}", data.display());
+    eprintln!("node {id} listening on {listen}, data in {}, resources from the {}, record {}", data.display(), cfg.resources.as_str(), cfg.record.as_str());
     let handle = node::start(cfg, listener).expect("node starts");
     handle.wait().await;
 }

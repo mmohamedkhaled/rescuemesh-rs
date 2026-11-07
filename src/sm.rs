@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::directory::msg::ResourceRef;
 use crate::planner::{ResView, WorldView, ZONES};
 use crate::select;
 use crate::types::*;
@@ -116,6 +117,7 @@ impl StateMachine {
             CmdKind::Assign { request, incident, worker, selection } => self.assign(*request, incident, *worker, selection, ts),
             CmdKind::Reassign { request, old_attempt, worker, selection } => self.reassign(*request, *old_attempt, *worker, selection, ts),
             CmdKind::Complete { request, attempt, plan } => self.complete(*request, *attempt, plan, ts),
+            CmdKind::CompleteClaimed { request, attempt, plan, claimed } => self.complete_claimed(*request, *attempt, plan, claimed, ts),
             CmdKind::ExpireLeases { items } => {
                 for (id, version) in items {
                     if let Some(r) = self.resources.get_mut(id) {
@@ -181,6 +183,8 @@ impl StateMachine {
                 self.gc(*before_ms, ts);
                 Outcome::Ok
             }
+            CmdKind::Started { request, attempt, worker, incident } => self.started(*request, *attempt, *worker, incident, ts),
+            CmdKind::Taken { request, attempt, worker, plan, .. } => self.taken(*request, *attempt, *worker, plan, ts),
         };
         if outcome == Outcome::Rejected {
             self.stats.rejected += 1;
@@ -257,6 +261,86 @@ impl StateMachine {
         rec.done = Some(Done { plan: plan.clone(), done_ms: ts });
         let worker = rec.worker;
         self.open.remove(&request);
+        *self.stats.completed.entry(worker).or_default() += 1;
+        Outcome::Ok
+    }
+
+    /// Directory mode (design log D82). The owners have already granted every resource, so only the
+    /// request is checked: known, not completed, and this attempt current. No lease is kept here.
+    fn complete_claimed(&mut self, request: RequestId, attempt: u32, plan: &Plan, claimed: &[ResourceRef], ts: u64) -> Outcome {
+        let Some(rec) = self.requests.get(&request) else { return Outcome::Rejected };
+        if rec.done.is_some() {
+            return Outcome::Duplicate;
+        }
+        if rec.attempt != attempt {
+            self.stats.stale_completions += 1;
+            return Outcome::Stale;
+        }
+        // One owner and item per plan item, and no item twice.
+        let distinct = claimed.iter().collect::<BTreeSet<_>>().len() == claimed.len();
+        if claimed.len() != plan.items.len() || !distinct {
+            return Outcome::Rejected;
+        }
+        if let Some(inc) = self.incidents.get_mut(&request) {
+            inc.status = IncidentStatus::Planned;
+        }
+        let rec = self.requests.get_mut(&request).unwrap();
+        rec.done = Some(Done { plan: plan.clone(), done_ms: ts });
+        let worker = rec.worker;
+        self.open.remove(&request);
+        *self.stats.completed.entry(worker).or_default() += 1;
+        Outcome::Ok
+    }
+
+    /// Directory mode (design log D84-): a record that `worker` started planning `attempt`. Records facts
+    /// and never refuses one because of order. The first record of a request creates its incident and an
+    /// open request; a higher attempt moves the request to its worker; a second worker on the same
+    /// attempt (a late bid), an older attempt, or a start after the outcome is counted only. A copy of
+    /// the open record already held is a duplicate.
+    fn started(&mut self, request: RequestId, attempt: u32, worker: NodeId, incident: &IncidentSpec, ts: u64) -> Outcome {
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.incidents.entry(request) {
+            let zone = (incident.zone % ZONES) as usize;
+            self.zone_load[zone] = self.zone_load[zone].saturating_add(1);
+            if is_hazard(incident.category) {
+                self.hazard[zone] = self.hazard[zone].saturating_add(1);
+            }
+            let done = self.requests.get(&request).is_some_and(|r| r.done.is_some());
+            let status = if done { IncidentStatus::Planned } else { IncidentStatus::Open };
+            slot.insert(Incident { id: request, spec: incident.clone(), status });
+        }
+        match self.requests.get_mut(&request) {
+            None => {
+                self.requests.insert(request, RequestRecord { attempt, worker, assigned_ms: ts, done: None });
+                self.open.insert(request);
+            }
+            Some(rec) if rec.done.is_none() && rec.attempt == attempt && rec.worker == worker => return Outcome::Duplicate,
+            Some(rec) if rec.done.is_none() && attempt > rec.attempt => {
+                rec.attempt = attempt;
+                rec.worker = worker;
+                rec.assigned_ms = ts;
+                self.stats.reassignments += 1;
+            }
+            Some(_) => {}
+        }
+        *self.stats.assigned.entry(worker).or_default() += 1;
+        Outcome::Ok
+    }
+
+    /// Directory mode: the client took this plan. The client is the only decider, so a second record
+    /// is either a copy of the first (`Duplicate`) or a bug (`Conflict`, nothing changes; the node
+    /// counts it). A `Taken` whose `Started` has not been applied yet is recorded all the same.
+    fn taken(&mut self, request: RequestId, attempt: u32, worker: NodeId, plan: &Plan, ts: u64) -> Outcome {
+        if let Some(rec) = self.requests.get(&request) {
+            if let Some(done) = &rec.done {
+                let same = rec.attempt == attempt && rec.worker == worker && done.plan == *plan;
+                return if same { Outcome::Duplicate } else { Outcome::Conflict };
+            }
+        }
+        self.requests.insert(request, RequestRecord { attempt, worker, assigned_ms: ts, done: Some(Done { plan: plan.clone(), done_ms: ts }) });
+        self.open.remove(&request);
+        if let Some(inc) = self.incidents.get_mut(&request) {
+            inc.status = IncidentStatus::Planned;
+        }
         *self.stats.completed.entry(worker).or_default() += 1;
         Outcome::Ok
     }
@@ -419,6 +503,94 @@ mod tests {
         assert_eq!(sm.apply(2, &cmd(120, re)), Outcome::Rejected);
     }
 
+    /// Directory mode: the owners have granted the resources, so the log checks only the attempt. Two
+    /// different plans for one request are not both accepted, and the log keeps no lease.
+    #[test]
+    fn a_claimed_plan_is_accepted_for_the_current_attempt_only() {
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, assign(3, R1)));
+        let pump = ResourceRef { owner: 40, item: 0 };
+        let item = PlanItem { resource: 40, version: 7, kind: ResourceKind::Pump, zone: 3, eta: 1 };
+        let plan = Plan { items: vec![item], ..Plan::default() };
+        let claimed = |attempt, claimed: Vec<ResourceRef>| CmdKind::CompleteClaimed { request: R1, attempt, plan: plan.clone(), claimed };
+        // Input checks: one owner and item per plan item, none twice.
+        assert_eq!(sm.apply(2, &cmd(110, claimed(1, vec![]))), Outcome::Rejected);
+        assert_eq!(sm.apply(3, &cmd(110, claimed(1, vec![pump, pump]))), Outcome::Rejected);
+        // The request moves to node 2; the old attempt's plan is stale, the new one is accepted once.
+        sm.apply(4, &cmd(120, CmdKind::MarkIneligible { node: 3 }));
+        sm.apply(5, &cmd(121, CmdKind::Reassign { request: R1, old_attempt: 1, worker: 2, selection: Selection::StaticId }));
+        assert_eq!(sm.apply(6, &cmd(130, claimed(1, vec![pump]))), Outcome::Stale);
+        assert_eq!(sm.apply(7, &cmd(140, claimed(2, vec![pump]))), Outcome::Ok);
+        assert_eq!(sm.apply(8, &cmd(150, claimed(2, vec![pump]))), Outcome::Duplicate);
+        // A finished request cannot be reassigned, so its attempt names the plan that was accepted.
+        let again = CmdKind::Reassign { request: R1, old_attempt: 2, worker: 1, selection: Selection::StaticId };
+        assert_eq!(sm.apply(9, &cmd(160, again)), Outcome::Stale);
+        assert_eq!(sm.requests[&R1].attempt, 2);
+        assert_eq!(sm.requests[&R1].done.as_ref().map(|d| d.plan.items.len()), Some(1));
+        assert!(sm.open.is_empty() && sm.resources.is_empty(), "nothing is leased in the log");
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Planned);
+    }
+
+    fn started(attempt: u32, worker: NodeId) -> CmdKind {
+        CmdKind::Started { request: R1, attempt, worker, incident: incident() }
+    }
+    fn taken(attempt: u32, worker: NodeId, plan: &Plan, claimed: Vec<ResourceRef>) -> CmdKind {
+        CmdKind::Taken { request: R1, attempt, worker, plan: plan.clone(), claimed }
+    }
+
+    /// Directory mode records facts (design log D84-): nothing is refused because of the order in which
+    /// the records reach the log, and a late bid can leave two `Started` for one attempt.
+    #[test]
+    fn started_records_every_fact_and_never_refuses_one() {
+        let mut sm = machine();
+        assert_eq!(sm.apply(1, &cmd(100, started(1, 2))), Outcome::Ok);
+        assert_eq!(sm.apply(2, &cmd(101, started(1, 3))), Outcome::Ok, "a late bid: both started attempt 1");
+        assert_eq!((sm.stats.assigned[&2], sm.stats.assigned[&3]), (1, 1));
+        assert_eq!((sm.requests[&R1].attempt, sm.requests[&R1].worker), (1, 2), "the record keeps the first");
+        assert_eq!(sm.apply(3, &cmd(102, started(1, 2))), Outcome::Duplicate, "a retried copy");
+        assert_eq!(sm.apply(4, &cmd(110, started(2, 1))), Outcome::Ok);
+        assert_eq!((sm.requests[&R1].attempt, sm.requests[&R1].worker, sm.stats.reassignments), (2, 1, 1));
+        assert_eq!(sm.apply(5, &cmd(111, started(1, 3))), Outcome::Ok, "an older attempt is still recorded");
+        assert_eq!(sm.requests[&R1].attempt, 2, "and does not lower the attempt");
+        assert!(sm.incidents.contains_key(&R1) && sm.open.contains(&R1));
+        assert_eq!((sm.zone_load[3], sm.hazard[3]), (1, 1), "the incident counts once");
+    }
+
+    #[test]
+    fn a_repeated_taken_is_a_duplicate_and_a_different_one_a_conflict() {
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, started(1, 2)));
+        let plan = Plan { priority: 7, ..Plan::default() };
+        let pump = ResourceRef { owner: 40, item: 0 };
+        assert_eq!(sm.apply(2, &cmd(120, taken(1, 2, &plan, vec![pump]))), Outcome::Ok);
+        assert!(sm.requests[&R1].done.is_some() && !sm.open.contains(&R1));
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Planned);
+        assert_eq!(sm.stats.completed[&2], 1);
+        let before = sm.requests[&R1].clone();
+        assert_eq!(sm.apply(3, &cmd(130, taken(1, 2, &plan, vec![]))), Outcome::Duplicate, "another server's copy, without `claimed`");
+        assert_eq!(sm.apply(4, &cmd(140, taken(1, 3, &plan, vec![]))), Outcome::Conflict, "a second decider would be a bug");
+        assert_eq!(sm.apply(5, &cmd(150, taken(2, 2, &Plan::default(), vec![]))), Outcome::Conflict);
+        assert_eq!(sm.requests[&R1], before, "the first record stands");
+        assert_eq!(sm.apply(6, &cmd(160, started(3, 1))), Outcome::Ok, "a start after the outcome is recorded too");
+        assert_eq!(sm.requests[&R1], before, "and changes nothing");
+        assert_eq!(sm.stats.completed[&2], 1);
+    }
+
+    #[test]
+    fn a_taken_before_its_started_is_recorded() {
+        let mut sm = machine();
+        let plan = Plan { priority: 3, ..Plan::default() };
+        assert_eq!(sm.apply(1, &cmd(100, taken(2, 3, &plan, vec![]))), Outcome::Ok);
+        assert_eq!((sm.requests[&R1].attempt, sm.requests[&R1].worker), (2, 3));
+        assert!(sm.requests[&R1].done.is_some() && sm.open.is_empty());
+        assert_eq!(sm.apply(2, &cmd(90, started(2, 3))), Outcome::Ok);
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Planned, "the incident arrives after its outcome");
+        assert!(sm.open.is_empty(), "a request with an outcome is not open again");
+        // Garbage collection drops it like any finished request.
+        sm.apply(3, &cmd(100_000, CmdKind::Gc { before_ms: 50_000 }));
+        assert!(!sm.requests.contains_key(&R1));
+    }
+
     #[test]
     fn conflicting_claims_on_one_resource() {
         let mut sm = machine();
@@ -560,8 +732,17 @@ mod tests {
                 let spec = ResourceSpec { owner: 1, kind: ResourceKind::ALL[rng.below(10) as usize], quantity: 1, zone: 3, ttl_ms: 500 + rng.below(5_000) };
                 CmdKind::OfferResource { request: RequestId { client: 50, seq: rng.below(60) }, spec }
             }
-            85..=88 => CmdKind::MarkIneligible { node },
-            89..=93 => CmdKind::MarkEligible { node },
+            85..=86 => CmdKind::MarkIneligible { node },
+            87..=88 => CmdKind::MarkEligible { node },
+            // Directory-mode records: attempts up, down or repeated, plans equal or not.
+            89..=91 => {
+                let attempt = sm.requests.get(&request).map_or(1, |r| r.attempt) + rng.below(3) as u32;
+                CmdKind::Started { request, attempt: attempt.saturating_sub(1).max(1), worker: node, incident: incident() }
+            }
+            92..=93 => {
+                let attempt = sm.requests.get(&request).map_or(1, |r| r.attempt);
+                CmdKind::Taken { request, attempt, worker: node, plan: Plan { priority: rng.below(2) as u32, ..Plan::default() }, claimed: vec![] }
+            }
             94..=95 => CmdKind::FaultInject { fault_id: ts, victim: node, duration_ms: 1_000 },
             96..=97 => CmdKind::SetConfig(SharedConfig {
                 version: sm.config.version + rng.below(2) as u32,

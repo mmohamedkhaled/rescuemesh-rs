@@ -1,0 +1,223 @@
+{
+  "status": "passed",
+  "results": [
+    {
+      "id": "raft-baseline",
+      "engine": "raft",
+      "condition": "baseline",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "multicast",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "paxos-baseline",
+      "engine": "paxos",
+      "condition": "baseline",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "single-peer",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "direct-baseline",
+      "engine": "direct",
+      "condition": "baseline",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "single-peer",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "raft-silence",
+      "engine": "raft",
+      "condition": "silence",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "multicast",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "paxos-silence",
+      "engine": "paxos",
+      "condition": "silence",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "single-peer",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "direct-silence",
+      "engine": "direct",
+      "condition": "silence",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "single-peer",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "raft-chaos",
+      "engine": "raft",
+      "condition": "chaos",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "multicast",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "paxos-chaos",
+      "engine": "paxos",
+      "condition": "chaos",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "single-peer",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "direct-chaos",
+      "engine": "direct",
+      "condition": "chaos",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 56,
+      "negative_control_caught": true,
+      "read_routing": "single-peer",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "raft-wal-restart",
+      "engine": "raft",
+      "condition": "wal-restart",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 88,
+      "negative_control_caught": true,
+      "read_routing": "multicast",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "paxos-wal-restart",
+      "engine": "paxos",
+      "condition": "wal-restart",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 88,
+      "negative_control_caught": true,
+      "read_routing": "single-peer",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    },
+    {
+      "id": "direct-wal-restart",
+      "engine": "direct",
+      "condition": "wal-restart",
+      "repetition": 1,
+      "scenario": "semantic-history",
+      "workers": 2,
+      "node_flags": [
+        "--snapshot-every",
+        "100"
+      ],
+      "status": "passed",
+      "operations": 88,
+      "negative_control_caught": true,
+      "read_routing": "single-peer",
+      "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+      "cleanup_clean": true
+    }
+  ],
+  "stopped_nodes_audited": 36,
+  "scope": "Complete physical-history controller on loopback only. Not physical-PC evidence."
+}

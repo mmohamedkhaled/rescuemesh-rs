@@ -1,0 +1,36 @@
+{
+  "qualified": true,
+  "target_aggregate_rps": 20000,
+  "actual_aggregate_rpc_start_rps": 19999.0,
+  "synthetic_latency_ms": 1000,
+  "clients": [
+    {
+      "client": 1,
+      "full_accounting": true,
+      "issues": [],
+      "actual_rpc_start_rps": 6666.6,
+      "generator_misses": 0,
+      "expected": 100000,
+      "dispatched": 99999
+    },
+    {
+      "client": 2,
+      "full_accounting": true,
+      "issues": [],
+      "actual_rpc_start_rps": 6666.133333333333,
+      "generator_misses": 0,
+      "expected": 100000,
+      "dispatched": 99992
+    },
+    {
+      "client": 3,
+      "full_accounting": true,
+      "issues": [],
+      "actual_rpc_start_rps": 6666.266666666666,
+      "generator_misses": 0,
+      "expected": 100000,
+      "dispatched": 99994
+    }
+  ],
+  "note": "Synthetic response delay validates pacing/accounting on physical client PCs, not server capacity. Every physical trial is independently qualified again."
+}

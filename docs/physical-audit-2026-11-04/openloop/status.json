@@ -1,0 +1,26 @@
+{
+  "status": "completed-with-findings",
+  "phase": "finished",
+  "completed": 45,
+  "schedule": {
+    "queued_unix_s": 1793793318.2950344,
+    "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+    "latest_start_unix_s": 1793809008.898068,
+    "max_workload_hours": 5,
+    "absolute_hard_deadline_unix_s": 1793827008.898068,
+    "controller_pid": 1249750,
+    "port": 18201,
+    "planned_trials": 45,
+    "repeats": 3,
+    "rate_targets": [
+      1000,
+      2000,
+      5000,
+      10000,
+      20000
+    ],
+    "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
+  },
+  "finished_unix_s": 1793814308.7771091,
+  "storage_audit_returncode": 0
+}

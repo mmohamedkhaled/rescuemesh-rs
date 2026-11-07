@@ -1,5 +1,38 @@
 # Handover for the next Claude session
 
+**Update of 2026-11-02: the worker is chosen without the log (directory mode).** After a meeting on
+2026-11-01 the instructor asked that the cheapest bidder start planning at once, with no round
+through the log. The branch `direct-bidding` (on `pubsub-middleware`; design log D84-D94) does that in
+directory mode: the winner plans at once and sends its plan to the client; the client's middleware
+takes the first plan and tells every server (`Take`); a later plan gets `NotTaken`; a server that
+knows the outcome answers a re-bid with `AlreadyTaken`; each server re-bids a suspected server's work
+on its own suspicion; the log only records `Started` and `Taken` in the background (`--record
+background|off`). Owners no longer let a newer attempt, or another server on the same attempt, take or
+share a hold (D89, D93; both are changes to the claim protocol, the first approved by the user). The
+code is mostly in `src/node/direct.rs`; tests in `node::direct::tests` and `tests/direct.rs`; the six
+scenarios in `scripts/demo-direct.sh`; the comparison with the tag `log-in-path` (the build before,
+worktree `../rescuemesh-log-in-path`) in `docs/direct-bidding-measurements.md`. Open: the user chooses
+between option A (built) and option B (no Paxos for the records) from that measurement; the lab PCs.
+On this laptop (2026-11-01) the repository is `C:\Users\...\Desktop\rescuemesh-rs`; build in
+WSL with `CARGO_TARGET_DIR` on the Linux disk (`~/rm-target-direct`, and `~/rm-target-lip` for the
+baseline worktree); WSL's `/tmp` does not survive between `wsl.exe` calls.
+
+**Update of 2026-11-01: the directory.** The branch `pubsub-middleware` (on top of `shared-log`) adds
+the Phase 2 discovery/presence service and claims decided by the resources: design log D77-D83,
+`docs/directory-design.md` (how it works, with examples), `docs/directory-integration.md` (what
+changed in which file). A node uses it to plan only with `--resources directory`. Quick
+measurements on one laptop: `docs/directory-measurements.md` (D83); the physical PCs are still to do
+(`docs/known-issues.md`, item 13).
+
+**Update of 2026-10-31: there is no coordinator any more.** The instructor requires that the three
+peers have no coordinator or leader of any kind, so Raft was replaced by a leaderless shared log
+(each log slot decided by single-decree Paxos, any peer proposes) on the branch `shared-log`; Raft
+is kept at the tag `raft-final` and in `src/raft/` for comparison. Read design log D73-D76 first, then
+`docs/raft-vs-shared-log.md`. Where this file says "coordinator" it describes the Raft build. On the
+laptop used on 2026-10-31 (the repository at `C:\Users\...\Desktop\rescuemesh-rs`), Rust exists only
+inside WSL Ubuntu: build and test with `CARGO_TARGET_DIR` on the Linux disk and the sources read from
+`/mnt/c/...`, and run measurements from a copy on the Linux disk (`~/rm-shared`, `~/rm-raft`).
+
 Written 2026-10-12, last updated 2026-10-19 after the final campaign was read. Read this first,
 then `docs/known-issues.md` (results and open items), `docs/design-log.md` (decisions D1-D72, with
 reasons) and `docs/phase1-remaining-work.md` (what is left, divided among five students). The project text is
@@ -42,7 +75,9 @@ The repository is `E:\rescuemesh-rs\rescuemesh-rs` (the outer `E:\rescuemesh-rs`
 
 | Path | Contents |
 |---|---|
-| `src/raft/mod.rs` | Raft core, no I/O: election, pre-vote, check-quorum, replication with a per-peer window, read index, snapshots |
+| `src/paxos/mod.rs` | The shared log, no I/O: per-slot Paxos (acceptor, proposer, learner), gap filling, `Alive`, paced catch-up, snapshots, readiness, lost disk |
+| `src/paxos/storage.rs`, `src/paxos/tests.rs` | Durable promises, accepted values and chosen slots; simulated network with loss, duplication, restarts, power loss |
+| `src/raft/mod.rs` | Raft core (kept for comparison, unused by `rm-node`): election, pre-vote, check-quorum, replication, read index, snapshots |
 | `src/raft/storage.rs` | Log, vote and snapshot files; the writer thread (`WalStorage`); in-memory storage for tests |
 | `src/raft/tests.rs` | Simulated network with virtual time, loss, reordering, power loss |
 | `src/node.rs` | The node's event loop: bidding, applying commands, failure detection, recovery, admin |
@@ -68,21 +103,22 @@ assertion was changed (D52). `tools/mutation_check.py`: 29 mutations.
 - **Worker election (per request).** Each eligible peer sends a bid (cost from six load
   measurements, plus a random nonce). Winner = lowest `(cost bucket, nonce, node id)`. Only the peer
   that believes it won proposes `Assign`, with the bids as evidence; every replica re-checks it.
-- **Coordinator election (rare).** Raft, written for this project. The coordinator only orders
-  commands; it does not automatically do the work.
+- **Ordering without a coordinator.** A shared log: each slot is decided by single-decree Paxos among
+  the three peers; any peer proposes the next empty slot (two round trips to a majority). Until
+  2026-10-31 this was a Raft coordinator (tag `raft-final`).
 - The winner plans on a thread pool and proposes `Complete(request, attempt, plan)`. It is accepted
   only if the attempt is current and every claimed resource version is unchanged; then the
   resources are leased.
-- **Failure.** A silent peer is suspected after 400 ms, marked ineligible through the log, and its
-  open requests are re-bid as attempt + 1. A late result from the old worker is rejected as stale.
-  Work that is merely overdue (5 s) is offered again by the coordinator alone, which must tell
-  the others (`CallForBids`, or a `Reassign` it proposes for the winner under the baselines; D49).
-- **Recovery.** A returning peer catches up from the coordinator, proves it has applied what the
-  coordinator had committed, and asks to be marked eligible again.
-- Invariants that must survive any change: the Raft core does no I/O; the event loop does no file
-  I/O; the state machine uses no local clock, randomness or floats; nothing is revealed to a peer
-  before it is on disk (entries, term and vote); every replicated command is conditional so a
-  duplicate is harmless.
+- **Failure.** A peer nobody has heard from (`Alive` every 50 ms) for 400 ms is suspected by the
+  others, marked ineligible through the log, and its open requests are re-bid as attempt + 1. A late
+  result from the old worker is rejected as stale. Work that is merely overdue (5 s) is re-bid by
+  every eligible peer except its worker, on its own clock (D74). Nothing has to be elected.
+- **Recovery.** A returning peer catches up from the others' `Alive`, is ready once it has applied
+  what the first peer it heard from had chosen, and asks to be marked eligible again.
+- Invariants that must survive any change: the shared-log core (like the Raft core) does no I/O;
+  the event loop does no file I/O; the state machine uses no local clock, randomness or floats;
+  nothing is revealed to a peer before it is on disk (promises and accepted values); every replicated
+  command is conditional so a duplicate is harmless; no peer has a lasting special role.
 
 ## 4. The machine and how to run things
 
@@ -229,6 +265,13 @@ What Phase 1 already gives Phase 2 (verified in the code):
 - Request IDs with duplicate detection, the multicast client with retry (`src/client.rs`), the
   workload generator, the experiment and figure pipeline, the emulated machines.
 - `ClientOp::GetStatus` shows how a linearizable read is served (Raft read index).
+
+Since 2026-11-01 (D77-D83): the discovery/presence service and claiming are built. Heartbeats do
+not go through the log: each peer keeps a full copy in memory, each row has one writer (its client),
+and the highest `(incarnation, version)` wins (D77). Queries are answered by any peer from its copy
+once settled. Claims are decided by the resource itself (D78). Not built: P2P exchange,
+dissemination, offline support, the reconciliation state. The questions below were written
+before that work and are kept as written.
 
 Design questions to settle with the team before writing code (suggestions, not decisions):
 - **Presence heartbeats through the log are expensive.** Every committed entry costs a disk sync on

@@ -1,0 +1,116 @@
+{
+  "started_unix_s": 1793833979.2544544,
+  "deadline_unix_s": 1793866379.2544544,
+  "predecessor_final_state": {
+    "status": "completed-with-findings",
+    "phase": "finished",
+    "completed": 45,
+    "schedule": {
+      "queued_unix_s": 1793793318.2950344,
+      "predecessor": "/home/cse1/rescuemesh-rs-campaign-20261104-autonomous8h01",
+      "latest_start_unix_s": 1793809008.898068,
+      "max_workload_hours": 5,
+      "absolute_hard_deadline_unix_s": 1793827008.898068,
+      "controller_pid": 1249750,
+      "port": 18201,
+      "planned_trials": 45,
+      "repeats": 3,
+      "rate_targets": [
+        1000,
+        2000,
+        5000,
+        10000,
+        20000
+      ],
+      "arrival_semantics": "aggregate unique application RPC starts across three physical client PCs"
+    },
+    "finished_unix_s": 1793814308.7771091,
+    "storage_audit_returncode": 0
+  },
+  "capacity": [
+    {
+      "host": "10.7.57.146",
+      "reachable": true,
+      "disk_free_bytes": 444037251072,
+      "available_kb": 13914948,
+      "processes": [],
+      "cpu_busy_ticks": 10868324,
+      "cpu_total_ticks": 3391081495,
+      "loadavg": [
+        "0.00",
+        "0.00",
+        "0.00"
+      ]
+    },
+    {
+      "host": "10.7.57.18",
+      "reachable": true,
+      "disk_free_bytes": 908656648192,
+      "available_kb": 12064612,
+      "processes": [],
+      "cpu_busy_ticks": 12852087,
+      "cpu_total_ticks": 3390891982,
+      "loadavg": [
+        "0.02",
+        "0.01",
+        "0.00"
+      ]
+    },
+    {
+      "host": "10.7.57.72",
+      "reachable": true,
+      "disk_free_bytes": 455490297856,
+      "available_kb": 10779104,
+      "processes": [],
+      "cpu_busy_ticks": 16623514,
+      "cpu_total_ticks": 3393138806,
+      "loadavg": [
+        "0.16",
+        "0.04",
+        "0.01"
+      ]
+    },
+    {
+      "host": "10.7.57.215",
+      "reachable": true,
+      "disk_free_bytes": 450495311872,
+      "available_kb": 13739268,
+      "processes": [],
+      "cpu_busy_ticks": 1522161,
+      "cpu_total_ticks": 693446842,
+      "loadavg": [
+        "0.13",
+        "0.03",
+        "0.01"
+      ]
+    },
+    {
+      "host": "10.7.57.225",
+      "reachable": true,
+      "disk_free_bytes": 475226820608,
+      "available_kb": 13522708,
+      "processes": [],
+      "cpu_busy_ticks": 1105059,
+      "cpu_total_ticks": 699883908,
+      "loadavg": [
+        "0.00",
+        "0.00",
+        "0.00"
+      ]
+    },
+    {
+      "host": "10.7.57.21",
+      "reachable": true,
+      "disk_free_bytes": 928128724992,
+      "available_kb": 13371340,
+      "processes": [],
+      "cpu_busy_ticks": 1294382,
+      "cpu_total_ticks": 691049096,
+      "loadavg": [
+        "0.25",
+        "0.09",
+        "0.02"
+      ]
+    }
+  ]
+}

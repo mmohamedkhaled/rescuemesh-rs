@@ -11,7 +11,7 @@ python3 tools/summ.py "$C"
 echo "######## raw-data check of $C"
 python3 tools/verify_run.py --all "$C" | grep -v "^OK " | tail -15
 echo "######## aggregates"
-for e in imbalance failure periodic prevote scale durability; do
+for e in imbalance failure recovery periodic prevote scale durability cpuload; do
   [[ -f $C/$e/runs.csv ]] && target/release/rm-load aggregate --in $C/$e/runs.csv
 done
 echo "######## studies $S"

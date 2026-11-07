@@ -1,0 +1,18 @@
+{
+  "id": "0002-paxos-baseline-r1",
+  "engine": "paxos",
+  "condition": "baseline",
+  "repetition": 1,
+  "scenario": "semantic-history",
+  "workers": 2,
+  "node_flags": [
+    "--snapshot-every",
+    "100"
+  ],
+  "status": "passed",
+  "operations": 56,
+  "negative_control_caught": true,
+  "read_routing": "single-peer",
+  "restart_contract": "Direct after recorded outcomes drain; Raft/Paxos after successful replies",
+  "cleanup_clean": true
+}

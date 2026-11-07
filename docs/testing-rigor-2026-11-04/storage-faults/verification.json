@@ -1,0 +1,36 @@
+{
+  "status": "passed",
+  "results": [
+    {
+      "errno": "EIO",
+      "injected_events": 1,
+      "no_grant_after_storage_error": true,
+      "operation": "write",
+      "status": "passed"
+    },
+    {
+      "errno": "ENOSPC",
+      "injected_events": 1,
+      "no_grant_after_storage_error": true,
+      "operation": "write",
+      "status": "passed"
+    },
+    {
+      "errno": "EIO",
+      "injected_events": 1,
+      "no_grant_after_storage_error": true,
+      "operation": "sync",
+      "status": "passed"
+    },
+    {
+      "errno": "ENOSPC",
+      "injected_events": 1,
+      "no_grant_after_storage_error": true,
+      "operation": "sync",
+      "status": "passed"
+    }
+  ],
+  "source_sha256": "89c35aa555bc7460160b05d190e9559d23568becee29f387bd906e1d883621c1",
+  "binary_sha256": "3c8ac1b4d3433f7c5e2ba853f34c401e4a7b329b210216a2788ec9b15b8c3ad1",
+  "scope": "Scoped Linux write/sync EIO and ENOSPC returns with delivered-event proof and no successful grant. No real disk filled or physical power cut."
+}

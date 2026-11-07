@@ -1,6 +1,7 @@
-//! Server failure and recovery: the coordinator goes silent under load. The other two elect a
-//! new coordinator, mark the silent peer ineligible, give its open work to someone else, and
-//! every request is still answered exactly once. Then the peer returns and catches up.
+//! Server failure and recovery: a peer goes silent under load. There is no coordinator to
+//! replace: the other two keep choosing slots of the shared log between them, mark the silent
+//! peer ineligible, give its open work to someone else, and every request is still answered
+//! exactly once. Then the peer returns, catches up, and is let back in.
 //!
 //!   cargo run --release --example failover
 
@@ -17,8 +18,8 @@ async fn main() {
     let cloud = LocalCloud::start("failover").await;
     let client = cloud.client();
     cloud.offer_resources(&client, 100).await;
-    let old = cloud.statuses().await[0].leader.expect("a coordinator");
-    println!("Coordinator: node {old}");
+    // Any peer will do; silence the one with the most work, as `rm-load --silence-node worker` does.
+    let victim = cloud.statuses().await.iter().max_by_key(|s| s.queue_len).map_or(1, |s| s.id);
 
     // Eight users in a closed loop, 50 requests each.
     let started = Instant::now();
@@ -36,16 +37,13 @@ async fn main() {
         }));
     }
 
-    // While they run, the coordinator stops answering peers and clients for 2.5 s.
+    // While they run, the peer stops answering peers and clients for 2.5 s.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    admin(&cloud.addrs[old as usize - 1], AdminReq::Silence { duration_ms: 2_500 }).await.unwrap();
-    println!("\n+{:>5} ms  node {old} goes silent for 2500 ms", started.elapsed().as_millis());
+    admin(&cloud.addrs[victim as usize - 1], AdminReq::Silence { duration_ms: 2_500 }).await.unwrap();
+    println!("\n+{:>5} ms  node {victim} goes silent for 2500 ms (no coordinator: nothing has to be elected)", started.elapsed().as_millis());
 
-    let st = cloud.wait_until("a new coordinator", |st| st.iter().any(|s| !s.silent && s.leader.map_or(false, |l| l != old))).await;
-    let new = st.iter().find(|s| !s.silent).and_then(|s| s.leader).unwrap();
-    println!("+{:>5} ms  node {new} is the new coordinator", started.elapsed().as_millis());
-    cloud.wait_until("the silent peer to be marked ineligible", |st| st.iter().any(|s| !s.silent && !s.eligible.contains(&old))).await;
-    println!("+{:>5} ms  node {old} is marked ineligible; its open requests are offered again", started.elapsed().as_millis());
+    cloud.wait_until("the silent peer to be marked ineligible", |st| st.iter().any(|s| !s.silent && !s.eligible.contains(&victim))).await;
+    println!("+{:>5} ms  node {victim} is marked ineligible; its open requests are offered again", started.elapsed().as_millis());
     for s in cloud.statuses().await {
         println!("            {}", role_line(&s));
     }
@@ -63,14 +61,13 @@ async fn main() {
     );
 
     let st = cloud.wait_until("the silent peer to return", |st| st.len() == 3 && st.iter().all(|s| !s.silent && s.ready && s.eligible.len() == 3)).await;
-    let back = st.iter().find(|s| s.id == old).unwrap();
+    let back = st.iter().find(|s| s.id == victim).unwrap();
     println!(
-        "+{:>5} ms  node {old} is back: caught up {} entries in {} ms and is eligible again",
+        "+{:>5} ms  node {victim} is back: caught up {} slots in {} ms and is eligible again",
         started.elapsed().as_millis(),
         back.last_recovery_entries,
         back.last_recovery_ms
     );
-    println!("            it did not take the coordinator role back: coordinator is node {:?}", back.leader);
 
     let agree = cloud.replicas_agree().await;
     let st = cloud.statuses().await;

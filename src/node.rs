@@ -1,5 +1,7 @@
-//! A cloud peer. One event loop owns all protocol state: Raft, the replicated
-//! state machine, open bid rounds, and the requests this node is working on.
+//! A cloud peer. One event loop owns all protocol state: the shared log, the
+//! replicated state machine, open bid rounds, and the requests this node is working on.
+//! There is no coordinator: every peer proposes to the log, and every ready peer runs the
+//! periodic jobs (failure suspicion, lease expiry, overdue work, garbage collection, faults).
 //!
 //! Parallelization model:
 //!   - One async task (this loop) handles every message, timer and state change.
@@ -11,9 +13,13 @@
 //!
 //! Request path:
 //!   client --multicast--> all peers --bids--> local winner proposes Assign
-//!   --Raft commit--> winner plans --Raft commit of Complete--> reply to client
+//!   --chosen in the shared log--> winner plans --Complete chosen--> reply to client
+//!
+//! In directory mode (`--resources directory`, design log D82) the winner plans from its copy of the
+//! directory, claims every resource of the plan from its owner, and proposes `CompleteClaimed` only
+//! once all are granted. The directory itself never goes through the log (D77).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -23,15 +29,22 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
+use crate::directory::claim::{ClaimRound, RoundConfig, RoundState};
+use crate::directory::msg::{ClaimMsg, Claimer, DirMsg, RefuseReason, ResourceRef};
+use crate::directory::net::ClaimNet;
+use crate::directory::{Applied, DirConfig, Directory, Notice};
 use crate::loadmon::LoadMon;
 use crate::net::{self, Chaos, MsgClass, NetStats, PeerNet, ReplyTx};
-use crate::planner::{self, World, WorldView};
-use crate::raft::storage::{Storage, WalStorage};
-use crate::raft::{Apply, Out, Raft, RaftConfig, RaftEvent};
+use crate::paxos::storage::{Storage, WalStorage};
+use crate::paxos::{Apply, Out, Paxos, PaxosConfig, PaxosEvent, PaxosMsg};
+use crate::planner::{self, ResView, World, WorldView};
 use crate::select;
 use crate::sm::StateMachine;
 use crate::types::*;
 use crate::util::{now_ms, now_us, Clock, FirstSeen, SplitMix64};
+
+mod direct;
+use direct::{Confirmed, DReq};
 
 /// How often an unapplied command is sent again, and how many times.
 const CMD_RETRY_MS: u64 = 150;
@@ -42,11 +55,76 @@ const MAX_ROUNDS: u32 = 40;
 const MAX_CONFLICT_RETRIES: u32 = 3;
 /// Longest the loop works on queued events before it must tick and flush.
 const BATCH_BUDGET: Duration = Duration::from_millis(10);
-const LEADER_DUTY_MS: u64 = 50;
+/// How often every ready peer runs the periodic jobs the coordinator used to run.
+const DUTY_MS: u64 = 50;
 const PING_MS: u64 = 500;
 const SAMPLE_MS: u64 = 200;
+/// A peer proposes `Gc` if none has been applied for this long plus a second per node ID.
 const GC_MS: u64 = 5_000;
 const WAITER_TTL_MS: u64 = 120_000;
+/// Status reads and resource offers: the peer of rank r acts after r times this.
+const RANK_DELAY_MS: u64 = 100;
+/// How often the directory copy deletes rows whose clients have gone quiet.
+const DIR_EXPIRE_MS: u64 = 250;
+/// Directory mode: the random wait before planning again after a refused claim.
+const REPLAN_BACKOFF_MS: (u64, u64) = (10, 60);
+
+/// Where a worker finds the resources it plans with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceSource {
+    /// In the replicated state, offered with `OfferResource` and leased by `Complete` (Phase 1).
+    Cloud,
+    /// In the directory: resource clients publish themselves, and each one grants its own claims (D82).
+    Directory,
+}
+
+impl ResourceSource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ResourceSource::Cloud => "cloud",
+            ResourceSource::Directory => "directory",
+        }
+    }
+}
+
+impl std::str::FromStr for ResourceSource {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "cloud" => Ok(ResourceSource::Cloud),
+            "directory" | "dir" => Ok(ResourceSource::Directory),
+            _ => Err(format!("unknown resource source {s} (cloud or directory)")),
+        }
+    }
+}
+
+/// Directory mode: whether the shared log records `Started` and `Taken` (design log D84-). Nobody waits
+/// for either; `Off` exists only to measure what recording costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordMode {
+    Background,
+    Off,
+}
+
+impl RecordMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RecordMode::Background => "background",
+            RecordMode::Off => "off",
+        }
+    }
+}
+
+impl std::str::FromStr for RecordMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "background" | "on" => Ok(RecordMode::Background),
+            "off" | "none" => Ok(RecordMode::Off),
+            _ => Err(format!("unknown record mode {s} (background or off)")),
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct NodeConfig {
@@ -57,25 +135,30 @@ pub struct NodeConfig {
     pub fsync: bool,
     /// Planner threads.
     pub workers: usize,
-    pub election_min_ms: u64,
-    pub election_max_ms: u64,
-    pub heartbeat_ms: u64,
-    pub pre_vote: bool,
-    pub check_quorum: bool,
-    /// Take a snapshot after this many applied entries.
+    /// Take a snapshot after this many applied slots.
     pub snapshot_every: u64,
-    /// Log entries kept behind a snapshot for peers that are only slightly behind.
+    /// Chosen slots kept behind a snapshot for peers that are only slightly behind.
     pub keep_tail: u64,
     /// How long to wait for the other peers' bids.
     pub bid_window_ms: u64,
     /// How long to wait for an assignment to commit before bidding again.
     pub assign_timeout_ms: u64,
-    /// A peer that has not acknowledged the coordinator for this long is suspected.
+    /// A peer this node has not heard from for this long is suspected.
     pub suspect_ms: u64,
     /// Measure whole-machine CPU instead of this process only.
     pub system_cpu: bool,
     /// Where to write the JSON-lines event log.
     pub event_log: Option<PathBuf>,
+    /// Where workers find resources (design log D82).
+    pub resources: ResourceSource,
+    /// The directory's timers (design log D80). Clients must use the same heartbeat.
+    pub dir_heartbeat_ms: u64,
+    pub dir_expiry_ms: u64,
+    /// Directory mode: a plan is proposed only if at least this much of its leases is left, on this
+    /// node's count; at most half the lease (D82).
+    pub claim_margin_ms: u64,
+    /// Directory mode: record `Started` and `Taken` in the shared log, or not (D84-).
+    pub record: RecordMode,
 }
 
 impl NodeConfig {
@@ -86,11 +169,6 @@ impl NodeConfig {
             data_dir,
             fsync: true,
             workers: 2,
-            election_min_ms: 150,
-            election_max_ms: 300,
-            heartbeat_ms: 50,
-            pre_vote: true,
-            check_quorum: true,
             snapshot_every: 20_000,
             keep_tail: 2_000,
             bid_window_ms: 20,
@@ -98,6 +176,11 @@ impl NodeConfig {
             suspect_ms: 400,
             system_cpu: false,
             event_log: None,
+            resources: ResourceSource::Cloud,
+            dir_heartbeat_ms: 2_000,
+            dir_expiry_ms: 6_000,
+            claim_margin_ms: 500,
+            record: RecordMode::Background,
         }
     }
 }
@@ -105,6 +188,8 @@ impl NodeConfig {
 struct Job {
     request: RequestId,
     attempt: u32,
+    /// Set when the job is no longer this node's (design log D84-): the planner stops early.
+    cancel: Arc<AtomicBool>,
 }
 
 /// What a worker thread needs to compute one plan.
@@ -133,6 +218,8 @@ pub enum Event {
         attempt: u32,
         plan: Plan,
         service_us: u64,
+        /// The planner stopped early because the job was cancelled; `plan` is empty.
+        cancelled: bool,
     },
     /// The log writer thread finished a sync request.
     Synced {
@@ -140,6 +227,28 @@ pub enum Event {
         micros: u64,
     },
     Shutdown,
+    /// A directory message from a client: its own row, or a query.
+    Dir {
+        msg: DirMsg,
+        reply: ReplyTx,
+    },
+    /// A resource's answer to one of this node's claims.
+    Claim(ClaimMsg),
+    /// The client took this plan (design log D84-). Acknowledged on `reply`.
+    Take {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+        reply: ReplyTx,
+    },
+    /// The client had already taken another plan when this server's arrived; this names that plan.
+    NotTaken {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
 }
 
 /// One bidding round for one attempt at one request.
@@ -154,8 +263,8 @@ struct Round {
     won: bool,
     /// When this node made its bid in the current round.
     bid_at: Option<Instant>,
-    /// Opened by the coordinator because the work has been assigned for too long. The other
-    /// peers do not know about such a round unless they are told.
+    /// Opened because the work has been assigned for too long (every eligible peer but the
+    /// worker opens it on its own clock).
     overdue: bool,
     deadline: u64,
     fallback_at: u64,
@@ -175,6 +284,28 @@ struct MyJob {
     submitted: Option<u64>,
     /// When the bid that won this job was made (for the bid-age measurement).
     bid_at: Option<Instant>,
+    /// Directory mode: the resources of the view the planner was given, by index (`ResView::id`).
+    refs: Vec<ResourceRef>,
+    /// Directory mode: plans made for this attempt, and resources refused to it (left out next time).
+    plans: u32,
+    skip: BTreeSet<ResourceRef>,
+    /// Directory mode: when the latest view was read from the directory, on this node's clock.
+    view_ms: u64,
+    /// Shared with the planner thread running this job; set to stop it (design log D84-).
+    cancel: Arc<AtomicBool>,
+    /// Directory mode: the plan as sent to the client, once it has been sent, with the resources it holds
+    /// (`claimed[i]` is `plan.items[i]`).
+    sent: Option<(Plan, Vec<ResourceRef>)>,
+}
+
+/// Directory mode: one plan's claims, from the first claim until the log decides.
+struct Claiming {
+    round: ClaimRound,
+    plan: Plan,
+    claimed: Vec<ResourceRef>,
+    started: Instant,
+    /// `CompleteClaimed` has been submitted; the round waits for the log.
+    proposed: bool,
 }
 
 struct PendingCmd {
@@ -183,10 +314,20 @@ struct PendingCmd {
     tries: u32,
 }
 
+/// Client operations that the peers take in turn (see `rank`).
+enum Delayed {
+    Offer(ResourceSpec),
+    Read(RequestId, ReplyTx),
+    /// Directory mode: record the client's choice in the log if nobody has yet (design log D90).
+    Taken {
+        worker: NodeId,
+        attempt: u32,
+        plan: Plan,
+    },
+}
+
 #[derive(Default)]
 struct Counters {
-    elections_started: u64,
-    times_leader: u64,
     jobs_done: u64,
     jobs_stale: u64,
     jobs_conflict: u64,
@@ -198,10 +339,18 @@ struct Counters {
     slow_fsyncs: u64,
     /// Client requests and bids dropped while this node was catching up.
     shed: u64,
-    leader_losses: u64,
-    last_leaderless_ms: u64,
     bid_age_us: u64,
     bid_age_n: u64,
+    // Directory mode (design log D84-); see `NodeStatus` for their meaning.
+    late_bids: u64,
+    late_bid_stops: u64,
+    already_taken_replies: u64,
+    rebids_after_suspicion: u64,
+    wrong_suspicions: u64,
+    jobs_cancelled: u64,
+    accept_conflicts: u64,
+    takes: u64,
+    not_taken_in: u64,
 }
 
 /// JSON-lines event log. Lines are handed to a writer thread: a file write can
@@ -239,7 +388,7 @@ impl EventLog {
 pub struct Node {
     cfg: NodeConfig,
     clock: Clock,
-    raft: Raft,
+    paxos: Paxos,
     out: Out,
     sm: StateMachine,
     net: PeerNet,
@@ -263,11 +412,13 @@ pub struct Node {
     work_seen: FirstSeen<RequestId>,
     lease_seen: FirstSeen<ResourceId>,
     next_sweep: u64,
+    /// Status reads waiting for their barrier: sequence number of the `Noop` -> (request, target, reply).
     reads: HashMap<u64, (RequestId, RequestId, ReplyTx)>,
-    next_token: u64,
+    /// Reads and offers waiting for this node's turn: `(due, request, what)`.
+    delayed: Vec<(u64, RequestId, Delayed)>,
 
-    /// Entries at or below this index were already in the log at startup; their
-    /// side effects (starting work, going silent) belong to a previous life.
+    /// Slots at or below this were already chosen at startup; their side effects
+    /// (starting work, going silent) belong to a previous life.
     boot_floor: Index,
     silent_until: Option<u64>,
     rejoined_at: u64,
@@ -278,26 +429,64 @@ pub struct Node {
     next_duty: u64,
     next_ping: u64,
     next_sample: u64,
+    /// Propose `Gc` at this time unless one is applied first.
     next_gc: u64,
     next_fault: u64,
+    /// When a `FaultInject` last took effect, on this node's clock (0: never).
+    last_fault_ok: u64,
     next_eligible_try: u64,
     expire_inflight: Option<u64>,
     suspect_at: HashMap<NodeId, u64>,
+    /// When this node last heard anything from each peer, on its own clock.
+    last_heard: HashMap<NodeId, u64>,
     ping_seq: u64,
     ping_open: HashMap<NodeId, (u64, bool)>,
-    leaderless_since: Option<u64>,
 
     counters: Counters,
     log: EventLog,
+
+    /// This node's copy of the directory (design log D77), in memory only.
+    dir: Directory,
+    next_dir_expire: u64,
+    claim_net: ClaimNet,
+    /// Directory mode: the claims of the plan this node is working on, per request.
+    claiming: HashMap<RequestId, Claiming>,
+    /// Rounds that are over, kept until their leases have ended: a late grant to a failed round is
+    /// released, a repeated grant to an accepted one is left alone. `(drop at, round)`.
+    closed_rounds: Vec<(u64, ClaimRound)>,
+    /// Plans waiting for their backoff: `(due, request, attempt)`.
+    replans: Vec<(u64, RequestId, u32)>,
+    claim_counters: ClaimCounters,
+
+    /// Directory mode without the log in the request path (`direct.rs`, design log D84-): requests not
+    /// yet confirmed, this server's own records of confirmed ones, the peers it suspects (since when,
+    /// on its own clock), and which peers have said they are ready.
+    dreqs: HashMap<RequestId, DReq>,
+    confirmed: HashMap<RequestId, Confirmed>,
+    suspected: HashMap<NodeId, u64>,
+    peer_ready: HashMap<NodeId, bool>,
+    /// Peer messages sent by the directory-mode code, kept for the tests to read.
+    #[cfg(test)]
+    outbox: Vec<(NodeId, PeerMsg)>,
 }
 
-/// Keep-alive traffic goes first (see `Node::run`). Forwarded commands are load, not keep-alive:
-/// a retry covers one that waits too long.
-fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<Event>) {
+/// Keep-alive traffic goes first (see `Node::run`): the shared log (including `Alive` and
+/// catch-up), pings, disk reports, the control plane. Bids, client requests and finished plans
+/// are load.
+fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<Event>, direct: bool) {
     let urgent = match &ev {
-        Event::Peer(_, PeerMsg::Raft(_) | PeerMsg::Ping { .. } | PeerMsg::Pong { .. }) => true,
+        // In directory mode nobody waits for the log (design log D90): only what keeps peers alive and
+        // brings a returning peer up to date goes first; the Paxos phases wait behind the load.
+        Event::Peer(_, PeerMsg::Paxos(m)) => !direct || keeps_alive(m),
+        Event::Peer(_, PeerMsg::Ping { .. } | PeerMsg::Pong { .. }) => true,
         Event::Admin(..) | Event::JobStart { .. } | Event::Synced { .. } | Event::Shutdown => true,
-        Event::Peer(_, PeerMsg::Bid(_) | PeerMsg::CallForBids { .. } | PeerMsg::Forward(_)) | Event::Client { .. } | Event::JobDone { .. } => false,
+        Event::Peer(_, PeerMsg::Bid(_)) | Event::Client { .. } | Event::JobDone { .. } => false,
+        // A claim's lease is already running at the resource, so its answer does not wait.
+        Event::Claim(_) => true,
+        // Directory rows, heartbeats, queries and tables between servers are load.
+        Event::Peer(_, PeerMsg::Dir(_)) | Event::Dir { .. } => false,
+        // The client's choice of plan, and a peer's answer that it already knows it, are client traffic.
+        Event::Take { .. } | Event::NotTaken { .. } | Event::Peer(_, PeerMsg::AlreadyTaken { .. }) => false,
     };
     if urgent {
         high.push(ev);
@@ -306,10 +495,24 @@ fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<
     }
 }
 
+/// The shared-log messages that stay urgent in directory mode: liveness and catch-up.
+fn keeps_alive(m: &PaxosMsg) -> bool {
+    matches!(m, PaxosMsg::Alive { .. } | PaxosMsg::CatchUp { .. } | PaxosMsg::Slots { .. } | PaxosMsg::Snapshot { .. } | PaxosMsg::Compacted { .. })
+}
+
 /// What a node that is still catching up may drop: new work it cannot take anyway.
 /// Status queries are kept, and so is everything in the urgent class.
 fn sheddable(ev: &Event) -> bool {
-    matches!(ev, Event::Client { op: ClientOp::SubmitIncident(_) | ClientOp::OfferResource(_), .. } | Event::Peer(_, PeerMsg::Bid(_) | PeerMsg::CallForBids { .. }))
+    matches!(ev, Event::Client { op: ClientOp::SubmitIncident(_) | ClientOp::OfferResource(_), .. } | Event::Peer(_, PeerMsg::Bid(_)))
+}
+
+/// This node's turn for a client operation that one peer is enough for: its position in an
+/// order of the peers drawn from the request ID. The order changes with every request, so no
+/// peer is special; rank 0 acts at once, the others only if it has not after their delay.
+fn rank(id: RequestId, me: NodeId, nodes: &[NodeId]) -> usize {
+    let key = |n: NodeId| (crate::util::mix(id.client ^ crate::util::mix(id.seq) ^ n as u64), n);
+    let mine = key(me);
+    nodes.iter().filter(|n| **n != me && key(**n) < mine).count()
 }
 
 /// Entries between snapshots for one node: a tenth longer per node ID, so that the peers do
@@ -386,19 +589,16 @@ impl Node {
         all.push(cfg.id);
         all.sort_unstable();
 
-        let mut rc = RaftConfig::new(cfg.id, peers);
-        rc.election_min_ms = cfg.election_min_ms;
-        rc.election_max_ms = cfg.election_max_ms;
-        rc.heartbeat_ms = cfg.heartbeat_ms;
-        rc.pre_vote = cfg.pre_vote;
-        rc.check_quorum = cfg.check_quorum;
-        rc.keep_tail = cfg.keep_tail;
+        let mut pc = PaxosConfig::new(cfg.id, peers.clone());
+        pc.keep_tail = cfg.keep_tail;
         let synced_tx = events_tx.clone();
         let on_synced = Box::new(move |ticket, micros| {
             let _ = synced_tx.send(Event::Synced { ticket, micros });
         });
-        let storage: Box<dyn Storage> = Box::new(WalStorage::open(cfg.data_dir.join("raft"), cfg.fsync, on_synced)?);
-        let (raft, restore) = Raft::new(rc, storage, clock.ms(), now_us());
+        let storage: Box<dyn Storage> = Box::new(WalStorage::open(cfg.data_dir.join("paxos"), cfg.fsync, on_synced)?);
+        let (mut paxos, restore) = Paxos::new(pc, storage, clock.ms(), now_us());
+        // A (re)started node is not caught up until it has heard from a peer.
+        paxos.rejoin();
         let sm = match restore {
             Some((_, data)) => StateMachine::restore(&data),
             None => StateMachine::new(&all),
@@ -415,14 +615,19 @@ impl Node {
         };
 
         let now = clock.ms();
+        let answers = events_tx.clone();
+        let claim_net = ClaimNet::new(Arc::new(move |m| drop(answers.send(Event::Claim(m)))), silent.clone(), stats.clone());
+        let dir = Directory::new(DirConfig { heartbeat_ms: cfg.dir_heartbeat_ms, expiry_ms: cfg.dir_expiry_ms, ..DirConfig::default() }, now);
         let node = Node {
             mon: LoadMon::new(cfg.workers as u32, cfg.system_cpu),
             rng: SplitMix64::from_time(cfg.id as u64),
-            boot_floor: raft.last_index(),
+            boot_floor: paxos.last_chosen(),
             log: EventLog::open(cfg.id, file),
+            last_heard: peers.iter().map(|p| (*p, now)).collect(),
+            next_gc: now + GC_MS + cfg.id as u64 * 1_000,
             cfg,
             clock,
-            raft,
+            paxos,
             out: Out::default(),
             sm,
             net,
@@ -442,7 +647,7 @@ impl Node {
             lease_seen: FirstSeen::new(),
             next_sweep: now + GC_MS,
             reads: HashMap::new(),
-            next_token: 0,
+            delayed: Vec::new(),
             silent_until: None,
             rejoined_at: now,
             rejoin_applied: 0,
@@ -451,15 +656,27 @@ impl Node {
             next_duty: now,
             next_ping: now,
             next_sample: now,
-            next_gc: now + GC_MS,
             next_fault: 0,
+            last_fault_ok: 0,
             next_eligible_try: 0,
             expire_inflight: None,
             suspect_at: HashMap::new(),
             ping_seq: 0,
             ping_open: HashMap::new(),
-            leaderless_since: None,
             counters: Counters::default(),
+            dir,
+            next_dir_expire: now,
+            claim_net,
+            claiming: HashMap::new(),
+            closed_rounds: Vec::new(),
+            replans: Vec::new(),
+            claim_counters: ClaimCounters::default(),
+            dreqs: HashMap::new(),
+            confirmed: HashMap::new(),
+            suspected: HashMap::new(),
+            peer_ready: HashMap::new(),
+            #[cfg(test)]
+            outbox: Vec::new(),
         };
         Ok((node, tasks))
     }
@@ -482,13 +699,21 @@ fn worker_loop(rx: Arc<Mutex<std::sync::mpsc::Receiver<Job>>>, events: mpsc::Unb
             return;
         }
         let Ok(Some(input)) = input.recv() else { continue };
+        crate::trace::event(job.request, "planner.start", || serde_json::json!({"attempt":job.attempt,"effort":input.effort}));
         let started = Instant::now();
-        let plan = planner::plan(&world, &input.view, job.request, &input.spec, input.effort);
-        if now_ms() < slow.1.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(slow.0.load(Ordering::Relaxed)));
+        let plan = planner::plan_until(&world, &input.view, job.request, &input.spec, input.effort, &job.cancel);
+        if plan.is_some() && now_ms() < slow.1.load(Ordering::Relaxed) {
+            // The artificial delay is part of the plan's time, and is cut short like the plan itself.
+            let until = Instant::now() + Duration::from_millis(slow.0.load(Ordering::Relaxed));
+            while Instant::now() < until && !job.cancel.load(Ordering::Relaxed) {
+                std::thread::sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_millis(5)));
+            }
         }
         let service_us = started.elapsed().as_micros() as u64;
-        if events.send(Event::JobDone { request: job.request, attempt: job.attempt, plan, service_us }).is_err() {
+        let cancelled = plan.is_none() || job.cancel.load(Ordering::Relaxed);
+        crate::trace::event(job.request, "planner.finish", || serde_json::json!({"attempt":job.attempt,"service_us":service_us,"cancelled":cancelled,"priority":plan.as_ref().map(|p| p.priority),"unmet":plan.as_ref().map(|p| p.unmet.len())}));
+        let done = Event::JobDone { request: job.request, attempt: job.attempt, plan: plan.unwrap_or_default(), service_us, cancelled };
+        if events.send(done).is_err() {
             return;
         }
     }
@@ -503,28 +728,35 @@ impl Node {
         self.silent.load(Ordering::Relaxed)
     }
 
-    /// Allowed to take new work: reachable, caught up, and eligible in replicated state.
+    /// Allowed to take new work: reachable, caught up, and eligible in replicated state. In directory
+    /// mode also with a settled copy of the directory, which may otherwise be missing resources.
     fn can_serve(&self) -> bool {
-        !self.is_silent() && self.ready && self.sm.is_eligible(self.id())
+        if self.direct() {
+            // Directory mode decides nothing through the log, so the log's eligibility does not gate work
+            // (design log D88): caught up, not silent, with a settled copy of the directory.
+            return !self.is_silent() && self.ready && self.dir.is_settled(self.clock.ms());
+        }
+        !self.is_silent() && self.ready && self.sm.is_eligible(self.id()) && (self.cfg.resources == ResourceSource::Cloud || self.dir.is_settled(self.clock.ms()))
     }
 
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Event>) {
         let mut tick = tokio::time::interval(Duration::from_millis(5));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        self.log.write("start", serde_json::json!({ "last_index": self.raft.last_index(), "term": self.raft.term() }));
-        // Events that wait their turn. Protocol traffic that keeps the cluster alive (Raft messages,
-        // pings, disk reports, planner hand-offs) is handled first; client requests, bids and finished
-        // plans wait here when the loop is saturated. Otherwise a busy coordinator that is also
-        // catching a peer up answers heartbeats late, is declared dead, and the cluster flaps.
+        self.log.write("start", serde_json::json!({ "applied": self.paxos.applied_index(), "last_chosen": self.paxos.last_chosen() }));
+        // Events that wait their turn. Protocol traffic that keeps the cluster alive (the shared
+        // log, pings, disk reports, planner hand-offs) is handled first; client requests, bids and
+        // finished plans wait here when the loop is saturated. Otherwise a busy peer that is also
+        // catching another one up answers late, is suspected, and work moves for no reason.
         let mut low: std::collections::VecDeque<Event> = std::collections::VecDeque::new();
         let mut last_backlog_log = 0u64;
+        let direct = self.direct();
         loop {
             let mut high: Vec<Event> = Vec::new();
             if low.is_empty() {
                 tokio::select! {
                     ev = rx.recv() => {
                         let Some(ev) = ev else { return };
-                        route(ev, &mut high, &mut low);
+                        route(ev, &mut high, &mut low, direct);
                     }
                     _ = tick.tick() => {}
                 }
@@ -534,13 +766,13 @@ impl Node {
             }
             for _ in 0..50_000 {
                 match rx.try_recv() {
-                    Ok(ev) => route(ev, &mut high, &mut low),
+                    Ok(ev) => route(ev, &mut high, &mut low, direct),
                     Err(_) => break,
                 }
             }
             // A node that is still catching up cannot take work, and the other peers hold the
             // same client requests. Queueing them here only delays its own recovery.
-            if !self.ready && !self.raft.is_leader() && !low.is_empty() {
+            if !self.ready && !low.is_empty() {
                 let before = low.len();
                 low.retain(|ev| !sheddable(ev));
                 self.counters.shed += (before - low.len()) as u64;
@@ -571,46 +803,40 @@ impl Node {
             self.on_tick();
             let ticked = started.elapsed();
             self.pump();
-            // A slow iteration delays heartbeats and can trigger elections, so it is worth recording.
+            // A slow iteration delays the shared log and can look like a failure, so it is worth recording.
             let total = started.elapsed();
             if total.as_millis() >= 50 {
-                self.log.write("slow_loop", serde_json::json!({ "ms": total.as_millis() as u64, "tick_ms": ticked.as_millis() as u64, "applied": self.raft.applied_index() }));
+                self.log.write("slow_loop", serde_json::json!({ "ms": total.as_millis() as u64, "tick_ms": ticked.as_millis() as u64, "applied": self.paxos.applied_index() }));
             }
         }
     }
 
-    /// Drive Raft to quiescence: replicate, send, apply, and repeat while applying produces more work.
-    /// Disk writes happen on the log writer thread, so nothing here blocks.
+    /// Drive the shared log to quiescence: send, apply, and repeat while applying produces more
+    /// work. Disk writes happen on the log writer thread, so nothing here blocks.
     fn pump(&mut self) {
         loop {
-            let now = self.clock.ms();
-            self.raft.replicate(now, &mut self.out);
-            self.raft.flush(&mut self.out);
-            self.raft.replicate(now, &mut self.out);
+            self.paxos.flush(&mut self.out);
             let out = std::mem::take(&mut self.out);
-            if out.msgs.is_empty() && out.applies.is_empty() && out.events.is_empty() && out.reads.is_empty() {
+            if out.msgs.is_empty() && out.applies.is_empty() && out.events.is_empty() {
                 break;
             }
             for (to, m) in out.msgs {
-                self.net.send(to, PeerMsg::Raft(m));
+                self.net.send(to, PeerMsg::Paxos(m));
             }
             for ev in out.events {
-                self.on_raft_event(ev);
+                self.on_paxos_event(ev);
             }
             for a in out.applies {
                 self.on_apply(a);
             }
-            for (token, _) in out.reads {
-                self.on_read_ready(token);
-            }
         }
-        // Peers apply the same entries, so with one threshold they would all rewrite their logs at
-        // the same moment and every commit would wait. Each node is offset by a tenth per ID.
-        if self.raft.applied_index() >= self.raft.snapshot_index() + snapshot_interval(self.cfg.snapshot_every, self.id()) {
+        // Peers apply the same slots, so with one threshold they would all rewrite their logs at
+        // the same moment and every slot would wait. Each node is offset by a tenth per ID.
+        if self.paxos.applied_index() >= self.paxos.snapshot_index() + snapshot_interval(self.cfg.snapshot_every, self.id()) {
             let t = Instant::now();
             let data = self.sm.snapshot();
             let (bytes, encode_ms) = (data.len(), t.elapsed().as_millis() as u64);
-            self.raft.compact(self.sm.applied, data);
+            self.paxos.compact(self.sm.applied, data);
             self.log.write("snapshot", serde_json::json!({ "index": self.sm.applied, "bytes": bytes, "encode_ms": encode_ms }));
         }
     }
@@ -618,29 +844,18 @@ impl Node {
     fn on_event(&mut self, ev: Event) {
         let now = self.clock.ms();
         match ev {
-            Event::Peer(from, msg) => match msg {
-                PeerMsg::Raft(m) => self.raft.handle(from, m, now, &mut self.out),
-                PeerMsg::Bid(b) => self.on_bid(b),
-                PeerMsg::CallForBids { request, attempt, round } => {
-                    if self.join_round(request, attempt, round) {
-                        self.try_decide(request, false);
-                    }
+            Event::Peer(from, msg) => {
+                // Anything from a peer shows it is alive (failure detection, `duties`).
+                self.last_heard.insert(from, now);
+                if self.direct() {
+                    self.d_heard(from, now);
                 }
-                PeerMsg::Forward(cmd) => {
-                    // Only the coordinator orders commands; a misdirected forward is dropped and retried by its origin.
-                    let _ = self.raft.propose(cmd);
-                }
-                PeerMsg::Ping { seq, sent_us } => self.net.send(from, PeerMsg::Pong { seq, sent_us }),
-                PeerMsg::Pong { seq, sent_us } => {
-                    self.mon.record_rtt(from, now_us().saturating_sub(sent_us));
-                    if let Some(p) = self.ping_open.get_mut(&from) {
-                        if p.0 == seq {
-                            p.1 = true;
-                        }
-                    }
-                }
+                self.on_peer(from, msg, now);
+            }
+            Event::Client { id, op, reply } => {
+                crate::trace::event(id, "ipc.node_dequeued", || serde_json::json!({"node":self.id(),"queue":self.mon.queue.load(Ordering::Relaxed)}));
+                self.on_client(id, op, reply);
             },
-            Event::Client { id, op, reply } => self.on_client(id, op, reply),
             Event::Admin(req, reply) => self.on_admin(req, reply),
             Event::JobStart { request, attempt, reply } => {
                 let input = self.job_input(request, attempt);
@@ -657,9 +872,18 @@ impl Node {
                 }
                 let _ = reply.send(input);
             }
-            Event::JobDone { request, attempt, plan, service_us } => self.on_job_done(request, attempt, plan, service_us),
+            Event::JobDone { request, attempt, plan, service_us, cancelled } => {
+                if cancelled {
+                    // Stopped because the job is no longer this node's: its partial time says nothing
+                    // about the service time, and its result is discarded.
+                    self.mon.queue.fetch_sub(1, Ordering::Relaxed);
+                    self.counters.jobs_cancelled += 1;
+                } else {
+                    self.on_job_done(request, attempt, plan, service_us);
+                }
+            }
             Event::Synced { ticket, micros } => {
-                // A slow disk delays commits without any protocol fault, so make it visible.
+                // A slow disk delays the log without any protocol fault, so make it visible.
                 if micros >= 100_000 {
                     self.log.write("slow_fsync", serde_json::json!({ "ms": micros / 1000 }));
                     self.counters.slow_fsyncs += 1;
@@ -667,9 +891,54 @@ impl Node {
                 if micros > 0 {
                     self.mon.record_fsync(micros);
                 }
-                self.raft.on_synced(ticket, micros, &mut self.out);
+                self.paxos.on_synced(ticket, micros, &mut self.out);
             }
             Event::Shutdown => {}
+            Event::Dir { msg, reply } => self.on_dir(msg, &reply, now),
+            Event::Claim(msg) => self.on_claim_answer(msg),
+            Event::Take { request, worker, attempt, plan, reply } => {
+                // Every mode acknowledges; in cloud mode the log has decided already, so nothing changes.
+                self.counters.takes += 1;
+                self.stats.add(MsgClass::ClientOut, 0);
+                let _ = reply.send(NodeReply::TakeAck { request });
+                if self.direct() {
+                    self.d_confirm(request, worker, attempt, plan, direct::Source::Client);
+                }
+            }
+            Event::NotTaken { request, worker, attempt, plan } => {
+                self.counters.not_taken_in += 1;
+                if self.direct() {
+                    self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
+                }
+            }
+        }
+    }
+
+    fn on_peer(&mut self, from: NodeId, msg: PeerMsg, now: u64) {
+        match msg {
+            PeerMsg::Paxos(m) => {
+                if let PaxosMsg::Alive { ready, .. } = &m {
+                    self.peer_ready.insert(from, *ready);
+                }
+                self.paxos.handle(from, m, now, &mut self.out)
+            }
+            PeerMsg::Bid(b) if self.direct() => self.d_on_bid(from, b),
+            PeerMsg::Bid(b) => self.on_bid(b),
+            PeerMsg::Ping { seq, sent_us } => self.net.send(from, PeerMsg::Pong { seq, sent_us }),
+            PeerMsg::Pong { seq, sent_us } => {
+                self.mon.record_rtt(from, now_us().saturating_sub(sent_us));
+                if let Some(p) = self.ping_open.get_mut(&from) {
+                    if p.0 == seq {
+                        p.1 = true;
+                    }
+                }
+            }
+            PeerMsg::Dir(m) => self.on_dir_peer(from, m, now),
+            PeerMsg::AlreadyTaken { request, worker, attempt, plan } => {
+                if self.direct() {
+                    self.d_confirm(request, worker, attempt, plan, direct::Source::Peer);
+                }
+            }
         }
     }
 
@@ -677,7 +946,7 @@ impl Node {
     // Commands
     // -----------------------------------------------------------------------
 
-    /// Send a command for ordering and keep retrying until this node sees it applied.
+    /// Send a command to the shared log and keep retrying until this node sees it applied.
     /// Every command is conditional, so a duplicate caused by a retry is harmless.
     fn submit(&mut self, kind: CmdKind) -> u64 {
         self.next_seq += 1;
@@ -688,18 +957,27 @@ impl Node {
         seq
     }
 
-    fn dispatch(&mut self, cmd: &Command) {
-        if self.raft.is_leader() {
-            let _ = self.raft.propose(cmd.clone());
-        } else if let Some(leader) = self.raft.leader() {
-            self.net.send(leader, PeerMsg::Forward(cmd.clone()));
+    /// Hand a command to this node's proposer. A node that is not caught up, or silent, proposes
+    /// nothing of its own; the command waits in `pending`. The proposer ignores a command that it
+    /// already holds, so a retry does not queue it twice.
+    fn dispatch(&mut self, cmd: &Command) -> bool {
+        if !self.ready || self.is_silent() {
+            return false;
         }
+        self.paxos.propose(cmd.clone());
+        true
     }
 
     fn retry_pending(&mut self, now: u64) {
         let due: Vec<u64> = self.pending.iter().filter(|(_, p)| p.retry_at <= now).map(|(s, _)| *s).collect();
+        let can_propose = self.ready && !self.is_silent();
         for seq in due {
             let p = self.pending.get_mut(&seq).unwrap();
+            if !can_propose {
+                // Waiting to be caught up does not use up the command's tries.
+                p.retry_at = now + CMD_RETRY_MS;
+                continue;
+            }
             p.tries += 1;
             if p.tries > CMD_MAX_TRIES {
                 self.pending.remove(&seq);
@@ -722,7 +1000,11 @@ impl Node {
         let e = match a {
             Apply::Snapshot(index, data) => {
                 self.sm = StateMachine::restore(&data);
-                self.rounds.clear();
+                // In directory mode the log decides nothing about this node's rounds and claims (D90);
+                // in cloud mode a round's assignment may be in the snapshot.
+                if !self.direct() {
+                    self.rounds.clear();
+                }
                 self.boot_floor = self.boot_floor.max(index);
                 self.log.write("snapshot_installed", serde_json::json!({ "index": index, "bytes": data.len() }));
                 return;
@@ -730,11 +1012,23 @@ impl Node {
             Apply::Entry(e) => e,
         };
         let outcome = self.sm.apply(e.index, &e.cmd);
+        let traced_request = match &e.cmd.kind {
+            CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } => Some(*request),
+            _ => None,
+        };
+        if let Some(request) = traced_request {
+            crate::trace::event(request, "agreement.applied", || serde_json::json!({"node":self.id(),"index":e.index,"outcome":format!("{outcome:?}")}));
+        }
         let mine = e.cmd.origin == self.id();
         if mine {
             self.pending.remove(&e.cmd.seq);
             if self.expire_inflight == Some(e.cmd.seq) {
                 self.expire_inflight = None;
+            }
+            // A status read's barrier: everything chosen before the read arrived is applied now.
+            if let Some((id, target, reply)) = self.reads.remove(&e.cmd.seq) {
+                let state = self.sm.request_state(target);
+                self.send_reply(&reply, id, OpResult::Status(state));
             }
         }
         let live = e.index > self.boot_floor;
@@ -801,6 +1095,26 @@ impl Node {
                     _ => {}
                 }
             }
+            // Proposed only by the build before design log D84 (directory mode through the log); this build
+            // applies it from older logs and proposes `Taken` instead.
+            CmdKind::CompleteClaimed { request, attempt, .. } => {
+                let my_attempt = self.my_jobs.get(request).map(|j| j.attempt);
+                match outcome {
+                    Outcome::Ok | Outcome::Duplicate => {
+                        self.my_jobs.remove(request);
+                        self.rounds.remove(request);
+                        self.reply_done(*request);
+                    }
+                    Outcome::Stale if mine && my_attempt == Some(*attempt) => {
+                        self.my_jobs.remove(request);
+                        self.counters.jobs_stale += 1;
+                    }
+                    Outcome::Rejected if mine => {
+                        self.log.write("claimed_plan_rejected", serde_json::json!({ "request": request.to_string(), "attempt": attempt }));
+                    }
+                    _ => {}
+                }
+            }
             CmdKind::OfferResource { request, .. } => {
                 if let Some((resource, _)) = self.sm.offers.get(request).copied() {
                     self.reply(*request, OpResult::ResourceOffered { resource });
@@ -809,8 +1123,9 @@ impl Node {
             CmdKind::MarkIneligible { node } => {
                 if outcome == Outcome::Ok {
                     self.log.write("ineligible", serde_json::json!({ "peer": node }));
-                    if *node != me {
-                        // Work held by the suspected peer goes back out for bids.
+                    if *node != me && !self.direct() {
+                        // Work held by the suspected peer goes back out for bids. (In directory mode
+                        // each server does this on its own suspicion, D88.)
                         for (request, attempt) in self.sm.assigned_to(*node) {
                             self.start_round(request, attempt + 1, Some(*node), false);
                         }
@@ -825,10 +1140,11 @@ impl Node {
             }
             CmdKind::FaultInject { fault_id, victim, duration_ms } => {
                 if outcome == Outcome::Ok {
+                    self.last_fault_ok = self.clock.ms();
                     self.log.write("fault_agreed", serde_json::json!({ "fault_id": fault_id, "victim": victim, "duration_ms": duration_ms }));
-                    // Obey only a live decision: entries replayed after a restart (`live`) or while
+                    // Obey only a live decision: slots replayed after a restart (`live`) or while
                     // catching up (`ready`) describe a window that has already passed. The duration
-                    // counts from now, not from the coordinator's timestamp, so clocks that disagree
+                    // counts from now, not from the proposer's timestamp, so clocks that disagree
                     // between machines cannot shorten, stretch or cancel the fault.
                     if *victim == me && live && self.ready {
                         self.begin_silence(*duration_ms);
@@ -841,51 +1157,32 @@ impl Node {
                     self.next_fault = 0;
                 }
             }
-            CmdKind::Noop | CmdKind::ExpireLeases { .. } | CmdKind::Gc { .. } => {}
+            CmdKind::Gc { .. } => {
+                // Someone collected garbage; this node's own turn moves on.
+                self.next_gc = self.clock.ms() + GC_MS + self.id() as u64 * 1_000;
+            }
+            CmdKind::Noop | CmdKind::ExpireLeases { .. } => {}
+            CmdKind::Started { .. } => {}
+            CmdKind::Taken { request, attempt, worker, plan, .. } => {
+                if outcome == Outcome::Conflict {
+                    self.counters.accept_conflicts += 1;
+                    self.log.write("accept_conflict", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "worker": worker }));
+                }
+                // A server that missed the client's `Take` learns the outcome here (a returning one, too).
+                if self.direct() && outcome == Outcome::Ok && !self.confirmed.contains_key(request) {
+                    self.d_confirm(*request, *worker, *attempt, plan.clone(), direct::Source::Log);
+                }
+            }
         }
     }
 
-    fn on_raft_event(&mut self, ev: RaftEvent) {
-        let now = self.clock.ms();
+    fn on_paxos_event(&mut self, ev: PaxosEvent) {
         match ev {
-            RaftEvent::ElectionStarted { term, pre_vote } => {
-                if !pre_vote {
-                    self.counters.elections_started += 1;
-                }
-                self.log.write("election_started", serde_json::json!({ "term": term, "pre_vote": pre_vote, "silent": self.is_silent() }));
-            }
-            RaftEvent::BecameLeader { term, waited_ms } => {
-                self.counters.times_leader += 1;
-                self.suspect_at.clear();
-                self.next_fault = 0;
-                self.log.write("became_leader", serde_json::json!({ "term": term, "waited_ms": waited_ms }));
-            }
-            RaftEvent::SteppedDown { term } => {
-                // Reads waiting for a leadership check will not get one from this node any more;
-                // the client's retry reaches the new coordinator.
-                self.reads.clear();
-                self.log.write("stepped_down", serde_json::json!({ "term": term }));
-            }
-            RaftEvent::LeaderChanged { leader, term } => match leader {
-                // Time without a coordinator is measured only while this node is up: a silenced
-                // node's own silence is not a coordinator gap (it would count up to 20 s).
-                None if !self.is_silent() => self.leaderless_since = Some(now),
-                None => {}
-                Some(l) => {
-                    let gap = self.leaderless_since.take().map(|t| now - t);
-                    if let Some(ms) = gap {
-                        self.counters.leader_losses += 1;
-                        self.counters.last_leaderless_ms = ms;
-                    }
-                    self.log.write("leader", serde_json::json!({ "leader": l, "term": term, "leaderless_ms": gap }));
-                    // Commands that were waiting for a coordinator go to the new one now, not at
-                    // their next retry, which can be most of a retry period away.
-                    for p in self.pending.values_mut() {
-                        p.retry_at = now;
-                    }
-                }
-            },
-            RaftEvent::SnapshotInstalled { .. } => {}
+            PaxosEvent::GapFill { slot } => self.log.write("gap_fill", serde_json::json!({ "slot": slot })),
+            PaxosEvent::Amnesic => self.log.write("amnesic", serde_json::json!({})),
+            PaxosEvent::VotingResumed { min_round } => self.log.write("voting_resumed", serde_json::json!({ "min_round": min_round })),
+            // Logged by `on_apply` as `snapshot_installed`.
+            PaxosEvent::SnapshotInstalled { .. } => {}
         }
     }
 
@@ -895,6 +1192,7 @@ impl Node {
 
     fn on_client(&mut self, id: RequestId, op: ClientOp, reply: ReplyTx) {
         match op {
+            ClientOp::SubmitIncident(spec) if self.direct() => self.d_submit(id, spec, reply),
             ClientOp::SubmitIncident(spec) => {
                 if let Some(rec) = self.sm.requests.get(&id) {
                     if let Some(done) = &rec.done {
@@ -917,19 +1215,59 @@ impl Node {
                     return;
                 }
                 self.add_waiter(id, reply, None);
-                // A light write needs no worker election; the coordinator orders it directly.
-                if self.raft.is_leader() && !self.is_silent() {
+                // A light write needs no worker election. One peer submitting it is enough, so the
+                // peers take turns by rank; a second copy is a duplicate the state machine ignores.
+                self.schedule(id, Delayed::Offer(spec));
+            }
+            // A node that is not caught up does not answer reads (its state may be old); that is
+            // decided when its turn comes (`run_delayed`).
+            ClientOp::GetStatus(target) => {
+                // Directory mode answers from this server's own record first (design log D90).
+                if let Some((worker, attempt, _)) = self.direct().then(|| self.d_outcome(target)).flatten() {
+                    self.send_reply(&reply, id, OpResult::Status(RequestState::Completed { worker, attempt }));
+                    return;
+                }
+                self.schedule(id, Delayed::Read(target, reply))
+            }
+        }
+    }
+
+    /// Queue a client operation for this node's turn (`rank`), and run it at once if that is now.
+    fn schedule(&mut self, id: RequestId, op: Delayed) {
+        let now = self.clock.ms();
+        let due = now + RANK_DELAY_MS * rank(id, self.id(), &self.sm.nodes) as u64;
+        self.delayed.push((due, id, op));
+        self.run_delayed(now);
+    }
+
+    fn run_delayed(&mut self, now: u64) {
+        if self.delayed.is_empty() {
+            return;
+        }
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed).into_iter().partition(|d| d.0 <= now);
+        self.delayed = wait;
+        for (_, id, op) in due {
+            // Not caught up, or silent: neither reads nor offers (the other peers take them).
+            if !self.ready || self.is_silent() {
+                continue;
+            }
+            match op {
+                // Another peer's copy was applied first: nothing to do.
+                Delayed::Offer(_) if self.sm.offers.contains_key(&id) => {}
+                Delayed::Offer(spec) => {
                     self.submit(CmdKind::OfferResource { request: id, spec });
                 }
-            }
-            ClientOp::GetStatus(target) => {
-                if self.raft.is_leader() && !self.is_silent() {
-                    self.next_token += 1;
-                    let token = self.next_token;
-                    let now = self.clock.ms();
-                    if self.raft.read_index(token, now, &mut self.out).is_ok() {
-                        self.reads.insert(token, (id, target, reply));
-                    }
+                // A linearizable read: a no-op through the log is the barrier. The answer goes
+                // out when it is applied (`on_apply`), from state that includes everything
+                // chosen before the read arrived.
+                // Another server's copy of the record was applied first: nothing to do.
+                Delayed::Taken { .. } if self.sm.requests.get(&id).is_some_and(|r| r.done.is_some()) => {}
+                Delayed::Taken { worker, attempt, plan } => {
+                    self.submit(CmdKind::Taken { request: id, attempt, worker, plan, claimed: Vec::new() });
+                }
+                Delayed::Read(target, reply) => {
+                    let seq = self.submit(CmdKind::Noop);
+                    self.reads.insert(seq, (id, target, reply));
                 }
             }
         }
@@ -950,6 +1288,7 @@ impl Node {
         if self.is_silent() {
             return;
         }
+        crate::trace::event(id, "ipc.reply_queued", || serde_json::json!({"node":self.id(),"result":match &result { OpResult::Plan{worker,attempt,..} => serde_json::json!({"kind":"plan","worker":worker,"attempt":attempt}), OpResult::Status(_) => serde_json::json!({"kind":"status"}), _ => serde_json::json!({"kind":"resource"}) }}));
         self.stats.add(MsgClass::ClientOut, 0);
         let _ = to.send(NodeReply::Response { id, node: self.id(), result });
     }
@@ -971,15 +1310,6 @@ impl Node {
         let Some(done) = &rec.done else { return };
         let result = OpResult::Plan { plan: done.plan.clone(), worker: rec.worker, attempt: rec.attempt };
         self.reply(id, result);
-    }
-
-    fn on_read_ready(&mut self, token: u64) {
-        // Leadership was confirmed by a majority after the read arrived, and this
-        // node has applied everything up to the read index, so the answer is current.
-        if let Some((id, target, reply)) = self.reads.remove(&token) {
-            let state = self.sm.request_state(target);
-            self.send_reply(&reply, id, OpResult::Status(state));
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -1025,17 +1355,9 @@ impl Node {
         r.fallback_at = now + assign_timeout;
         if let Some(entry) = bid {
             r.bids.insert(me, entry.clone());
-            let msg = Bid { request, attempt: r.attempt, round: r.round, entry };
+            let msg = Bid { request, attempt: r.attempt, round: r.round, entry, exclude: None };
             for (peer, _) in &self.cfg.peers {
                 self.net.send(*peer, PeerMsg::Bid(msg.clone()));
-            }
-        } else if r.overdue && policy == Policy::Metric {
-            // The others learn of a round from its first bid. The coordinator opened this one and
-            // cannot bid in it (the overdue work is its own, or its queue is full), so it says so;
-            // otherwise nobody else would ever bid and the work would stay where it is.
-            let msg = PeerMsg::CallForBids { request, attempt: r.attempt, round: r.round };
-            for (peer, _) in &self.cfg.peers {
-                self.net.send(*peer, msg.clone());
             }
         }
         self.try_decide(request, policy != Policy::Metric);
@@ -1127,11 +1449,11 @@ impl Node {
         };
         self.rounds.get_mut(&request).unwrap().decided = true;
         if winner != Some(me) || !self.can_serve() {
-            // The baselines exchange no messages, so the other peers do not know about a round the
-            // coordinator opened for overdue work, and the winner would never propose itself. The
-            // coordinator proposes for it; every replica checks the choice against replicated
-            // state as it does for any assignment.
-            if let Some(worker) = winner.filter(|w| *w != me && overdue && policy != Policy::Metric && attempt > 1 && self.raft.is_leader()) {
+            // The baselines exchange no messages, so the winner of an overdue round may not have
+            // opened it yet. Every peer that sees the work overdue proposes the reassignment for
+            // the winner; every replica checks the choice against replicated state as it does for
+            // any assignment, and a second copy is stale.
+            if let Some(worker) = winner.filter(|w| *w != me && overdue && policy != Policy::Metric && attempt > 1) {
                 self.submit(CmdKind::Reassign { request, old_attempt: attempt - 1, worker, selection });
             }
             return;
@@ -1171,16 +1493,31 @@ impl Node {
     // -----------------------------------------------------------------------
 
     fn enqueue(&mut self, request: RequestId, attempt: u32, bid_at: Option<Instant>) {
-        let conflicts = self.my_jobs.get(&request).filter(|j| j.attempt == attempt).map_or(0, |j| j.conflicts);
-        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at });
+        let prev = self.my_jobs.remove(&request).filter(|j| j.attempt == attempt);
+        let conflicts = prev.as_ref().map_or(0, |j| j.conflicts);
+        let (plans, skip) = prev.map_or((0, BTreeSet::new()), |j| (j.plans, j.skip));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None });
+        crate::trace::event(request, "ipc.planner_queued", || serde_json::json!({"node":self.id(),"attempt":attempt,"queue_before":self.mon.queue.load(Ordering::Relaxed)}));
         self.mon.queue.fetch_add(1, Ordering::Relaxed);
-        let _ = self.job_tx.send(Job { request, attempt });
+        let _ = self.job_tx.send(Job { request, attempt, cancel });
     }
 
     /// Snapshot for a job that is about to run, or `None` if the job is no longer ours.
     fn job_input(&mut self, request: RequestId, attempt: u32) -> Option<JobInput> {
         if self.my_jobs.get(&request).map(|j| j.attempt) != Some(attempt) {
             return None;
+        }
+        if self.direct() {
+            // Still this node's? Not if it was stopped (a cheaper late bid, another plan taken) or the
+            // outcome is known (design log D91). The incident comes from the client's multicast.
+            let spec = self.incident_spec(request);
+            if self.my_jobs[&request].cancel.load(Ordering::Relaxed) || self.d_outcome(request).is_some() || spec.is_none() {
+                self.my_jobs.remove(&request);
+                return None;
+            }
+            let view = self.dir_view(request);
+            return Some(JobInput { spec: spec.unwrap(), view, effort: self.sm.config.plan_effort });
         }
         let rec = self.sm.requests.get(&request)?;
         if rec.done.is_some() || rec.attempt != attempt || rec.worker != self.id() {
@@ -1195,12 +1532,16 @@ impl Node {
 
     fn on_job_done(&mut self, request: RequestId, attempt: u32, plan: Plan, service_us: u64) {
         self.mon.queue.fetch_sub(1, Ordering::Relaxed);
-        self.mon.record_service(service_us);
+        self.mon.record_service(service_us, self.clock.ms());
         if self.my_jobs.get(&request).map(|j| j.attempt) != Some(attempt) {
             self.counters.jobs_stale += 1;
             return;
         }
         self.counters.jobs_done += 1;
+        if self.cfg.resources == ResourceSource::Directory {
+            self.claim_plan(request, attempt, plan);
+            return;
+        }
         let now = self.clock.ms();
         for it in &plan.items {
             self.tentative.insert(it.resource, (request, now));
@@ -1236,6 +1577,241 @@ impl Node {
     }
 
     // -----------------------------------------------------------------------
+    // The directory (design log D77)
+    // -----------------------------------------------------------------------
+
+    fn on_dir(&mut self, msg: DirMsg, reply: &ReplyTx, now: u64) {
+        match msg {
+            DirMsg::Update(u) => {
+                if let Applied::Invalid(why) = self.dir.apply(&u, now) {
+                    // Counted in the copy's stats; the first ones are worth a line in the log.
+                    if self.dir.stats.invalid <= 10 {
+                        self.log.write("dir_invalid", serde_json::json!({ "client": u.id(), "why": why }));
+                    }
+                }
+                for n in self.dir.take_notices() {
+                    let Notice::DuplicateRegistration { id, kept, other } = n;
+                    self.log.write("dir_duplicate", serde_json::json!({ "client": id, "kept": kept, "other": other }));
+                }
+            }
+            // Only a settled copy answers: one that may be missing clients stays quiet, and the
+            // client takes another server's answer.
+            DirMsg::Query { qid, query } => {
+                if self.is_silent() || !self.dir.is_settled(now) {
+                    return;
+                }
+                let answer = DirMsg::QueryResult { qid, server: self.id(), rows: self.dir.query(&query) };
+                self.stats.add(MsgClass::DirOut, bincode::serialized_size(&answer).unwrap_or(0) as usize + 4);
+                let _ = reply.send(NodeReply::Dir(answer));
+            }
+            // Messages between servers, or from a server to a client, are not taken from a client.
+            DirMsg::QueryResult { .. } | DirMsg::SnapshotReq | DirMsg::SnapshotReply(_) => {}
+        }
+    }
+
+    fn on_dir_peer(&mut self, from: NodeId, msg: DirMsg, now: u64) {
+        match msg {
+            DirMsg::SnapshotReq => self.net.send(from, PeerMsg::Dir(DirMsg::SnapshotReply(self.dir.snapshot(now)))),
+            DirMsg::SnapshotReply(snap) => {
+                let taken = self.dir.restore(&snap, now);
+                self.log.write("dir_restored", serde_json::json!({ "from": from, "rows": snap.rows.len(), "taken": taken, "now_rows": self.dir.len() }));
+            }
+            DirMsg::Update(_) | DirMsg::Query { .. } | DirMsg::QueryResult { .. } => {}
+        }
+    }
+
+    /// Directory mode: the planner's input, from this node's copy. Resources this node is claiming
+    /// or holds for any request, and those refused to this request, are left out. A resource's
+    /// `ResView::id` is its index in the job's `refs`.
+    fn dir_view(&mut self, request: RequestId) -> WorldView {
+        let mut busy: BTreeSet<ResourceRef> = self.claiming.values().flat_map(|c| c.round.items().copied()).collect();
+        busy.extend(self.closed_rounds.iter().filter(|(_, r)| r.state() == RoundState::Held).flat_map(|(_, r)| r.items().copied()));
+        let skip = self.my_jobs.get(&request).map(|j| &j.skip);
+        let free: Vec<_> = self.dir.free_resources().into_iter().filter(|f| !busy.contains(&f.item) && !skip.is_some_and(|s| s.contains(&f.item))).collect();
+        let resources = free.iter().enumerate().map(|(i, f)| ResView { id: i as ResourceId, kind: f.kind, zone: f.zone, quantity: f.quantity, version: f.version }).collect();
+        let now = self.clock.ms();
+        if let Some(job) = self.my_jobs.get_mut(&request) {
+            job.refs = free.iter().map(|f| f.item).collect();
+            job.view_ms = now;
+        }
+        WorldView { now_ms: now_ms(), resources, hazard: self.sm.hazard.clone(), zone_load: self.sm.zone_load.clone() }
+    }
+
+    /// Directory mode: claim every resource of the plan from its owner. The plan goes to the log only
+    /// once all of them are granted (`check_round`).
+    fn claim_plan(&mut self, request: RequestId, attempt: u32, mut plan: Plan) {
+        let Some(job) = self.my_jobs.get_mut(&request) else { return };
+        job.plans += 1;
+        let plan_no = job.plans;
+        let claimed: Vec<ResourceRef> = plan.items.iter().filter_map(|it| job.refs.get(it.resource as usize).copied()).collect();
+        if claimed.len() != plan.items.len() {
+            // The planner named a resource that was not in its view; plan again.
+            self.replan(request, attempt);
+            return;
+        }
+        // In the log and in the answer to the client, an item names its owner; `claimed` has the item.
+        for (it, r) in plan.items.iter_mut().zip(&claimed) {
+            it.resource = r.owner;
+        }
+        if claimed.is_empty() {
+            // Nothing to claim (nothing free, or nothing needed): the plan goes to the client as it is.
+            self.d_send_plan(request, attempt, plan, claimed);
+            return;
+        }
+        let (round, sends) = ClaimRound::start(request, attempt, plan_no, Claimer::Server(self.id()), &claimed, RoundConfig::default(), self.clock.ms());
+        self.claim_counters.rounds += 1;
+        self.claiming.insert(request, Claiming { round, plan, claimed, started: Instant::now(), proposed: false });
+        self.send_claims(sends);
+    }
+
+    /// Send claims and releases to each resource's address, from this node's copy of the directory.
+    /// A claim for an owner the copy does not hold cannot be sent, and counts as refused.
+    fn send_claims(&mut self, msgs: Vec<ClaimMsg>) {
+        let mut unknown = Vec::new();
+        for m in msgs {
+            if matches!(m, ClaimMsg::Release { .. }) {
+                self.claim_counters.releases += 1;
+            }
+            match self.dir.get(m.item().owner).map(|row| row.addr.clone()) {
+                Some(addr) => self.claim_net.send(&addr, m),
+                None => {
+                    if let ClaimMsg::Claim { item, request, attempt, plan, .. } = m {
+                        unknown.push(ClaimMsg::Refused { item, request, attempt, plan, reason: RefuseReason::NoSuchItem, version: 0, held_for_ms: 0 });
+                    }
+                }
+            }
+        }
+        for answer in unknown {
+            self.on_claim_answer(answer);
+        }
+    }
+
+    fn on_claim_answer(&mut self, msg: ClaimMsg) {
+        let (request, attempt, plan) = match &msg {
+            ClaimMsg::Granted { request, attempt, plan, .. } | ClaimMsg::Refused { request, attempt, plan, .. } => (*request, *attempt, *plan),
+            ClaimMsg::Claim { .. } | ClaimMsg::Release { .. } => return,
+        };
+        let of = |r: &ClaimRound| (r.request, r.attempt, r.plan) == (request, attempt, plan);
+        let releases = if let Some(c) = self.claiming.get_mut(&request).filter(|c| of(&c.round)) {
+            c.round.on_answer(&msg)
+        } else if let Some((_, r)) = self.closed_rounds.iter_mut().find(|(_, r)| of(r)) {
+            r.on_answer(&msg)
+        } else if let ClaimMsg::Granted { item, .. } = msg {
+            // No round of this node's asked for it any more: a grant nobody counts on is given back.
+            vec![ClaimMsg::Release { item, request, attempt, plan, claimer: Claimer::Server(self.id()) }]
+        } else {
+            Vec::new()
+        };
+        self.send_claims(releases);
+        self.check_round(request);
+    }
+
+    fn tick_claims(&mut self, now: u64) {
+        if !self.replans.is_empty() {
+            let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.replans).into_iter().partition(|r| r.0 <= now);
+            self.replans = wait;
+            for (_, request, attempt) in due {
+                if self.my_jobs.get(&request).map(|j| j.attempt) == Some(attempt) {
+                    self.enqueue(request, attempt, None);
+                }
+            }
+        }
+        let ids: Vec<RequestId> = self.claiming.keys().copied().collect();
+        for request in ids {
+            let out = self.claiming.get_mut(&request).map_or(Vec::new(), |c| c.round.tick(now));
+            self.send_claims(out);
+            self.check_round(request);
+        }
+    }
+
+    /// A round has every grant or has failed. With every grant and at least the margin of the lease
+    /// left, the plan goes to the log; with less, or after a refusal, the node plans again.
+    fn check_round(&mut self, request: RequestId) {
+        let Some(c) = self.claiming.get(&request) else { return };
+        if c.proposed {
+            return;
+        }
+        let (attempt, now) = (c.round.attempt, self.clock.ms());
+        match c.round.state() {
+            RoundState::Claiming | RoundState::Released => {}
+            RoundState::Held => {
+                self.claim_counters.held += 1;
+                self.claim_counters.claim_us += c.started.elapsed().as_micros() as u64;
+                let left = c.round.held_until().unwrap_or(0).saturating_sub(now);
+                let margin = self.cfg.claim_margin_ms.min(self.sm.config.lease_ms / 2);
+                if left >= margin {
+                    // Every resource is held, with time to spare: the plan goes straight to the client
+                    // (design log D86). Nothing is proposed to the log first.
+                    let c = self.claiming.get_mut(&request).unwrap();
+                    c.proposed = true;
+                    let (plan, claimed) = (c.plan.clone(), c.claimed.clone());
+                    self.d_send_plan(request, attempt, plan, claimed);
+                } else {
+                    // The client could take the plan after the leases have ended: give them back.
+                    self.claim_counters.too_late += 1;
+                    self.close_round(request, now);
+                    self.replan(request, attempt);
+                }
+            }
+            RoundState::Failed => {
+                self.claim_counters.failed += 1;
+                let refusals = c.round.refusals();
+                let read_ago = self.my_jobs.get(&request).map_or(0, |j| now.saturating_sub(j.view_ms));
+                for r in &refusals {
+                    match r.reason {
+                        RefuseReason::Held => {
+                            self.claim_counters.refused_held += 1;
+                            // The holder had it before this node read the directory: the copy was behind.
+                            if r.held_for_ms > read_ago {
+                                self.claim_counters.refused_stale += 1;
+                            } else {
+                                self.claim_counters.refused_contest += 1;
+                            }
+                        }
+                        RefuseReason::Superseded => self.claim_counters.refused_superseded += 1,
+                        RefuseReason::NoSuchItem => self.claim_counters.refused_unknown += 1,
+                    }
+                }
+                if let Some(job) = self.my_jobs.get_mut(&request) {
+                    job.skip.extend(refusals.iter().map(|r| r.item));
+                }
+                // The round has released its other items already.
+                self.close_round(request, now);
+                if refusals.iter().any(|r| r.reason == RefuseReason::Superseded) {
+                    // An owner has seen a newer attempt of this request: this one stops (design log D89).
+                    self.d_stop(request, "superseded");
+                } else {
+                    self.replan(request, attempt);
+                }
+            }
+        }
+    }
+
+    /// Release whatever the round may still hold and keep it for late answers.
+    fn close_round(&mut self, request: RequestId, now: u64) {
+        let Some(mut c) = self.claiming.remove(&request) else { return };
+        let out = c.round.release_all();
+        self.send_claims(out);
+        self.closed_rounds.push((now + 2 * self.sm.config.lease_ms, c.round));
+    }
+
+    /// Plan again after a small random wait, at most `MAX_CONFLICT_RETRIES` times (as for a conflict
+    /// in cloud mode, D50); after that commit a plan that claims nothing and escalates.
+    fn replan(&mut self, request: RequestId, attempt: u32) {
+        let Some(job) = self.my_jobs.get(&request).filter(|j| j.attempt == attempt) else { return };
+        if job.plans <= MAX_CONFLICT_RETRIES {
+            self.claim_counters.replans += 1;
+            let due = self.clock.ms() + self.rng.range(REPLAN_BACKOFF_MS.0, REPLAN_BACKOFF_MS.1);
+            self.replans.push((due, request, attempt));
+            return;
+        }
+        self.claim_counters.escalations += 1;
+        let Some(spec) = self.incident_spec(request) else { return };
+        let plan = Plan { priority: spec.severity as u32 * 10_000, unmet: planner::requirements(spec.category, spec.severity), actions: vec![Action::Escalate], ..Plan::default() };
+        self.d_send_plan(request, attempt, plan, Vec::new());
+    }
+
+    // -----------------------------------------------------------------------
     // Failure simulation and recovery
     // -----------------------------------------------------------------------
 
@@ -1245,8 +1821,9 @@ impl Node {
         self.silent_until = Some(now.saturating_add(duration_ms));
         self.ready = false;
         self.rounds.clear();
-        self.leaderless_since = None;
-        self.log.write("silent_start", serde_json::json!({ "duration_ms": duration_ms, "was_leader": self.raft.is_leader() }));
+        // Reads waiting here are answered by the other peers; the client retries.
+        self.reads.clear();
+        self.log.write("silent_start", serde_json::json!({ "duration_ms": duration_ms }));
     }
 
     fn end_silence(&mut self) {
@@ -1254,43 +1831,52 @@ impl Node {
         self.silent.store(false, Ordering::Relaxed);
         self.silent_until = None;
         self.rejoined_at = now;
-        self.rejoin_applied = self.raft.applied_index();
+        self.rejoin_applied = self.paxos.applied_index();
         self.recovery_pending = true;
-        self.log.write("silent_end", serde_json::json!({ "applied": self.rejoin_applied, "term": self.raft.term() }));
+        self.paxos.rejoin();
+        // Nothing was heard during the silence because nothing was listened to: start the
+        // suspicion clocks afresh rather than suspect every peer at once.
+        for t in self.last_heard.values_mut() {
+            *t = now;
+        }
+        self.suspected.clear();
+        // The directory copy missed every update during the silence. It answers no query and takes
+        // no work (directory mode) for one heartbeat; meanwhile it takes in the peers' tables
+        // (design log D77, D83). Merging both is safe, since no key goes down.
+        self.dir.mark_behind(now);
+        for (peer, _) in &self.cfg.peers {
+            self.net.send(*peer, PeerMsg::Dir(DirMsg::SnapshotReq));
+        }
+        self.log.write("silent_end", serde_json::json!({ "applied": self.rejoin_applied }));
     }
 
-    /// A returning node may not take work until it has heard from the current
-    /// coordinator and applied everything the coordinator had committed.
+    /// A returning node may not take work until it has heard from a peer and applied
+    /// everything that peer had chosen at that moment (that peer and this one are a majority).
     fn check_ready(&mut self, now: u64) {
-        if self.ready || self.is_silent() {
-            return;
-        }
-        let caught_up = if self.raft.is_leader() {
-            self.raft.committed_in_term()
-        } else {
-            self.raft.leader().is_some() && self.raft.last_leader_contact() > self.rejoined_at && self.raft.applied_index() >= self.raft.leader_commit_seen()
-        };
-        if !caught_up {
+        if self.ready || self.is_silent() || !self.paxos.caught_up() {
             return;
         }
         self.ready = true;
         let ms = now - self.rejoined_at;
+        let applied = self.paxos.applied_index();
         self.counters.recoveries += 1;
         self.counters.last_recovery_ms = ms;
-        self.counters.last_recovery_entries = self.raft.applied_index().saturating_sub(self.rejoin_applied);
+        self.counters.last_recovery_entries = applied.saturating_sub(self.rejoin_applied);
         self.log.write(
             "recovered",
             serde_json::json!({
                 "recovery_ms": ms,
-                "entries_replayed": self.raft.applied_index().saturating_sub(self.rejoin_applied),
-                "applied": self.raft.applied_index(),
+                "entries_replayed": applied.saturating_sub(self.rejoin_applied),
+                "applied": applied,
                 "after_silence": self.recovery_pending,
                 "shed": self.counters.shed,
             }),
         );
         self.recovery_pending = false;
-        // Pick up any open work that was assigned to us and that we are not already doing.
-        for (request, attempt) in self.sm.assigned_to(self.id()) {
+        // Pick up any open work that was assigned to us and that we are not already doing. (Directory
+        // mode: the log assigns nothing; the others re-bid what this node held, D88.)
+        let assigned = if self.direct() { Vec::new() } else { self.sm.assigned_to(self.id()) };
+        for (request, attempt) in assigned {
             if self.my_jobs.get(&request).map(|j| j.attempt) != Some(attempt) {
                 self.enqueue(request, attempt, None);
             }
@@ -1303,13 +1889,27 @@ impl Node {
 
     fn on_tick(&mut self) {
         let now = self.clock.ms();
-        self.raft.tick(now, &mut self.out);
         if matches!(self.silent_until, Some(t) if now >= t) {
             self.end_silence();
         }
+        // Only a caught-up node that is not silent proposes its own commands or fills gaps; any
+        // node votes.
+        self.paxos.set_active(self.ready && !self.is_silent());
+        self.paxos.tick(now, &mut self.out);
         self.check_ready(now);
         self.retry_pending(now);
+        self.run_delayed(now);
         self.scan_rounds(now);
+        if self.direct() {
+            self.d_scan(now);
+        }
+        if now >= self.next_dir_expire {
+            self.next_dir_expire = now + DIR_EXPIRE_MS;
+            self.dir.expire(now);
+        }
+        if !self.is_silent() {
+            self.tick_claims(now);
+        }
 
         // Ask to be let back in once caught up (also clears an agreed fault that was never detected).
         let me = self.id();
@@ -1322,6 +1922,7 @@ impl Node {
         if now >= self.next_sample {
             self.next_sample = now + SAMPLE_MS;
             self.mon.sample_cpu();
+            self.mon.fade_idle_service(now);
         }
         if now >= self.next_ping {
             self.next_ping = now + PING_MS;
@@ -1334,9 +1935,9 @@ impl Node {
             }
         }
         if now >= self.next_duty {
-            self.next_duty = now + LEADER_DUTY_MS;
-            if self.raft.is_leader() && self.raft.committed_in_term() && !self.is_silent() {
-                self.leader_duties(now);
+            self.next_duty = now + DUTY_MS;
+            if self.ready && !self.is_silent() {
+                self.duties(now);
             }
             self.waiters.retain(|_, w| now < w.since + WAITER_TTL_MS);
             if now >= self.next_sweep {
@@ -1346,22 +1947,31 @@ impl Node {
                 self.lease_seen.retain(|id| sm.resources.get(id).map_or(false, |r| r.lease.is_some()));
             }
             self.tentative.retain(|_, (_, t)| now < *t + 10_000);
+            self.closed_rounds.retain(|(until, _)| now < *until);
         }
     }
 
-    /// Periodic work done only by the current coordinator. Each item only
-    /// proposes a conditional command; the decision itself is made by the log.
-    fn leader_duties(&mut self, now: u64) {
+    /// The periodic jobs a coordinator used to do, now done by every ready, non-silent peer.
+    /// Each only proposes a conditional command, so copies from several peers are harmless; the
+    /// offsets and turns below only keep the number of copies down.
+    fn duties(&mut self, now: u64) {
         let wall = now_ms();
+        let me = self.id();
 
-        // Failure detection: a timeout is a suspicion, not proof. A wrongly
-        // suspected peer simply asks to be marked eligible again.
-        let peers: Vec<NodeId> = self.cfg.peers.iter().map(|p| p.0).collect();
+        // Failure detection: a peer this node has heard nothing from (not even `Alive`) for
+        // `suspect_ms` is suspected. A timeout is a suspicion, not proof: a wrongly suspected
+        // peer asks to be marked eligible again.
+        // Directory mode acts on each server's own suspicion, re-bids at once and needs no agreement;
+        // it also times overdue work from its own decisions (`direct.rs`, design log D88).
+        if self.direct() {
+            self.d_duties(now);
+        }
+        let peers: Vec<NodeId> = if self.direct() { Vec::new() } else { self.cfg.peers.iter().map(|p| p.0).collect() };
         for p in peers {
             if !self.sm.is_eligible(p) {
                 continue;
             }
-            let quiet = now.saturating_sub(self.raft.last_ack_ms(p));
+            let quiet = now.saturating_sub(self.last_heard.get(&p).copied().unwrap_or(self.rejoined_at));
             if quiet > self.cfg.suspect_ms && now >= self.suspect_at.get(&p).copied().unwrap_or(0) {
                 self.suspect_at.insert(p, now + 1_000);
                 self.log.write("suspect", serde_json::json!({ "peer": p, "quiet_ms": quiet }));
@@ -1370,45 +1980,60 @@ impl Node {
         }
 
         // Lease expiry. A lease runs for `lease_ms` from when this node saw it granted, on this
-        // node's clock; the timestamp inside the lease was written by the worker's clock. (A node
-        // that learns of a lease late, from a snapshot or after a restart, counts from then.)
+        // node's clock (a node that learns of a lease late counts from then). The worker whose plan
+        // holds the lease expires it; the others step in only after twice as long.
         if self.expire_inflight.is_none() {
             let lease_ms = self.sm.config.lease_ms;
             let lease_seen = &mut self.lease_seen;
-            let items: Vec<(ResourceId, u64)> =
-                self.sm.resources.values().filter(|r| r.lease.is_some()).filter(|r| lease_seen.age(r.id, r.version, now) >= lease_ms).map(|r| (r.id, r.version)).collect();
+            let sm = &self.sm;
+            let holder = |r: &Resource| r.lease.as_ref().and_then(|l| sm.requests.get(&l.request)).map(|q| q.worker);
+            let items: Vec<(ResourceId, u64)> = sm
+                .resources
+                .values()
+                .filter(|r| r.lease.is_some())
+                .filter(|r| lease_seen.age(r.id, r.version, now) >= if holder(r) == Some(me) { lease_ms } else { 2 * lease_ms })
+                .map(|r| (r.id, r.version))
+                .collect();
             if !items.is_empty() {
                 self.expire_inflight = Some(self.submit(CmdKind::ExpireLeases { items }));
             }
         }
 
-        // Work that has been assigned for too long is offered to the other peers. Measured the
-        // same way: from when this node saw the assignment.
-        let timeout = self.sm.config.work_timeout_ms;
-        let open: Vec<(RequestId, u32, NodeId)> = self.sm.open.iter().filter_map(|id| self.sm.requests.get(id).map(|r| (*id, r.attempt, r.worker))).collect();
-        for (request, attempt, worker) in open {
-            if self.work_seen.age(request, attempt as u64, now) >= timeout {
-                self.start_round(request, attempt + 1, Some(worker), true);
+        // Work that has been assigned for too long is offered again: every eligible peer except
+        // the stuck worker opens the round for the next attempt, timed on its own clock from
+        // when it saw the assignment.
+        if self.sm.is_eligible(me) && !self.direct() {
+            let timeout = self.sm.config.work_timeout_ms;
+            let open: Vec<(RequestId, u32, NodeId)> = self.sm.open.iter().filter_map(|id| self.sm.requests.get(id).map(|r| (*id, r.attempt, r.worker))).collect();
+            for (request, attempt, worker) in open {
+                if worker != me && self.work_seen.age(request, attempt as u64, now) >= timeout {
+                    self.start_round(request, attempt + 1, Some(worker), true);
+                }
             }
         }
 
+        // Garbage collection, if nobody has done it for a while (`next_gc` moves on whenever a
+        // `Gc` is applied, whoever proposed it).
         if now >= self.next_gc {
-            self.next_gc = now + GC_MS;
+            self.next_gc = now + GC_MS + me as u64 * 1_000;
             self.submit(CmdKind::Gc { before_ms: wall.saturating_sub(self.sm.config.retain_ms) });
         }
 
-        // Fault injection: the coordinator nominates a victim and a duration, and
-        // the choice takes effect only when a majority has committed it.
+        // Fault injection: every peer runs the timer, offset by a second per node ID, and proposes
+        // only if no fault took effect in the current period. The state machine accepts one
+        // pending fault at a time, and only when every peer is eligible.
         let period = self.sm.config.fault_period_ms;
         if period > 0 {
             if self.next_fault == 0 {
-                self.next_fault = now.saturating_add(period);
+                self.next_fault = now.saturating_add(period + me as u64 * 1_000);
             } else if now >= self.next_fault {
                 self.next_fault = now.saturating_add(period);
-                let victim = self.sm.nodes[self.rng.below(self.sm.nodes.len() as u64) as usize];
-                let max = self.sm.config.fault_max_ms.max(1_001);
-                let duration_ms = self.rng.range(1_000, max);
-                self.submit(CmdKind::FaultInject { fault_id: wall, victim, duration_ms });
+                if self.last_fault_ok == 0 || now >= self.last_fault_ok + period {
+                    let victim = self.sm.nodes[self.rng.below(self.sm.nodes.len() as u64) as usize];
+                    let max = self.sm.config.fault_max_ms.max(1_001);
+                    let duration_ms = self.rng.range(1_000, max);
+                    self.submit(CmdKind::FaultInject { fault_id: wall, victim, duration_ms });
+                }
             }
         }
     }
@@ -1455,8 +2080,8 @@ impl Node {
                 AdminResp::Ok
             }
             AdminReq::Fault { victim, duration_ms } => {
-                if self.raft.leader().is_none() {
-                    AdminResp::Err("no coordinator known".into())
+                if self.is_silent() {
+                    AdminResp::Err("this node is silent".into())
                 } else {
                     let victim = victim.unwrap_or_else(|| self.sm.nodes[self.rng.below(self.sm.nodes.len() as u64) as usize]);
                     let max = self.sm.config.fault_max_ms.max(1_001);
@@ -1465,27 +2090,15 @@ impl Node {
                     AdminResp::Ok
                 }
             }
-            AdminReq::Transfer { to } => {
-                let now = self.clock.ms();
-                if self.is_silent() {
-                    AdminResp::Err("this node is silent".into())
-                } else {
-                    match self.raft.transfer_leadership(to, now, &mut self.out) {
-                        Ok(()) => {
-                            self.log.write("transfer", serde_json::json!({ "to": to }));
-                            AdminResp::Ok
-                        }
-                        Err(e) => AdminResp::Err(e.into()),
-                    }
-                }
-            }
+            AdminReq::Confirmed => AdminResp::Confirmed(self.confirmed_rows()),
             AdminReq::SetConfig(c) => {
+                // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {
                     AdminResp::Err(e)
                 } else if c.version <= self.sm.config.version {
                     AdminResp::Err(format!("version must be greater than {}", self.sm.config.version))
-                } else if self.raft.leader().is_none() {
-                    AdminResp::Err("no coordinator known".into())
+                } else if self.is_silent() {
+                    AdminResp::Err("this node is silent".into())
                 } else {
                     self.submit(CmdKind::SetConfig(c));
                     AdminResp::Ok
@@ -1498,15 +2111,16 @@ impl Node {
     /// `with_hash` adds the state fingerprint, which encodes the whole state.
     fn status(&self, with_hash: bool) -> NodeStatus {
         let comps = self.mon.components(&self.sm.config, 0);
+        let pc = self.paxos.counters();
         NodeStatus {
             id: self.id(),
-            role: self.raft.role().name().to_string(),
-            term: self.raft.term(),
-            leader: self.raft.leader(),
-            commit: self.raft.commit_index(),
-            applied: self.raft.applied_index(),
-            last_index: self.raft.last_index(),
-            base_index: self.raft.base_index(),
+            chosen_upto: self.paxos.chosen_upto(),
+            // The state machine's own index, not the core's: the core counts a slot as applied
+            // when it hands it over, and the state machine applies it at the end of the event
+            // batch. The fingerprint below belongs to this index (design log D75).
+            applied: self.sm.applied,
+            max_slot_seen: self.paxos.max_slot_seen(),
+            base_index: self.paxos.base_index(),
             silent: self.is_silent(),
             ready: self.ready,
             eligible: self.sm.eligible.iter().copied().collect(),
@@ -1516,8 +2130,13 @@ impl Node {
             cost: select::cost_micros(&self.sm.config.weights, &comps),
             components: comps,
             sent: self.stats.snapshot(),
-            elections_started: self.counters.elections_started,
-            times_leader: self.counters.times_leader,
+            proposals: pc.proposals,
+            slots_lost: pc.slots_lost,
+            paxos_rejects: pc.rejects,
+            gap_fills: pc.gap_fills,
+            catchup_slots: pc.catchup_slots,
+            catchup_snapshots: pc.catchup_snapshots,
+            amnesic: self.paxos.amnesic(),
             jobs_done: self.counters.jobs_done,
             jobs_stale: self.counters.jobs_stale,
             jobs_conflict: self.counters.jobs_conflict,
@@ -1538,9 +2157,7 @@ impl Node {
             conflicts: self.sm.stats.conflicts,
             stale_completions: self.sm.stats.stale_completions,
             rejected: self.sm.stats.rejected,
-            log_bytes: self.raft.log_bytes(),
-            leader_losses: self.counters.leader_losses,
-            last_leaderless_ms: self.counters.last_leaderless_ms,
+            log_bytes: self.paxos.log_bytes(),
             bid_age_us: self.counters.bid_age_us,
             bid_age_n: self.counters.bid_age_n,
             requests_kept: self.sm.requests.len() as u64,
@@ -1548,6 +2165,29 @@ impl Node {
             rss_kb: crate::loadmon::rss_kb(),
             chaos_dropped: self.chaos.dropped.load(Ordering::Relaxed),
             chaos_duplicated: self.chaos.duplicated.load(Ordering::Relaxed),
+            dir_rows: self.dir.len() as u64,
+            dir_hash: self.dir.hash(),
+            dir_settled: self.dir.is_settled(self.clock.ms()),
+            dir: self.dir.stats.clone(),
+            resource_source: self.cfg.resources.as_str().into(),
+            claims: self.claim_counters.clone(),
+            late_bids: self.counters.late_bids,
+            late_bid_stops: self.counters.late_bid_stops,
+            already_taken_replies: self.counters.already_taken_replies,
+            rebids_after_suspicion: self.counters.rebids_after_suspicion,
+            wrong_suspicions: self.counters.wrong_suspicions,
+            jobs_cancelled: self.counters.jobs_cancelled,
+            accept_conflicts: self.counters.accept_conflicts,
+            takes: self.counters.takes,
+            not_taken_in: self.counters.not_taken_in,
+            confirmed: self.confirmed_count(),
+            // Commands this node still waits to see applied (it stops counting one after 40 tries), and
+            // the oldest of those or of the commands still queued in the proposer (which keeps them).
+            log_backlog: self.pending.len().max(self.paxos.queued()) as u64,
+            log_lag_ms: self.pending.values().map(|p| p.cmd.ts_ms).chain(self.paxos.oldest_queued_ts()).min().map_or(0, |t| now_ms().saturating_sub(t)),
+            suspected: self.suspected_list(),
+            working: self.working_list(),
+            record: self.cfg.record.as_str().into(),
         }
     }
 }
@@ -1555,6 +2195,7 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paxos::PaxosMsg;
 
     fn reply() -> ReplyTx {
         mpsc::unbounded_channel().0
@@ -1563,17 +2204,14 @@ mod tests {
         IncidentSpec { reporter: 1, category: Category::Medical, zone: 0, severity: 1, created_ms: 0, ttl_ms: 1 }
     }
     fn bid() -> PeerMsg {
-        PeerMsg::Bid(Bid { request: RequestId { client: 1, seq: 1 }, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 } })
+        PeerMsg::Bid(Bid { request: RequestId { client: 1, seq: 1 }, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 }, exclude: None })
     }
-    fn call_for_bids() -> PeerMsg {
-        PeerMsg::CallForBids { request: RequestId { client: 1, seq: 1 }, attempt: 2, round: 0 }
-    }
-    fn cmd() -> Command {
-        Command { origin: 2, seq: 1, ts_ms: 0, kind: CmdKind::Noop }
+    fn paxos(m: PaxosMsg) -> PeerMsg {
+        PeerMsg::Paxos(m)
     }
     fn is_urgent(ev: Event) -> bool {
         let (mut high, mut low) = (Vec::new(), std::collections::VecDeque::new());
-        route(ev, &mut high, &mut low);
+        route(ev, &mut high, &mut low, false);
         assert_eq!(high.len() + low.len(), 1);
         !high.is_empty()
     }
@@ -1581,8 +2219,13 @@ mod tests {
     #[test]
     fn keep_alive_traffic_is_urgent_and_load_waits() {
         let id = RequestId { client: 1, seq: 1 };
-        // What keeps the cluster alive.
-        assert!(is_urgent(Event::Peer(2, PeerMsg::Raft(crate::raft::RaftMsg::RequestVoteResp { term: 1, granted: true }))));
+        let ballot = crate::paxos::Ballot { round: 1, node: 2 };
+        // What keeps the cluster alive: the shared log, liveness, catch-up, disk reports.
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Prepare { slot: 1, ballot }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Accepted { slot: 1, ballot }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Alive { chosen_upto: 1, applied: 1, max_slot: 1, max_round: 1, ready: true }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::CatchUp { from: 1 }))));
+        assert!(is_urgent(Event::Peer(2, paxos(PaxosMsg::Slots { first: 1, values: Vec::new() }))));
         assert!(is_urgent(Event::Peer(2, PeerMsg::Ping { seq: 1, sent_us: 0 })));
         assert!(is_urgent(Event::Peer(2, PeerMsg::Pong { seq: 1, sent_us: 0 })));
         assert!(is_urgent(Event::Synced { ticket: 1, micros: 1 }));
@@ -1591,9 +2234,7 @@ mod tests {
         // What is load.
         assert!(!is_urgent(Event::Client { id, op: ClientOp::SubmitIncident(incident()), reply: reply() }));
         assert!(!is_urgent(Event::Peer(2, bid())));
-        assert!(!is_urgent(Event::Peer(2, call_for_bids())));
-        assert!(!is_urgent(Event::Peer(2, PeerMsg::Forward(cmd()))));
-        assert!(!is_urgent(Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1 }));
+        assert!(!is_urgent(Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1, cancelled: false }));
     }
 
     #[test]
@@ -1603,12 +2244,135 @@ mod tests {
         assert!(sheddable(&Event::Client { id, op: ClientOp::SubmitIncident(incident()), reply: reply() }));
         assert!(sheddable(&Event::Client { id, op: ClientOp::OfferResource(offer), reply: reply() }));
         assert!(sheddable(&Event::Peer(2, bid())));
-        assert!(sheddable(&Event::Peer(2, call_for_bids())));
         // A status query is cheap and may be the reason someone is looking at this node.
         assert!(!sheddable(&Event::Client { id, op: ClientOp::GetStatus(id), reply: reply() }));
-        // Commands other peers forward, and results of this node's own work, are not new work.
-        assert!(!sheddable(&Event::Peer(2, PeerMsg::Forward(cmd()))));
-        assert!(!sheddable(&Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1 }));
+        // The shared log, and results of this node's own work, are not new work.
+        assert!(!sheddable(&Event::Peer(2, paxos(PaxosMsg::CatchUp { from: 1 }))));
+        assert!(!sheddable(&Event::JobDone { request: id, attempt: 1, plan: Plan::default(), service_us: 1, cancelled: false }));
+    }
+
+    #[test]
+    fn rank_is_a_permutation_that_changes_with_the_request() {
+        let nodes = [1, 2, 3];
+        let mut first = [0usize; 3];
+        for seq in 0..1_000 {
+            let id = RequestId { client: 7, seq };
+            let mut ranks: Vec<usize> = nodes.iter().map(|n| rank(id, *n, &nodes)).collect();
+            if let Some(n) = nodes.iter().position(|n| rank(id, *n, &nodes) == 0) {
+                first[n] += 1;
+            }
+            ranks.sort_unstable();
+            assert_eq!(ranks, vec![0, 1, 2], "every request orders the three peers");
+        }
+        for (i, n) in first.iter().enumerate() {
+            assert!((250..=400).contains(n), "node {} acts first for {n} of 1000 requests", i + 1);
+        }
+    }
+
+    /// A node assembled with two peers it cannot reach, and no planner pool.
+    fn lone_node(name: &str, id: NodeId) -> (Node, std::sync::mpsc::Receiver<Job>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rm-node-{name}-{}", now_us()));
+        let peers = (1..=3u8).filter(|p| *p != id).map(|p| (p, "127.0.0.1:1".to_string())).collect();
+        let mut cfg = NodeConfig::new(id, peers, dir.clone());
+        cfg.fsync = false;
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let (job_tx, jobs) = std::sync::mpsc::channel();
+        let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
+        (node, jobs, dir)
+    }
+
+    /// A node that is not caught up answers no reads: its state may be old.
+    #[tokio::test]
+    async fn a_peer_that_is_not_ready_answers_no_status_read() {
+        let (mut node, _jobs, dir) = lone_node("read", 1);
+        // Find a request this node acts on first, so no rank delay is involved.
+        let id = (0..100).map(|seq| RequestId { client: 3, seq }).find(|id| rank(*id, 1, &[1, 2, 3]) == 0).unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        assert!(!node.ready);
+        node.on_event(Event::Client { id, op: ClientOp::GetStatus(id), reply: tx.clone() });
+        node.on_tick();
+        assert!(node.reads.is_empty() && node.paxos.queued() == 0, "no barrier while not ready");
+        assert!(rx.try_recv().is_err());
+        node.ready = true;
+        node.on_event(Event::Client { id, op: ClientOp::GetStatus(id), reply: tx });
+        node.on_tick();
+        assert_eq!(node.reads.len(), 1, "a ready node starts the read with a barrier in the log");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The status must describe one moment: the applied index it reports is the one its state
+    /// fingerprint was taken at. A slot the core has handed over but the state machine has not
+    /// applied yet (it is applied at the end of the event batch) must not be counted.
+    #[tokio::test]
+    async fn status_reports_the_index_its_state_hash_belongs_to() {
+        let (mut node, _jobs, dir) = lone_node("status", 1);
+        let gc = vec![Command { origin: 2, seq: 1, ts_ms: 1, kind: CmdKind::Gc { before_ms: 0 } }];
+        let ballot = crate::paxos::Ballot { round: 1, node: 2 };
+        node.on_event(Event::Peer(2, PeerMsg::Paxos(PaxosMsg::Chosen { slot: 1, ballot, value: Some(gc) })));
+        // A status request handled in the same batch, before the batch is applied.
+        let before = node.status(true);
+        assert_eq!((before.applied, before.state_hash), (node.sm.applied, node.sm.hash()), "applied {} reported with the state of {}", before.applied, node.sm.applied);
+        node.pump();
+        let after = node.status(true);
+        assert_eq!((after.applied, after.state_hash), (1, node.sm.hash()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Under a baseline policy nobody bids, so the winner of an overdue round may not know of it.
+    /// A peer that sees the work overdue proposes the reassignment for the computed winner.
+    #[tokio::test]
+    async fn overdue_work_under_a_baseline_is_reassigned_to_the_computed_winner() {
+        let (mut node, _jobs, dir) = lone_node("overdue", 1);
+        node.ready = true;
+        node.sm.config.policy = Policy::StaticId;
+        let request = RequestId { client: 1, seq: 1 };
+        let assign = CmdKind::Assign { request, incident: incident(), worker: 3, selection: Selection::StaticId };
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 1, cmd: Command { origin: 3, seq: 1, ts_ms: 0, kind: assign } }));
+        // Node 1 sees node 3's work overdue. Without node 3 the static winner is node 2, not node 1.
+        node.start_round(request, 2, Some(3), true);
+        let proposed: Vec<&CmdKind> = node.pending.values().map(|p| &p.cmd.kind).collect();
+        assert!(
+            proposed.iter().any(|k| matches!(k, CmdKind::Reassign { request: r, old_attempt: 1, worker: 2, .. } if *r == request)),
+            "node 1 proposes the reassignment to node 2: {proposed:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A node returning from a silence heard nothing during it because it listened to nothing. It
+    /// must not suspect its peers for that: its suspicion clocks start again when the silence ends.
+    #[tokio::test]
+    async fn a_returning_peer_does_not_suspect_peers_it_could_not_hear() {
+        let (mut node, _jobs, dir) = lone_node("rejoin", 1);
+        node.begin_silence(100);
+        // Longer than the suspicion timeout (400 ms) since this node last heard anything.
+        std::thread::sleep(Duration::from_millis(600));
+        node.on_tick();
+        assert!(!node.is_silent(), "the silence is over");
+        // Caught up at once (as when the backlog is small), and the periodic jobs run.
+        node.ready = true;
+        let now = node.clock.ms();
+        node.duties(now);
+        let suspected: Vec<&CmdKind> = node.pending.values().map(|p| &p.cmd.kind).filter(|k| matches!(k, CmdKind::MarkIneligible { .. })).collect();
+        assert!(suspected.is_empty(), "healthy peers were suspected: {suspected:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two peers each believe they won a request (they saw different bids) and both propose the
+    /// assignment. The first in the log takes effect; the second is a duplicate and starts nothing.
+    #[tokio::test]
+    async fn two_winners_for_one_request_assign_once() {
+        let (mut node, jobs, dir) = lone_node("two-winners", 1);
+        node.sm.config.policy = Policy::StaticId;
+        let request = RequestId { client: 1, seq: 1 };
+        let assign = |worker| CmdKind::Assign { request, incident: incident(), worker, selection: Selection::StaticId };
+        // Node 3 proposed itself; node 2, which missed a bid, proposed itself too.
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 1, cmd: Command { origin: 3, seq: 1, ts_ms: 0, kind: assign(3) } }));
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 2, cmd: Command { origin: 2, seq: 1, ts_ms: 0, kind: assign(2) } }));
+        assert_eq!(node.sm.stats.assigned.values().sum::<u64>(), 1, "one assignment took effect");
+        assert_eq!((node.sm.requests[&request].worker, node.sm.requests[&request].attempt), (3, 1), "the first in the log stands");
+        assert!(jobs.try_iter().next().is_none(), "node 1 was not the worker and starts nothing");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// D50: a completion that was retried can be in the log twice. When it conflicts, only the
@@ -1626,7 +2390,7 @@ mod tests {
         let mut index = 0;
         let mut apply = |node: &mut Node, origin: NodeId, seq: u64, kind: CmdKind| {
             index += 1;
-            node.on_apply(Apply::Entry(crate::raft::Entry { term: 1, index, cmd: Command { origin, seq, ts_ms: 0, kind } }));
+            node.on_apply(Apply::Entry(crate::paxos::Entry { index, cmd: Command { origin, seq, ts_ms: 0, kind } }));
         };
 
         // One pump, and two requests both assigned to this node.
@@ -1653,6 +2417,61 @@ mod tests {
         assert_eq!(jobs.try_iter().count(), 1, "one new plan, not two");
         assert_eq!(node.my_jobs[&r1].conflicts, 1);
         assert_eq!(node.counters.jobs_conflict, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn claim_answers_are_urgent_and_directory_traffic_is_load() {
+        let item = ResourceRef { owner: 40, item: 0 };
+        let id = RequestId { client: 1, seq: 1 };
+        let granted = ClaimMsg::Granted { item, request: id, attempt: 1, plan: 1, lease_ms: 1_000, version: 2 };
+        assert!(is_urgent(Event::Claim(granted)), "its lease is already running at the resource");
+        assert!(!is_urgent(Event::Dir { msg: DirMsg::Query { qid: 1, query: crate::directory::msg::Query::Online }, reply: reply() }));
+        assert!(!is_urgent(Event::Peer(2, PeerMsg::Dir(DirMsg::SnapshotReq))));
+    }
+
+    /// A copy that has just started (or just took in a peer's table) may be missing clients for one
+    /// heartbeat period, so it does not answer; another server does.
+    #[tokio::test]
+    async fn only_a_settled_copy_answers_queries() {
+        use crate::directory::msg::Query;
+        for (heartbeat_ms, answers) in [(60_000, false), (0, true)] {
+            let dir = std::env::temp_dir().join(format!("rm-node-query-{heartbeat_ms}-{}", now_us()));
+            let mut cfg = NodeConfig::new(1, Vec::new(), dir.clone());
+            cfg.fsync = false;
+            cfg.dir_heartbeat_ms = heartbeat_ms;
+            let (events_tx, _events_rx) = mpsc::unbounded_channel();
+            let (job_tx, _jobs) = std::sync::mpsc::channel();
+            let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+            let (mut node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            node.on_event(Event::Dir { msg: DirMsg::Query { qid: 7, query: Query::Online }, reply: tx });
+            assert_eq!(rx.try_recv().is_ok(), answers, "heartbeat {heartbeat_ms} ms");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// Found by the recovery measurement (D83): a copy returning from a silence held only the rows
+    /// that had not expired, and counted as settled until a peer's table arrived.
+    #[tokio::test]
+    async fn a_copy_returning_from_a_silence_answers_no_query_for_a_heartbeat() {
+        use crate::directory::msg::Query;
+        let dir = std::env::temp_dir().join(format!("rm-node-behind-{}", now_us()));
+        let mut cfg = NodeConfig::new(1, Vec::new(), dir.clone());
+        cfg.fsync = false;
+        cfg.dir_heartbeat_ms = 50;
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let (job_tx, _jobs) = std::sync::mpsc::channel();
+        let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (mut node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(node.dir.is_settled(node.clock.ms()), "settled one heartbeat after starting");
+        node.begin_silence(0);
+        node.on_tick();
+        assert!(!node.is_silent());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        node.on_event(Event::Dir { msg: DirMsg::Query { qid: 1, query: Query::Online }, reply: tx });
+        assert!(rx.try_recv().is_err(), "no answer right after the silence");
         let _ = std::fs::remove_dir_all(dir);
     }
 

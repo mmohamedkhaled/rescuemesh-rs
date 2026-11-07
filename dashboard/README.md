@@ -4,35 +4,101 @@ This website runs the actual Rust three-peer cloud, workload generator, and clie
 
 ## Start and stop
 
-Double-click `dashboard/start.cmd`, or run:
+From the repository root on Ubuntu/Linux:
 
-```powershell
-cd C:\Users\AUC\AppData\Local\rescuemesh-rs-main
-python dashboard\launcher.py
+```sh
+python3 dashboard/launcher.py --no-browser
 ```
 
-The launcher builds changed executables, starts **http://127.0.0.1:8765**, and opens the browser. It reuses an already running dashboard. **Start cluster** launches three cloud peers on free loopback ports, avoiding any existing manually started cluster.
+Open **http://127.0.0.1:8765**. The launcher builds changed Rust executables and
+reuses an already running dashboard. **Start cluster** launches three cloud peers
+on free loopback ports, avoiding an existing manually started cluster. Python
+3.10+, Rust/Cargo and the platform’s Rust build toolchain are prerequisites. The
+website needs no Python web packages, Node build or remote account.
 
-**Stop cluster** stops dashboard-owned cloud peers and workloads while retaining results. To stop the website as well, run `dashboard/stop.cmd`. Closing a browser tab leaves the local server running.
+**Stop cluster** stops dashboard-owned cloud peers and workloads while retaining
+results. To stop the website too, run:
 
-Other options:
-
-```powershell
-python dashboard\launcher.py --no-browser
-python dashboard\launcher.py --port 8766
-python dashboard\launcher.py --stop
+```sh
+python3 dashboard/launcher.py --stop
 ```
 
-For foreground output, run `python dashboard/server.py`. Logs and results stay in ignored `dashboard/runtime/`. No Python web packages, Node build, or remote account are required. Rust/MSVC tools and Python 3.10+ are prerequisites on Windows.
+Closing a browser tab leaves the local server running. `--port 8766` selects a
+different port; omit `--no-browser` to open the browser automatically. For
+foreground output, run `python3 dashboard/server.py`. Logs and results stay in
+ignored `dashboard/runtime/`.
+
+On Windows, double-click `dashboard/start.cmd` (and `dashboard/stop.cmd` to stop),
+or run `python dashboard\launcher.py` from the checkout. Windows builds require
+the Rust/MSVC toolchain.
 
 ## Use the workspace
 
-1. **Overview:** inspect coordinator/follower roles, eligibility, committed/applied state, costs, queues, and live accepted-plan throughput. Inject slow-worker delay, silence, CPU load, agreed faults, loss/duplication, or leadership transfer. **Check replicas** compares full fingerprints after work settles.
+1. **Overview:** inspect each peer (ready, syncing, silent; there is no coordinator), eligibility, chosen/applied slots, costs, queues, and live accepted-plan throughput. Inject slow-worker delay, silence, CPU load, agreed faults, or loss/duplication. **Check replicas** compares full fingerprints after work settles.
 2. **Simulated clients:** configure named groups with independent concurrency, think time, request mix, resources, duration, and workload seed. Multiple groups can run together. **Adjust load** cancels the previous run and restarts that group; cancelled runs stay recorded but are excluded from numerical comparisons.
 3. **Interactive client:** choose a synthetic client, offer resources, submit category/zone/severity, and inspect the worker, actions, resource versions, and campus route. **Retry same request** preserves its ID and operation. This inspector is cleared when fresh cluster state starts.
 4. **Experiments:** choose scenarios, policies, user levels, repetitions, duration/request budget, planner effort, and fault conditions. Each run starts from fresh cloud state. Repetition seeds start at the requested seed and are reused across compared policies. Conditions are shuffled within each repetition to reduce run-order bias. Scheduled faults and slowdowns require timed runs, because a request budget could end before the injection or outlast the condition. Periodic runs must leave time for a fault and recovery. Campaigns lock manual interventions and can be cancelled.
 5. **Results:** compare completed runs; inspect latency distributions, worker timelines, queues, fairness, message overhead, failures, recovery, CPU, and conflicts. Download SVG figures, summary CSV, or a ZIP of each native run's raw data and settings.
 6. **PDF requirements:** review the mapping to the supplied brief, survey, algorithm slides, and overview. Discovery, P2P, and offline reconciliation are identified as unimplemented Phase 2 engine features.
+
+## Live physical telemetry and request traces
+
+**Lab monitor** (`/#lab`) connects to the six-PC controller over existing SSH,
+reads current generator/peer/host files, and labels live, stale and recorded
+observations separately. Optional native request observations can be played
+through middleware, TCP, IPC, planning and log application, including actual
+priority terms. Start/stop controls on its local tab affect only the local
+cluster. See [setup, sampling and measurement limits](../docs/dashboard-live-observability.md)
+and the [six-PC verification](../docs/physical-audit-2026-11-05/observability/README.md).
+
+## Flow Studio
+
+**How it works** (`/#flow`) opens nine illustrated component chapters with a
+scrubbable, deterministic timeline. They cover the incident and priority score,
+client middleware, TCP byte framing, task/thread/process IPC, weighted worker
+selection, agreement, routing and matching, resource authority, and durable
+recovery. The page supports **three paths** (direct directory, current Paxos
+cloud and historical Raft cloud) and **seven examples** (normal work, imbalance,
+server failure, recovery, quorum loss, retries and resource conflict).
+
+Choose a chapter, then use **Play scene**, the six beat buttons, or the time
+slider. Change an input while paused to recalculate at the same time. **Focus**
+expands the Studio; its own Method/Example selectors stay available. Click an
+illustrated calculation to inspect it, drag to pan, or use zoom and **Fit**.
+Space plays/pauses, left/right arrows step beats, and Escape exits focus. Reduced
+motion disables camera travel and expansion transitions; manual inspection is
+still available.
+
+**Timing & narration** changes scene duration (6–90 seconds) and a beat’s title,
+explanation and calculation caption. **Save example / Open example** round-trip
+all inputs, the path/example, timings, narration and current time in JSON.
+**Frame** downloads the exact current illustrated frame as a standalone SVG.
+**Calculation reference** and **End-to-end request path** below the Studio retain
+formulas, protocol steps, the system map and source references. See the detailed
+[Flow Studio guide](../docs/dashboard-flow-studio.md).
+
+These are **worked illustrations**, separate from observed engine state. They
+make no control API calls and do not reconfigure the running cluster. The live
+panel polls the actual local engine independently. **Six-PC report**,
+**Directional faults** and **Performance & recovery** link to retained physical
+evidence, including latency, stress, scaling and recovery measurements.
+
+`flow_studio_browser_check.py` checks 189 method/example/chapter combinations,
+1,323 timeline frames, reversible seeks, editable calculations, timing/narration,
+JSON and SVG export, keyboard use, reduced motion and responsive layouts. With
+optional existing Playwright and Chromium:
+
+```sh
+FLOW_BROWSER_EXECUTABLE=/path/to/chromium \
+  python3 dashboard/flow_studio_browser_check.py --record
+node --test dashboard/flow_math.test.cjs
+```
+
+`--record` also saves a playback montage. Artifacts stay under ignored
+`dashboard/test-artifacts/flow-studio/`. The older `flow_browser_check.py` still
+checks all 21 end-to-end walkthroughs (152 steps). Its optional `--live` starts
+and stops a dashboard-owned local cluster and checks that a Raft explanation
+never relabels the observed Paxos engine.
 
 ## Measurement semantics
 

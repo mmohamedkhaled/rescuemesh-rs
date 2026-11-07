@@ -1,9 +1,11 @@
 //! Control tool for a running cluster: inspect state, inject faults and load,
 //! and change the shared configuration.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use rescuemesh::client::{admin, status};
+use rescuemesh::client::{admin, dir_query_at, status};
+use rescuemesh::directory::msg::{Caps, Query};
 use rescuemesh::types::*;
 use rescuemesh::util::Args;
 
@@ -12,17 +14,22 @@ rm-ctl [--nodes a:p,b:p,c:p] <command>
 
   status                         one line per node
   watch [--interval MS]          repeat status
-  check                          verify that caught-up nodes hold identical state
+  check                          verify that caught-up nodes hold identical state, and in directory
+                                 mode that their records of which plan was taken agree
+  direct                         directory mode without the log: candidates, suspicions, late bids,
+                                 Take messages, outcomes known, and the log's backlog, per node
   json                           full status of every node as JSON
   silence --node N --ms D        node N ignores all traffic for D ms
   burn --node N --threads T --ms D   artificial CPU load on node N
   slow --node N --delay-ms X --ms D  node N takes X ms longer per plan for D ms
   fault [--victim N] [--ms D]    ask the peers to agree on a node to silence
-  transfer --to N                the coordinator hands its role to node N (no failure involved)
   chaos --drop PCT --dup PCT --ms D  every node drops / duplicates that share of its peer messages for D ms
   config [--policy metric|static|random] [--effort N] [--bucket F] [--lease-ms N]
          [--weights q,c,d,s,b,r] [--work-timeout MS] [--max-queue N]
          [--fault-period MS] [--fault-max MS] [--retain-ms MS]
+  dir status                     each node's directory copy and its workers' claims
+  dir query [--zone Z] [--kind K] [--node N]   who is online (in zone Z, providing kind K)
+  dir check                      verify that the directory copies hold the same rows (same hash)
 ";
 
 fn nodes(args: &Args) -> Vec<String> {
@@ -40,8 +47,8 @@ fn pct(x: u32) -> String {
 
 async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
     println!(
-        "{:<4} {:<13} {:>5} {:>6} {:>9} {:>9} {:>6} {:<7} {:>5} {:>6}  {:<9} {:>9} {:>9}",
-        "node", "role", "term", "leader", "commit", "applied", "queue", "state", "cost", "cpu", "eligible", "assigned", "done"
+        "{:<4} {:>9} {:>9} {:>6} {:<7} {:>5} {:>6}  {:<9} {:>9} {:>9} {:>6} {:>5}",
+        "node", "chosen", "applied", "queue", "state", "cost", "cpu", "eligible", "assigned", "done", "lost", "gaps"
     );
     let mut all = Vec::new();
     for (i, a) in addrs.iter().enumerate() {
@@ -51,6 +58,8 @@ async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
             Some(s) => {
                 let state = if s.silent {
                     "SILENT"
+                } else if s.amnesic {
+                    "amnesic"
                 } else if !s.ready {
                     "syncing"
                 } else {
@@ -59,12 +68,9 @@ async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
                 let assigned = s.assigned_by_node.iter().find(|x| x.0 == s.id).map_or(0, |x| x.1);
                 let done = s.completed_by_node.iter().find(|x| x.0 == s.id).map_or(0, |x| x.1);
                 println!(
-                    "{:<4} {:<13} {:>5} {:>6} {:>9} {:>9} {:>6} {:<7} {:>5} {:>6}  {:<9} {:>9} {:>9}",
+                    "{:<4} {:>9} {:>9} {:>6} {:<7} {:>5} {:>6}  {:<9} {:>9} {:>9} {:>6} {:>5}",
                     s.id,
-                    s.role,
-                    s.term,
-                    s.leader.map_or("-".to_string(), |l| l.to_string()),
-                    s.commit,
+                    s.chosen_upto,
                     s.applied,
                     s.queue_len,
                     state,
@@ -72,7 +78,9 @@ async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
                     pct(s.components[W_CPU]),
                     format!("{:?}", s.eligible),
                     assigned,
-                    done
+                    done,
+                    s.slots_lost,
+                    s.gap_fills
                 );
             }
         }
@@ -136,13 +144,16 @@ async fn main() {
                         }
                     }
                 }
-                if st.len() >= 2 && st.iter().all(|s| s.applied == st[0].applied) {
+                if st.len() >= 2 && st.len() == addrs.len() && st.iter().all(|s| s.applied == st[0].applied) {
                     let same = st.iter().all(|s| s.state_hash == st[0].state_hash);
                     for s in &st {
                         println!("node {} applied {} hash {:016x}", s.id, s.applied, s.state_hash);
                     }
                     println!("{}", if same { "CONSISTENT" } else { "DIVERGED" });
-                    std::process::exit(if same { 0 } else { 1 });
+                    // Directory mode: each server's own record of the plan the client took (design
+                    // log D90). Requests not yet confirmed everywhere may differ; confirmed ones may not.
+                    let outcomes_agree = if st.iter().any(|s| s.resource_source == "directory") { check_outcomes(&addrs).await } else { true };
+                    std::process::exit(if same && outcomes_agree { 0 } else { 1 });
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
@@ -161,34 +172,22 @@ async fn main() {
         Some("fault") => {
             let victim = args.get("victim").map(|v| v.parse::<NodeId>().expect("victim id"));
             let duration_ms = args.get("ms").map(|v| v.parse::<u64>().expect("ms"));
-            // A silent node accepts the request but cannot pass it on, so ask one that is not silent.
+            // Any peer can propose the fault, but a silent one cannot pass it on, so ask one that
+            // is caught up and not silent.
             let mut to = addrs[0].clone();
             for a in &addrs {
-                if status(a).await.map_or(false, |s| !s.silent && s.leader.is_some()) {
+                if status(a).await.map_or(false, |s| !s.silent && s.ready) {
                     to = a.clone();
                     break;
                 }
             }
             send(&to, AdminReq::Fault { victim, duration_ms }).await
         }
+        Some("dir") => directory(&args, &addrs).await,
+        Some("direct") => print_direct(&addrs).await,
         Some("transfer") => {
-            let to: NodeId = args.num("to", 0);
-            // Only the coordinator can hand its role over, so find it first.
-            let mut leader = None;
-            for a in &addrs {
-                if let Some(s) = status(a).await {
-                    if !s.silent && s.role == "leader" {
-                        leader = Some(a.clone());
-                    }
-                }
-            }
-            match leader {
-                Some(a) => send(&a, AdminReq::Transfer { to }).await,
-                None => {
-                    eprintln!("no coordinator found");
-                    std::process::exit(1);
-                }
-            }
+            eprintln!("transfer belongs to the Raft build (tag raft-final): the shared log has no coordinator to hand over");
+            std::process::exit(2);
         }
         Some("config") => {
             let Some(current) = first_config(&addrs).await else {
@@ -210,6 +209,195 @@ async fn main() {
             eprint!("{USAGE}");
             std::process::exit(2);
         }
+    }
+}
+
+async fn directory(args: &Args, addrs: &[String]) {
+    match args.positional.get(1).map(|s| s.as_str()) {
+        Some("status") => {
+            println!(
+                "{:<4} {:<9} {:>6} {:<8} {:>16} {:>7} {:>7} {:>7} {:>6} {:>6} {:>8}  {:>6} {:>5} {:>6} {:>7} {:>5} {:>5}",
+                "node", "source", "rows", "settled", "hash", "added", "changed", "expired", "left", "old", "restores", "rounds", "held", "failed", "refused", "late", "freed"
+            );
+            for (i, a) in addrs.iter().enumerate() {
+                let Some(s) = status(a).await else {
+                    println!("{:<4} unreachable ({a})", i + 1);
+                    continue;
+                };
+                let (d, c) = (&s.dir, &s.claims);
+                println!(
+                    "{:<4} {:<9} {:>6} {:<8} {:016x} {:>7} {:>7} {:>7} {:>6} {:>6} {:>8}  {:>6} {:>5} {:>6} {:>7} {:>5} {:>5}",
+                    s.id,
+                    s.resource_source,
+                    s.dir_rows,
+                    if s.silent {
+                        "SILENT"
+                    } else if s.dir_settled {
+                        "yes"
+                    } else {
+                        "no"
+                    },
+                    s.dir_hash,
+                    d.added,
+                    d.changed,
+                    d.expired,
+                    d.left,
+                    d.old,
+                    d.restores,
+                    c.rounds,
+                    c.held,
+                    c.failed,
+                    c.refused_held + c.refused_superseded + c.refused_unknown,
+                    c.late_acceptances,
+                    c.not_accepted
+                );
+            }
+        }
+        Some("query") => {
+            let zone = args.get("zone").map(|z| z.parse().expect("zone"));
+            let query = match args.get("kind") {
+                Some(k) => {
+                    let Some(kind) = ResourceKind::ALL.iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(k)) else {
+                        eprintln!("unknown kind {k}: one of {:?}", ResourceKind::ALL);
+                        std::process::exit(2)
+                    };
+                    Query::WithCaps { caps: Caps::kind(*kind), zone }
+                }
+                None => zone.map_or(Query::Online, Query::InZone),
+            };
+            // One node's copy, or every node's, to compare them.
+            let n: usize = args.num("node", 0);
+            let asked: Vec<(usize, &String)> = addrs.iter().enumerate().filter(|(i, _)| n == 0 || *i + 1 == n).collect();
+            let mut shown = false;
+            for (i, a) in asked {
+                match dir_query_at(a, query.clone()).await {
+                    Ok(rows) => {
+                        println!("node {}: {} rows", i + 1, rows.len());
+                        if !shown {
+                            shown = true;
+                            for r in rows.iter().take(args.num("limit", 20)) {
+                                let free: Vec<String> = r.resources.iter().map(|it| format!("{}:{:?}{}", it.item, it.kind, if it.available { "" } else { "(held)" })).collect();
+                                println!("  {:>20} {:?} zone {:>3} v{}.{} {} {}", r.id, r.role, r.zone, r.incarnation, r.version, r.addr, free.join(" "));
+                            }
+                        }
+                    }
+                    Err(e) => println!("node {}: {e}", i + 1),
+                }
+            }
+        }
+        Some("check") => {
+            // The copies agree once every update has reached all three; poll for a moment in which they do.
+            let mut last = Vec::new();
+            for _ in 0..50 {
+                last = Vec::new();
+                for a in addrs {
+                    if let Some(s) = status(a).await {
+                        if !s.silent {
+                            last.push(s);
+                        }
+                    }
+                }
+                if last.len() >= 2 && last.iter().all(|s| s.dir_settled && s.dir_hash == last[0].dir_hash) {
+                    for s in &last {
+                        println!("node {} rows {} hash {:016x}", s.id, s.dir_rows, s.dir_hash);
+                    }
+                    println!("CONSISTENT");
+                    std::process::exit(0);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            for s in &last {
+                println!("node {} rows {} hash {:016x} settled {}", s.id, s.dir_rows, s.dir_hash, s.dir_settled);
+            }
+            println!("DIVERGED (or still changing)");
+            std::process::exit(1);
+        }
+        _ => {
+            eprint!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Require every requested server and a complete matching retained inventory.
+/// An agreeing intersection alone is insufficient after a crash or snapshot.
+fn outcome_verdict(expected: usize, responded: usize, union: usize, everywhere: usize, different: usize) -> &'static str {
+    if different != 0 {
+        "OUTCOMES DIFFER"
+    } else if responded != expected || everywhere != union {
+        "OUTCOMES INCOMPLETE"
+    } else {
+        "OUTCOMES AGREE"
+    }
+}
+
+async fn check_outcomes(addrs: &[String]) -> bool {
+    let mut held: Vec<(usize, BTreeMap<RequestId, ConfirmedRow>)> = Vec::new();
+    for (i, a) in addrs.iter().enumerate() {
+        if let Ok(AdminResp::Confirmed(rows)) = admin(a, AdminReq::Confirmed).await {
+            held.push((i + 1, rows.into_iter().map(|r| (r.request, r)).collect()));
+        }
+    }
+    let mut differ = 0;
+    let all: BTreeSet<RequestId> = held.iter().flat_map(|(_, m)| m.keys().copied()).collect();
+    let mut everywhere = 0;
+    for id in &all {
+        let rows: Vec<&ConfirmedRow> = held.iter().filter_map(|(_, m)| m.get(id)).collect();
+        if rows.len() == held.len() {
+            everywhere += 1;
+        }
+        if rows.iter().any(|r| (r.worker, r.attempt, r.plan_hash) != (rows[0].worker, rows[0].attempt, rows[0].plan_hash)) {
+            differ += 1;
+            if differ <= 10 {
+                println!("  {id}: {:?}", rows.iter().map(|r| (r.worker, r.attempt, format!("{:016x}", r.plan_hash))).collect::<Vec<_>>());
+            }
+        }
+    }
+    let counts: Vec<String> = held.iter().map(|(n, m)| format!("node {n} {}", m.len())).collect();
+    println!("outcomes known: {}; on every node {everywhere}; recorded differently {differ}", counts.join(", "));
+    let verdict = outcome_verdict(addrs.len(), held.len(), all.len(), everywhere, differ);
+    println!("{verdict}");
+    verdict == "OUTCOMES AGREE"
+}
+
+/// A list of node IDs as `1,2,3`, or `-` if empty (one field for awk).
+fn ids(v: &[NodeId]) -> String {
+    if v.is_empty() {
+        "-".into()
+    } else {
+        v.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",")
+    }
+}
+
+async fn print_direct(addrs: &[String]) {
+    println!(
+        "{:<4} {:<10} {:<10} {:<6} {:>9} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>7} {:>7} {:>6} {:>8} {:>7}",
+        "node", "working", "suspects", "record", "confirmed", "late", "stops", "known", "rebids", "wrong", "cancel", "takes", "nottkn", "confl", "backlog", "lag_ms"
+    );
+    for (i, a) in addrs.iter().enumerate() {
+        let Some(s) = status(a).await else {
+            println!("{:<4} unreachable ({a})", i + 1);
+            continue;
+        };
+        println!(
+            "{:<4} {:<10} {:<10} {:<6} {:>9} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>7} {:>7} {:>6} {:>8} {:>7}",
+            s.id,
+            ids(&s.working),
+            ids(&s.suspected),
+            s.record,
+            s.confirmed,
+            s.late_bids,
+            s.late_bid_stops,
+            s.already_taken_replies,
+            s.rebids_after_suspicion,
+            s.wrong_suspicions,
+            s.jobs_cancelled,
+            s.takes,
+            s.not_taken_in,
+            s.accept_conflicts,
+            s.log_backlog,
+            s.log_lag_ms
+        );
     }
 }
 
@@ -278,5 +466,14 @@ mod tests {
         assert_eq!(untouched, old);
         // With no option at all only the version moves.
         assert_eq!(apply_config_args(&args(&["config"]), old.clone()), SharedConfig { version: old.version + 1, ..old });
+    }
+
+    #[test]
+    fn outcome_check_requires_every_peer_and_every_retained_record() {
+        assert_eq!(outcome_verdict(3, 3, 100, 100, 0), "OUTCOMES AGREE");
+        assert_eq!(outcome_verdict(3, 2, 100, 100, 0), "OUTCOMES INCOMPLETE");
+        assert_eq!(outcome_verdict(3, 0, 0, 0, 0), "OUTCOMES INCOMPLETE");
+        assert_eq!(outcome_verdict(3, 3, 100, 99, 0), "OUTCOMES INCOMPLETE");
+        assert_eq!(outcome_verdict(3, 3, 100, 100, 1), "OUTCOMES DIFFER");
     }
 }

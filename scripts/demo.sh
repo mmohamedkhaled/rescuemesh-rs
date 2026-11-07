@@ -56,21 +56,37 @@ if want 2; then
 fi
 
 if want 3; then
-  say "3. Server failure: the coordinator goes silent for 8 s under load"
+  say "3. Server failure: the busiest worker goes silent for 8 s under load (there is no coordinator)"
   ctl status
   load run --policy metric --users "$USERS" --duration 20 --label failure --out "$OUT/failure" \
-    --silence-at 5 --silence-node leader --silence-ms 8000 --sample-ms 100
+    --silence-at 5 --silence-node worker --silence-ms 8000 --sample-ms 100
   echo "Per-second completions by worker (node1,node2,node3) and retried requests:"
   cut -d, -f1,2,4,5,6,7,8 "$OUT/failure/timeline.csv" | column -s, -t
   echo "No request failed; the silent node's column is zero while it is away."
+  echo "Nothing had to be elected: the other two peers kept choosing slots of the shared log."
 fi
 
 if want 4; then
-  say "4. Server recovery: the node is back, caught up, and eligible again"
+  say "4. Server recovery: node 2 returns not ready, then ready, then eligible"
+  # Some load while node 2 is away, so it has slots to catch up on.
+  load run --policy metric --users "$USERS" --duration 8 --label recovery --out "$OUT/recovery" >/dev/null &
+  loadpid=$!
+  sleep 3
+  ctl silence --node 2 --ms 4000
+  echo "Node 2's state and who node 1 counts as eligible, printed when either changes (sampled every"
+  echo "50 ms; catching up after a 4 s silence usually takes only milliseconds, so 'syncing' may not show):"
+  last=""
+  for _ in $(seq 1 140); do
+    now=$(ctl status | awk '$1 == 2 { s = $5 } $1 == 1 { match($0, /\[[^]]*\]/); e = substr($0, RSTART, RLENGTH) } END { print "node 2 " s ", node 1 sees eligible " e }')
+    [[ "$now" != "$last" ]] && echo "  +$(date +%S.%N | cut -c1-6) s  $now"
+    last=$now
+    sleep 0.05
+  done
+  wait "$loadpid" || true
   ctl status
   ctl check
   echo "Recovery events from the node logs:"
-  grep -h -E '"ev":"(silent_start|silent_end|recovered|eligible|ineligible|became_leader)"' $DATA/node*/events.jsonl 2>/dev/null | tail -12 || true
+  grep -h -E '"ev":"(silent_start|silent_end|recovered|eligible|ineligible|suspect)"' $DATA/node*/events.jsonl 2>/dev/null | tail -12 || true
 fi
 
 if want 5; then
@@ -78,7 +94,7 @@ if want 5; then
   ctl fault --ms 5000
   sleep 1
   ctl status
-  echo "One node shows SILENT: the coordinator nominated it and a majority committed the choice."
+  echo "One node shows SILENT: a peer nominated it and the shared log chose that decision."
   sleep 6
   ctl status
   ctl check

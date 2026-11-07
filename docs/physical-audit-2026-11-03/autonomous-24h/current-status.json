@@ -1,0 +1,242 @@
+{
+  "schema_version": 1,
+  "checked_at_utc": "2026-11-03T20:59:00+00:00",
+  "checked_at_cairo": "2026-11-03T22:59:00+02:00",
+  "purpose": "Read-only status refresh; no trials started, results modified, or raw release assets changed.",
+  "source_revision_before_status_update": "bcd5c0b925ebefbb1c1facee30c44251f83075ee",
+  "lab": {
+    "probe_started_unix_s": 1793739539.5565963,
+    "probe_finished_unix_s": 1793739540.1203384,
+    "root": "/home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01",
+    "controller_status": {
+      "status": "aborted",
+      "completed": 30,
+      "schedule": {
+        "started_unix_s": 1793712910.6210678,
+        "deadline_unix_s": 1793799310.6210678,
+        "hours": 24.0,
+        "controller_pid": 565629,
+        "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+        "port": 17901,
+        "source_identities": "source-identities.json",
+        "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261103-autonomous24h01/STOP",
+        "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+        "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+        "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+      },
+      "finished_unix_s": 1793715408.3026285,
+      "storage_audit_returncode": 0
+    },
+    "summary": {
+      "status": "aborted",
+      "generated_unix_s": 1793715408.3021784,
+      "executions": 30,
+      "passed": 29,
+      "failed": 1,
+      "totals": {
+        "completed": 2228398,
+        "failed_requests": 0,
+        "answered_late": 12305,
+        "unmet_plans": 3946
+      }
+    },
+    "independent_audit": {
+      "analysed": 29,
+      "unanalysed": [
+        {
+          "trial": "0030-raft-forced-snapshot-metric-r1",
+          "error": "FileNotFoundError(2, 'No such file or directory')"
+        }
+      ],
+      "findings": [],
+      "scope": "Independent raw arithmetic, calibrated timestamps, all-peer final state / inventory, recovery windows and sampled process resources."
+    },
+    "storage_audit": {
+      "stopped_nodes": 96,
+      "full_replay_refusals": 0,
+      "verified_applied_prefixes": 0,
+      "unresolved_failures": 0,
+      "scope": "Native retained-history replay; compacted history is outside the audit. Full replay refusals remain explicit even if a separately observed applied prefix is verified."
+    },
+    "historical_controller_pids": {
+      "565629": false,
+      "565881": false,
+      "584180": false
+    },
+    "hosts": [
+      {
+        "host": "10.7.57.146",
+        "reachable": true,
+        "disk_free_bytes": 451873501184,
+        "available_kb": 13983420,
+        "processes": [],
+        "cpu_busy_ticks": 4010883,
+        "cpu_total_ticks": 3164751499,
+        "loadavg": [
+          "0.00",
+          "0.00",
+          "0.00"
+        ]
+      },
+      {
+        "host": "10.7.57.18",
+        "reachable": true,
+        "disk_free_bytes": 919156903936,
+        "available_kb": 12420132,
+        "processes": [],
+        "cpu_busy_ticks": 5681328,
+        "cpu_total_ticks": 3164675812,
+        "loadavg": [
+          "0.03",
+          "0.05",
+          "0.00"
+        ]
+      },
+      {
+        "host": "10.7.57.72",
+        "reachable": true,
+        "disk_free_bytes": 463128403968,
+        "available_kb": 10844556,
+        "processes": [],
+        "cpu_busy_ticks": 9004459,
+        "cpu_total_ticks": 3166771174,
+        "loadavg": [
+          "0.00",
+          "0.01",
+          "0.00"
+        ]
+      },
+      {
+        "host": "10.7.57.215",
+        "reachable": true,
+        "disk_free_bytes": 471858987008,
+        "available_kb": 13906388,
+        "processes": [],
+        "cpu_busy_ticks": 620608,
+        "cpu_total_ticks": 467065087,
+        "loadavg": [
+          "0.05",
+          "0.01",
+          "0.00"
+        ]
+      },
+      {
+        "host": "10.7.57.225",
+        "reachable": true,
+        "disk_free_bytes": 477646721024,
+        "available_kb": 13602196,
+        "processes": [],
+        "cpu_busy_ticks": 464928,
+        "cpu_total_ticks": 473545408,
+        "loadavg": [
+          "0.02",
+          "0.03",
+          "0.01"
+        ]
+      },
+      {
+        "host": "10.7.57.21",
+        "reachable": true,
+        "disk_free_bytes": 930146820096,
+        "available_kb": 13483496,
+        "processes": [],
+        "cpu_busy_ticks": 691765,
+        "cpu_total_ticks": 464819195,
+        "loadavg": [
+          "0.09",
+          "0.03",
+          "0.01"
+        ]
+      }
+    ],
+    "all_campaign_prefix_process_scan": [
+      {
+        "host": "10.7.57.146",
+        "reachable": true,
+        "processes": []
+      },
+      {
+        "host": "10.7.57.18",
+        "reachable": true,
+        "processes": []
+      },
+      {
+        "host": "10.7.57.72",
+        "reachable": true,
+        "processes": []
+      },
+      {
+        "host": "10.7.57.215",
+        "reachable": true,
+        "processes": []
+      },
+      {
+        "host": "10.7.57.225",
+        "reachable": true,
+        "processes": []
+      },
+      {
+        "host": "10.7.57.21",
+        "reachable": true,
+        "processes": []
+      }
+    ]
+  },
+  "release": {
+    "url": "https://github.com/mmohamedkhaled/rescuemesh-rs/releases/tag/physical-evidence-20261103-autonomous24h01",
+    "tag": "physical-evidence-20261103-autonomous24h01",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-11-03T16:35:04Z",
+    "asset_count": 10,
+    "archive_bytes": 515210004,
+    "archive_sha256": "a85876c69ac4853780bca19733c74f0e978a20586aa67be2aa89dbe8fe77a714",
+    "original_file_count": 1633,
+    "part_checks": [
+      {
+        "name": "rescuemesh-autonomous24h01-evidence.tar.gz.part000",
+        "bytes": 94371840,
+        "sha256": "a86c87bcd1a3735e17daf084e001b8909c41fda37687e3de5275e1c68dece069",
+        "matches": true
+      },
+      {
+        "name": "rescuemesh-autonomous24h01-evidence.tar.gz.part001",
+        "bytes": 94371840,
+        "sha256": "06f351f31619b31e3c4fa9bc1429e7b24b96159a44f99276574423cf52985cf4",
+        "matches": true
+      },
+      {
+        "name": "rescuemesh-autonomous24h01-evidence.tar.gz.part002",
+        "bytes": 94371840,
+        "sha256": "9cab26c83da0bb666c474f410b28be4fda16cb27f92c41181bd590b268977be6",
+        "matches": true
+      },
+      {
+        "name": "rescuemesh-autonomous24h01-evidence.tar.gz.part003",
+        "bytes": 94371840,
+        "sha256": "97156f01ff2c77b74b9e09d3d89013b8a3e60a8316fe22d6515fbbcf194a709e",
+        "matches": true
+      },
+      {
+        "name": "rescuemesh-autonomous24h01-evidence.tar.gz.part004",
+        "bytes": 94371840,
+        "sha256": "3e901b4a5588d17fad226aca67927fdcdf0838e8d5a4efed7d74835f6845e0aa",
+        "matches": true
+      },
+      {
+        "name": "rescuemesh-autonomous24h01-evidence.tar.gz.part005",
+        "bytes": 43350804,
+        "sha256": "0865dacd9870a4136c1439e4b33e6c53e354b1becd7bd85bdd358d20dda8bcd4",
+        "matches": true
+      }
+    ]
+  },
+  "known_blocker": {
+    "trial": "0030-raft-forced-snapshot-metric-r1",
+    "error": "KeyError('max_slot_seen')",
+    "classification": "harness error",
+    "description": "Forced-snapshot harness expects a Paxos-only field from historical Raft status; no repair or replacement trial in this status update.",
+    "final_convergence_verified": false
+  },
+  "next_required_work": "Repair the protocol-specific snapshot status lookup, validate forced-snapshot recovery on the physical cluster, then start a separately identified endurance campaign. The aborted attempt remains preserved."
+}

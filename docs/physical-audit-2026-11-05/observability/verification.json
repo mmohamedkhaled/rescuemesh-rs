@@ -1,0 +1,36 @@
+{
+  "passed": true,
+  "trials": [
+    {
+      "id": "0001-paxos-trace-smoke",
+      "dispatched": 1600,
+      "csv_outcomes": 1600,
+      "correlated_requests": 1600,
+      "events": 80660,
+      "priority_checks": 1645,
+      "silently_discarded_frames": 241,
+      "writer_loss": {
+        "dropped": 0,
+        "write_errors": 0,
+        "retention_evictions": 0
+      }
+    },
+    {
+      "id": "0002-direct-trace-smoke",
+      "dispatched": 1600,
+      "csv_outcomes": 1600,
+      "correlated_requests": 1600,
+      "events": 67319,
+      "priority_checks": 1600,
+      "silently_discarded_frames": 240,
+      "writer_loss": {
+        "dropped": 0,
+        "write_errors": 0,
+        "retention_evictions": 0
+      }
+    }
+  ],
+  "findings": [],
+  "cleanup_clean": true,
+  "scope": "Low-rate six-PC instrumentation smoke, with 100% request sampling and a 3s protocol silence. No overload-capacity or tracing-overhead qualification is inferred."
+}

@@ -17,6 +17,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::types::{Action, Category, IncidentSpec, Plan, PlanItem, RequestId, ResourceId, ResourceKind, ZoneId};
 use crate::util::mix;
@@ -254,8 +255,24 @@ fn hungarian(cost: &[Vec<i64>]) -> Vec<usize> {
 
 /// Compute the response plan for one incident.
 pub fn plan(world: &World, view: &WorldView, request: RequestId, incident: &IncidentSpec, effort: u32) -> Plan {
+    plan_until(world, view, request, incident, effort, &AtomicBool::new(false)).expect("not cancelled")
+}
+
+/// `plan`, but stopped early when `cancel` is set (design log D84-): `None` then. The flag is read once
+/// per travel-time scenario, so a stop takes effect within one Dijkstra and one matching.
+pub fn plan_until(world: &World, view: &WorldView, request: RequestId, incident: &IncidentSpec, effort: u32, cancel: &AtomicBool) -> Option<Plan> {
     let zone = incident.zone % ZONES;
     let slots = requirements(incident.category, incident.severity);
+    crate::trace::event(request, "planner.priority", || {
+        let severity = incident.severity.min(5) as u32 * 10_000;
+        let age = (view.now_ms.saturating_sub(incident.created_ms)/1000).min(600) as u32 * 10;
+        let congestion = (view.zone_load.get(zone as usize).copied().unwrap_or(0) as u32).min(50)*200;
+        let total = priority(incident, view);
+        serde_json::json!({"severity_term":severity,"age_term":age,"congestion_term":congestion,
+            "category_term":total-severity-age-congestion,"priority":total,
+            "formula":"priority = severity_term + age_term + congestion_term + category_term",
+            "required_slots":slots.len(),"resources_in_snapshot":view.resources.len(),"effort":effort})
+    });
     let mut parent = Vec::new();
     let base = world.dijkstra(zone, &view.hazard, 0, Some(&mut parent));
 
@@ -278,6 +295,9 @@ pub fn plan(world: &World, view: &WorldView, request: RequestId, incident: &Inci
     let seed = mix(request.client ^ mix(request.seq));
     let rounds = effort.max(1);
     for r in 0..rounds {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         let dist = if r == 0 { base.clone() } else { world.dijkstra(zone, &view.hazard, mix(seed ^ r as u64) | 1, None) };
         let mut cost = vec![vec![UNMET_COST; cols]; n];
         for (j, c) in cands.iter().enumerate() {
@@ -324,7 +344,9 @@ pub fn plan(world: &World, view: &WorldView, request: RequestId, incident: &Inci
         }
     }
 
-    Plan { priority: priority(incident, view), actions: actions(incident.category, incident.severity, !unmet.is_empty()), items, route, unmet, rounds }
+    crate::trace::event(request, "planner.output", || serde_json::json!({"candidate_resources":cands.len(),
+        "matched_items":items.len(),"route_zones":route.len(),"unmet_slots":unmet.len(),"rounds":rounds}));
+    Some(Plan { priority: priority(incident, view), actions: actions(incident.category, incident.severity, !unmet.is_empty()), items, route, unmet, rounds })
 }
 
 #[cfg(test)]
@@ -393,6 +415,20 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), p.items.len());
         assert_eq!(p.unmet, vec![ResourceKind::Medic]);
+    }
+
+    /// Design log D84-: a plan another server has won is stopped while it runs.
+    #[test]
+    fn the_planner_returns_early_when_cancelled() {
+        use std::sync::atomic::AtomicBool;
+        let w = World::new();
+        let v = view((0..200).map(|i| res(i, ResourceKind::ALL[(i % 10) as usize], (i * 37 % 256) as ZoneId)).collect());
+        let inc = incident(Category::Medical, 100, 5);
+        let started = std::time::Instant::now();
+        assert!(plan_until(&w, &v, RID, &inc, 100_000, &AtomicBool::new(true)).is_none());
+        assert!(started.elapsed() < std::time::Duration::from_millis(50), "stopped after {:?}", started.elapsed());
+        // Not cancelled: the same plan as without the flag.
+        assert_eq!(plan_until(&w, &v, RID, &inc, 20, &AtomicBool::new(false)), Some(plan(&w, &v, RID, &inc, 20)));
     }
 
     #[test]

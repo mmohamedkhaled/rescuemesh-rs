@@ -1,0 +1,78 @@
+{
+  "checked_unix_s": 1793743766.3296487,
+  "processes": [
+    {
+      "role": "supervisor",
+      "pid": 683991,
+      "session_id": 683991,
+      "process_group": 683991
+    },
+    {
+      "role": "guard",
+      "pid": 683992,
+      "session_id": 683992,
+      "process_group": 683992
+    },
+    {
+      "role": "analysis-waiter",
+      "pid": 684008,
+      "session_id": 684008,
+      "process_group": 684008
+    },
+    {
+      "role": "trial-worker",
+      "pid": 685524,
+      "session_id": 685524,
+      "process_group": 685524
+    }
+  ],
+  "status": {
+    "status": "running",
+    "schedule": {
+      "started_unix_s": 1793743672.281394,
+      "deadline_unix_s": 1793786872.281394,
+      "hours": 12.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 683991,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18001,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+    },
+    "completed": 1,
+    "current": {
+      "engine": "paxos",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "5400000"
+      ],
+      "policy": "metric",
+      "effort": 300,
+      "warmup": 10,
+      "sample_ms": 1000,
+      "repetition": 1,
+      "seed": 31001,
+      "victim": 1,
+      "users": 16,
+      "duration": 60,
+      "scenario": "forced-snapshot",
+      "runner": "native",
+      "id": "0002-paxos-forced-snapshot-metric-r1"
+    }
+  }
+}

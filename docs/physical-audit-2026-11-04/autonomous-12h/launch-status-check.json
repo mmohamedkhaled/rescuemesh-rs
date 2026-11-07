@@ -1,0 +1,156 @@
+{
+  "checked_unix_s": 1793743980.187317,
+  "checked_at_cairo": "2026-11-04T00:13:00+02:00",
+  "status": {
+    "status": "running",
+    "schedule": {
+      "started_unix_s": 1793743672.281394,
+      "deadline_unix_s": 1793786872.281394,
+      "hours": 12.0,
+      "profile": "autonomous",
+      "intended_trials": null,
+      "completion": "repeat rounds until deadline",
+      "storage_audit_timeout_s": 3600,
+      "controller_pid": 683991,
+      "boot_id": "eeddf7c3-c5ff-49a2-9be5-13984495c192",
+      "port": 18001,
+      "source_identities": "source-identities.json",
+      "stop_command": "touch /home/cse1/rescuemesh-rs-campaign-20261104-autonomous12h01/STOP",
+      "mechanism": "detached setsid supervisor + independent deadline/capacity guard",
+      "stop_on": "safety/convergence finding, capacity floor, three probe failures, operator STOP, hard deadline",
+      "continuation": "fresh case IDs and clusters; no failed case is retried or hidden"
+    },
+    "completed": 4,
+    "current": {
+      "engine": "raft",
+      "workers": 2,
+      "seed_resources": 3000,
+      "resource_clients": 1000,
+      "node_flags": [
+        "--snapshot-every",
+        "2000"
+      ],
+      "config_flags": [
+        "--lease-ms",
+        "500",
+        "--retain-ms",
+        "5400000"
+      ],
+      "policy": "random",
+      "effort": 300,
+      "warmup": 10,
+      "sample_ms": 1000,
+      "repetition": 1,
+      "seed": 31001,
+      "victim": 1,
+      "users": 512,
+      "duration": 60,
+      "scenario": "scale",
+      "id": "0005-raft-scale-random-r1"
+    }
+  },
+  "completed_trial_results": [
+    {
+      "id": "0001-raft-forced-snapshot-metric-r1",
+      "engine": "raft",
+      "scenario": "forced-snapshot",
+      "status": "passed",
+      "error": null,
+      "completed": 73670,
+      "failed_requests": 0,
+      "answered_late": 48,
+      "unmet_plans": 4
+    },
+    {
+      "id": "0002-paxos-forced-snapshot-metric-r1",
+      "engine": "paxos",
+      "scenario": "forced-snapshot",
+      "status": "passed",
+      "error": null,
+      "completed": 54169,
+      "failed_requests": 0,
+      "answered_late": 48,
+      "unmet_plans": 5
+    },
+    {
+      "id": "0003-direct-forced-snapshot-metric-r1",
+      "engine": "direct",
+      "scenario": "forced-snapshot",
+      "status": "passed",
+      "error": null,
+      "completed": 86178,
+      "failed_requests": 0,
+      "answered_late": 46,
+      "unmet_plans": 2
+    },
+    {
+      "id": "0004-direct-membership-scale-metric-r1",
+      "engine": "direct",
+      "scenario": "membership-scale",
+      "status": "passed",
+      "error": null,
+      "completed": 35843,
+      "failed_requests": 0,
+      "answered_late": 1020,
+      "unmet_plans": 1
+    }
+  ],
+  "snapshot_checks": [
+    {
+      "trial": "0001-raft-forced-snapshot-metric-r1",
+      "field": "last_index",
+      "offline_frontier": 3002,
+      "healthy_bases": [
+        3749,
+        3805
+      ],
+      "installed_snapshot": {
+        "bytes": 1079859,
+        "ev": "snapshot_installed",
+        "index": 10462,
+        "node": 3,
+        "t_ms": 1793743683841
+      }
+    },
+    {
+      "trial": "0002-paxos-forced-snapshot-metric-r1",
+      "field": "max_slot_seen",
+      "offline_frontier": 990,
+      "healthy_bases": [
+        1000,
+        1080
+      ],
+      "installed_snapshot": {
+        "bytes": 1470276,
+        "ev": "snapshot_installed",
+        "index": 3200,
+        "node": 3,
+        "t_ms": 1793743769252
+      }
+    },
+    {
+      "trial": "0003-direct-forced-snapshot-metric-r1",
+      "field": "max_slot_seen",
+      "offline_frontier": 1,
+      "healthy_bases": [
+        200,
+        200
+      ],
+      "installed_snapshot": {
+        "bytes": 1971973,
+        "ev": "snapshot_installed",
+        "index": 2200,
+        "node": 3,
+        "t_ms": 1793743846768
+      }
+    }
+  ],
+  "guard": {
+    "sampled_unix_s": 1793743970.7870862,
+    "all_six_reachable": true,
+    "minimum_available_gib": 10.328716278076172,
+    "stop_exists": false
+  },
+  "native_report_heading": "# Autonomous 12-hour physical campaign",
+  "scope": "Timestamped launch capture; no completed 12-hour result is claimed. Live outcome remains in the controller status.json."
+}
