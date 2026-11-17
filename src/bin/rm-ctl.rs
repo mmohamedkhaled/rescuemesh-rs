@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use rescuemesh::client::{admin, dir_query_at, status};
-use rescuemesh::directory::msg::{Caps, Query};
+use rescuemesh::client::{admin, dir_query_at, status, Client, ClientConfig};
+use rescuemesh::directory::msg::{Caps, Filter, Query, Row};
+use rescuemesh::directory::watch::SubEvent;
 use rescuemesh::types::*;
 use rescuemesh::util::Args;
 
@@ -28,8 +29,14 @@ rm-ctl [--nodes a:p,b:p,c:p] <command>
          [--weights q,c,d,s,b,r] [--work-timeout MS] [--max-queue N]
          [--fault-period MS] [--fault-max MS] [--retain-ms MS]
   dir status                     each node's directory copy and its workers' claims
-  dir query [--zone Z] [--kind K] [--node N]   who is online (in zone Z, providing kind K)
+  dir query [--zone Z] [--kind K] [--listening Z] [--node N]
+                                 who is online (in zone Z, providing kind K, subscribed to zone Z)
   dir check                      verify that the directory copies hold the same rows (same hash)
+  dir subs                       each node's client subscriptions, lists and pushes, changes-since reads
+  dir watch [--zone Z] [--kind K] [--listening Z] [--secs S]
+                                 subscribe on every node and print each change once, as it arrives
+  changes [--since N] [--zone Z,...] [--client C]
+                                 incidents changed in the shared log after index N, with their plans
 ";
 
 fn nodes(args: &Args) -> Vec<String> {
@@ -184,6 +191,7 @@ async fn main() {
             send(&to, AdminReq::Fault { victim, duration_ms }).await
         }
         Some("dir") => directory(&args, &addrs).await,
+        Some("changes") => changes(&args, &addrs).await,
         Some("direct") => print_direct(&addrs).await,
         Some("transfer") => {
             eprintln!("transfer belongs to the Raft build (tag raft-final): the shared log has no coordinator to hand over");
@@ -255,15 +263,13 @@ async fn directory(args: &Args, addrs: &[String]) {
         }
         Some("query") => {
             let zone = args.get("zone").map(|z| z.parse().expect("zone"));
-            let query = match args.get("kind") {
-                Some(k) => {
-                    let Some(kind) = ResourceKind::ALL.iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(k)) else {
-                        eprintln!("unknown kind {k}: one of {:?}", ResourceKind::ALL);
-                        std::process::exit(2)
-                    };
-                    Query::WithCaps { caps: Caps::kind(*kind), zone }
+            let query = if let Some(z) = args.get("listening") {
+                Query::Listening(z.parse().expect("listening zone"))
+            } else {
+                match args.get("kind") {
+                    Some(k) => Query::WithCaps { caps: Caps::kind(kind_arg(k)), zone },
+                    None => zone.map_or(Query::Online, Query::InZone),
                 }
-                None => zone.map_or(Query::Online, Query::InZone),
             };
             // One node's copy, or every node's, to compare them.
             let n: usize = args.num("node", 0);
@@ -312,9 +318,94 @@ async fn directory(args: &Args, addrs: &[String]) {
             println!("DIVERGED (or still changing)");
             std::process::exit(1);
         }
+        Some("subs") => {
+            println!("{:<4} {:<8} {:>6} {:>13} {:>8} {:>9} {:>8}", "node", "settled", "rows", "subscriptions", "lists", "notifies", "changes");
+            for (i, a) in addrs.iter().enumerate() {
+                match status(a).await {
+                    Some(s) => println!(
+                        "{:<4} {:<8} {:>6} {:>13} {:>8} {:>9} {:>8}",
+                        s.id,
+                        if s.silent { "SILENT" } else if s.dir_settled { "yes" } else { "no" },
+                        s.dir_rows,
+                        s.dir_subscribers,
+                        s.dir_lists_sent,
+                        s.dir_notifies_sent,
+                        s.changes_answered
+                    ),
+                    None => println!("{:<4} unreachable ({a})", i + 1),
+                }
+            }
+        }
+        Some("watch") => watch_dir(args, addrs).await,
         _ => {
             eprint!("{USAGE}");
             std::process::exit(2);
+        }
+    }
+}
+
+fn kind_arg(k: &str) -> ResourceKind {
+    match ResourceKind::ALL.iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(k)) {
+        Some(kind) => *kind,
+        None => {
+            eprintln!("unknown kind {k}: one of {:?}", ResourceKind::ALL);
+            std::process::exit(2)
+        }
+    }
+}
+
+fn row_line(r: &Row) -> String {
+    let subs = if r.subscribed.is_empty() { String::new() } else { format!(" listens {:?}", r.subscribed) };
+    format!("{} {:?} zone {} v{}.{} {}{}", r.id, r.role, r.zone, r.incarnation, r.version, r.addr, subs)
+}
+
+/// Subscribe on every node (design log D140) and print each change once, with the time since start.
+async fn watch_dir(args: &Args, addrs: &[String]) {
+    let filter = Filter {
+        zone: args.get("zone").map(|z| z.parse().expect("zone")),
+        caps: args.get("kind").map_or(Caps::NONE, |k| Caps::kind(kind_arg(k))),
+        listening: args.get("listening").map(|z| z.parse().expect("listening zone")),
+    };
+    let client = Client::connect(addrs, ClientConfig::default());
+    let mut sub = client.dir_subscribe(filter);
+    let secs: u64 = args.num("secs", 0);
+    let started = std::time::Instant::now();
+    println!("watching {filter:?} on {} nodes{}", addrs.len(), if secs > 0 { format!(" for {secs} s") } else { String::new() });
+    loop {
+        let left = if secs > 0 { Duration::from_secs(secs).saturating_sub(started.elapsed()) } else { Duration::from_secs(3600) };
+        if left.is_zero() {
+            break;
+        }
+        let Ok(ev) = tokio::time::timeout(left, sub.recv()).await else { continue };
+        let Some(ev) = ev else { break };
+        let t = started.elapsed().as_secs_f64();
+        match ev {
+            SubEvent::Up(r) => println!("{t:>9.3}s  UP    {}", row_line(&r)),
+            SubEvent::Down { id, key, why } => println!("{t:>9.3}s  DOWN  {id} v{}.{} {why:?}", key.0, key.1),
+        }
+    }
+    let s = sub.stats();
+    println!("view {} rows; lists {}, received {}, duplicates {}, up {}, down {}", sub.rows().len(), s.lists, s.received, s.duplicates, s.ups, s.downs);
+}
+
+/// The incidents changed in the shared log after an index (design log D142).
+async fn changes(args: &Args, addrs: &[String]) {
+    let since: Index = args.num("since", 0);
+    let zones: Vec<ZoneId> = args.list("zone").iter().map(|z| z.parse().expect("zone")).collect();
+    let client = Client::connect(addrs, ClientConfig { timeout_ms: 500, max_timeout_ms: 2_000, deadline_ms: 10_000 });
+    let seq = std::sync::atomic::AtomicU64::new(rescuemesh::util::now_us());
+    match client.changes_since(args.num("client", 0xC7_1000), &seq, since, &zones).await {
+        Ok(a) => {
+            println!("{} incidents changed after index {since}; continue from {} (answered by node {} in {:.1} ms)", a.changes.len(), a.upto, a.replied_by, a.latency_us as f64 / 1000.0);
+            for ch in a.changes.iter().take(args.num("limit", 50)) {
+                let s = &ch.incident.spec;
+                let outcome = ch.outcome.as_ref().map_or("no plan taken yet".to_string(), |o| format!("worker {} attempt {}, {} items", o.worker, o.attempt, o.plan.items.len()));
+                println!("  at {:>7}  {}  {:?} zone {} severity {}  {:?}  {}", ch.changed_at, ch.incident.id, s.category, s.zone, s.severity, ch.incident.status, outcome);
+            }
+        }
+        Err(e) => {
+            eprintln!("no answer: {e:?}");
+            std::process::exit(1);
         }
     }
 }
