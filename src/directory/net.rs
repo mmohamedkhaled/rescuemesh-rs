@@ -454,8 +454,47 @@ impl ClientHost {
         }
     }
 
+    /// The client is cut off (design log D144): like `stop`, no heartbeats and no answers to claims,
+    /// so the servers expire it, but it keeps its row and can `reconnect`.
+    pub fn disconnect(&self, id: ClientId) {
+        self.stop(id);
+    }
+
+    /// A disconnected client is back: it sends its row at once, with the key it had. A server that
+    /// expired it takes the same key back (D77), and so do subscribers' views (D140).
+    pub fn reconnect(&self, id: ClientId) {
+        let update = {
+            let mut st = self.state.lock().unwrap();
+            st.clients.get_mut(&id).filter(|h| h.stopped).map(|h| {
+                h.stopped = false;
+                Update::Publish(h.owner.row().clone())
+            })
+        };
+        if let Some(u) = update {
+            self.servers.dir_send(&u);
+        }
+    }
+
     pub fn row(&self, id: ClientId) -> Option<Row> {
         self.state.lock().unwrap().clients.get(&id).map(|h| h.owner.row().clone())
+    }
+
+    /// The IDs of the clients this host holds, in order.
+    pub fn ids(&self) -> Vec<ClientId> {
+        let mut ids: Vec<ClientId> = self.state.lock().unwrap().clients.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Cut the whole host off from the servers, or reconnect it (`Client::set_cut`, design log D144):
+    /// its heartbeats are lost meanwhile, so the servers expire its clients.
+    pub fn set_cut(&self, cut: bool) {
+        self.servers.set_cut(cut);
+    }
+
+    /// Frames this host's link to the servers dropped while cut.
+    pub fn cut_dropped(&self) -> u64 {
+        self.servers.cut_dropped()
     }
 
     pub fn len(&self) -> usize {

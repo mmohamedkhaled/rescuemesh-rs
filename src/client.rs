@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -115,6 +115,10 @@ struct Inner {
     subs: Mutex<HashMap<u64, SubEntry>>,
     /// The clock the subscriptions' views run on.
     epoch: Instant,
+    /// Fault injection (design log D144): while set, nothing is sent and everything received is
+    /// dropped, as if the client's network were cut. The connections stay open, as in a partition.
+    cut: AtomicBool,
+    pub(crate) cut_dropped: AtomicU64,
 }
 
 /// One subscription: its merged view of the three servers' streams, and where its events go.
@@ -208,11 +212,41 @@ impl Client {
             take_unacked: AtomicU64::new(0),
             subs: Mutex::new(HashMap::new()),
             epoch: Instant::now(),
+            cut: AtomicBool::new(false),
+            cut_dropped: AtomicU64::new(0),
         });
         for (i, (addr, rx)) in addrs.iter().zip(rxs).enumerate() {
             tokio::spawn(link(i, addr.clone(), rx, inner.clone()));
         }
         Client { inner }
+    }
+
+    /// Cut this client off from every server, or reconnect it (design log D144). While cut, every frame
+    /// in either direction is dropped and the connections stay open, as in a network partition; the
+    /// middleware's retries go on, and are lost too. On reconnecting, every subscription is made again,
+    /// so each server sends its full list: the pushes made while cut were dropped.
+    pub fn set_cut(&self, cut: bool) {
+        let was = self.inner.cut.swap(cut, Ordering::SeqCst);
+        if was && !cut {
+            let subs: Vec<(u64, Filter)> = self.inner.subs.lock().unwrap().iter().map(|(sid, e)| (*sid, e.watch.filter())).collect();
+            for (sid, filter) in subs {
+                let off = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid })));
+                let on = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid, filter })));
+                for l in &self.inner.links {
+                    let _ = l.send(off.clone());
+                    let _ = l.send(on.clone());
+                }
+            }
+        }
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.inner.cut.load(Ordering::SeqCst)
+    }
+
+    /// Frames dropped in either direction while cut.
+    pub fn cut_dropped(&self) -> u64 {
+        self.inner.cut_dropped.load(Ordering::Relaxed)
     }
 
     /// Requests waiting for an answer.
@@ -376,6 +410,10 @@ impl Inner {
     /// The `Subscribe` messages for every live subscription, to send on a link that has just connected:
     /// the server on the other end has forgotten them with the old connection.
     fn subscribe_frames(&self) -> Vec<Vec<u8>> {
+        // A cut client sends nothing; `set_cut(false)` subscribes again.
+        if self.cut.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
         self.subs.lock().unwrap().iter().map(|(sid, e)| encode(&Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid: *sid, filter: e.watch.filter() })))).collect()
     }
 }
@@ -497,6 +535,10 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
             let reader_inner = inner.clone();
             let reader = tokio::spawn(async move {
                 while let Ok(bytes) = read_frame(&mut rd).await {
+                    if reader_inner.cut.load(Ordering::SeqCst) {
+                        reader_inner.cut_dropped.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
                     match bincode::deserialize::<Frame>(&bytes) {
                         Ok(Frame::Reply(NodeReply::Response { id, node, result })) => reader_inner.on_response(index, id, node, result),
                         Ok(Frame::Reply(NodeReply::TakeAck { request })) => {
@@ -536,6 +578,11 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                 tokio::select! {
                     msg = rx.recv() => {
                         let Some(first) = msg else { reader.abort(); return };
+                        // Cut off (design log D144): what would have been sent is lost.
+                        if inner.cut.load(Ordering::SeqCst) {
+                            inner.cut_dropped.fetch_add(1 + std::iter::from_fn(|| rx.try_recv().ok()).count() as u64, Ordering::Relaxed);
+                            continue;
+                        }
                         if write_frame(&mut w, &first).await.is_err() {
                             break;
                         }

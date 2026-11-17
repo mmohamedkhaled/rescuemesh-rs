@@ -5,6 +5,11 @@
 #   sudo scripts/sim6.sh start [opts] start rm-node in each cloud namespace
 #   sudo scripts/sim6.sh stop | kill N | restart N [opts] | clean
 #   sudo scripts/sim6.sh run NS cmd   run any command inside namespace c1..c3 / u1..u3
+#   sudo scripts/sim6.sh link NS cut|heal|loss PCT|delay MS|show [FOR_MS]
+#                                     fault on one machine's link, both directions (design log D144):
+#                                     cut drops everything (connections stay open, as in a partition),
+#                                     loss drops PCT % of packets, delay adds a constant MS; heal puts
+#                                     the normal link back. With FOR_MS it heals by itself after that long.
 #   sudo scripts/sim6.sh down         remove everything
 #
 # Each machine has its own network stack and address, its own data directory and its own CPU cores
@@ -85,6 +90,31 @@ stop_node() {
 }
 stop_all() { for id in 1 2 3; do stop_node $id; done; }
 
+# Faults on one machine's link (design log D144). Both ends of the machine's veth pair get the same
+# netem, so both directions are affected. The delay stays constant and the queue limit stays high:
+# jitter reorders packets and the default 1000-packet queue drops them, and both look like protocol
+# bugs (handover, trap 6). heal restores the normal link ($NETEM).
+link() {
+  local ns=$1 what=${2:-show} arg=${3:-} for_ms=${4:-}
+  case $ns in c1|c2|c3|u1|u2|u3) ;; *) echo "link: unknown machine $ns (c1..c3, u1..u3)"; exit 2;; esac
+  local spec
+  case $what in
+    cut) spec="$NETEM loss 100%"; for_ms=$arg ;;
+    heal) spec="$NETEM" ;;
+    loss) [[ -n "$arg" ]] || { echo "link $ns loss PCT"; exit 2; }; spec="$NETEM loss ${arg}%" ;;
+    delay) [[ -n "$arg" ]] || { echo "link $ns delay MS"; exit 2; }; spec="delay ${arg}ms limit 100000" ;;
+    show) tc qdisc show dev "v$ns"; ip netns exec "$ns" tc qdisc show dev eth0; return ;;
+    *) echo "link $ns cut|heal|loss PCT|delay MS|show [FOR_MS]"; exit 2 ;;
+  esac
+  tc qdisc replace dev "v$ns" root netem $spec
+  ip netns exec "$ns" tc qdisc replace dev eth0 root netem $spec
+  echo "$(date +%s%3N) link $ns $what ${arg} ${for_ms}" >>"$DATA/link-faults.log"
+  if [[ -n "$for_ms" && $what != heal ]]; then
+    # Heal in the background, so a scenario script can go on while the fault lasts.
+    ( sleep "$(awk -v ms="$for_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"; link "$ns" heal ) >/dev/null 2>&1 &
+  fi
+}
+
 cmd=${1:-}; shift || true
 case "$cmd" in
   up) up ;;
@@ -95,5 +125,6 @@ case "$cmd" in
   restart) id=$1; shift; stop_node "$id"; sleep 0.3; start_node "$id" "$@" ;;
   clean) stop_all; sleep 0.3; rm -rf "$DATA" ;;
   run) ns=$1; shift; on "$ns" "$@" ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+  link) mkdir -p "$DATA"; link "$@" ;;
+  *) sed -n '2,19p' "$0"; exit 2 ;;
 esac

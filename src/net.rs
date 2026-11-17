@@ -266,6 +266,11 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
     // The reply path exists only for client connections; it is created on first use.
     let mut reply: Option<ReplyTx> = None;
     let mut wr = Some(wr);
+    // Dropped when this function returns, so the reply writer stops when the client has gone. The
+    // node's copies of the reply sender then report closed, which ends the client's directory
+    // subscriptions (design log D144); before, they lasted until a push to them failed.
+    let (_gone, gone_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut gone_rx = Some(gone_rx);
     loop {
         let Ok(bytes) = read_frame(&mut rd).await else { break };
         let Ok(frame) = bincode::deserialize::<Frame>(&bytes) else { break };
@@ -281,7 +286,7 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
             Frame::Client(msg) => {
                 let tx = reply.get_or_insert_with(|| {
                     let (tx, rx) = mpsc::unbounded_channel();
-                    tokio::spawn(reply_writer(wr.take().expect("writer unused"), rx));
+                    tokio::spawn(reply_writer(wr.take().expect("writer unused"), rx, gone_rx.take().expect("one writer")));
                     tx
                 });
                 match msg {
@@ -333,9 +338,17 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
     }
 }
 
-async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>) {
+async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>, mut gone: tokio::sync::oneshot::Receiver<()>) {
     let mut w = BufWriter::new(wr);
-    while let Some(first) = rx.recv().await {
+    loop {
+        let first = tokio::select! {
+            m = rx.recv() => match m {
+                Some(m) => m,
+                None => return,
+            },
+            // The client's side of the connection has closed: stop, and let the senders see it.
+            _ = &mut gone => return,
+        };
         if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(first.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
         if write_frame(&mut w, &encode(&Frame::Reply(first))).await.is_err() {
             return;

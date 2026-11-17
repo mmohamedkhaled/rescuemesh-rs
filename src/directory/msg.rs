@@ -265,8 +265,9 @@ pub enum DirMsg {
     SnapshotReply(DirSnapshot),
     // ----- client subscriptions (design log D140); added last, so older encodings still read -----
     /// Client to every server: send me the rows that match `filter`, then every change to them.
-    /// `sid` is the client's own number for the subscription. Sending it again on the same connection
-    /// replaces it (a client re-sends its subscriptions after a reconnect).
+    /// `sid` is the client's own number for the subscription. Sent again on the same connection with
+    /// the same filter, it is a repeat and changes nothing; with another filter it replaces the old
+    /// one. A client re-sends its subscriptions on every new connection.
     Subscribe {
         sid: u64,
         filter: Filter,

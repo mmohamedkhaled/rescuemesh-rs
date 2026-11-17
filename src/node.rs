@@ -1647,9 +1647,15 @@ impl Node {
                 let _ = reply.send(NodeReply::Dir(answer));
             }
             DirMsg::Subscribe { sid, filter } => {
-                // The same subscription again on the same connection (a client re-sends its subscriptions
-                // after reconnecting) replaces the old one, and gets a fresh list.
+                // The same `sid` again on the same connection: with the same filter it is a repeat and
+                // changes nothing; with another filter it replaces the old one and gets a fresh list.
+                // (After a reconnect the subscription arrives on a new connection and starts afresh.)
                 if let Some(old) = self.client_sub(reply, sid) {
+                    // The same subscription twice on one connection: a client queues it and also
+                    // re-sends it when its link connects (design log D144). Keep the first.
+                    if self.dir.filter_of(old) == Some(filter) {
+                        return;
+                    }
                     self.end_sub(old);
                 }
                 let id = self.dir.subscribe(filter);

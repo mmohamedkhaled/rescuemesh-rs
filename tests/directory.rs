@@ -349,6 +349,11 @@ async fn a_subscriber_sees_a_join_a_move_and_a_leave_once_each() {
     let watcher = c.client();
     let mut sub = watcher.dir_subscribe(zone_filter(3));
     listed_everywhere(&sub).await;
+    // The client sent `Subscribe` twice to each server (queued, and again when its link connected):
+    // each server listed it once (design log D144).
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(sub.stats().lists, 3);
+    assert!(c.statuses().await.iter().all(|s| s.dir_lists_sent == 1));
 
     let joined = Instant::now();
     host.add(user(77, 3));
@@ -508,6 +513,105 @@ async fn a_returning_client_gets_the_incidents_that_changed_since_it_left() {
     assert!(!a.changes.is_empty() && a.changes.iter().all(|ch| ch.incident.spec.zone == zone));
     let st = c.statuses().await;
     assert!(st.iter().map(|s| s.changes_answered).sum::<u64>() > 0);
+    host.shutdown();
+    c.stop().await;
+}
+
+/// A client that disappears without unsubscribing (its process dies) loses its subscriptions on every
+/// server as soon as its connections close, even when nothing changes (design log D144).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_that_goes_away_loses_its_subscriptions_without_any_change() {
+    use rescuemesh::directory::msg::DirMsg;
+    use rescuemesh::net::{encode, read_frame, write_frame};
+    use tokio::io::AsyncWriteExt;
+    let c = Cluster::start("sub-gone").await;
+    let mut streams = Vec::new();
+    for a in &c.addrs {
+        let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+        write_frame(&mut s, &encode(&Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid: 1, filter: zone_filter(3) })))).await.unwrap();
+        s.flush().await.unwrap();
+        // The server's list arrives: the subscription is in place.
+        let bytes = read_frame(&mut s).await.unwrap();
+        assert!(matches!(bincode::deserialize::<Frame>(&bytes).unwrap(), Frame::Reply(NodeReply::Dir(DirMsg::Subscribed { sid: 1, .. }))));
+        streams.push(s);
+    }
+    c.wait(|st| st.len() == 3 && st.iter().all(|s| s.dir_subscribers == 1), "one subscription on each server").await;
+    drop(streams);
+    let gone = Instant::now();
+    c.wait(|st| st.len() == 3 && st.iter().all(|s| s.dir_subscribers == 0), "the subscriptions to end").await;
+    assert!(gone.elapsed() < Duration::from_secs(2), "ended after {:?}", gone.elapsed());
+    c.stop().await;
+}
+
+/// A client cut off from every server (`Client::set_cut`, design log D144) misses the pushes made
+/// meanwhile; when it reconnects, every server lists its subscription again and its view catches up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cut_client_catches_up_when_it_reconnects() {
+    let c = Cluster::start("sub-cut").await;
+    let host = c.host(false).await;
+    host.add(user(600, 3));
+    c.copies_agree(1, "one user").await;
+    let watcher = c.client();
+    let mut sub = watcher.dir_subscribe(zone_filter(3));
+    listed_everywhere(&sub).await;
+    while sub.try_recv().is_some() {}
+
+    watcher.set_cut(true);
+    for i in 0..3 {
+        host.add(user(610 + i, 3));
+    }
+    host.leave(600);
+    c.copies_agree(3, "the changes on every copy").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(sub.try_recv().is_none(), "nothing arrives while cut");
+    assert!(watcher.cut_dropped() > 0, "the pushes reached the client and were dropped");
+    assert_eq!(sub.rows().len(), 1, "the view still shows the state before the cut");
+
+    watcher.set_cut(false);
+    let want = answers(&c, Query::InZone(3)).await;
+    let mut got = BTreeSet::new();
+    for _ in 0..100 {
+        got = sub.rows().iter().map(|r| (r.id, r.incarnation, r.version, r.zone)).collect();
+        if got == want[0] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(got, want[0]);
+    let mut events = Vec::new();
+    while let Some(ev) = sub.try_recv() {
+        events.push(ev);
+    }
+    assert_eq!(events.iter().filter(|e| matches!(e, SubEvent::Up(_))).count(), 3, "{events:?}");
+    assert!(events.iter().any(|e| matches!(e, SubEvent::Down { id: 600, why: DownWhy::Gone, .. })), "{events:?}");
+    host.shutdown();
+    c.stop().await;
+}
+
+/// A simulated client that is disconnected (`ClientHost::disconnect`) expires on every copy; when it
+/// reconnects it is back with the same key, and a subscriber sees it go and come back (D144).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disconnected_client_expires_and_returns_with_the_same_key() {
+    let c = Cluster::start("disconnect").await;
+    let host = c.host(false).await;
+    let id = host.add(user(700, 3));
+    c.copies_agree(1, "one user").await;
+    let key = host.row(id).unwrap().key();
+    let watcher = c.client();
+    let mut sub = watcher.dir_subscribe(zone_filter(3));
+    listed_everywhere(&sub).await;
+    assert!(matches!(next_event(&mut sub, "the user in the list").await, SubEvent::Up(r) if r.id == 700));
+
+    host.disconnect(id);
+    c.copies_agree(0, "the cut-off user expired everywhere").await;
+    assert_eq!(next_event(&mut sub, "the expiry").await, SubEvent::Down { id: 700, key, why: DownWhy::Expired });
+    host.reconnect(id);
+    c.copies_agree(1, "the user back on every copy").await;
+    assert!(matches!(next_event(&mut sub, "the return").await, SubEvent::Up(r) if r.key() == key));
+    // It is back for good: its heartbeats go on, so after two expiry periods it is still there.
+    tokio::time::sleep(Duration::from_millis(2 * EXPIRY_MS)).await;
+    c.copies_agree(1, "the user still on every copy").await;
+    assert!(sub.try_recv().is_none(), "no second expiry");
     host.shutdown();
     c.stop().await;
 }
