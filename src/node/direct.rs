@@ -573,7 +573,7 @@ mod tests {
 
     fn pump_row() -> Row {
         let item = ResourceItem { item: 0, kind: ResourceKind::Pump, quantity: 1, available: true };
-        Row { id: 40, incarnation: 1, version: 1, role: Role::Resource, zone: 3, caps: Caps::kind(ResourceKind::Pump), addr: "127.0.0.1:1".into(), resources: vec![item] }
+        Row { id: 40, incarnation: 1, version: 1, role: Role::Resource, zone: 3, caps: Caps::kind(ResourceKind::Pump), addr: "127.0.0.1:1".into(), resources: vec![item], subscribed: vec![] }
     }
 
     /// A ready directory-mode node with two peers it cannot reach (but has heard are ready), a settled

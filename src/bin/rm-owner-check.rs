@@ -31,6 +31,7 @@ async fn child(out: &Path, lease_ms: u64) {
             caps: Caps::kind(ResourceKind::Pump),
             addr: String::new(),
             resources: vec![ResourceItem { item: 0, kind: ResourceKind::Pump, quantity: 1, available: true }],
+            subscribed: Vec::new(),
         });
     }
     save(&out.join("ready.json"), json!({"address":host.addr(),"incarnation":host.row(40).unwrap().incarnation}));

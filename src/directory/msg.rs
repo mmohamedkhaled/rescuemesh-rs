@@ -20,6 +20,8 @@ pub const MAX_ADDR: usize = 64;
 /// Most resources one client may list in its row.
 pub const MAX_ITEMS: usize = 32;
 pub const MAX_QUANTITY: u32 = 1_000;
+/// Most zones one client may subscribe to (design log D141).
+pub const MAX_SUB_ZONES: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Role {
@@ -84,6 +86,9 @@ pub struct Row {
     pub addr: String,
     /// Empty for users.
     pub resources: Vec<ResourceItem>,
+    /// The zones whose incident updates this client wants (design log D141). Peers find a zone's
+    /// subscribers with `Query::Listening`; the updates themselves go peer to peer, not through a server.
+    pub subscribed: Vec<ZoneId>,
 }
 
 impl Row {
@@ -112,6 +117,17 @@ impl Row {
         for (i, r) in self.resources.iter().enumerate() {
             if self.resources[..i].iter().any(|o| o.item == r.item) {
                 return Err("an item number appears twice");
+            }
+        }
+        if self.subscribed.len() > MAX_SUB_ZONES {
+            return Err("too many subscribed zones");
+        }
+        for (i, z) in self.subscribed.iter().enumerate() {
+            if *z >= ZONES {
+                return Err("subscribed zone out of range");
+            }
+            if self.subscribed[..i].contains(z) {
+                return Err("a subscribed zone appears twice");
             }
         }
         Ok(())
@@ -153,6 +169,53 @@ pub enum Query {
         caps: Caps,
         zone: Option<ZoneId>,
     },
+    /// Clients subscribed to updates for this zone (design log D141). Added last, so older encodings
+    /// still read.
+    Listening(ZoneId),
+}
+
+/// Which rows a subscriber or a query wants. The default matches everyone. A row matches when every
+/// field that is set matches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Filter {
+    pub zone: Option<ZoneId>,
+    pub caps: Caps,
+    /// Only clients subscribed to this zone.
+    pub listening: Option<ZoneId>,
+}
+
+impl Filter {
+    pub fn of(query: &Query) -> Filter {
+        match query {
+            Query::Online => Filter::default(),
+            Query::InZone(z) => Filter { zone: Some(*z), ..Filter::default() },
+            Query::WithCaps { caps, zone } => Filter { zone: *zone, caps: *caps, listening: None },
+            Query::Listening(z) => Filter { listening: Some(*z), ..Filter::default() },
+        }
+    }
+
+    pub fn matches(&self, row: &Row) -> bool {
+        self.zone.map_or(true, |z| row.zone == z) && row.caps.has(self.caps) && self.listening.map_or(true, |z| row.subscribed.contains(&z))
+    }
+}
+
+/// A row change, as subscribers receive it: inside a server, and pushed to clients (design log D140).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Change {
+    Added(Row),
+    Changed { old: Row, new: Row },
+    Expired(Row),
+    Left(Row),
+}
+
+impl Change {
+    /// The row after the change (or the row that went), and the row before it for `Changed`.
+    pub fn rows(&self) -> (&Row, Option<&Row>) {
+        match self {
+            Change::Added(r) | Change::Expired(r) | Change::Left(r) => (r, None),
+            Change::Changed { old, new } => (new, Some(old)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +263,32 @@ pub enum DirMsg {
     /// A server that returns after being silent asks a peer for its table.
     SnapshotReq,
     SnapshotReply(DirSnapshot),
+    // ----- client subscriptions (design log D140); added last, so older encodings still read -----
+    /// Client to every server: send me the rows that match `filter`, then every change to them.
+    /// `sid` is the client's own number for the subscription. Sending it again on the same connection
+    /// replaces it (a client re-sends its subscriptions after a reconnect).
+    Subscribe {
+        sid: u64,
+        filter: Filter,
+    },
+    /// Client to server. A closed connection ends every subscription made on it as well.
+    Unsubscribe {
+        sid: u64,
+    },
+    /// Server to client: every matching row in this server's copy. Sent first, once the copy is
+    /// settled, and again whenever the server cannot vouch for the changes in between: after its
+    /// queue for the subscriber overflowed, or after the server was silent.
+    Subscribed {
+        sid: u64,
+        server: NodeId,
+        rows: Vec<Row>,
+    },
+    /// Server to client: changes since the last `Subscribed` or `Notify`, oldest first.
+    Notify {
+        sid: u64,
+        server: NodeId,
+        changes: Vec<Change>,
+    },
 }
 
 // ---------------------------------------------------------------------------

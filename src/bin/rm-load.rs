@@ -385,11 +385,11 @@ async fn start_directory(p: &Params, d: &DirLoad, run_nonce: u64) -> ClientHost 
         let id = run_nonce | 0x8000_0000 | i as u64;
         let spec = gen_resource(&mut rng, id);
         let item = ResourceItem { item: 0, kind: spec.kind, quantity: spec.quantity, available: true };
-        rows.push(Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: spec.zone, caps: Caps::kind(spec.kind), addr: String::new(), resources: vec![item] });
+        rows.push(Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: spec.zone, caps: Caps::kind(spec.kind), addr: String::new(), resources: vec![item], subscribed: vec![] });
     }
     for u in 0..p.users {
         let zone = rng.below(ZONES as u64) as ZoneId;
-        rows.push(Row { id: run_nonce | u as u64, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new() });
+        rows.push(Row { id: run_nonce | u as u64, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new(), subscribed: vec![] });
     }
     const BATCHES: usize = 20;
     for chunk in rows.chunks(rows.len().div_ceil(BATCHES).max(1)) {

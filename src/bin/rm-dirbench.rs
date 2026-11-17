@@ -115,12 +115,12 @@ impl Bench {
 fn population_row(id: ClientId, i: u64, rng: &mut SplitMix64) -> Row {
     let zone = rng.below(ZONES as u64) as ZoneId;
     if i % 10 == 9 {
-        return Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::bit(12), addr: String::new(), resources: Vec::new() };
+        return Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::bit(12), addr: String::new(), resources: Vec::new(), subscribed: vec![] };
     }
     // Counted among resource clients only, so every kind comes round equally often.
     let kind = ResourceKind::ALL[((i - (i + 1) / 10) % 10) as usize];
     let item = ResourceItem { item: 0, kind, quantity: 1 + rng.below(4) as u32, available: true };
-    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item] }
+    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item], subscribed: vec![] }
 }
 
 /// Mean and 95% interval across runs, as "12.3 ± 0.4".
@@ -266,7 +266,7 @@ async fn converge(b: &Bench, args: &Args) {
         let mut runs: Vec<[f64; 6]> = Vec::new();
         for run in 1..=b.runs {
             let id: ClientId = (0xC0u64 << 56) | ((run as u64) << 40) | (loss << 32) | (now_ms() & 0xFFFF_FFFF);
-            let row = Row { id, incarnation: 1, version: 1, role: Role::User, zone: 0, caps: Caps::NONE, addr: "probe".into(), resources: Vec::new() };
+            let row = Row { id, incarnation: 1, version: 1, role: Role::User, zone: 0, caps: Caps::NONE, addr: "probe".into(), resources: Vec::new(), subscribed: vec![] };
             let links = b.nodes.iter().map(|a| Client::connect(std::slice::from_ref(a), ClientConfig::default())).collect();
             let probe = Probe {
                 owner: Owner::new(row, now_ms(), b.heartbeat_ms),

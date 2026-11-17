@@ -717,7 +717,7 @@ mod tests {
 
     fn resource(id: ClientId, kind: ResourceKind) -> Row {
         let item = ResourceItem { item: 0, kind, quantity: 1, available: true };
-        Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: 3, caps: Caps::kind(kind), addr: String::new(), resources: vec![item] }
+        Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: 3, caps: Caps::kind(kind), addr: String::new(), resources: vec![item], subscribed: vec![] }
     }
 
     /// Two user clients claim one pump directly over TCP: one is granted, the other refused, and

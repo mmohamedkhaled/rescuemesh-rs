@@ -14,13 +14,13 @@ use crate::util::SplitMix64;
 const SEEDS: u64 = 200;
 
 fn user_row(id: ClientId, zone: ZoneId) -> Row {
-    Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: format!("10.0.0.9:{}", 8_000 + id), resources: Vec::new() }
+    Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: format!("10.0.0.9:{}", 8_000 + id), resources: Vec::new(), subscribed: vec![] }
 }
 
 fn resource_row(id: ClientId, zone: ZoneId, kinds: &[ResourceKind]) -> Row {
     let resources = kinds.iter().enumerate().map(|(i, k)| ResourceItem { item: i as u32 + 1, kind: *k, quantity: 1, available: true }).collect();
     let caps = kinds.iter().fold(Caps::NONE, |c, k| c.with(Caps::kind(*k)));
-    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps, addr: "10.0.0.8:9000".into(), resources }
+    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps, addr: "10.0.0.8:9000".into(), resources, subscribed: vec![] }
 }
 
 fn keyed(row: &Row, incarnation: u64, version: u64) -> Update {
@@ -385,8 +385,8 @@ fn an_update_older_than_a_leave_does_not_bring_the_row_back() {
 #[test]
 fn a_zone_move_shows_in_queries_and_to_subscribers() {
     let mut d = Directory::new(DirConfig::default(), 0);
-    let (zone3, zone4) = (d.subscribe(Filter { zone: Some(3), caps: Caps::NONE }), d.subscribe(Filter { zone: Some(4), caps: Caps::NONE }));
-    let pumps = d.subscribe(Filter { zone: None, caps: Caps::kind(ResourceKind::Pump) });
+    let (zone3, zone4) = (d.subscribe(Filter { zone: Some(3), caps: Caps::NONE, listening: None }), d.subscribe(Filter { zone: Some(4), caps: Caps::NONE, listening: None }));
+    let pumps = d.subscribe(Filter { zone: None, caps: Caps::kind(ResourceKind::Pump), listening: None });
     let row = resource_row(7, 3, &[ResourceKind::Pump]);
     d.apply(&keyed(&row, 1, 5), 10);
     d.apply(&keyed(&Row { zone: 4, ..row.clone() }, 1, 6), 20);

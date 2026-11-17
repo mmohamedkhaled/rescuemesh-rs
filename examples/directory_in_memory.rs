@@ -63,7 +63,7 @@ fn name(id: ClientId) -> String {
 fn row(id: ClientId, role: Role, zone: u16, kinds: &[ResourceKind]) -> Row {
     let resources: Vec<ResourceItem> = kinds.iter().enumerate().map(|(i, k)| ResourceItem { item: i as u32 + 1, kind: *k, quantity: 1, available: true }).collect();
     let caps = kinds.iter().fold(Caps::NONE, |c, k| c.with(Caps::kind(*k)));
-    Row { id, incarnation: 1, version: 1, role, zone, caps, addr: format!("10.0.1.{id}:7100"), resources }
+    Row { id, incarnation: 1, version: 1, role, zone, caps, addr: format!("10.0.1.{id}:7100"), resources, subscribed: vec![] }
 }
 
 fn main() {
