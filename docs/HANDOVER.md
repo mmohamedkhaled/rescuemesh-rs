@@ -17,7 +17,18 @@ is to be merged first. The local `main` on the `E:` checkout was fast-forwarded 
   version 2 and version 1 still read;
 - the "changes since" read (`Client::changes_since`, `node/changes.rs`, D142).
 
-The usage is in `docs/directory-design.md`, section 9. D143 records the user's choice of presumed
+The usage is in `docs/directory-design.md`, section 9.
+
+Later the same day (D144):
+- client-side fault injection at three levels (`Client::set_cut`, `ClientHost::disconnect`,
+  `sim6.sh`/`ssh-cluster.sh link`), and `rm-load --cut-at`/`--offline-at`;
+- `rm-ctl dir subs|watch` and `changes`;
+- the dashboard's directory panel;
+- two subscription fixes;
+- the first directory campaign on the emulated machines (`results/p2-dir/campaign1`, from
+  `tools/p2_dir_measure.sh`), which kept the heartbeat and expiry at 2,000 / 6,000 ms.
+
+The lab PCs are still to do. D143 records the user's choice of presumed
 abort for D92; that part is not built. The tests pass on Linux (`~/rm-p2`). On Windows they pass
 except `persistent_owner_restart_preserves_a_grant_even_with_shorter_new_leases`, which fails the
 same way on unchanged `a4ed442` (os error 33, a Windows file-lock error), so it is not caused by
@@ -191,6 +202,14 @@ Traps that cost time in earlier sessions:
 9. Foreground tool calls time out at 10 minutes. Poll long jobs with `until grep -q done log; do sleep 30; done`.
 10. Log sync time bounds throughput and drifted between 2 ms and 8 ms on this disk. Compare runs
    only at similar `fsync_ms` (a column in `runs.csv`).
+11. The scripts are executable (100755) in git, and the Windows checkout on `E:` cannot keep that
+   bit, so `git status` lists them as modified with no content change. Because of this, `git stash
+   pop` refuses to run ("would be overwritten"). Use `git -c core.filemode=false stash pop`, which
+   worked on 2026-11-17. Better still, compare against another commit in a separate worktree
+   (`git worktree add --detach DIR COMMIT`) than by stashing.
+12. A measurement under heavy client-link loss must not read the servers' status over the faulty
+   link. TCP backs off, and the status calls time out together with the heartbeats being measured.
+   `rm-dirbench expiry --during/--after` puts the fault on only for the measured window (D144).
 
 ## 5. Phase 1: what is finished and what is not
 

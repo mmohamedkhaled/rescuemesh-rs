@@ -100,8 +100,12 @@ a client that was cut off for a while still sends the version it had, and that b
 
 **Expiry on each server's own clock.** "Last heard" is the time the update arrived, on that
 server's clock. No timestamps from other machines are compared (the same rule as design log D44).
-Defaults: heartbeat every 2,000 ms, expiry after 6,000 ms (three missed heartbeats). Both will be
-command-line flags of `rm-node` and the client, and both are to be measured.
+Defaults: heartbeat every 2,000 ms, expiry after 6,000 ms (three missed heartbeats); both are
+`rm-node` flags (`--dir-heartbeat-ms`, `--dir-expiry-ms`), and the clients must use the same
+heartbeat.
+- **Measured** (D144, emulated machines): with no false expiry at up to 5% loss on a client's link,
+  and the fewest at 15%, this was the most robust of three settings, so it stays.
+- **What it costs:** a client that leaves without a word is noticed after about 6 s.
 
 **Memory only.** The directory is soft state. Nothing is written to disk, so the rule "nothing is
 revealed before it is on disk" does not apply to it. After any restart, heartbeats rebuild the
@@ -393,4 +397,32 @@ log after the index the client knew, with the plan taken for it, if one was.
 - **Rebuild together.** The row's encoding changed (`subscribed`), so servers, clients and resource
   hosts must be built from the same commit. Resource-owner checkpoints written before the change
   are still read.
-- **Not yet measured:** the push latency and the servers' cost at thousands of subscribers (D140).
+- **Push cost** (D144, emulated machines): p99 is 1.5 ms with 10 subscribers of a zone and 10 ms with
+  3,000. The cost is linear, about 3.3 µs of server CPU per push. It has not been measured on the lab
+  PCs yet.
+
+### Watching it, and cutting clients off (D144)
+
+| To | Use |
+|---|---|
+| See every change of a filter live, once each | `rm-ctl dir watch [--zone Z] [--kind K] [--listening Z] [--secs S]` |
+| See each server's subscriptions, lists, pushes and changes-since reads | `rm-ctl dir subs` |
+| Find a zone's subscribers on every copy | `rm-ctl dir query --listening Z` |
+| Read what changed in the log after an index | `rm-ctl changes --since N [--zone Z,...]` |
+| Cut one client process off (partition, no root needed) | `Client::set_cut(true/false)`; `rm-load --cut-at S --cut-ms MS` |
+| Take some simulated clients offline and back | `ClientHost::disconnect/reconnect`; `rm-load --offline-at S --offline-ms MS --offline-share F` |
+| Put a fault on one emulated machine's link | `sudo scripts/sim6.sh link u1 cut\|loss PCT\|delay MS\|heal [FOR_MS]` |
+| The same on a lab PC (needs passwordless sudo for `tc`) | `scripts/ssh-cluster.sh link client\|cloud N cut\|loss PCT\|delay MS\|heal [FOR_MS]` |
+| The dashboard's view | Overview, "Directory: discovery and presence"; directory mode and resource clients are set in Engine configuration and the client-group form |
+
+**What a cut means at each level:**
+- **`set_cut`:** the client process's connections stay open, and every frame in both directions is
+  dropped, as in a network partition. When the client is reconnected it subscribes again, so each
+  server lists it in full; nothing pushed meanwhile is lost to the view.
+- **`disconnect`:** one simulated client stops its heartbeats and its answers to claims. The servers
+  expire it, and on `reconnect` it comes back with the same key (section 4).
+- **`sim6.sh link`:** this acts on packets, so TCP hides short losses as delay. Under heavy loss,
+  TCP's backoff can keep a connection quiet for seconds after the link heals (D144).
+
+**A client that disappears.** A server ends its subscriptions as soon as the connection closes,
+even if nothing changes (D144). Before that fix, they lasted until a push to them failed.

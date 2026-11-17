@@ -2105,3 +2105,105 @@ the request waits for the client to retry with the same request ID. A retry star
 the client, and the leases already bound how long resources stay held.
 
 **To do.** The timeout and where it runs, a test, and the measurement.
+
+### D144. Faults on the client side, two subscription fixes, and the directory measured on the emulated machines (2026-11-17)
+**Fault injection on the client side.** Phase 2 needs offline clients, and one machine hosts many
+simulated clients. So there are faults at three levels, all logged:
+- **One process:** `Client::set_cut(true/false)` (`rm-load --cut-at S --cut-ms MS`) drops every frame
+  in both directions while the connections stay open, as in a partition. It is the clients'
+  counterpart of the servers' silent switch (D22) and needs no root, so it also works on the lab
+  PCs. On reconnecting, the client subscribes again, so every server lists it in full.
+- **One simulated client:** `ClientHost::disconnect/reconnect` (`rm-load --offline-at S --offline-ms MS
+  --offline-share F`) stops its heartbeats and its answers to claims. It returns with the same key,
+  which the copies (D77) and the views (D140) take back.
+- **One machine:**
+  - `sim6.sh link NS cut|loss PCT|delay MS|heal [FOR_MS]` puts netem on both ends of a machine's veth.
+    The delay is constant and the queue limit high, because of handover trap 6.
+  - `ssh-cluster.sh link client|cloud N ...` does the same on a lab PC with `sudo -n tc`. This shapes
+    outgoing traffic only, and it has not been run on the lab PCs yet.
+  - Checked in WSL: loss 30% each way lost 46.5% of round trips (51% expected); delay 25 ms each
+    way gave a 50.6 ms round trip; a cut lost every packet; the automatic heal came after 1,509 ms
+    and 3,009 ms for 1,500 and 3,000 ms cuts. One earlier run logged its heal after 885 ms. Two timed
+    runs did not repeat that, so it is noted, not explained.
+
+**Two fixes, found in the first smoke test of `rm-ctl dir watch`.**
+- **(1) Each server listed a new subscription twice.** The client queues `Subscribe`, and also sends
+  it again when its link connects. A repeat with the same `sid` and the same filter on the same
+  connection now changes nothing (`a_subscriber_sees_a_join_a_move_and_a_leave_once_each` checks
+  one list per server).
+- **(2) A client that went away kept its subscriptions** until a push to it failed. If nothing
+  changed, that was never. The server's reply writer now stops when the read side of the
+  connection ends, so the node's sender reports closed, and the 250 ms expiry timer ends the
+  subscription (`a_client_that_goes_away_loses_its_subscriptions_without_any_change`, under 2 s).
+- Both fixes, and `set_cut` and `reconnect`, have mutation-check entries, and all four are caught.
+  The entry for `reconnect` was missed at first. Without the fix, the row was sent once and came back,
+  but its heartbeats never restarted, and the test did not wait long enough to see it expire again.
+  The test now checks that the client is still on every copy two expiry periods later.
+
+**Also built.**
+- `rm-ctl`: `dir subs`, `dir watch`, `dir query --listening`, and `changes --since`.
+- The dashboard's directory panel (each copy, whether they agree, subscriptions, lists, pushes and
+  changes-since reads). The engine's "Resources planned from" setting (cloud or directory). The
+  client groups' "Directory resource clients".
+- `rm-dirbench push` and `rm-dirbench expiry`, and `tools/p2_dir_measure.sh`.
+
+**Measured** (`results/p2-dir/campaign1`): the emulated machines, nodes in `c1`-`c3`, the benchmark in
+`u1`, so every message crosses the emulated network. All six "machines" share one host's CPU and
+disk; the load average was 1.0-1.4 (the other job was not running). Five runs per point; means with
+95% intervals across runs.
+
+*Push* (D140): one client in zone 7 changes its row 100 times, 50 ms apart; 1,000 other clients; S
+subscribers of zone 7, 50 to a client connection. All 2,055,000 deliveries arrived.
+
+| Subscribers | p50 ms | p99 ms | Last subscriber, p50 ms | Pushes per change per server | Server CPU per change |
+|---|---|---|---|---|---|
+| 10 | 1.18 ± 0.01 | 1.48 ± 0.04 | 1.18 | 10 | 0.55 ms |
+| 100 | 1.43 ± 0.02 | 1.82 ± 0.05 | 1.52 | 100 | 0.74 ms |
+| 1,000 | 2.94 ± 0.07 | 4.93 ± 0.19 | 3.84 | 1,000 | 3.8 ms |
+| 3,000 | 6.51 ± 0.44 | 9.97 ± 0.37 | 8.29 | 3,000 | 9.8 ms |
+
+- **Cost.** The cost is linear in the subscribers of the changed zone: about 3.3 µs of server CPU per
+  push. Exactly one push per subscriber per server, as designed.
+- **Limits of the setup.** The worst single delivery was 14.7 ms. Subscribers share connections
+  here, and real peers each have their own.
+
+*Discovery queries.* A query takes about 1 ms (p50) for 1,000 and 5,000 clients. Listing all 5,000
+clients takes 1.77 ms (p99 2.6 ms). This repeats D83 across the emulated network.
+
+*Heartbeat and expiry* (D80). 1,000 clients that never stop, so every expiry is a false one. Loss on
+`u1`'s link, each way, for a 30 s window only. Afterwards: the time until every copy holds every
+client again.
+
+| Heartbeat / expiry | False expiries per server, 0% loss | 5% | 15% | 30% | Back after 30% loss, s |
+|---|---|---|---|---|---|
+| 500 / 1,500 ms | 0 | 116 ± 201 (2 of 5 runs) | 5,540 ± 908 | 1,633 ± 446 | 9.7 ± 8.7 |
+| 1,000 / 3,000 ms | 0 | 0 | 2,668 ± 558 | 1,365 ± 217 | 16 ± 18 |
+| 2,000 / 6,000 ms | 0 | 0 | 748 ± 574 | 1,150 ± 113 | 22.6 ± 9.0 |
+
+- **Why loss shows up as delay.** All links are TCP (D99), so a lost packet is a delayed heartbeat,
+  not a lost one. A row expires when the delay passes the expiry time, which is three heartbeat
+  periods here.
+- **At 15%,** rows flap: they expire and come back many times. At 30% the connection mostly stops,
+  so a row expires once and stays out. That is why 30% shows fewer expiries than 15% at the short
+  timers.
+- **After the heal,** TCP's backoff keeps a connection quiet for a while. At 30% all copies were whole
+  again only 2-38 s after the link healed, and the slower the heartbeat, the longer it took.
+
+**Decision: keep 2,000 / 6,000 ms.**
+- **Why.** It is the only setting with no false expiry at 5% loss and the fewest at 15%. Halving the
+  period halves the heartbeat traffic the other way round (D83).
+- **The price.** A client that really leaves without a word is noticed after about 6 s (expiry plus
+  up to one 250 ms sweep).
+- **The alternative.** 1,000 / 3,000 ms is also free of false expiries up to 5%, and notices a
+  departure twice as fast. Choose it if the lab network is clean.
+- **Not chosen:** the phi-accrual detector. It adapts to the observed delays but needs per-client
+  delay statistics on each server, and a fixed number of missed periods is what the measurement
+  supports.
+- **Not built:** a client that reconnects when a link stalls would shorten the recovery after heavy
+  loss.
+
+**Limits.**
+- One host, not the lab PCs, and a single lossy machine.
+- The 1,000 clients share one process and one link per server, so one stalled connection takes
+  them all. On real machines, peers have their own connections.
+- Five runs per point; the 30% recovery times vary widely (2-38 s).
