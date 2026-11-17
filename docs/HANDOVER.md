@@ -1,5 +1,29 @@
 # Handover for the next Claude session
 
+**Update of 2026-11-17: Phase 2 is divided among six students.** The plan is in
+`docs/phase2-work-distribution.md`. It covers six roles, the shared contract (types) to agree by
+Nov 19, milestones up to Dec 5, a block of design-log numbers per student (D100-D159), and the
+branch rules. All of Phase 2 builds on the final Phase 1 build: the shared log, direct bidding and
+the directory with publish-subscribe. It uses directory mode only. On 2026-11-17 the branches
+`shared-log`, `pubsub-middleware`, `direct-bidding` and `physical-testing-flow-20261103` were
+already merged into `main`. `ipc-rpc-tests` (15 commits, D99) was not merged; it merges cleanly and
+is to be merged first. The local `main` on the `E:` checkout was fast-forwarded to `origin/main`
+(`a4ed442`).
+
+**Also on 2026-11-17: student 5's first part is built, on the local branch `p2-directory`
+(uncommitted).** It is what students 2 and 3 depend on:
+- client subscriptions to the directory (`Client::dir_subscribe`, `directory/watch.rs`, D140);
+- subscribed zones in the row and `Query::Listening` (D141), with resource-owner checkpoints moved to
+  version 2 and version 1 still read;
+- the "changes since" read (`Client::changes_since`, `node/changes.rs`, D142).
+
+The usage is in `docs/directory-design.md`, section 9. D143 records the user's choice of presumed
+abort for D92; that part is not built. The tests pass on Linux (`~/rm-p2`). On Windows they pass
+except `persistent_owner_restart_preserves_a_grant_even_with_shorter_new_leases`, which fails the
+same way on unchanged `a4ed442` (os error 33, a Windows file-lock error), so it is not caused by
+this work. The scripts and tools show as mode-only changes (100755 in git, which this Windows
+checkout cannot keep); they are not edits.
+
 **Update of 2026-11-02: the worker is chosen without the log (directory mode).** After a meeting on
 2026-11-01 the instructor asked that the cheapest bidder start planning at once, with no round
 through the log. The branch `direct-bidding` (on `pubsub-middleware`; design log D84-D94) does that in

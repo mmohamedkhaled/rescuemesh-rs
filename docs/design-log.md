@@ -1954,3 +1954,154 @@ hosts, and campaign ports were free. Original data and the failed overlong Unix
 socket setup attempt remain intact. Physical power loss, multi-day endurance,
 dynamic membership, authenticated transport and durable resource-owner grants
 remain outside the qualified scope. See `physical-audit-2026-11-03/resilience/verification.md`.
+
+## Phase 2 (2026-11-17 onward)
+
+Phase 2 is divided among six students in `docs/phase2-work-distribution.md`, each with a block of
+numbers: D100-D109 student 1, D110-D119 student 2, D120-D129 student 3, D130-D139 student 4,
+D140-D149 student 5 (the directory and the cloud side), D150-D159 student 6.
+
+### D140. Clients subscribe to the directory on all three servers (2026-11-17)
+**Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server
+answers in the list-then-watch style:
+- **The list.** It first sends `Subscribed` with every matching row, once its copy is settled.
+- **The changes.** It then sends `Notify` with each change, pushed right after the update that
+  caused it.
+- **Lists again.** It sends the full list again when it cannot vouch for the changes in between:
+  after the subscriber's queue overflowed (`SUB_QUEUE`, 10,000), or after a silence (`end_silence`).
+- **Ending.** A closed connection ends the subscription, and so does `Unsubscribe`.
+
+The client re-sends its subscriptions on every new connection. It merges the three streams in
+`directory::watch::Watch`, a core with no I/O, using the servers' own rule (D77): a row's
+`(incarnation, version)` only goes up. A copy of a change that does not move a row forward is a
+duplicate. It is counted, not passed on. The application sees one `SubEvent` per change:
+- `Up`: a row came into the view, or changed;
+- `Down`: a row left the view, with the reason `Expired`, `Left`, `MovedOut` or `Gone`.
+
+**Alternatives.**
+- **(a)** Clients poll with queries. The delay is at least the polling period, and the load grows
+  with the number of clients times the polling rate.
+- **(b)** Subscribe at one server. That server becomes the source for its subscribers, and its
+  failure needs a handover: a special role, which the instructor ruled out (D73).
+- **(c)** Spread presence changes peer to peer. That is dissemination (student 2), not discovery.
+  The directory is where a peer learns whom to send to.
+- **(d)** All three servers, merged at the client. This is the one chosen. It needs no agreement
+  between servers, it uses the same rule as the copies, and a server that dies, even one whose
+  connection stays open, costs nothing: the other two keep pushing.
+
+**Found while building.**
+- **A row could be lost for good from the view.** The randomized test
+  `the_view_matches_the_servers_after_any_interleaving` failed on seed 188 of 300. The view first
+  refused to let a list bring back a row at the same key after an expiry, because the list could
+  come from a server that had simply not expired the row yet. But a server that expired a row and
+  then heard from the client again had its `Added` replaced by a list, so the row stayed out of the
+  view although every server held it.
+- **The fix.** Now a list may bring the row back, as an `Added` can. The price is a possible flap: a
+  slower server's list brings the row back, and its own `Expired` follows within the servers'
+  expiry skew. A brief flap that ends by itself is better than a row lost for good. 1,000 seeds pass.
+
+**Cost.**
+- On the server, an update visits only the subscribers whose filter matches (`Directory::ready`),
+  not all of them.
+- Each change is pushed up to three times, once per server. The duplicate count in
+  `Subscription::stats()` measures exactly this.
+
+**Tests.**
+- `directory::watch::tests`: 11 tests, one of them randomized over 1,000 seeds.
+- `client::tests::a_subscription_is_sent_again_on_a_new_connection`: a fake server that dies.
+  In-process, `NodeHandle::shutdown` leaves the connection tasks open, so a restart there does not
+  close the client's connection the way a real process exit does.
+- `tests/directory.rs`, three tests:
+  - `a_subscriber_sees_a_join_a_move_and_a_leave_once_each`: one event per change, and dropping the
+    subscription ends it on all three servers;
+  - `zone_subscribers_are_found_by_query_and_by_subscription`;
+  - `after_a_silence_a_server_lists_again_and_the_view_matches_every_copy`.
+- Six `tools/mutation_check.py` entries.
+
+**Not yet measured.** The push latency, and the servers' cost at thousands of subscribers. The test
+only asserts that a join arrives within 500 ms at a 200 ms heartbeat. The measurement belongs with
+the discovery measurements (D83, `tools/dir_measure.sh`).
+
+**Limits.**
+- Neither side has flow control beyond `SUB_QUEUE`. A server keeps at most 10,000 changes per slow
+  subscriber, then sends the full list again. The client's event channel is unbounded.
+- A list is sent whole, so a subscription to everyone in a large directory costs one large message
+  on each list.
+
+### D141. The subscribed zones are part of the row; the P2P endpoint is the existing address (2026-11-17)
+**Decision.** `Row::subscribed: Vec<ZoneId>`, the zones whose incident updates the client wants.
+- **Limits:** at most 16 zones, each below `ZONES`, and none twice. Every copy checks these, as it
+  checks the rest of the row (D26, D36).
+- **New query:** `Query::Listening(z)`, and `Filter::listening`, find a zone's subscribers.
+- **The endpoint:** a peer's P2P endpoint is `Row::addr`, already documented as "where claims and
+  direct messages go".
+- **Who sends the updates:** the updates themselves go peer to peer (student 2). The servers only
+  say who listens.
+
+**Alternatives.**
+- **(a)** A subscription table kept by the servers. The servers would write state for clients, which
+  breaks the one-writer rule that keeps the copies in step without agreement (D77).
+- **(b)** Bits of `Caps`. Only 54 bits are free, and there are 256 zones.
+- **(c)** A fixed 256-bit mask: 32 bytes in every heartbeat. With bincode a list costs 8 bytes plus
+  2 per zone, so it is smaller for the usual one to three zones.
+
+**Compatibility.**
+- **On the wire:** the row changes its encoding, so every binary that sends or reads rows must be
+  rebuilt together. Servers and clients are deployed together anyway.
+- **On disk:** the resource-owner checkpoint gets a new magic, `RMOWNR02`. A version-1 file is still
+  read, with no subscribed zones (`a_version_1_checkpoint_is_still_read`).
+- **Enum variants:** `Query::Listening` is the last variant, so older encodings of the other
+  variants still read.
+
+### D142. "Changes since": what a returning client missed (2026-11-17)
+**Decision.** `ClientOp::ChangesSince { since, zones, limit }` returns the incidents that changed in
+the shared log after index `since`, with their taken plan if there is one, and `upto`, the index to
+continue from.
+- **The index.** Each node derives it from the log as it applies it (`node::changes::ChangeIndex`),
+  not from the replicated state machine: the index of the last command about each incident.
+- **After a snapshot.** Every incident in it counts as changed at the snapshot's index. An answer may
+  therefore report an incident that did not change, but never misses one that did.
+- **Who answers.** Every ready, non-silent node whose applied index is at least `since` answers at
+  once from its applied state, and the client takes the first answer.
+- **Size.** At most 1,000 incidents per answer (`CHANGES_MAX`). Incidents changed at one index are
+  never split between two answers, so continuing from `upto` loses none. `Client::changes_since`
+  continues by itself.
+
+**Alternatives.**
+- **(a)** A linearizable read through a `Noop` barrier, as `GetStatus` does: one Paxos round per read
+  for data that is already recorded in the background.
+- **(b)** The whole incident table on every reconnect. Its size grows with the incidents kept, not
+  with what changed.
+- **(c)** A replicated "changed at" field in the state machine. It changes the snapshot encoding and
+  the state hash, so existing data directories would no longer read.
+- **(d)** The node-local index, derived from the log. This is the one chosen. It is rebuilt when a
+  node replays its log, and the state machine is unchanged.
+
+**Staleness.** In directory mode the records reach the log in the background (D90), so an answer can
+be behind the servers' own records by the log's lag: up to 0.5-2 s in D93-D94.
+
+**Limit.** An incident that is collected (`Gc`, after its TTL) disappears without a record. A client
+should treat an incident it knew and no longer gets as expired.
+
+**Tests.**
+- `node::changes::tests`, five tests: the order, zones, cutting without a split, after a snapshot,
+  collected incidents.
+- `tests/directory.rs::a_returning_client_gets_the_incidents_that_changed_since_it_left`: on three
+  real nodes in directory mode.
+- Two mutation-check entries.
+
+### D143. A plan that is never taken: presumed abort (option B) (2026-11-17) - chosen, not built
+**Decision (by the user).** When a client goes offline or crashes between receiving a plan and sending
+`Take` (D92), the servers do not make the plan final. After a timeout they release its claims, and
+the request waits for the client to retry with the same request ID. A retry starts a new plan.
+
+**Alternatives.**
+- **Presumed commit:** the servers make the plan final themselves after a timeout. A plan the client
+  never saw would then hold resources, and two servers would need to agree on which plan.
+- **Today's behaviour:** the claims are held until their leases run out, and the job is forgotten
+  after 120 s (D93).
+
+**Why.** It is the simpler and safer side of the two-phase-commit choice. Nothing is decided without
+the client, and the leases already bound how long resources stay held.
+
+**To do.** The timeout and where it runs, a test, and the measurement.

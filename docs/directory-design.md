@@ -136,8 +136,8 @@ resources, quantity 1 to 1,000, no item number twice.
 changed, expired, left) to subscribers in the same server process. A subscriber chooses a zone, a
 capability, or both. It receives a change if the row matches before or after it (so a zone-3
 subscriber sees a row leave zone 3). A subscriber that does not read keeps at most 10,000 changes.
-It is then told how many it missed, and should read a fresh query. Clients cannot subscribe yet;
-that is a later Phase 2 task.
+It is then told how many it missed, and should read a fresh query. Since 2026-11-17, clients can
+subscribe too: see section 9.
 
 ## 5. Claims: the resource decides
 
@@ -313,3 +313,84 @@ numbers are not on the slides; check them in the book before quoting one.
 | Replication, failure and mobility transparency | Ch. 1, slides 33-34 | A client sends to all three servers and uses any answer; a zone move is just a new version. |
 | NFS freshness interval; AFS callback promise | Ch. 12 (assigned) | NFS accepts a cached copy that is stale for a bounded time; AFS pushes changes to holders of a copy. The directory has a bounded staleness (one heartbeat) and pushes changes to subscribers. |
 | Ordered updates against highly available ("gossip") replication | Ch. 18 (not assigned) | The shared log orders assignments and plans; the directory takes the highly available side. |
+
+## 9. Phase 2: subscriptions, subscribed zones, and "changes since"
+
+Built on 2026-11-17 for the parts of Phase 2 that use the directory (design log D140-D142). This
+section is for whoever builds dissemination (student 2) or offline support (student 3) on top of it.
+
+### Finding the peers of a zone
+
+A peer puts the zones it wants updates for in its row, `Row::subscribed`. It may name up to 16
+zones, none twice. Its address for direct messages is `Row::addr`.
+
+| To find | Use |
+|---|---|
+| Who listens to zone Z, once | `client.dir_query(Query::Listening(z))` |
+| Who is in zone Z | `Query::InZone(z)` |
+| Who has a capability, optionally in a zone | `Query::WithCaps { caps, zone }` |
+| Any of these, kept current | `client.dir_subscribe(filter)` with a `Filter { zone, caps, listening }` |
+
+### A subscription
+
+```rust,ignore
+let mut sub = client.dir_subscribe(Filter { listening: Some(5), ..Filter::default() });
+while let Some(ev) = sub.recv().await {
+    match ev {
+        SubEvent::Up(row) => { /* row.id listens to zone 5 now, at row.addr (new, or changed) */ }
+        SubEvent::Down { id, why, .. } => { /* id no longer does: Expired, Left, MovedOut or Gone */ }
+    }
+}
+// sub.rows() is the current view at any time; sub.stats() counts lists, duplicates, ups and downs.
+```
+
+How it works:
+- **Subscribing.** The client subscribes on all three servers.
+- **The first list.** Each server first sends every matching row, once its copy is settled.
+- **Then the changes.** After that, each server pushes every change right after the update that
+  caused it.
+- **Merging.** The client merges the three streams by `(incarnation, version)`, the same rule as the
+  copies (section 3), so each change becomes one event, however many servers report it.
+- **A server that cannot vouch** for the changes it sent sends the full list again. That happens
+  after the subscriber's queue overflowed, or after the server was silent.
+- **After a reconnect,** the client subscribes again by itself.
+- **Dropping the subscription** ends it on every server.
+
+| Time | Message | Event at the client |
+|---|---|---|
+| 0 ms | S1, S2, S3: `Subscribed`, empty | none |
+| 10 ms | U7 registers in zone 3; S1, S2, S3: `Notify Added(U7 v1)` | `Up(U7 v1)` once, 2 duplicates |
+| 500 ms | U7 moves to zone 4; S1, S2, S3: `Notify Changed(v1 to v2)` | `Down(U7, MovedOut)` once |
+| 9 s | U7 is cut off; S2 expires it first, S1 and S3 a little later | `Down(U7, Expired)` once |
+
+**A short flap.** Each server expires a row on its own clock. A list from a server that has not yet
+expired a row can bring the row back briefly. That server's own `Expired` follows within the gap
+between the servers' expiries, and the row goes again (D140). A row that every server holds is never
+missing from the view for good.
+
+### What a returning client missed
+
+```rust,ignore
+let a = client.changes_since(my_id, &next_seq, last_index_i_knew, &zones).await?;
+for ch in a.changes { /* ch.incident, ch.changed_at, ch.outcome (worker, attempt, plan) */ }
+let last_index_i_knew = a.upto;
+```
+
+This returns every incident in `zones` (every zone if the list is empty) that changed in the shared
+log after the index the client knew, with the plan taken for it, if one was.
+- **Who answers.** The first server whose applied log has reached that index.
+- **What may come back.** An answer may include an incident that did not change (after a server
+  installed a snapshot), but never misses one that did.
+- **How fresh it is.** In directory mode the log records outcomes in the background, so an answer
+  can lag the servers by up to a second or two (D90, D94).
+- **Collected incidents.** An incident whose TTL has run out and that was collected is simply no
+  longer listed.
+
+### Limits
+
+- **No flow control.** There is none beyond the 10,000 changes a server keeps per subscriber.
+- **Whole lists.** A list is sent whole.
+- **Rebuild together.** The row's encoding changed (`subscribed`), so servers, clients and resource
+  hosts must be built from the same commit. Resource-owner checkpoints written before the change
+  are still read.
+- **Not yet measured:** the push latency and the servers' cost at thousands of subscribers (D140).
