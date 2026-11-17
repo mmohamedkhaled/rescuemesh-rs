@@ -32,7 +32,7 @@ use tokio::sync::mpsc;
 use crate::directory::claim::{ClaimRound, RoundConfig, RoundState};
 use crate::directory::msg::{ClaimMsg, Claimer, DirMsg, RefuseReason, ResourceRef};
 use crate::directory::net::ClaimNet;
-use crate::directory::{Applied, DirConfig, Directory, Notice};
+use crate::directory::{Applied, DirConfig, Directory, Notice, SubId};
 use crate::loadmon::LoadMon;
 use crate::net::{self, Chaos, MsgClass, NetStats, PeerNet, ReplyTx};
 use crate::paxos::storage::{Storage, WalStorage};
@@ -43,7 +43,17 @@ use crate::sm::StateMachine;
 use crate::types::*;
 use crate::util::{now_ms, now_us, Clock, FirstSeen, SplitMix64};
 
+mod changes;
 mod direct;
+
+use changes::ChangeIndex;
+
+/// One client subscription to the directory (design log D140): the client's own number for it, and
+/// the connection its pushes go back on.
+struct ClientSub {
+    sid: u64,
+    reply: ReplyTx,
+}
 use direct::{Confirmed, DReq};
 
 /// How often an unapplied command is sent again, and how many times.
@@ -66,6 +76,8 @@ const WAITER_TTL_MS: u64 = 120_000;
 const RANK_DELAY_MS: u64 = 100;
 /// How often the directory copy deletes rows whose clients have gone quiet.
 const DIR_EXPIRE_MS: u64 = 250;
+/// Most incidents in one `ChangesSince` answer (design log D142); the client continues from `upto`.
+const CHANGES_MAX: usize = 1_000;
 /// Directory mode: the random wait before planning again after a refused claim.
 const REPLAN_BACKOFF_MS: (u64, u64) = (10, 60);
 
@@ -328,6 +340,9 @@ enum Delayed {
 
 #[derive(Default)]
 struct Counters {
+    dir_lists_sent: u64,
+    dir_notifies_sent: u64,
+    changes_answered: u64,
     jobs_done: u64,
     jobs_stale: u64,
     jobs_conflict: u64,
@@ -448,6 +463,12 @@ pub struct Node {
     /// This node's copy of the directory (design log D77), in memory only.
     dir: Directory,
     next_dir_expire: u64,
+    /// Clients' subscriptions to the directory, by the copy's own subscription number (design log D140).
+    client_subs: BTreeMap<SubId, ClientSub>,
+    /// Subscriptions owed a full list: new ones, and all of them after a silence.
+    subs_to_list: BTreeSet<SubId>,
+    /// Where each incident last changed in the log, on this node (design log D142).
+    changes: ChangeIndex,
     claim_net: ClaimNet,
     /// Directory mode: the claims of the plan this node is working on, per request.
     claiming: HashMap<RequestId, Claiming>,
@@ -599,9 +620,13 @@ impl Node {
         let (mut paxos, restore) = Paxos::new(pc, storage, clock.ms(), now_us());
         // A (re)started node is not caught up until it has heard from a peer.
         paxos.rejoin();
-        let sm = match restore {
-            Some((_, data)) => StateMachine::restore(&data),
-            None => StateMachine::new(&all),
+        let (sm, changes) = match restore {
+            Some((index, data)) => {
+                let sm = StateMachine::restore(&data);
+                let changes = ChangeIndex::from_snapshot(index, &sm);
+                (sm, changes)
+            }
+            None => (StateMachine::new(&all), ChangeIndex::default()),
         };
 
         let file = match &cfg.event_log {
@@ -666,6 +691,9 @@ impl Node {
             counters: Counters::default(),
             dir,
             next_dir_expire: now,
+            client_subs: BTreeMap::new(),
+            subs_to_list: BTreeSet::new(),
+            changes,
             claim_net,
             claiming: HashMap::new(),
             closed_rounds: Vec::new(),
@@ -1000,6 +1028,7 @@ impl Node {
         let e = match a {
             Apply::Snapshot(index, data) => {
                 self.sm = StateMachine::restore(&data);
+                self.changes = ChangeIndex::from_snapshot(index, &self.sm);
                 // In directory mode the log decides nothing about this node's rounds and claims (D90);
                 // in cloud mode a round's assignment may be in the snapshot.
                 if !self.direct() {
@@ -1016,6 +1045,7 @@ impl Node {
             CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } => Some(*request),
             _ => None,
         };
+        self.changes.on_apply(e.index, traced_request, matches!(e.cmd.kind, CmdKind::Gc { .. }), &self.sm);
         if let Some(request) = traced_request {
             crate::trace::event(request, "agreement.applied", || serde_json::json!({"node":self.id(),"index":e.index,"outcome":format!("{outcome:?}")}));
         }
@@ -1228,6 +1258,18 @@ impl Node {
                     return;
                 }
                 self.schedule(id, Delayed::Read(target, reply))
+            }
+            // Answered at once from this node's applied state, by every node that can (design log
+            // D142): one that is not caught up, is silent, or has applied less than the client already
+            // knows stays quiet, and the client takes another's answer.
+            ClientOp::ChangesSince { since, zones, limit } => {
+                if !self.ready || self.is_silent() || self.changes.applied() < since {
+                    return;
+                }
+                let limit = (limit as usize).clamp(1, CHANGES_MAX);
+                let (changes, upto, more) = self.changes.since(since, &zones, limit, &self.sm);
+                self.counters.changes_answered += 1;
+                self.send_reply(&reply, id, OpResult::Changes { changes, upto, more });
             }
         }
     }
@@ -1604,8 +1646,81 @@ impl Node {
                 self.stats.add(MsgClass::DirOut, bincode::serialized_size(&answer).unwrap_or(0) as usize + 4);
                 let _ = reply.send(NodeReply::Dir(answer));
             }
+            DirMsg::Subscribe { sid, filter } => {
+                // The same subscription again on the same connection (a client re-sends its subscriptions
+                // after reconnecting) replaces the old one, and gets a fresh list.
+                if let Some(old) = self.client_sub(reply, sid) {
+                    self.end_sub(old);
+                }
+                let id = self.dir.subscribe(filter);
+                self.client_subs.insert(id, ClientSub { sid, reply: reply.clone() });
+                self.subs_to_list.insert(id);
+            }
+            DirMsg::Unsubscribe { sid } => {
+                if let Some(old) = self.client_sub(reply, sid) {
+                    self.end_sub(old);
+                }
+            }
             // Messages between servers, or from a server to a client, are not taken from a client.
-            DirMsg::QueryResult { .. } | DirMsg::SnapshotReq | DirMsg::SnapshotReply(_) => {}
+            DirMsg::QueryResult { .. } | DirMsg::SnapshotReq | DirMsg::SnapshotReply(_) | DirMsg::Subscribed { .. } | DirMsg::Notify { .. } => {}
+        }
+        self.flush_subs(now);
+    }
+
+    fn client_sub(&self, reply: &ReplyTx, sid: u64) -> Option<SubId> {
+        self.client_subs.iter().find(|(_, s)| s.sid == sid && s.reply.same_channel(reply)).map(|(id, _)| *id)
+    }
+
+    /// Push what each client subscription has not seen yet (design log D140). A subscription first gets
+    /// the full list of matching rows, once this copy is settled; after that only changes. A copy that
+    /// lost track (the subscriber's queue overflowed) sends the full list again. Nothing goes out while
+    /// this server is silent or its copy is not settled: the changes wait in the queue, and a server that
+    /// was silent lists everything again (`end_silence`). A subscription whose connection has closed ends.
+    fn flush_subs(&mut self, now: u64) {
+        if self.client_subs.is_empty() || self.is_silent() || !self.dir.is_settled(now) {
+            return;
+        }
+        let me = self.id();
+        let mut due: BTreeSet<SubId> = self.dir.take_ready().into_iter().collect();
+        due.extend(self.subs_to_list.iter().copied());
+        let mut closed = Vec::new();
+        for id in due {
+            let Some(sub) = self.client_subs.get(&id) else { continue };
+            let (changes, missed) = self.dir.take(id);
+            let msg = if self.subs_to_list.contains(&id) || missed > 0 {
+                let filter = self.dir.filter_of(id).unwrap_or_default();
+                self.counters.dir_lists_sent += 1;
+                DirMsg::Subscribed { sid: sub.sid, server: me, rows: self.dir.matching(&filter) }
+            } else if changes.is_empty() {
+                continue;
+            } else {
+                self.counters.dir_notifies_sent += 1;
+                DirMsg::Notify { sid: sub.sid, server: me, changes }
+            };
+            self.stats.add(MsgClass::DirOut, bincode::serialized_size(&msg).unwrap_or(0) as usize + 4);
+            if sub.reply.send(NodeReply::Dir(msg)).is_err() {
+                closed.push(id);
+            } else {
+                self.subs_to_list.remove(&id);
+            }
+        }
+        // Connections that closed without anything to send are found on the expiry timer (`tick`).
+        for id in closed {
+            self.end_sub(id);
+        }
+    }
+
+    fn end_sub(&mut self, id: SubId) {
+        self.client_subs.remove(&id);
+        self.subs_to_list.remove(&id);
+        self.dir.unsubscribe(id);
+    }
+
+    /// End the subscriptions of connections that have closed.
+    fn drop_closed_subs(&mut self) {
+        let closed: Vec<SubId> = self.client_subs.iter().filter(|(_, s)| s.reply.is_closed()).map(|(id, _)| *id).collect();
+        for id in closed {
+            self.end_sub(id);
         }
     }
 
@@ -1616,7 +1731,7 @@ impl Node {
                 let taken = self.dir.restore(&snap, now);
                 self.log.write("dir_restored", serde_json::json!({ "from": from, "rows": snap.rows.len(), "taken": taken, "now_rows": self.dir.len() }));
             }
-            DirMsg::Update(_) | DirMsg::Query { .. } | DirMsg::QueryResult { .. } => {}
+            DirMsg::Update(_) | DirMsg::Query { .. } | DirMsg::QueryResult { .. } | DirMsg::Subscribe { .. } | DirMsg::Unsubscribe { .. } | DirMsg::Subscribed { .. } | DirMsg::Notify { .. } => {}
         }
     }
 
@@ -1844,6 +1959,9 @@ impl Node {
         // no work (directory mode) for one heartbeat; meanwhile it takes in the peers' tables
         // (design log D77, D83). Merging both is safe, since no key goes down.
         self.dir.mark_behind(now);
+        // Subscribers get the full list again once the copy is settled: the changes queued during the
+        // silence do not include those this server missed (design log D140).
+        self.subs_to_list.extend(self.client_subs.keys().copied());
         for (peer, _) in &self.cfg.peers {
             self.net.send(*peer, PeerMsg::Dir(DirMsg::SnapshotReq));
         }
@@ -1906,7 +2024,10 @@ impl Node {
         if now >= self.next_dir_expire {
             self.next_dir_expire = now + DIR_EXPIRE_MS;
             self.dir.expire(now);
+            self.drop_closed_subs();
         }
+        // Expiries, and subscriptions waiting for this copy to settle.
+        self.flush_subs(now);
         if !self.is_silent() {
             self.tick_claims(now);
         }
@@ -2188,6 +2309,10 @@ impl Node {
             suspected: self.suspected_list(),
             working: self.working_list(),
             record: self.cfg.record.as_str().into(),
+            dir_subscribers: self.client_subs.len() as u64,
+            dir_lists_sent: self.counters.dir_lists_sent,
+            dir_notifies_sent: self.counters.dir_notifies_sent,
+            changes_answered: self.counters.changes_answered,
         }
     }
 }

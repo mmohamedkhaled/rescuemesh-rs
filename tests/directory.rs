@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rescuemesh::client::{admin, dir_query_at, status, Client, ClientConfig};
+use rescuemesh::client::{admin, dir_query_at, status, Client, ClientConfig, Subscription};
+use rescuemesh::directory::watch::{DownWhy, SubEvent};
+use rescuemesh::directory::Filter;
+use std::sync::atomic::AtomicU64;
 use rescuemesh::directory::claim::{RoundConfig, RoundState};
 use rescuemesh::directory::msg::{Caps, ClientId, Query, RefuseReason, ResourceItem, ResourceRef, Role, Row};
 use rescuemesh::directory::net::{ClientHost, DirectClaim, HostConfig};
@@ -93,11 +96,11 @@ impl Cluster {
 
 fn resource(id: ClientId, kind: ResourceKind, zone: ZoneId) -> Row {
     let item = ResourceItem { item: 0, kind, quantity: 2, available: true };
-    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item] }
+    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item], subscribed: vec![] }
 }
 
 fn user(id: ClientId, zone: ZoneId) -> Row {
-    Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::bit(12), addr: String::new(), resources: Vec::new() }
+    Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::bit(12), addr: String::new(), resources: Vec::new(), subscribed: vec![] }
 }
 
 /// `n` resource clients with IDs from 1000, every kind, spread over the zones.
@@ -308,6 +311,203 @@ async fn the_planner_uses_only_resources_it_was_granted() {
     assert!(sum(&|c| c.held) >= 20, "{:?}", st.iter().map(|s| &s.claims).collect::<Vec<_>>());
     assert_eq!(sum(&|c| c.late_acceptances), 0, "a healthy cluster has every plan taken in time");
     assert!(st.iter().all(|s| s.accept_conflicts == 0), "each request completed once");
+    host.shutdown();
+    c.stop().await;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: client subscriptions (design log D140), subscribed zones (D141), changes since (D142)
+// ---------------------------------------------------------------------------
+
+/// The next event of a subscription, or fail after two seconds.
+async fn next_event(sub: &mut Subscription, what: &str) -> SubEvent {
+    match tokio::time::timeout(Duration::from_secs(2), sub.recv()).await {
+        Ok(Some(ev)) => ev,
+        _ => panic!("no event: {what}"),
+    }
+}
+
+/// Wait until every server has sent this subscription its first list.
+async fn listed_everywhere(sub: &Subscription) {
+    for _ in 0..200 {
+        if sub.stats().lists >= 3 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("not every server listed the subscription: {:?}", sub.stats());
+}
+
+fn zone_filter(z: ZoneId) -> Filter {
+    Filter { zone: Some(z), ..Filter::default() }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subscriber_sees_a_join_a_move_and_a_leave_once_each() {
+    let c = Cluster::start("sub-events").await;
+    let host = c.host(false).await;
+    let watcher = c.client();
+    let mut sub = watcher.dir_subscribe(zone_filter(3));
+    listed_everywhere(&sub).await;
+
+    let joined = Instant::now();
+    host.add(user(77, 3));
+    match next_event(&mut sub, "the join").await {
+        SubEvent::Up(r) => assert_eq!((r.id, r.version), (77, 1), "a new row; its incarnation is the host's start time"),
+        other => panic!("{other:?}"),
+    }
+    let push_ms = joined.elapsed().as_millis();
+    host.change(77, |r| r.zone = 4);
+    assert!(matches!(next_event(&mut sub, "the move out").await, SubEvent::Down { id: 77, key: (_, 2), why: DownWhy::MovedOut }));
+    host.change(77, |r| r.zone = 3);
+    assert!(matches!(next_event(&mut sub, "the move back").await, SubEvent::Up(r) if r.version == 3));
+    host.leave(77);
+    assert!(matches!(next_event(&mut sub, "the leave").await, SubEvent::Down { id: 77, why: DownWhy::Left, .. }));
+
+    // Every change came from three servers; the other copies, and the heartbeats, give no event.
+    tokio::time::sleep(Duration::from_millis(3 * HEARTBEAT_MS)).await;
+    assert!(sub.try_recv().is_none(), "one event per change");
+    let stats = sub.stats();
+    assert_eq!((stats.ups, stats.downs), (2, 2));
+    assert!(stats.duplicates >= 4, "the other servers' copies were seen and dropped: {stats:?}");
+    assert!(push_ms < 500, "a change is pushed, not polled: {push_ms} ms");
+    let st = c.statuses().await;
+    assert!(st.iter().all(|s| s.dir_subscribers == 1 && s.dir_notifies_sent >= 4), "{:?}", st.iter().map(|s| (s.dir_subscribers, s.dir_notifies_sent)).collect::<Vec<_>>());
+
+    // Dropping the subscription ends it on every server.
+    drop(sub);
+    c.wait(|st| st.len() == 3 && st.iter().all(|s| s.dir_subscribers == 0), "the subscription to end everywhere").await;
+    host.shutdown();
+    c.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn zone_subscribers_are_found_by_query_and_by_subscription() {
+    let c = Cluster::start("listening").await;
+    let host = c.host(false).await;
+    let watcher = c.client();
+    let mut sub = watcher.dir_subscribe(Filter { listening: Some(5), ..Filter::default() });
+    listed_everywhere(&sub).await;
+    for id in 0..10u64 {
+        let mut row = user(100 + id, (id % 4) as ZoneId);
+        row.subscribed = if id % 2 == 0 { vec![5, 9] } else { vec![9] };
+        host.add(row);
+    }
+    c.copies_agree(10, "ten users").await;
+    let a = answers(&c, Query::Listening(5)).await;
+    assert!(a.iter().all(|x| x.len() == 5 && *x == a[0]), "every copy finds the same five subscribers of zone 5: {a:?}");
+    let mut seen = BTreeSet::new();
+    while seen.len() < 5 {
+        if let SubEvent::Up(r) = next_event(&mut sub, "a subscriber of zone 5").await {
+            assert!(r.subscribed.contains(&5));
+            seen.insert(r.id);
+        }
+    }
+    // One stops listening to zone 5: it leaves this view, and the query no longer finds it.
+    host.change(100, |r| r.subscribed = vec![9]);
+    assert!(matches!(next_event(&mut sub, "the unsubscribe").await, SubEvent::Down { id: 100, why: DownWhy::MovedOut, .. }));
+    // A row with an invalid subscription list is refused by every copy.
+    let mut bad = user(200, 1);
+    bad.subscribed = vec![5, 5];
+    host.add(bad);
+    tokio::time::sleep(Duration::from_millis(2 * HEARTBEAT_MS)).await;
+    let st = c.copies_agree(10, "the invalid row refused").await;
+    assert!(st.iter().all(|s| s.dir.invalid >= 1));
+    host.shutdown();
+    c.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_a_silence_a_server_lists_again_and_the_view_matches_every_copy() {
+    let c = Cluster::start("sub-silence").await;
+    let host = c.host(false).await;
+    let ids: Vec<ClientId> = (0..20).map(|i| host.add(user(300 + i, 3))).collect();
+    c.copies_agree(20, "twenty users").await;
+    let watcher = c.client();
+    let sub = watcher.dir_subscribe(zone_filter(3));
+    listed_everywhere(&sub).await;
+    let lists_before = c.statuses().await[1].dir_lists_sent;
+
+    // Server 2 is silent while users join, move out and leave.
+    admin(&c.addrs[1], AdminReq::Silence { duration_ms: 1_500 }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    for i in 0..5 {
+        host.add(user(400 + i, 3));
+    }
+    for id in &ids[..3] {
+        host.change(*id, |r| r.zone = 8);
+    }
+    for id in &ids[3..6] {
+        host.leave(*id);
+    }
+    c.copies_agree(22, "every copy after the silence").await;
+    // Server 2 sent the full list again once it was settled, and the view equals every copy's answer.
+    c.wait(|st| st.len() == 3 && st[1].dir_lists_sent > lists_before, "server 2 to list again").await;
+    let want = answers(&c, Query::InZone(3)).await;
+    let mut got = BTreeSet::new();
+    for _ in 0..100 {
+        got = sub.rows().iter().map(|r| (r.id, r.incarnation, r.version, r.zone)).collect();
+        if got == want[0] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(got, want[0]);
+    assert!(want.iter().all(|w| *w == want[0]));
+    assert_eq!(got.len(), 19, "20 + 5 joined, 3 moved out to zone 8, 3 left");
+    host.shutdown();
+    c.stop().await;
+}
+
+async fn report(client: Client, n: u64) -> RequestId {
+    let id = RequestId { client: 7_000, seq: n };
+    assert!(matches!(client.request(id, incident(n)).await.unwrap().result, OpResult::Plan { .. }));
+    id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_returning_client_gets_the_incidents_that_changed_since_it_left() {
+    let c = Cluster::start("changes").await;
+    let host = c.host(false).await;
+    add_resources(&host, 60);
+    c.copies_agree(60, "60 resources").await;
+    let client = c.client();
+    let seq = AtomicU64::new(1);
+    let first = vec![report(client.clone(), 1).await, report(client.clone(), 2).await, report(client.clone(), 3).await];
+
+    // The records reach the log in the background: wait until all three incidents show their plan.
+    let mut known = 0;
+    for _ in 0..200 {
+        let a = client.changes_since(9_000, &seq, 0, &[]).await.unwrap();
+        if first.iter().all(|id| a.changes.iter().any(|ch| ch.incident.id == *id && ch.outcome.is_some())) {
+            known = a.upto;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(known > 0, "the three incidents and their plans reached the log");
+
+    // The client goes away knowing `known`; two more incidents are reported meanwhile.
+    let later = vec![report(client.clone(), 4).await, report(client.clone(), 5).await];
+    let mut got = Vec::new();
+    for _ in 0..200 {
+        let a = client.changes_since(9_000, &seq, known, &[]).await.unwrap();
+        assert!(a.upto >= known);
+        got = a.changes.iter().filter(|ch| ch.outcome.is_some()).map(|ch| ch.incident.id).collect::<Vec<_>>();
+        if later.iter().all(|id| got.contains(id)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(later.iter().all(|id| got.contains(id)), "{got:?}");
+    assert!(first.iter().all(|id| !got.contains(id)), "only what changed after it left: {got:?}");
+
+    // Asking for one zone gives only that zone's incidents.
+    let zone = (4 * 13 % 256) as ZoneId;
+    let a = client.changes_since(9_000, &seq, 0, &[zone]).await.unwrap();
+    assert!(!a.changes.is_empty() && a.changes.iter().all(|ch| ch.incident.spec.zone == zone));
+    let st = c.statuses().await;
+    assert!(st.iter().map(|s| s.changes_answered).sum::<u64>() > 0);
     host.shutdown();
     c.stop().await;
 }

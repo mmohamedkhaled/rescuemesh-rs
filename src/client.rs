@@ -32,7 +32,8 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::directory::msg::{DirMsg, Query, Row, Update};
+use crate::directory::msg::{DirMsg, Filter, Query, Row, Update};
+use crate::directory::watch::{SubEvent, Watch, WatchStats};
 use crate::net::{encode, read_frame, write_frame};
 use crate::types::*;
 
@@ -110,6 +111,73 @@ struct Inner {
     not_taken: AtomicU64,
     take_resends: AtomicU64,
     take_unacked: AtomicU64,
+    /// Directory subscriptions, by the client's own number for each (design log D140).
+    subs: Mutex<HashMap<u64, SubEntry>>,
+    /// The clock the subscriptions' views run on.
+    epoch: Instant,
+}
+
+/// One subscription: its merged view of the three servers' streams, and where its events go.
+struct SubEntry {
+    watch: Watch,
+    tx: mpsc::UnboundedSender<SubEvent>,
+}
+
+/// How long a subscription's view remembers a row that left it, so that a late copy from a slower
+/// server does not bring it back. At least the servers' `DirConfig::forget_ms`.
+const SUB_FORGET_MS: u64 = 30_000;
+
+/// A directory subscription (design log D140): the rows that match its filter, kept current by the
+/// servers' pushes, and an event for every change. It is made on all three servers; the copies of each
+/// change are merged into one view, so the application sees each change once. After a reconnect the
+/// client subscribes again by itself. Dropping it ends the subscription on every server.
+pub struct Subscription {
+    sid: u64,
+    rx: mpsc::UnboundedReceiver<SubEvent>,
+    inner: Arc<Inner>,
+}
+
+impl Subscription {
+    /// The next change, or `None` once the client is gone.
+    pub async fn recv(&mut self) -> Option<SubEvent> {
+        self.rx.recv().await
+    }
+
+    /// A change that has already arrived, without waiting.
+    pub fn try_recv(&mut self) -> Option<SubEvent> {
+        self.rx.try_recv().ok()
+    }
+
+    /// The rows the view holds now, by client ID.
+    pub fn rows(&self) -> Vec<Row> {
+        self.inner.subs.lock().unwrap().get(&self.sid).map_or_else(Vec::new, |e| e.watch.rows().cloned().collect())
+    }
+
+    /// Lists and changes received, duplicates among them, and events passed on.
+    pub fn stats(&self) -> WatchStats {
+        self.inner.subs.lock().unwrap().get(&self.sid).map_or_else(WatchStats::default, |e| e.watch.stats.clone())
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.inner.subs.lock().unwrap().remove(&self.sid);
+        let bytes = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid: self.sid })));
+        for l in &self.inner.links {
+            let _ = l.send(bytes.clone());
+        }
+    }
+}
+
+/// The answer to `changes_since`: every incident that changed after the index asked for (design log
+/// D142), from the first server that could answer.
+#[derive(Debug)]
+pub struct ChangesAnswer {
+    pub changes: Vec<IncidentChange>,
+    /// Ask again from here next time.
+    pub upto: Index,
+    pub replied_by: NodeId,
+    pub latency_us: u64,
 }
 
 #[derive(Clone)]
@@ -138,6 +206,8 @@ impl Client {
             not_taken: AtomicU64::new(0),
             take_resends: AtomicU64::new(0),
             take_unacked: AtomicU64::new(0),
+            subs: Mutex::new(HashMap::new()),
+            epoch: Instant::now(),
         });
         for (i, (addr, rx)) in addrs.iter().zip(rxs).enumerate() {
             tokio::spawn(link(i, addr.clone(), rx, inner.clone()));
@@ -172,7 +242,7 @@ impl Client {
 
     /// Perform one operation, retrying until an answer arrives or the deadline passes.
     pub async fn request(&self, id: RequestId, op: ClientOp) -> Result<Reply, ClientError> {
-        crate::trace::event(id, "middleware.request", || serde_json::json!({"operation":match &op { ClientOp::SubmitIncident(_) => "submit", ClientOp::OfferResource(_) => "offer", ClientOp::GetStatus(_) => "status" }}));
+        crate::trace::event(id, "middleware.request", || serde_json::json!({"operation":match &op { ClientOp::SubmitIncident(_) => "submit", ClientOp::OfferResource(_) => "offer", ClientOp::GetStatus(_) => "status", ClientOp::ChangesSince { .. } => "changes" }}));
         let bytes = encode(&Frame::Client(ClientMsg::Request { id, op }));
         // If the caller gives up (drops this future), the entry must not stay behind. Declared
         // before the channel, so the receiver is dropped first and the guard can tell it is gone.
@@ -243,6 +313,70 @@ impl Client {
                 }
             }
         }
+    }
+}
+
+impl Client {
+    /// Subscribe to the rows matching `filter` on every server (design log D140). The subscription's
+    /// view fills as the servers' lists arrive (a server sends one once its copy is settled); then
+    /// `recv` gives one event per change, however many servers report it.
+    pub fn dir_subscribe(&self, filter: Filter) -> Subscription {
+        let sid = self.inner.next_qid.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.inner.subs.lock().unwrap().insert(sid, SubEntry { watch: Watch::new(filter, SUB_FORGET_MS), tx });
+        let bytes = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid, filter })));
+        for l in &self.inner.links {
+            let _ = l.send(bytes.clone());
+        }
+        Subscription { sid, rx, inner: self.inner.clone() }
+    }
+
+    /// Every incident in `zones` (all if empty) that changed in the shared log after index `since`
+    /// (design log D142): for a client catching up after being offline. Continues through as many
+    /// answers as it takes; each request uses a fresh ID made from `client` and `next_seq`.
+    pub async fn changes_since(&self, client: u64, next_seq: &AtomicU64, since: Index, zones: &[ZoneId]) -> Result<ChangesAnswer, ClientError> {
+        let started = Instant::now();
+        let mut changes = Vec::new();
+        let mut since = since;
+        loop {
+            let id = RequestId { client, seq: next_seq.fetch_add(1, Ordering::Relaxed) };
+            let reply = self.request(id, ClientOp::ChangesSince { since, zones: zones.to_vec(), limit: 1_000 }).await?;
+            let OpResult::Changes { changes: got, upto, more } = reply.result else {
+                continue;
+            };
+            changes.extend(got);
+            since = upto;
+            if !more {
+                return Ok(ChangesAnswer { changes, upto, replied_by: reply.replied_by, latency_us: started.elapsed().as_micros() as u64 });
+            }
+        }
+    }
+}
+
+impl Inner {
+    /// A server's list or changes for subscription `sid`, merged into its view; the events go to the
+    /// application. A subscription whose `Subscription` was dropped is ended on that server.
+    fn on_sub_msg(&self, from: usize, sid: u64, server: NodeId, list: Option<&[Row]>, changes: &[crate::directory::Change]) {
+        let now_ms = self.epoch.elapsed().as_millis() as u64;
+        let mut subs = self.subs.lock().unwrap();
+        let Some(entry) = subs.get_mut(&sid) else {
+            drop(subs);
+            let _ = self.links[from].send(encode(&Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid }))));
+            return;
+        };
+        let events = match list {
+            Some(rows) => entry.watch.on_list(server, rows, now_ms),
+            None => entry.watch.on_changes(server, changes, now_ms),
+        };
+        for ev in events {
+            let _ = entry.tx.send(ev);
+        }
+    }
+
+    /// The `Subscribe` messages for every live subscription, to send on a link that has just connected:
+    /// the server on the other end has forgotten them with the old connection.
+    fn subscribe_frames(&self) -> Vec<Vec<u8>> {
+        self.subs.lock().unwrap().iter().map(|(sid, e)| encode(&Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid: *sid, filter: e.watch.filter() })))).collect()
     }
 }
 
@@ -379,12 +513,25 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                                 reader_inner.duplicates.fetch_add(1, Ordering::Relaxed);
                             }
                         },
+                        Ok(Frame::Reply(NodeReply::Dir(DirMsg::Subscribed { sid, server, rows }))) => reader_inner.on_sub_msg(index, sid, server, Some(&rows), &[]),
+                        Ok(Frame::Reply(NodeReply::Dir(DirMsg::Notify { sid, server, changes }))) => reader_inner.on_sub_msg(index, sid, server, None, &changes),
                         _ => {}
                     }
                 }
                 let _ = closed_tx.send(());
             });
             let mut w = BufWriter::new(wr);
+            // A new connection: the server forgot this client's subscriptions with the old one. A
+            // subscription also queued in `rx` arrives twice; the server keeps one (design log D140).
+            let mut resubscribed = true;
+            for frame in inner.subscribe_frames() {
+                resubscribed &= write_frame(&mut w, &frame).await.is_ok();
+            }
+            if !resubscribed || w.flush().await.is_err() {
+                reader.abort();
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
             'conn: loop {
                 tokio::select! {
                     msg = rx.recv() => {
@@ -469,6 +616,54 @@ pub async fn status(addr: &str) -> Option<NodeStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that dies closes the client's connection with it; the client must subscribe again on
+    /// its new connection, and a server's list and changes reach the subscription (design log D140).
+    #[tokio::test]
+    async fn a_subscription_is_sent_again_on_a_new_connection() {
+        use crate::directory::msg::{Caps, Change, Role};
+        use crate::directory::watch::SubEvent;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let client = Client::connect(&[addr], ClientConfig::default());
+        let mut sub = client.dir_subscribe(Filter { zone: Some(3), ..Filter::default() });
+        let row = Row { id: 7, incarnation: 1, version: 1, role: Role::User, zone: 3, caps: Caps::NONE, addr: String::new(), resources: vec![], subscribed: vec![] };
+        async fn read_subscribe(stream: &mut TcpStream) -> (u64, Filter) {
+            loop {
+                let bytes = read_frame(stream).await.unwrap();
+                if let Ok(Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid, filter }))) = bincode::deserialize::<Frame>(&bytes) {
+                    return (sid, filter);
+                }
+            }
+        }
+        // The first server answers with a list, then dies.
+        let (mut first, _) = listener.accept().await.unwrap();
+        let (sid, filter) = read_subscribe(&mut first).await;
+        assert_eq!(filter.zone, Some(3));
+        write_frame(&mut first, &encode(&Frame::Reply(NodeReply::Dir(DirMsg::Subscribed { sid, server: 1, rows: vec![row.clone()] })))).await.unwrap();
+        first.flush().await.unwrap();
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), sub.recv()).await.unwrap(), Some(SubEvent::Up(row.clone())));
+        drop(first);
+        // The client reconnects by itself and subscribes again, with the same number.
+        let (mut second, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+        let (again, _) = tokio::time::timeout(Duration::from_secs(2), read_subscribe(&mut second)).await.unwrap();
+        assert_eq!(again, sid);
+        let newer = Row { version: 2, ..row.clone() };
+        write_frame(&mut second, &encode(&Frame::Reply(NodeReply::Dir(DirMsg::Notify { sid, server: 1, changes: vec![Change::Changed { old: row, new: newer.clone() }] })))).await.unwrap();
+        second.flush().await.unwrap();
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), sub.recv()).await.unwrap(), Some(SubEvent::Up(newer)));
+        // Dropping the subscription tells the server.
+        drop(sub);
+        let unsubscribed = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let bytes = read_frame(&mut second).await.unwrap();
+                if let Ok(Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid: s }))) = bincode::deserialize::<Frame>(&bytes) {
+                    return s;
+                }
+            }
+        });
+        assert_eq!(unsubscribed.await.unwrap(), sid);
+    }
 
     #[tokio::test]
     async fn a_request_the_caller_gives_up_on_leaves_nothing_behind() {
