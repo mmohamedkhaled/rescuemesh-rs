@@ -31,7 +31,9 @@ cleanup() { scripts/sim6.sh down >/dev/null 2>&1 || true; rm -rf "$RM_DATA"; }
 trap cleanup EXIT
 cargo build --release --bins 2>&1 | tail -1
 log "load average: $(cat /proc/loadavg)"
-log "git: $(git rev-parse --short HEAD) $(git status --short | grep -c '^ M\|^??') files changed"
+# The commit, and a fingerprint of the uncommitted changes to the code: an uncommitted tree is not the
+# commit it sits on (design log D145; campaign1 logged 449ca36, older than the code it ran).
+log "git: $(git describe --always --dirty) sources $(git diff HEAD -- src Cargo.toml Cargo.lock | sha256sum | cut -c1-12) untracked $(git ls-files --others --exclude-standard -- src | wc -l)"
 scripts/sim6.sh up >/dev/null
 bench() { scripts/sim6.sh run u1 target/release/rm-dirbench --nodes "$NODES" --out "$OUT/raw" "$@"; }
 start_nodes() { # heartbeat expiry

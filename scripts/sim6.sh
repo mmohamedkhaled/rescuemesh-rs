@@ -106,12 +106,29 @@ link() {
     show) tc qdisc show dev "v$ns"; ip netns exec "$ns" tc qdisc show dev eth0; return ;;
     *) echo "link $ns cut|heal|loss PCT|delay MS|show [FOR_MS]"; exit 2 ;;
   esac
+  # A heal timer left by an earlier "FOR_MS" fault on this machine is cancelled first: it would end
+  # this fault early (design log D145; the likely cause of the 885 ms heal in D144).
+  local timer="$DATA/link-heal-$ns.pid"
+  if [[ -f $timer ]]; then
+    kill "$(cat "$timer")" 2>/dev/null || true
+    rm -f "$timer"
+  fi
   tc qdisc replace dev "v$ns" root netem $spec
   ip netns exec "$ns" tc qdisc replace dev eth0 root netem $spec
   echo "$(date +%s%3N) link $ns $what ${arg} ${for_ms}" >>"$DATA/link-faults.log"
   if [[ -n "$for_ms" && $what != heal ]]; then
-    # Heal in the background, so a scenario script can go on while the fault lasts.
-    ( sleep "$(awk -v ms="$for_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"; link "$ns" heal ) >/dev/null 2>&1 &
+    # Heal in the background, so a scenario script can go on while the fault lasts. The timer heals
+    # only if it is still the one registered for this machine.
+    (
+      sleep "$(awk -v ms="$for_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
+      if [[ "$(cat "$timer" 2>/dev/null)" == "$BASHPID" ]]; then
+        rm -f "$timer"
+        tc qdisc replace dev "v$ns" root netem $NETEM
+        ip netns exec "$ns" tc qdisc replace dev eth0 root netem $NETEM
+        echo "$(date +%s%3N) link $ns heal (timer)" >>"$DATA/link-faults.log"
+      fi
+    ) >/dev/null 2>&1 &
+    echo $! >"$timer"
   fi
 }
 
