@@ -543,6 +543,66 @@ async fn a_client_that_goes_away_loses_its_subscriptions_without_any_change() {
     c.stop().await;
 }
 
+/// Review of 2026-11-17, problem 1: a client that sends its requests and then closes its side of the
+/// connection (a half-close) still gets every answer, as on `a4ed442`. Admin requests take the same
+/// reply path as every other request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_that_half_closes_its_connection_still_gets_every_reply() {
+    use rescuemesh::net::{encode, read_frame, write_frame};
+    use tokio::io::AsyncWriteExt;
+    let c = Cluster::start("half-close").await;
+    let mut s = tokio::net::TcpStream::connect(&c.addrs[0]).await.unwrap();
+    for _ in 0..50 {
+        write_frame(&mut s, &encode(&Frame::Client(ClientMsg::Admin(AdminReq::Status)))).await.unwrap();
+    }
+    s.flush().await.unwrap();
+    s.shutdown().await.unwrap();
+    let mut got = 0;
+    while got < 50 {
+        match tokio::time::timeout(Duration::from_secs(3), read_frame(&mut s)).await {
+            Ok(Ok(bytes)) => {
+                if matches!(bincode::deserialize::<Frame>(&bytes), Ok(Frame::Reply(NodeReply::Admin(_)))) {
+                    got += 1;
+                }
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(got, 50, "answers to a client that half-closed");
+    c.stop().await;
+}
+
+/// Review of 2026-11-17, problem 2: a subscription made while a server is silent reaches that
+/// server when its silence ends, as it would after a real failure and reconnect.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subscription_made_while_a_server_is_silent_reaches_it_afterwards() {
+    let c = Cluster::start("sub-while-silent").await;
+    admin(&c.addrs[1], AdminReq::Silence { duration_ms: 1_000 }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let watcher = c.client();
+    let sub = watcher.dir_subscribe(zone_filter(3));
+    c.wait(|st| st.len() == 3 && st.iter().all(|s| !s.silent && s.dir_settled && s.dir_subscribers == 1), "the subscription on all three servers").await;
+    listed_everywhere(&sub).await;
+    c.stop().await;
+}
+
+/// Review of 2026-11-17, problem 3: a subscription dropped while the client is cut off ends on every
+/// server once the client is reconnected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subscription_dropped_while_cut_ends_on_every_server() {
+    let c = Cluster::start("unsub-while-cut").await;
+    let watcher = c.client();
+    let sub = watcher.dir_subscribe(zone_filter(3));
+    listed_everywhere(&sub).await;
+    c.wait(|st| st.len() == 3 && st.iter().all(|s| s.dir_subscribers == 1), "one subscription on each server").await;
+    watcher.set_cut(true);
+    drop(sub);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    watcher.set_cut(false);
+    c.wait(|st| st.len() == 3 && st.iter().all(|s| s.dir_subscribers == 0), "the subscription to end everywhere").await;
+    c.stop().await;
+}
+
 /// A client cut off from every server (`Client::set_cut`, design log D144) misses the pushes made
 /// meanwhile; when it reconnects, every server lists its subscription again and its view catches up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
