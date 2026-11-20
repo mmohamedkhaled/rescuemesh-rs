@@ -506,7 +506,9 @@ cargo test --release --lib           # protocol and component tests
 cargo test --release --test cluster  # three real nodes over loopback TCP
 cargo test --release --test directory  # the directory and claims on three real nodes
 cargo test --release --test direct     # directory mode without the log in the request path, on three real nodes
-python tools/mutation_check.py       # remove each fix in turn; its test must fail (94 mutations, one to two hours)
+cargo test --release --test directory_roles  # student 5's API used as the other Phase 2 roles will use it
+python tools/mutation_check.py       # remove each fix in turn; its test must fail (138 mutations, about 1.5 hours)
+python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2 work (39 mutations)
 ```
 
 - `paxos::tests` runs the shared log on a simulated network with virtual time: delay, loss, duplication,
@@ -558,7 +560,9 @@ python tools/mutation_check.py       # remove each fix in turn; its test must fa
   the shared configuration. Peer messages are not authenticated either.
 - Latency is measured with closed-loop users, so a stall delays the next request instead of piling requests up.
 - In cloud mode, leases are the cloud's reservations of resources for plans. In directory mode the
-  resources hold their own leases; P2P exchange, client subscriptions and offline reconciliation are
+  resources hold their own leases. Client subscriptions to the directory, subscribed zones and the
+  "changes since" read are built on the branch `p2-directory` (design log D140-D145,
+  `docs/directory-design.md`, section 9); P2P exchange, dissemination and offline reconciliation are
   later Phase 2 work.
 - The directory copies can differ for up to one heartbeat (2 s); a lost `Leave` lingers until expiry
   (6 s); a resource must be online to be claimed; one `rm-load` process may host many simulated

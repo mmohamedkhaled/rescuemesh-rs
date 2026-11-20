@@ -1987,7 +1987,9 @@ duplicate. It is counted, not passed on. The application sees one `SubEvent` per
   The directory is where a peer learns whom to send to.
 - **(d)** All three servers, merged at the client. This is the one chosen. It needs no agreement
   between servers, it uses the same rule as the copies, and a server that dies, even one whose
-  connection stays open, costs nothing: the other two keep pushing.
+  connection stays open, costs nothing: the other two keep pushing. *Corrected by D145:* a server
+  that dies with its connection open still keeps, in the view, the rows only it held, until it lists
+  again or its connection closes.
 
 **Found while building.**
 - **A row could be lost for good from the view.** The randomized test
@@ -1999,10 +2001,14 @@ duplicate. It is counted, not passed on. The application sees one `SubEvent` per
 - **The fix.** Now a list may bring the row back, as an `Added` can. The price is a possible flap: a
   slower server's list brings the row back, and its own `Expired` follows within the servers'
   expiry skew. A brief flap that ends by itself is better than a row lost for good. 1,000 seeds pass.
+- *Replaced by D145 (2026-11-20).* The view now records which servers hold each row, and a row leaves
+  it with its last holder. The first-report rule above let one server's expiry hide a row the others
+  held, and let a late copy bring back a client that had left. The flap is gone with it.
 
 **Cost.**
 - On the server, an update visits only the subscribers whose filter matches (`Directory::ready`),
-  not all of them.
+  not all of them. *Corrected by D145:* it visited every subscriber; `ready` only spared the flush. Since
+  D145 the subscribers are indexed by zone, and a change visits those of its zones.
 - Each change is pushed up to three times, once per server. The duplicate count in
   `Subscription::stats()` measures exactly this.
 
@@ -2024,7 +2030,9 @@ the discovery measurements (D83, `tools/dir_measure.sh`).
 
 **Limits.**
 - Neither side has flow control beyond `SUB_QUEUE`. A server keeps at most 10,000 changes per slow
-  subscriber, then sends the full list again. The client's event channel is unbounded.
+  subscriber, then sends the full list again. The client's event channel is unbounded. *Corrected by
+  D145:* the bound did not hold, because the changes moved on into the connection's unbounded reply
+  channel. Since D145 a connection holds at most 10,000 rows and changes not yet written.
 - A list is sent whole, so a subscription to everyone in a large directory costs one large message
   on each list.
 
@@ -2065,7 +2073,9 @@ continue from.
   once from its applied state, and the client takes the first answer.
 - **Size.** At most 1,000 incidents per answer (`CHANGES_MAX`). Incidents changed at one index are
   never split between two answers, so continuing from `upto` loses none. `Client::changes_since`
-  continues by itself.
+  continues by itself. *Corrected by D145:* about 1,000. An answer goes past the limit to finish
+  the index it reached, and after a snapshot every incident has the same index, so one answer then
+  holds them all.
 
 **Alternatives.**
 - **(a)** A linearizable read through a `Noop` barrier, as `GetStatus` does: one Paxos round per read
@@ -2081,7 +2091,9 @@ continue from.
 be behind the servers' own records by the log's lag: up to 0.5-2 s in D93-D94.
 
 **Limit.** An incident that is collected (`Gc`, after its TTL) disappears without a record. A client
-should treat an incident it knew and no longer gets as expired.
+should treat an incident it knew and no longer gets as expired. *Added by D145:* a `Gc` that collects
+only the plan's record is now a change, and a duplicate record is not one. A collected incident still
+leaves no record; reporting it is one of the proposals in `docs/student5-work.md`, section 8.
 
 **Tests.**
 - `node::changes::tests`, five tests: the order, zones, cutting without a split, after a snapshot,
@@ -2104,7 +2116,9 @@ the request waits for the client to retry with the same request ID. A retry star
 **Why.** It is the simpler and safer side of the two-phase-commit choice. Nothing is decided without
 the client, and the leases already bound how long resources stay held.
 
-**To do.** The timeout and where it runs, a test, and the measurement.
+**To do.** The timeout and where it runs, a test, and the measurement. *Added by D145:* for
+`changes_since` to show the release, it must be a command in the log about the request, accepted by the
+state machine, and listed in `Node::on_apply` (`traced_request`).
 
 ### D144. Faults on the client side, two subscription fixes, and the directory measured on the emulated machines (2026-11-17)
 **Fault injection on the client side.** Phase 2 needs offline clients, and one machine hosts many
@@ -2124,7 +2138,9 @@ simulated clients. So there are faults at three levels, all logged:
   - Checked in WSL: loss 30% each way lost 46.5% of round trips (51% expected); delay 25 ms each
     way gave a 50.6 ms round trip; a cut lost every packet; the automatic heal came after 1,509 ms
     and 3,009 ms for 1,500 and 3,000 ms cuts. One earlier run logged its heal after 885 ms. Two timed
-    runs did not repeat that, so it is noted, not explained.
+    runs did not repeat that, so it is noted, not explained. *Added by D145:* a heal timer from an
+    earlier `FOR_MS` fault was never cancelled, and could end a later fault early; that is the likely
+    cause. Fixed in D145.
 
 **Two fixes, found in the first smoke test of `rm-ctl dir watch`.**
 - **(1) Each server listed a new subscription twice.** The client queues `Subscribe`, and also sends
@@ -2135,6 +2151,8 @@ simulated clients. So there are faults at three levels, all logged:
   changed, that was never. The server's reply writer now stops when the read side of the
   connection ends, so the node's sender reports closed, and the 250 ms expiry timer ends the
   subscription (`a_client_that_goes_away_loses_its_subscriptions_without_any_change`, under 2 s).
+  *Replaced by D145:* stopping the writer lost the answers to a client that half-closes (0-9 of 50).
+  The connection now only marks that its read side ended, and the timer ends its subscriptions.
 - Both fixes, and `set_cut` and `reconnect`, have mutation-check entries, and all four are caught.
   The entry for `reconnect` was missed at first. Without the fix, the row was sent once and came back,
   but its heartbeats never restarted, and the test did not wait long enough to see it expire again.
@@ -2163,7 +2181,8 @@ subscribers of zone 7, 50 to a client connection. All 2,055,000 deliveries arriv
 | 3,000 | 6.51 ± 0.44 | 9.97 ± 0.37 | 8.29 | 3,000 | 9.8 ms |
 
 - **Cost.** The cost is linear in the subscribers of the changed zone: about 3.3 µs of server CPU per
-  push. Exactly one push per subscriber per server, as designed.
+  push (3.1-3.4 µs between the measured points). Exactly one push per subscriber per server, as
+  designed.
 - **Limits of the setup.** The worst single delivery was 14.7 ms. Subscribers share connections
   here, and real peers each have their own.
 
@@ -2188,10 +2207,14 @@ client again.
   timers.
 - **After the heal,** TCP's backoff keeps a connection quiet for a while. At 30% all copies were whole
   again only 2-38 s after the link healed, and the slower the heartbeat, the longer it took.
+  *Corrected by D145:* the data do not show that trend. The means (9.7 ± 8.7, 16 ± 18 and
+  22.6 ± 9.0 s) overlap.
 
 **Decision: keep 2,000 / 6,000 ms.**
 - **Why.** It is the only setting with no false expiry at 5% loss and the fewest at 15%. Halving the
-  period halves the heartbeat traffic the other way round (D83).
+  period halves the heartbeat traffic the other way round (D83). *Corrected by D145:* 1,000 / 3,000 ms
+  also had none at 5% (0 in 5 of 5 runs). 2,000 / 6,000 ms is chosen for the fewest at 15%: 748 ± 574
+  against 2,668 ± 558.
 - **The price.** A client that really leaves without a word is noticed after about 6 s (expiry plus
   up to one 250 ms sweep).
 - **The alternative.** 1,000 / 3,000 ms is also free of false expiries up to 5%, and notices a
@@ -2207,3 +2230,207 @@ client again.
 - The 1,000 clients share one process and one link per server, so one stalled connection takes
   them all. On real machines, peers have their own connections.
 - Five runs per point; the 30% recovery times vary widely (2-38 s).
+
+### D145. The review of 2026-11-17 fixed: a view merged by holders, bounded pushes, and ten other repairs (2026-11-20)
+**What the review found.** Twelve problems (`docs/student5-work.md`, section 7) and seven rules with no
+test. Each problem now has a test that failed on the code before this entry and passes after it,
+including the four found only by reasoning or by reading the code. None of the twelve was wrong.
+
+| # | Problem | Failing test, before | Fix |
+|---|---|---|---|
+| 1 | A client that half-closes loses its answers | `a_client_that_half_closes_its_connection_still_gets_every_reply`: 0 of 50 answers | Decision 3 |
+| 2 | A subscription made during a silence never reaches that server | `a_subscription_made_while_a_server_is_silent_reaches_it_afterwards`: 0 subscriptions on node 2 | Decision 4 |
+| 3 | A subscription dropped while cut stays on every server | `a_subscription_dropped_while_cut_ends_on_every_server`: still 1 per server after 10 s | Decision 5 |
+| 4 | A late heartbeat brings back a client that left | `a_leave_is_final_even_after_another_servers_expiry`: `Up` after the leave | Decision 1 |
+| 5 | A row only a dead server held stays forever | `a_row_held_only_by_a_server_that_went_away_leaves_the_view` (client), `a_row_only_a_lost_server_held_leaves_the_view` (core): no `Down` in 3 s | Decisions 1, 2 |
+| 6 | One server's expiry hides a row the others hold | `one_servers_expiry_does_not_hide_a_row_the_others_hold` | Decision 1 |
+| 7 | An older version returns after a newer one moved out | `an_older_version_does_not_come_back_after_a_newer_one_moved_out`: `Up` of version 5 | Decision 1 |
+| 8 | `set_cut(false)` loses its own re-subscribe | `reconnecting_after_a_cut_always_subscribes_again`: 125 of 300 lost | Decision 5 |
+| 9 | A stalled subscriber grows the server's memory | `a_stalled_subscriber_costs_bounded_memory`: 30,001 messages queued | Decision 6 |
+| 10 | `ClientHost::set_cut` still answers claims | `a_cut_host_answers_no_claims`: granted | Decision 10 |
+| 11 | `reconnect` publishes the row from before its leases ran out | `a_reconnected_client_publishes_its_row_as_it_is_now`: `available: false` | Decision 10 |
+| 12 | `Gc` removes a plan with no new change index | `a_plan_collected_while_its_incident_stays_is_a_change`: nothing after index 2 | Decision 9 |
+
+**Decision 1: a row is in the view while at least one server holds it (problems 4-7).** The view
+(`directory::watch::Watch`) now records which servers hold each row, at which key.
+- **Expiry is one server's opinion.** An `Expired`, or a list without the row, or the loss of the
+  server, removes only that server's hold. The row leaves the view when the last holder lets it go.
+- **A leave or a move out is final for its key.** It retires that key and every older one, for every
+  server, for `forget_ms`. A late copy from a server that has not seen it is ignored.
+- **The row shown is the newest seen.** After the row left the view by expiry, the same key may come
+  back (the client was cut off and is heard again), an older one may not.
+
+So the view is the union of the copies of the servers the client is connected to.
+
+- **Alternatives:**
+  - **(a)** The first report wins (D140). That was the cause of problems 4, 6 and 7. A row that one
+    server expired stayed hidden until it changed, which for a client that only sends heartbeats is
+    never.
+  - **(b)** A majority of servers decides. A row that only one server can reach would be hidden,
+    although that server's queries find it.
+  - **(c)** Servers send a keepalive to each subscription, and a server not heard from for a while
+    counts as lost. That is one more message per subscription per heartbeat: 1,500 per second per
+    server at 3,000 subscriptions and 2 s.
+  - **(d)** The union of the holders. This is the one chosen. It is what the randomized test checks.
+- **The price.**
+  - **Later expiry.** A row whose client is gone leaves the view at the last server's expiry, not the
+    first. That is later by the servers' expiry skew: up to one 250 ms sweep plus the spread of the
+    last heartbeat's arrival.
+  - **A silent server.** A server that is silent, with its connection still open, keeps the rows only
+    it holds until it lists again or its connection closes.
+  - **The flap is gone.** The flap of D140 (a slower server's list bringing a row back) no longer
+    happens: the row did not leave while that server held it.
+- **Test.** `the_view_matches_the_servers_after_any_interleaving` now also has leaves, restarts and
+  lost servers that list again. It checks, at every step, that no key goes down and that every row in
+  the view has a holder. It passes for 1,000 seeds.
+
+**Decision 2: a closed connection is a lost server (problem 5).** The client learns from each server's
+pushes which server is at the other end of each link. When that connection ends, it calls
+`Watch::on_server_lost` for every subscription. On the next connection the client subscribes again,
+and the server's list puts its rows back. A row that only that server held flaps, out and back in,
+when the connection is only briefly broken.
+
+**Decision 3: subscriptions end when the client's side closes; answers are still written (problem 1).**
+- **The bug.** D144's fix stopped the reply writer as soon as the client's side of the connection
+  closed. A client that half-closes after its last request lost the answers: 0 of 50 here, 9 of 50 in
+  the review, 50 of 50 on `a4ed442`.
+- **The fix.** The connection now marks a shared record (`net::ClientConn`) when its read side ends.
+  The reply writer goes on until every sender is gone or a write fails, as on `a4ed442`. The 250 ms
+  timer ends the subscriptions of a connection whose read side has closed.
+- **Interfaces.** `Event::Dir` carries the record. `ReplyTx` keeps its type, so `node/direct.rs` is
+  unchanged.
+- **Alternative.** Wait for a failed write, as before D144. That is never, if nothing changes.
+- **The price.** A client that half-closes cannot keep a subscription.
+
+**Decision 4: `Subscribe` and `Unsubscribe` pass the silent switch (problem 2).** A silent server keeps
+them and serves them when the silence ends: the list goes out with the others in `end_silence`. That is
+the end state of a real failure, where the client reconnects and subscribes again. Everything else
+from clients is still dropped while silent.
+
+**Decision 5: nothing `set_cut(false)` sends is lost (problems 3, 8).**
+- **Unsubscribing while cut.** A `Subscription` dropped while cut keeps its `Unsubscribe`, under the
+  same lock as the switch, and `set_cut(false)` sends it.
+- **The writer.** The link's writer checks the switch frame by frame. Before, it dropped everything
+  queued once it saw the switch on, and that could include the frames `set_cut(false)` had just queued.
+- **Numbers.** Before: 125 of 300 re-subscribes lost. After: 0 of 1,000, three runs. With the old
+  drain put back, the test (with a paced flood of heartbeats) loses 1-3 of at most 1,000, three runs of
+  three.
+- **The price.** A few frames queued during the cut may still go out just after it.
+
+**Decision 6: at most `SUB_BACKLOG` rows and changes waiting per connection (problem 9).**
+- **The bug.** The node moved every change from the copy's bounded queue (`SUB_QUEUE`, 10,000) into
+  the connection's unbounded reply channel. The bound never held.
+- **The fix.** The connection's record counts the rows and changes pushed and not yet written. At
+  `SUB_BACKLOG` (= `SUB_QUEUE`, 10,000) the node sends that connection nothing more. Its changes wait
+  in the copy's queue, which overflows into a full list once the client reads again.
+- **Numbers.** A subscriber that reads nothing, after 30,000 changes: before, 30,001 messages queued;
+  after, at most 10,002.
+- **Alternatives.**
+  - **(a)** A bounded channel for every reply. It would drop answers to Phase 1 requests.
+  - **(b)** A bound per subscription. A connection with 50 subscriptions (as in `rm-dirbench push`)
+    could then hold 500,000.
+
+**Decision 7: lists are paced (found in this review).**
+- **The problem.** After a silence a server owes every subscription a full list, and it sent them all
+  in one turn of its loop.
+- **The cost.** One list of 5,000 rows from a 5,000-row table costs 0.20 ms (0.02 µs per row looked
+  at), measured with the other job's load at 5.7. 3,000 such subscriptions would hold the loop for
+  about 0.6 s.
+- **The fix.** At most about `LIST_BUDGET` = 50,000 rows are looked at per turn (the table plus the
+  list), so at most about 1 ms. The rest wait for the next 5 ms tick. At least one list goes out per
+  turn.
+- **Test.** `lists_owed_after_a_silence_are_paced_over_ticks`.
+
+**Decision 8: subscribers are indexed by zone (found in this review).**
+- **The problem.** D140 said "an update visits only the subscribers whose filter matches". It visited
+  every subscriber. `ready` only spared the flush.
+- **The fix.** Subscribers are now kept by the zone their filter names, or by the zone they listen to,
+  and the rest. A change visits those of the old and new zones and subscribed zones, plus the rest.
+- **Test.** `a_change_reaches_exactly_the_subscribers_it_matches`.
+
+**Decision 9: what counts as a change, and the order of the index (problem 12, and found in this
+review).**
+- **What counts.**
+  - A command counts only if the state machine accepted it (`Outcome::Ok`). Before, a duplicate
+    `Started` or `Taken` moved the incident's index. Up to three servers record each one in the
+    background (D90), so the index moved while nothing changed. That breaks the use of `changed_at`
+    as a version (student 6).
+  - A `Gc` that collects a plan's record while its incident stays is a change at the `Gc`'s index, with
+    no plan (problem 12).
+  - A collected incident still leaves the index without a record (D142's limit).
+- **The order.** The index is also kept ordered by log index. An answer then costs the incidents after
+  `since`, not a scan and sort of every incident.
+- **Tests.** `a_duplicate_record_is_not_a_change`, `a_plan_collected_while_its_incident_stays_is_a_change`,
+  `a_collected_incident_leaves_the_index`.
+
+**Decision 10: a cut host answers no claims, and a returning client sends its row as it is now
+(problems 10, 11).**
+- **`ClientHost::set_cut`** also stops the host's claim answers, as in a partition.
+- **`reconnect`** first ends the leases that ran out while the client was away. If that freed an item,
+  the row it sends has a new version.
+
+**Also fixed.**
+- **The heal timer.** `sim6.sh link ... FOR_MS` left a heal timer that a later fault on the same
+  machine did not cancel, so it could end that fault early. That is the likely cause of D144's 885 ms
+  heal. Each timer is now registered per machine and cancelled by the next `link` command.
+  - **Checked in WSL.** A 1,500 ms cut replaced after 0.3 s by a 5% loss: the loss was still in place
+    at 2.3 s. A 500 ms cut left alone healed after 515 ms.
+  - **`ssh-cluster.sh link`** has the same fix, not run (no lab PCs).
+- **The campaign's provenance.** `tools/p2_dir_measure.sh` now logs `git describe --dirty`, a hash of
+  the uncommitted source changes, and the untracked files. `campaign1` logged `449ca36`, older than the
+  code it ran.
+- **`Client::changes_since`** retried forever on an answer of another type (an ID already used by
+  something else). It now gives up after three.
+- **Finding a subscription.** A `Subscribe` or `Unsubscribe` looked through every subscription to find
+  its own. It is now found by connection and `sid`.
+
+**The seven rules that had no test.**
+
+| Rule | Test |
+|---|---|
+| Lists wait for a settled copy | `a_subscription_is_listed_only_once_the_copy_is_settled` |
+| A silent server pushes nothing | `a_silent_server_pushes_nothing_and_lists_again_when_it_returns` |
+| `Gc` prunes the index | `a_collected_incident_leaves_the_index` |
+| An installed snapshot rebuilds the index | `an_installed_snapshot_rebuilds_the_change_index` |
+| The view remembers rows it has not got | `a_leave_for_a_row_the_view_never_got_stops_a_late_copy` |
+| A push for a dropped subscription gets `Unsubscribe` | `a_push_for_a_dropped_subscription_is_answered_with_unsubscribe` |
+| An overflow gets a full list | `a_subscriber_whose_queue_overflowed_gets_the_full_list` |
+
+**The other roles.** `tests/directory_roles.rs` uses this API the way roles 1, 2, 3, 4 and 6 will
+(`docs/student5-work.md`, section 6). The API keeps its shape: no public function, message or enum
+the other roles use was renamed or changed. The only changed type is `Event::Dir`, which is internal
+to the server. Four behaviours changed (`docs/directory-design.md`, section 9, "For the other roles").
+Six additions were proposed (`docs/student5-work.md`, section 8) and are not built. They are left for
+the team to decide, because each is a change the other roles would have to follow.
+
+**Mutation check.** The p2-directory entries are now one group, run whole with
+`python tools/mutation_check.py --group p2-directory`. There are 39 entries; the old command missed the
+`node.rs` ones.
+
+**Phase 1 still holds.**
+- **Latency and failover.** These were measured on loopback in WSL, with the load average at 3.3 at
+  the start and 7.7-9.2 during the runs (part of it the benchmark itself). Each run: directory mode,
+  16 users, 300 resource clients, the worker silenced for 3 s at 10 s. Five interleaved runs per
+  configuration, means with 95% intervals. "300 subscriptions" means 300 subscriptions attached, each
+  on its own client, which received about 12,850 pushes per server per run.
+
+  | Build | Throughput/s | p50 ms | p99 ms | Failed | Longest gap ms | p99 during the fault ms |
+  |---|---|---|---|---|---|---|
+  | `a4ed442` | 1,113 ± 50 | 12.33 ± 0.93 | 73.8 ± 1.9 | 0 | 14.9 ± 2.9 | 83.3 ± 1.6 |
+  | this entry | 1,099 ± 19 | 12.61 ± 0.22 | 74.3 ± 0.7 | 0 | 12.7 ± 1.6 | 83.3 ± 1.7 |
+  | this entry, 300 subscriptions | 1,092 ± 36 | 12.63 ± 0.34 | 75.1 ± 2.2 | 0 | 13.3 ± 2.7 | 84.9 ± 3.5 |
+
+  No difference is measurable at this precision.
+- **The wire.** Nine Phase 1 frames are byte for byte the same in both builds and decode in both
+  directions: requests, admin requests, `Take`, `NotTaken`, a plan, `TakeAck`.
+- **The checkpoint.** A resource owner's checkpoint written by `a4ed442` (`RMOWNR01`), holding a live
+  grant, is read by this build with the grant kept, and written back as `RMOWNR02`.
+- **The status reply.** A status read by a tool built from `a4ed442` works against a new node. A new
+  tool reports an `a4ed442` node as "unreachable", because the status reply has new fields.
+
+**Limits that stay.**
+- **The client's event channel is unbounded.**
+- **A list is sent whole.**
+- **A silent server with an open connection** keeps the rows only it holds until it lists again
+  (Decision 1).
+- **`NodeStatus` gained fields in D140-D142.** See "The status reply" above.

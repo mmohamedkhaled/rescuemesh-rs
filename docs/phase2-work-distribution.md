@@ -1,7 +1,8 @@
 # Phase 2: the work, for six students
 
-Revised 2026-11-17 (second version). Phase 2 is due **Saturday, December 5, 8 PM**. The project
-text's Phase 2 list is in `docs/HANDOVER.md`, section 7.
+Revised 2026-11-17 (second version); the state of student 5's part updated on 2026-11-20 (D145). Phase 2
+is due **Saturday, December 5, 8 PM**. The project text's Phase 2 list is in `docs/HANDOVER.md`,
+section 7.
 
 The goals of this version:
 - **Equal shares.** Each student has an equal share of code, testing, measurement and report.
@@ -18,8 +19,8 @@ and the directory with publish-subscribe (D77-D83). All of Phase 2 uses director
 | Phase 2 requirement | State on 2026-11-17 |
 |---|---|
 | Replicated Discovery/Presence service | Built (D77-D83). Heartbeat and expiry are not tuned (D80). |
-| Clients subscribe to zones; find a zone's subscribers | **Built** (D140, D141). Branch `p2-directory`. |
-| A returning client reads what changed | **Built** (D142). Branch `p2-directory`. |
+| Clients subscribe to zones; find a zone's subscribers | **Built** (D140, D141; reviewed and fixed in D145). Branch `p2-directory`. |
+| A returning client reads what changed | **Built** (D142; fixed in D145). Branch `p2-directory`. |
 | Leases on resources; two online claimers | Built (D78, D89, D93). |
 | Direct P2P after discovery | Not built |
 | Dissemination with duplicate suppression and bounded forwarding | Not built |
@@ -49,7 +50,9 @@ with a fake that exists from day 2.
      everything.
    - Students 2 and 3 hand every incident update they receive to student 6's
      `peer::state::IncidentView::apply(update)`; until it exists, a stub says every update is new.
-   - Students 2 and 3 use student 5's `dir_subscribe` and `changes_since`, which are built.
+   - Students 2 and 3 use student 5's `dir_subscribe` and `changes_since`, which are built. What they
+     can rely on, and how to work around what is missing, is in `docs/directory-design.md`, section 9
+     ("For the other roles"); `tests/directory_roles.rs` shows each role's use as a test.
 5. **One file set per student.** Each student works in their own files, on their own branch, with
    their own block of design-log numbers. Merge conflicts are then rare.
 
@@ -133,7 +136,9 @@ Name: ______________________
   - reconnection, in this order:
     1. re-register;
     2. collect held updates;
-    3. call `changes_since` (built);
+    3. call `changes_since` (built) from the `upto` saved before going offline, and save the new
+       `upto`; an incident no longer reported may have been collected (`docs/directory-design.md`,
+       section 9);
     4. send the logged updates;
     5. hand claims to student 4 through `reconcile::on_reconnect`, stubbed until then.
 - **Invariant tested:** after reconnection the client holds every non-obsolete update meant for it,
@@ -168,17 +173,18 @@ Name: ______________________
 
 Name: ______________________
 
-- **Code, already built (D140-D142, branch `p2-directory`):**
+- **Code, already built (D140-D145, branch `p2-directory`):**
   - client subscriptions on all three servers, with the merged view (`directory/watch.rs`);
   - subscribed zones and `Query::Listening`, and checkpoint version 2;
   - the "changes since" read (`node/changes.rs`);
-  - 22 tests (18 unit, 4 end to end) and 11 mutation-check entries.
-- **Code, still to do:**
-  - **Client-side fault injection:** cut, delay or drop a client's link on the emulated machines
-    (`sim6.sh`, namespaces `u1`-`u3`; mind traps 6 and 7 of the handover) and on the lab PCs
-    (`ssh-cluster.sh`). Students 3, 4 and 6 use it for their runs, and student 5 for the heartbeat
-    tuning.
-  - **Visibility:** the directory panel of the dashboard, and `rm-ctl dir` views of subscriptions.
+  - **client-side fault injection** (D144): `Client::set_cut`, `ClientHost::disconnect/reconnect`,
+    `sim6.sh link` (namespaces `u1`-`u3`) and `ssh-cluster.sh link` (not yet run on the lab PCs);
+  - **visibility** (D144): the directory panel of the dashboard, `rm-ctl dir subs|watch` and `changes`;
+  - the review's twelve fixes (D145);
+  - the tests: 38 unit, 10 end to end in `tests/directory.rs`, 5 in `tests/directory_roles.rs` (one
+    per other role), and 39 mutation-check entries (`--group p2-directory`).
+- **Code, still to do:** six API additions proposed for the team to decide (`docs/student5-work.md`,
+  section 8); none is needed by the others to start.
 - **Invariant tested:**
   - the subscription view equals the servers' copies after any interleaving (done);
   - under client-link loss, no online client is expired while its heartbeats keep getting through
@@ -186,7 +192,8 @@ Name: ______________________
 - **Cross-testing:** student 6's D92 fallback and incident view.
 - **Measure:**
   - discovery query latency and presence convergence on the lab PCs;
-  - push latency and server cost at thousands of subscribers (open in D140);
+  - push latency and server cost at thousands of subscribers (measured on the emulated machines in
+    D144; the lab PCs remain);
   - heartbeat and expiry tuning under client-link loss (D80);
   - the option A/B comparison (D94), for the team to decide.
 - **Report:**
@@ -203,7 +210,9 @@ Name: ______________________
   - **D92, presumed abort (D143)** in the direct-bidding flow (`src/node/direct.rs`): a plan the
     client never takes has its claims released after a timeout, and the request waits for the
     client's retry with the same request ID, which starts a new plan. Choose the timeout and where it
-    runs, and check that a late `Take` after the release is handled safely.
+    runs, and check that a late `Take` after the release is handled safely. For `changes_since` to
+    show the release, it must be a command in the log about the request, accepted by the state
+    machine, and listed in `Node::on_apply` (`traced_request`; D145).
   - **The peer's incident view** (`src/peer/state.rs`, no I/O): the client-side copy of the
     incidents it knows. It merges updates from three sources: plans and `changes_since` from the
     cloud, summaries from peers, and updates held for it. Its rules:
