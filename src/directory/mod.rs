@@ -133,9 +133,14 @@ pub struct Directory {
     rows: BTreeMap<ClientId, Entry>,
     marks: BTreeMap<ClientId, MarkEntry>,
     subs: BTreeMap<SubId, Subscriber>,
-    /// Subscribers with something to read, so that a server with thousands of subscribers visits only
+    /// Subscribers with something to read, so that a server with thousands of subscribers sends only to
     /// these after an update (design log D140).
     ready: BTreeSet<SubId>,
+    /// Subscribers by the zone their filter names, by the zone they listen to (when they name no
+    /// zone), and the rest, so that a change visits only those that may match it (design log D145).
+    by_zone: BTreeMap<ZoneId, BTreeSet<SubId>>,
+    by_listening: BTreeMap<ZoneId, BTreeSet<SubId>>,
+    unzoned: BTreeSet<SubId>,
     next_sub: SubId,
     notices: Vec<Notice>,
     /// Until then the copy may be missing clients (it has just started or returned).
@@ -148,7 +153,7 @@ impl Directory {
     /// client has sent its row.
     pub fn new(cfg: DirConfig, now_ms: u64) -> Self {
         let settled_ms = now_ms + cfg.heartbeat_ms;
-        Directory { cfg, rows: BTreeMap::new(), marks: BTreeMap::new(), subs: BTreeMap::new(), ready: BTreeSet::new(), next_sub: 1, notices: Vec::new(), settled_ms, stats: DirStats::default() }
+        Directory { cfg, rows: BTreeMap::new(), marks: BTreeMap::new(), subs: BTreeMap::new(), ready: BTreeSet::new(), by_zone: BTreeMap::new(), by_listening: BTreeMap::new(), unzoned: BTreeSet::new(), next_sub: 1, notices: Vec::new(), settled_ms, stats: DirStats::default() }
     }
 
     pub fn config(&self) -> &DirConfig {
@@ -356,12 +361,30 @@ impl Directory {
         let id = self.next_sub;
         self.next_sub += 1;
         self.subs.insert(id, Subscriber { filter, queue: VecDeque::new(), missed: 0 });
+        match (filter.zone, filter.listening) {
+            (Some(z), _) => self.by_zone.entry(z).or_default().insert(id),
+            (None, Some(z)) => self.by_listening.entry(z).or_default().insert(id),
+            (None, None) => self.unzoned.insert(id),
+        };
         id
     }
 
     pub fn unsubscribe(&mut self, id: SubId) {
-        self.subs.remove(&id);
+        let Some(s) = self.subs.remove(&id) else { return };
         self.ready.remove(&id);
+        let index = match (s.filter.zone, s.filter.listening) {
+            (Some(z), _) => self.by_zone.get_mut(&z),
+            (None, Some(z)) => self.by_listening.get_mut(&z),
+            (None, None) => Some(&mut self.unzoned),
+        };
+        if let Some(set) = index {
+            set.remove(&id);
+        }
+    }
+
+    /// The subscriber's queue overflowed since it was last taken: it should get a full list.
+    pub fn overflowed(&self, id: SubId) -> bool {
+        self.subs.get(&id).is_some_and(|s| s.missed > 0)
     }
 
     pub fn filter_of(&self, id: SubId) -> Option<Filter> {
@@ -388,16 +411,30 @@ impl Directory {
         std::mem::take(&mut self.ready).into_iter().collect()
     }
 
+    /// Queue a change for every subscriber whose filter matches the row before or after it. Only the
+    /// subscribers of the zones involved are visited (design log D145).
     fn notify(&mut self, change: Change) {
         let (row, old) = change.rows();
-        for (id, s) in self.subs.iter_mut() {
+        let mut candidates: BTreeSet<SubId> = self.unzoned.clone();
+        for r in std::iter::once(row).chain(old) {
+            if let Some(set) = self.by_zone.get(&r.zone) {
+                candidates.extend(set);
+            }
+            for z in &r.subscribed {
+                if let Some(set) = self.by_listening.get(z) {
+                    candidates.extend(set);
+                }
+            }
+        }
+        for id in candidates {
+            let Some(s) = self.subs.get_mut(&id) else { continue };
             if s.filter.matches(row) || old.is_some_and(|o| s.filter.matches(o)) {
                 if s.queue.len() >= SUB_QUEUE {
                     s.queue.pop_front();
                     s.missed += 1;
                 }
                 s.queue.push_back(change.clone());
-                self.ready.insert(*id);
+                self.ready.insert(id);
             }
         }
     }

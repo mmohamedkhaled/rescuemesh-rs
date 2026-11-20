@@ -1,15 +1,23 @@
 //! Where each incident last changed in the shared log, for the "changes since" read (design log D142).
 //!
 //! A client that was offline asks for the incidents that changed after the last log index it knows.
-//! The node keeps, for each incident in its state machine, the index of the last applied command about
-//! it. The replicated state machine is not changed: this index is derived from the log as each node
-//! applies it, so a node that restarts rebuilds it while replaying. After a snapshot (installed, or
-//! loaded at start), every incident in it counts as changed at the snapshot's index. That may report an
-//! incident that did not change, never miss one that did.
+//! The node keeps, for each incident in its state machine, the index of the last applied command that
+//! changed it. The replicated state machine is not changed: this index is derived from the log as each
+//! node applies it, so a node that restarts rebuilds it while replaying. After a snapshot (installed,
+//! or loaded at start), every incident in it counts as changed at the snapshot's index. That may report
+//! an incident that did not change, never miss one that did.
+//!
+//! What counts as a change (design log D145): a command about the incident's request that the state
+//! machine accepted (`Outcome::Ok`; a duplicate or stale copy changes nothing), and a `Gc` that
+//! collected the incident's plan record while the incident stays. A collected incident leaves the index.
+//!
+//! The index is kept in log order as well, so an answer costs the incidents it returns (and those it
+//! skips for their zone), not every incident held.
 //!
 //! No I/O; the node calls it from `on_apply` and answers `ClientOp::ChangesSince` from it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 use crate::sm::StateMachine;
 use crate::types::{Index, IncidentChange, IncidentOutcome, RequestId, ZoneId};
@@ -17,25 +25,66 @@ use crate::types::{Index, IncidentChange, IncidentOutcome, RequestId, ZoneId};
 #[derive(Default)]
 pub struct ChangeIndex {
     at: BTreeMap<RequestId, Index>,
+    /// The same, ordered by index.
+    order: BTreeSet<(Index, RequestId)>,
+    /// Incidents whose answer carries a taken plan, so that a `Gc` collecting it is seen as a change.
+    planned: BTreeSet<RequestId>,
     applied: Index,
+}
+
+fn has_plan(sm: &StateMachine, id: &RequestId) -> bool {
+    sm.requests.get(id).is_some_and(|r| r.done.is_some())
 }
 
 impl ChangeIndex {
     pub fn from_snapshot(index: Index, sm: &StateMachine) -> Self {
-        ChangeIndex { at: sm.incidents.keys().map(|id| (*id, index)).collect(), applied: index }
+        let mut ix = ChangeIndex { applied: index, ..ChangeIndex::default() };
+        for id in sm.incidents.keys() {
+            ix.set(*id, index);
+            if has_plan(sm, id) {
+                ix.planned.insert(*id);
+            }
+        }
+        ix
     }
 
-    /// The command at `index` has been applied. `request` is the request it is about, if any; `gc` is
-    /// true for a `Gc`, after which incidents the state machine dropped are dropped here too.
-    pub fn on_apply(&mut self, index: Index, request: Option<RequestId>, gc: bool, sm: &StateMachine) {
+    fn set(&mut self, id: RequestId, index: Index) {
+        if let Some(old) = self.at.insert(id, index) {
+            self.order.remove(&(old, id));
+        }
+        self.order.insert((index, id));
+    }
+
+    fn remove(&mut self, id: &RequestId) {
+        if let Some(old) = self.at.remove(id) {
+            self.order.remove(&(old, *id));
+        }
+        self.planned.remove(id);
+    }
+
+    /// The command at `index` has been applied. `request` is the request it is about, if any, and
+    /// `changed` whether the state machine accepted it (`Outcome::Ok`); `gc` is true for a `Gc`.
+    pub fn on_apply(&mut self, index: Index, request: Option<RequestId>, changed: bool, gc: bool, sm: &StateMachine) {
         self.applied = self.applied.max(index);
-        if let Some(id) = request {
+        if let Some(id) = request.filter(|_| changed) {
             if sm.incidents.contains_key(&id) {
-                self.at.insert(id, index);
+                self.set(id, index);
+                if has_plan(sm, &id) {
+                    self.planned.insert(id);
+                }
             }
         }
         if gc {
-            self.at.retain(|id, _| sm.incidents.contains_key(id));
+            let collected: Vec<RequestId> = self.at.keys().filter(|id| !sm.incidents.contains_key(id)).copied().collect();
+            for id in &collected {
+                self.remove(id);
+            }
+            // A plan record collected while its incident stays: the answer about it changes.
+            let unplanned: Vec<RequestId> = self.planned.iter().filter(|id| !has_plan(sm, id)).copied().collect();
+            for id in unplanned {
+                self.planned.remove(&id);
+                self.set(id, index);
+            }
         }
     }
 
@@ -43,34 +92,35 @@ impl ChangeIndex {
         self.applied
     }
 
+    /// Incidents the index holds.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.at.len()
+    }
+
     /// The incidents in `zones` (all if empty) that changed after `since`, oldest change first, and
-    /// where to continue. About `limit` at most: incidents changed at the same index are never split
-    /// between two answers, so that continuing from `upto` loses none.
+    /// where to continue. At least `limit` if there are that many, and more only to finish the index
+    /// reached: incidents changed at the same index are never split between two answers, so that
+    /// continuing from `upto` loses none. (After a snapshot every incident has the same index, so one
+    /// answer then holds them all.)
     pub fn since(&self, since: Index, zones: &[ZoneId], limit: usize, sm: &StateMachine) -> (Vec<IncidentChange>, Index, bool) {
-        let mut hits: Vec<(Index, RequestId)> = self
-            .at
-            .iter()
-            .filter(|(_, at)| **at > since)
-            .filter(|(id, _)| zones.is_empty() || sm.incidents.get(id).is_some_and(|i| zones.contains(&i.spec.zone)))
-            .map(|(id, at)| (*at, *id))
-            .collect();
-        hits.sort();
+        let limit = limit.max(1);
+        let after = (Bound::Excluded((since, RequestId { client: u64::MAX, seq: u64::MAX })), Bound::Unbounded);
+        let mut changes: Vec<IncidentChange> = Vec::new();
         let mut more = false;
-        if hits.len() > limit.max(1) {
-            let cut_at = hits[limit.max(1) - 1].0;
-            let keep = hits.iter().take_while(|(at, _)| *at <= cut_at).count();
-            more = keep < hits.len();
-            hits.truncate(keep);
+        for &(at, id) in self.order.range(after) {
+            let Some(incident) = sm.incidents.get(&id) else { continue };
+            if !zones.is_empty() && !zones.contains(&incident.spec.zone) {
+                continue;
+            }
+            if changes.len() >= limit && changes.last().is_some_and(|c| c.changed_at < at) {
+                more = true;
+                break;
+            }
+            let outcome = sm.requests.get(&id).and_then(|r| r.done.as_ref().map(|d| IncidentOutcome { worker: r.worker, attempt: r.attempt, plan: d.plan.clone() }));
+            changes.push(IncidentChange { incident: incident.clone(), changed_at: at, outcome });
         }
-        let upto = if more { hits.last().map_or(since, |h| h.0) } else { self.applied.max(since) };
-        let changes = hits
-            .into_iter()
-            .filter_map(|(at, id)| {
-                let incident = sm.incidents.get(&id)?.clone();
-                let outcome = sm.requests.get(&id).and_then(|r| r.done.as_ref().map(|d| IncidentOutcome { worker: r.worker, attempt: r.attempt, plan: d.plan.clone() }));
-                Some(IncidentChange { incident, changed_at: at, outcome })
-            })
-            .collect();
+        let upto = if more { changes.last().map_or(since, |c| c.changed_at) } else { self.applied.max(since) };
         (changes, upto, more)
     }
 }
@@ -100,8 +150,8 @@ mod tests {
         };
         let gc = matches!(kind, CmdKind::Gc { .. });
         // Past the incidents' TTL (created at 100 ms, 1 s to live), so that a `Gc` may drop them.
-        sm.apply(index, &cmd(10_000 + index, kind));
-        ix.on_apply(index, request, gc, sm);
+        let outcome = sm.apply(index, &cmd(10_000 + index, kind));
+        ix.on_apply(index, request, outcome == Outcome::Ok, gc, sm);
     }
 
     fn started(seq: u64, zone: ZoneId) -> CmdKind {
@@ -175,6 +225,52 @@ mod tests {
         // A client that knew index 2 gets every incident (some did not change: allowed, none missed).
         let (got, upto, more) = ix.since(2, &[], 2, &restored);
         assert_eq!((got.len(), upto, more), (5, 5, false), "five incidents at one index are not split");
+    }
+
+    /// Review of 2026-11-17, problem 12: a `Gc` that collects a plan's record while its incident stays
+    /// changes what an answer says about that incident, so it is a change at the `Gc`'s index.
+    #[test]
+    fn a_plan_collected_while_its_incident_stays_is_a_change() {
+        let mut sm = StateMachine::new(&[1, 2, 3]);
+        let mut ix = ChangeIndex::default();
+        let long = IncidentSpec { ttl_ms: 1_000_000, ..spec(1) };
+        apply(&mut sm, &mut ix, 1, CmdKind::Started { request: rid(1), attempt: 1, worker: 2, incident: long });
+        apply(&mut sm, &mut ix, 2, taken(1));
+        apply(&mut sm, &mut ix, 3, CmdKind::Gc { before_ms: u64::MAX });
+        assert!(sm.incidents.contains_key(&rid(1)) && !sm.requests.contains_key(&rid(1)), "the plan is collected, the incident stays");
+        let (got, upto, _) = ix.since(2, &[], 10, &sm);
+        assert_eq!(got.iter().map(|c| (c.incident.id.seq, c.changed_at, c.outcome.is_some())).collect::<Vec<_>>(), vec![(1, 3, false)]);
+        assert_eq!(upto, 3);
+    }
+
+    /// A copy of a record already applied (each server records `Started` and `Taken` in the background)
+    /// changes nothing, so it does not move the incident's index (design log D145).
+    #[test]
+    fn a_duplicate_record_is_not_a_change() {
+        let mut sm = StateMachine::new(&[1, 2, 3]);
+        let mut ix = ChangeIndex::default();
+        apply(&mut sm, &mut ix, 1, started(1, 1));
+        apply(&mut sm, &mut ix, 2, started(1, 1));
+        assert_eq!(ix.since(0, &[], 10, &sm).0[0].changed_at, 1, "a second Started from the same worker");
+        apply(&mut sm, &mut ix, 3, taken(1));
+        apply(&mut sm, &mut ix, 4, taken(1));
+        let (got, upto, _) = ix.since(0, &[], 10, &sm);
+        assert_eq!(got.iter().map(|c| c.changed_at).collect::<Vec<_>>(), vec![3]);
+        assert_eq!(upto, 4);
+        assert!(ix.since(3, &[], 10, &sm).0.is_empty());
+    }
+
+    /// `Gc` prunes the index: a collected incident costs nothing afterwards (an untested rule in the
+    /// review of 2026-11-17; only the memory showed it).
+    #[test]
+    fn a_collected_incident_leaves_the_index() {
+        let mut sm = StateMachine::new(&[1, 2, 3]);
+        let mut ix = ChangeIndex::default();
+        apply(&mut sm, &mut ix, 1, started(1, 1));
+        apply(&mut sm, &mut ix, 2, taken(1));
+        assert_eq!(ix.len(), 1);
+        apply(&mut sm, &mut ix, 3, CmdKind::Gc { before_ms: u64::MAX });
+        assert_eq!(ix.len(), 0);
     }
 
     #[test]
