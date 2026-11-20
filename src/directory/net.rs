@@ -182,6 +182,9 @@ struct HostState {
     holds: Vec<HoldEvent>,
     store: Option<DurableStore>,
     storage_error: Option<String>,
+    /// The whole host is cut off (`ClientHost::set_cut`, design log D144): as in a partition, its
+    /// clients answer no claims (D145).
+    cut: bool,
 }
 
 /// A hold beginning at an owner (a new grant, not a repeated one) or ended by its holder's release.
@@ -215,7 +218,7 @@ impl HostState {
 
     /// Answer one claim or release. Returns the answer and the owner's new row, if it changed.
     fn handle(&mut self, msg: &ClaimMsg) -> (Option<ClaimMsg>, Option<Update>) {
-        if self.storage_error.is_some() {
+        if self.storage_error.is_some() || self.cut {
             return (None, None);
         }
         let now = self.clock.ms();
@@ -328,7 +331,7 @@ impl ClientHost {
             table.set_lease_ms(cfg.lease_ms);
             clients.insert(owner.id(), Hosted { owner, table, stopped: false });
         }
-        let mut initial = HostState { clients, clock, cfg, granted: BTreeSet::new(), holds: Vec::new(), store, storage_error: None };
+        let mut initial = HostState { clients, clock, cfg, granted: BTreeSet::new(), holds: Vec::new(), store, storage_error: None, cut: false };
         initial.persist()?;
         let state = Arc::new(Mutex::new(initial));
         let mut tasks = Vec::new();
@@ -460,15 +463,24 @@ impl ClientHost {
         self.stop(id);
     }
 
-    /// A disconnected client is back: it sends its row at once, with the key it had. A server that
-    /// expired it takes the same key back (D77), and so do subscribers' views (D140).
+    /// A disconnected client is back: it sends its row at once. A server that expired it takes the
+    /// same key back (D77), and so do subscribers' views (D140). Leases that ran out while it was away
+    /// end first, so the row it sends is the row as it is now, with a new version if that freed an
+    /// item (design log D145).
     pub fn reconnect(&self, id: ClientId) {
         let update = {
             let mut st = self.state.lock().unwrap();
-            st.clients.get_mut(&id).filter(|h| h.stopped).map(|h| {
+            let now = st.clock.ms();
+            let update = st.clients.get_mut(&id).filter(|h| h.stopped).map(|h| {
                 h.stopped = false;
-                Update::Publish(h.owner.row().clone())
-            })
+                h.table.expire(&mut h.owner, now);
+                h.owner.poll(now).unwrap_or_else(|| Update::Publish(h.owner.row().clone()))
+            });
+            if update.is_some() && st.persist().is_err() {
+                None
+            } else {
+                update
+            }
         };
         if let Some(u) = update {
             self.servers.dir_send(&u);
@@ -486,9 +498,11 @@ impl ClientHost {
         ids
     }
 
-    /// Cut the whole host off from the servers, or reconnect it (`Client::set_cut`, design log D144):
-    /// its heartbeats are lost meanwhile, so the servers expire its clients.
+    /// Cut the whole host off, or reconnect it (`Client::set_cut`, design log D144): its heartbeats
+    /// are lost meanwhile, so the servers expire its clients, and its clients answer no claims, as in
+    /// a partition (D145). On reconnecting, the next heartbeat round sends every row as it is now.
     pub fn set_cut(&self, cut: bool) {
+        self.state.lock().unwrap().cut = cut;
         self.servers.set_cut(cut);
     }
 
@@ -814,5 +828,57 @@ mod tests {
         assert_eq!(c.round.state(), RoundState::Failed);
         assert!(c.round.refusals().is_empty(), "no answer, so no refusal either");
         assert!(started.elapsed() >= Duration::from_millis(40), "given up only after its tries");
+    }
+
+    /// Review of 2026-11-17, problem 10: a host cut off with `set_cut` is partitioned, so its clients
+    /// answer no claims; once reconnected they answer again.
+    #[tokio::test]
+    async fn a_cut_host_answers_no_claims() {
+        let servers = Client::connect(&[], ClientConfig::default());
+        let host = ClientHost::start("127.0.0.1:0", None, servers, HostConfig::default()).await.unwrap();
+        host.add(resource(41, ResourceKind::Medic));
+        let cfg = RoundConfig { retry_ms: 20, tries: 3 };
+        let item = ResourceRef { owner: 41, item: 0 };
+        host.set_cut(true);
+        let c = DirectClaim::run(1, RequestId { client: 1, seq: 1 }, 1, &[(item, host.addr().to_string())], cfg.clone()).await;
+        assert_eq!(c.round.state(), RoundState::Failed, "a cut host granted a claim");
+        assert!(c.round.refusals().is_empty(), "no answer at all, as in a partition");
+        host.set_cut(false);
+        let c = DirectClaim::run(1, RequestId { client: 1, seq: 2 }, 1, &[(item, host.addr().to_string())], cfg).await;
+        assert_eq!(c.round.state(), RoundState::Held);
+    }
+
+    /// Review of 2026-11-17, problem 11: a client that reconnects publishes its row as it is now. A
+    /// lease that ran out while it was disconnected has freed the item.
+    #[tokio::test]
+    async fn a_reconnected_client_publishes_its_row_as_it_is_now() {
+        use crate::types::ClientMsg;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let servers = Client::connect(&[listener.local_addr().unwrap().to_string()], ClientConfig::default());
+        let cfg = HostConfig { heartbeat_ms: 200, lease_ms: 300, retain_ms: 60_000, record_grants: false };
+        let host = ClientHost::start("127.0.0.1:0", None, servers, cfg).await.unwrap();
+        host.add(resource(41, ResourceKind::Medic));
+        let (mut srv, _) = listener.accept().await.unwrap();
+        let item = ResourceRef { owner: 41, item: 0 };
+        let c = DirectClaim::run(1, RequestId { client: 1, seq: 1 }, 1, &[(item, host.addr().to_string())], RoundConfig { retry_ms: 20, tries: 3 }).await;
+        assert_eq!(c.round.state(), RoundState::Held);
+        host.disconnect(41);
+        // The lease (300 ms) runs out while the client is disconnected; read what was sent before.
+        let quiet = Instant::now() + Duration::from_millis(600);
+        while let Ok(Ok(_)) = tokio::time::timeout_at(quiet.into(), read_frame(&mut srv)).await {}
+        host.reconnect(41);
+        let row = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let bytes = read_frame(&mut srv).await.unwrap();
+                if let Ok(Frame::Client(ClientMsg::Dir(DirMsg::Update(Update::Publish(r))))) = bincode::deserialize::<Frame>(&bytes) {
+                    if r.id == 41 {
+                        return r;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(row.resources[0].available, "the first row after reconnecting shows a lease that ran out: {row:?}");
     }
 }
