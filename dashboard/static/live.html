@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RescueMesh Live</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/live.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark"></span><div><strong>RescueMesh</strong><small id="this-machine">live view</small></div></div>
+  <nav class="tabs" id="tabs" aria-label="Machines"></nav>
+  <div class="kpis">
+    <div class="kpi"><span id="k-rate">0</span><small>plans / s</small></div>
+    <div class="kpi"><span id="k-total">0</span><small>plans taken</small></div>
+    <div class="kpi" id="k-load-box"><span id="k-failed">–</span><small>failed, last load</small></div>
+    <button class="kpi check" id="b-check"><span id="k-check">Check</span><small>data on all 3</small></button>
+  </div>
+</header>
+
+<main id="stage">
+  <canvas id="lanes" aria-hidden="true"></canvas>
+  <canvas id="flow" aria-hidden="true"></canvas>
+  <section class="col clients" id="clients" aria-label="Client machines"></section>
+  <section class="middle">
+    <div class="legend">
+      <span><i class="d bright"></i>a real request: click it</span>
+      <span><i class="d dim"></i>the crowd</span>
+      <span id="crowd-note"></span>
+    </div>
+  </section>
+  <section class="col servers" id="servers" aria-label="Servers"></section>
+</main>
+<main id="page" class="page" hidden></main>
+
+<footer class="dock">
+  <div class="controls">
+    <div class="group" id="g-fire">
+      <label for="c-cat">Report</label>
+      <select id="c-cat">
+        <option value="LabIncident">Lab fire</option>
+        <option value="Flooding">Flood</option>
+        <option value="PowerOutage">Power outage</option>
+        <option value="BlockedRoad">Blocked road</option>
+        <option value="NetworkOutage">Network outage</option>
+        <option value="Medical">Medical</option>
+        <option value="Technical">Technical</option>
+      </select>
+      <button class="primary" id="b-fire">Send request</button>
+    </div>
+    <div class="group" id="g-load">
+      <label for="c-pace">Load</label>
+      <select id="c-pace">
+        <option value="16,150">Light: about 100 / s</option>
+        <option value="64,150">Medium: about 400 / s</option>
+        <option value="128,0">Heavy: all it can</option>
+        <option value="512,0">Very heavy: 512 users</option>
+      </select>
+      <select id="c-secs" aria-label="How long">
+        <option value="30">30 s</option>
+        <option value="60">60 s</option>
+        <option value="120">2 min</option>
+      </select>
+      <button id="b-load">Start</button>
+    </div>
+    <div class="group">
+      <button id="b-freeze" aria-pressed="false" title="Stop the screen so you can read it. The system keeps running. Shortcut: space bar.">Freeze screen</button>
+      <span class="status" id="status" role="status"></span>
+    </div>
+  </div>
+  <div class="ribbon-wrap">
+    <div class="ribbon-title">Finished requests<small>hover to hold</small></div>
+    <div class="ribbon" id="ribbon"></div>
+  </div>
+</footer>
+
+<div class="scrim" id="scrim" hidden></div>
+<article class="card" id="card" hidden role="dialog" aria-modal="true" aria-labelledby="card-title">
+  <button class="close" id="card-close" aria-label="Close">×</button>
+  <div class="card-body" id="card-body"></div>
+</article>
+<div class="toast" id="toast" role="alert" hidden></div>
+<script src="/live.js"></script>
+</body>
+</html>

@@ -372,3 +372,59 @@ async fn a_server_that_was_slow_gets_work_again() {
     host.shutdown();
     c.stop().await;
 }
+
+/// The trace behind the live view: one request's whole story on all three servers, read through the
+/// control channel. Without `--trace-every` nothing is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_trace_tells_a_requests_story_and_is_off_by_default() {
+    let off = Cluster::start("trace-off", |_| {}).await;
+    let hosted = off.resources(10).await;
+    off.client(&off.addrs).request(RequestId { client: 7, seq: 42 }, incident(1)).await.expect("answered");
+    match rescuemesh::client::admin(&off.addrs[0], AdminReq::Trace { after: 0 }).await.unwrap() {
+        AdminResp::Trace { enabled, events, .. } => assert!(!enabled && events.is_empty()),
+        other => panic!("unexpected {other:?}"),
+    }
+    hosted.shutdown();
+    off.stop().await;
+
+    let c = Cluster::start("trace-on", |cfg| cfg.trace_every = 2).await;
+    let host = c.resources(10).await;
+    let client = c.client(&c.addrs);
+    let id = RequestId { client: 7, seq: 42 };
+    let worker = match client.request(id, incident(1)).await.expect("answered").result {
+        OpResult::Plan { worker, .. } => worker,
+        other => panic!("unexpected result {other:?}"),
+    };
+    // Not a multiple of 2: this request's own steps are not traced.
+    client.request(RequestId { client: 7, seq: 43 }, incident(2)).await.expect("answered");
+
+    let mut positions = Vec::new();
+    for _ in 0..200 {
+        positions.clear();
+        for addr in &c.addrs {
+            let AdminResp::Trace { events, .. } = rescuemesh::client::admin(addr, AdminReq::Trace { after: 0 }).await.unwrap() else { panic!("no trace") };
+            let mine: Vec<&TraceEvent> = events.iter().filter(|e| e.request == id).collect();
+            assert!(events.iter().all(|e| e.request.seq != 43), "an untraced request has no events of its own");
+            positions.push(mine.iter().filter(|e| matches!(&e.kind, TraceKind::LogApplied { what, .. } if what == "Taken")).filter_map(|e| if let TraceKind::LogApplied { position, .. } = e.kind { Some(position) } else { None }).collect::<Vec<_>>());
+        }
+        if positions.iter().all(|p| p.len() == 1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(positions.iter().all(|p| p.len() == 1 && p[0] == positions[0][0]), "the Taken record is at one position on every server: {positions:?}");
+
+    for (i, addr) in c.addrs.iter().enumerate() {
+        let AdminResp::Trace { events, .. } = rescuemesh::client::admin(addr, AdminReq::Trace { after: 0 }).await.unwrap() else { panic!("no trace") };
+        let mine: Vec<&TraceEvent> = events.iter().filter(|e| e.request == id).collect();
+        assert!(mine.iter().any(|e| matches!(e.kind, TraceKind::RequestIn { .. })), "server {} saw the request", i + 1);
+        assert!(mine.iter().any(|e| matches!(e.kind, TraceKind::BidOut { .. })), "server {} bid", i + 1);
+        assert!(mine.iter().any(|e| matches!(e.kind, TraceKind::TakeIn { .. })), "server {} got the Take", i + 1);
+        let sent = mine.iter().any(|e| matches!(e.kind, TraceKind::PlanSent { .. }));
+        assert_eq!(sent, i + 1 == worker as usize, "only the planning server sent the plan");
+        let counted: u32 = events.iter().map(|e| if let TraceKind::LogSlot { started, taken, .. } = e.kind { started + taken } else { 0 }).sum();
+        assert!(counted >= 2, "the log's records are counted, the untraced request's too: {counted}");
+    }
+    host.shutdown();
+    c.stop().await;
+}
