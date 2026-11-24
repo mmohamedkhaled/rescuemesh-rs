@@ -261,8 +261,9 @@ impl Reconciler {
     fn expire(&mut self, now_ms: u64) {
         for e in self.claims.values_mut() {
             let over = now_ms >= e.claim.ends_ms();
-            // A contested claim stays until the application has undone it: the undo, not time, ends it.
-            if over && matches!(e.state, SpecState::Offline | SpecState::Sent { .. } | SpecState::Held) {
+            // A contested claim ends with the undo, or at the latest with its lease: the claimer may not
+            // count on the item past it, undone or not (the owner closes the contest no earlier).
+            if over && matches!(e.state, SpecState::Offline | SpecState::Sent { .. } | SpecState::Held | SpecState::Contested) {
                 e.state = SpecState::Ended;
                 self.stats.expired += 1;
                 self.effects.push(Effect::Expired(e.claim.item));
@@ -273,8 +274,7 @@ impl Reconciler {
     /// Whether this claimer counts on `item` now: made and not lost, withdrawn or over.
     pub fn believes(&self, item: ResourceRef, now_ms: u64) -> bool {
         self.claims.get(&item).is_some_and(|e| match e.state {
-            SpecState::Offline | SpecState::Sent { .. } | SpecState::Held => now_ms < e.claim.ends_ms(),
-            SpecState::Contested => true,
+            SpecState::Offline | SpecState::Sent { .. } | SpecState::Held | SpecState::Contested => now_ms < e.claim.ends_ms(),
             _ => false,
         })
     }
@@ -533,7 +533,7 @@ mod tests {
         t.expire(&mut o, 2_120);
         assert!(t.contest(0).is_none());
         assert_eq!(t.contests.stats.closed_lease, 1);
-        assert!(p9.believes(PUMP, 2_119), "a contested claim ends with the undo, not with time");
+        assert!(p9.believes(PUMP, 2_099) && !p9.believes(PUMP, 2_100), "the loser stops at its own lease end, before the owner closes");
     }
 
     /// The pump was used and given back while the peer was away, and the peer had acted on its claim: both

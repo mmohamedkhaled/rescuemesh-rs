@@ -212,7 +212,7 @@ impl StateMachine {
             CmdKind::Taken { request, attempt, worker, plan, .. } => self.taken(*request, *attempt, *worker, plan, ts),
             CmdKind::MarkReconciling { item, id, holder, losers, .. } => self.mark_reconciling(*item, *id, *holder, losers, ts),
             CmdKind::ResolveReconciling { item, id, .. } => self.resolve_reconciling(*item, *id),
-            CmdKind::ClaimTask { task, party, acted } => self.claim_task(*task, *party, *acted, index, ts),
+            CmdKind::ClaimTask { task, party, acted } => self.claim_task(*task, *party, *acted, ts),
             CmdKind::ReleaseTask { task, party, .. } => self.release_task(*task, *party),
         };
         if outcome == Outcome::Rejected {
@@ -403,7 +403,10 @@ impl StateMachine {
     /// What an incident's status is now: `Reconciling` while any open contest names its request,
     /// otherwise `Planned` once a plan is recorded, else `Open`.
     fn status_of(&self, request: RequestId) -> IncidentStatus {
-        let contested = self.reconciling.values().any(|r| r.holder.request == request || r.losers.iter().any(|l| l.request == request));
+        // A party's request, or the incident a contested task belongs to.
+        let contested = self.reconciling.iter().any(|(item, r)| {
+            r.holder.request == request || r.losers.iter().any(|l| l.request == request) || matches!(item, Contested::Task(t) if t.incident == request)
+        });
         if contested {
             IncidentStatus::Reconciling
         } else if self.requests.get(&request).is_some_and(|r| r.done.is_some()) {
@@ -420,10 +423,14 @@ impl StateMachine {
         }
     }
 
-    fn settle_parties(&mut self, holder: Party, losers: &BTreeSet<Party>) {
+    /// Settle every incident a contest names: its parties' requests, and the incident of a task.
+    fn settle_contest(&mut self, item: Contested, holder: Party, losers: &BTreeSet<Party>) {
         self.settle_status(holder.request);
         for l in losers {
             self.settle_status(l.request);
+        }
+        if let Contested::Task(t) = item {
+            self.settle_status(t.incident);
         }
     }
 
@@ -431,7 +438,7 @@ impl StateMachine {
     fn close_contest(&mut self, item: Contested, id: ContestId) {
         if let Some(r) = self.reconciling.remove(&item) {
             self.stats.contests_closed += 1;
-            self.settle_parties(r.holder, &r.losers);
+            self.settle_contest(item, r.holder, &r.losers);
         }
         let closed = self.reconciled.entry(item).or_insert(id);
         *closed = (*closed).max(id);
@@ -465,7 +472,7 @@ impl StateMachine {
                 self.stats.contests_opened += 1;
             }
         }
-        self.settle_parties(holder, &losers);
+        self.settle_contest(item, holder, &losers);
         Outcome::Ok
     }
 
@@ -494,7 +501,7 @@ impl StateMachine {
 
     /// ClaimIfFree for a task. The log decides tasks, in log order. A claim made offline and acted on,
     /// for a task someone else holds, opens a contest (`Conflict`); one not acted on is refused.
-    fn claim_task(&mut self, task: TaskRef, party: Party, acted: bool, index: Index, ts: u64) -> Outcome {
+    fn claim_task(&mut self, task: TaskRef, party: Party, acted: bool, ts: u64) -> Outcome {
         if !self.task_exists(task) {
             return Outcome::Rejected;
         }
@@ -518,7 +525,10 @@ impl StateMachine {
             Some(_) if !acted => Outcome::Rejected,
             Some(h) => {
                 self.stats.task_conflicts += 1;
-                let id = self.reconciling.get(&item).map_or(ContestId { epoch: 0, n: index }, |r| r.id);
+                // Numbered from the state, not from the log position, so that a copy of the command
+                // elsewhere in the log names the same contest: one more than the last closed on the task.
+                let next = ContestId { epoch: 0, n: self.reconciled.get(&item).map_or(1, |c| c.n + 1) };
+                let id = self.reconciling.get(&item).map_or(next, |r| r.id);
                 self.mark_reconciling(item, id, h, &[party], ts);
                 Outcome::Conflict
             }
@@ -537,7 +547,9 @@ impl StateMachine {
             if empty {
                 self.close_contest(item, id);
             } else {
+                let (holder, losers) = (r.holder, r.losers.clone());
                 self.settle_status(party.request);
+                self.settle_contest(item, holder, &losers);
             }
             return Outcome::Ok;
         }
@@ -609,6 +621,7 @@ impl StateMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directory::msg::Claimer;
 
     const R1: RequestId = RequestId { client: 1, seq: 1 };
     const R2: RequestId = RequestId { client: 2, seq: 1 };
@@ -874,6 +887,124 @@ mod tests {
         assert_eq!(sm.resources[&1].expires_ms, u64::MAX);
     }
 
+    // ----- claims, conflicts and the Reconciling state (design log D131-D134) -----
+
+    fn party(client: u64, seq: u64) -> Party {
+        Party { request: RequestId { client, seq }, claimer: Claimer::Client(client) }
+    }
+    const PUMP: Contested = Contested::Resource(ResourceRef { owner: 40, item: 0 });
+    fn cid(n: u64) -> ContestId {
+        ContestId { epoch: 1, n }
+    }
+    fn mark(id: u64, holder: Party, losers: &[Party]) -> CmdKind {
+        CmdKind::MarkReconciling { item: PUMP, id: cid(id), holder, losers: losers.to_vec(), by: R2 }
+    }
+    fn resolve(id: u64) -> CmdKind {
+        CmdKind::ResolveReconciling { item: PUMP, id: cid(id), how: Resolution::Withdrawn, by: R2 }
+    }
+    /// R1 reported and planned, with a plan of two actions (so two tasks).
+    fn planned() -> StateMachine {
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, started(1, 2)));
+        let plan = Plan { actions: vec![Action::Dispatch, Action::PumpWater], ..Plan::default() };
+        assert_eq!(sm.apply(2, &cmd(110, taken(1, 2, &plan, vec![]))), Outcome::Ok);
+        sm
+    }
+
+    /// A contest names the incidents of its parties: they show `Reconciling` on every replica until it is
+    /// closed, then go back to what they were.
+    #[test]
+    fn a_contest_marks_its_incidents_reconciling_until_it_is_closed() {
+        let mut sm = planned();
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Planned);
+        let holder = Party { request: R1, claimer: Claimer::Server(2) };
+        assert_eq!(sm.apply(3, &cmd(120, mark(1, holder, &[party(9, 1)]))), Outcome::Ok);
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Reconciling);
+        assert_eq!(sm.reconcile_view().open.len(), 1);
+        assert_eq!(sm.reconcile_view().incidents, vec![R1]);
+        // A copy is a duplicate; another loser joins.
+        assert_eq!(sm.apply(4, &cmd(121, mark(1, holder, &[party(9, 1)]))), Outcome::Duplicate);
+        assert_eq!(sm.apply(5, &cmd(122, mark(1, holder, &[party(8, 1)]))), Outcome::Ok);
+        assert_eq!(sm.reconciling[&PUMP].losers.len(), 2);
+        // A record about the request while it is contested does not hide the contest.
+        sm.apply(6, &cmd(123, started(1, 2)));
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Reconciling);
+        assert_eq!(sm.apply(7, &cmd(130, resolve(1))), Outcome::Ok);
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Planned);
+        assert_eq!(sm.apply(8, &cmd(131, resolve(1))), Outcome::Duplicate);
+        assert_eq!((sm.stats.contests_opened, sm.stats.contests_closed), (1, 1));
+        // A late copy of the open cannot bring it back.
+        assert_eq!(sm.apply(9, &cmd(132, mark(1, holder, &[party(9, 1)]))), Outcome::Stale);
+        assert!(sm.reconciling.is_empty());
+    }
+
+    /// The owner's reports may reach the log in any order: a close before its open makes the open stale; a
+    /// newer contest replaces an older one, and a close for the older one leaves the newer open.
+    #[test]
+    fn contest_reports_in_any_order() {
+        let mut sm = machine();
+        assert_eq!(sm.apply(1, &cmd(100, resolve(2))), Outcome::Ok, "a close first is remembered");
+        assert_eq!(sm.apply(2, &cmd(101, mark(2, party(1, 1), &[party(2, 1)]))), Outcome::Stale);
+        assert_eq!(sm.apply(3, &cmd(102, mark(1, party(1, 1), &[party(2, 1)]))), Outcome::Stale, "older than the close");
+        assert!(sm.reconciling.is_empty());
+        assert_eq!(sm.apply(4, &cmd(103, mark(3, party(1, 1), &[party(2, 1)]))), Outcome::Ok);
+        assert_eq!(sm.apply(5, &cmd(104, mark(4, party(1, 1), &[party(3, 1)]))), Outcome::Ok, "a newer contest replaces the older");
+        assert_eq!(sm.reconciling[&PUMP].id, cid(4));
+        assert_eq!(sm.reconciled[&PUMP], cid(3));
+        assert_eq!(sm.apply(6, &cmd(105, resolve(3))), Outcome::Duplicate, "the older one is closed already");
+        assert_eq!(sm.apply(7, &cmd(106, mark(3, party(1, 1), &[party(5, 1)]))), Outcome::Stale);
+        assert_eq!(sm.reconciling[&PUMP].id, cid(4));
+        assert_eq!(sm.apply(8, &cmd(107, mark(5, party(1, 1), &[party(1, 1)]))), Outcome::Rejected, "the holder cannot also lose");
+    }
+
+    /// Tasks are decided by the log in its order. A claim acted on offline for a task someone holds opens a
+    /// contest; the loser's withdrawal closes it, and a late copy of its claim cannot open it again.
+    #[test]
+    fn task_claims_and_their_contests() {
+        let mut sm = planned();
+        let t0 = TaskRef { incident: R1, index: 0 };
+        let (a, b, c) = (party(1, 10), party(2, 10), party(3, 10));
+        let claim = |p, acted| CmdKind::ClaimTask { task: t0, party: p, acted };
+        let release = |p| CmdKind::ReleaseTask { task: t0, party: p, by: R2 };
+        assert_eq!(sm.apply(3, &cmd(200, CmdKind::ClaimTask { task: TaskRef { incident: R1, index: 2 }, party: a, acted: false })), Outcome::Rejected, "the plan has two actions");
+        assert_eq!(sm.apply(4, &cmd(200, CmdKind::ClaimTask { task: TaskRef { incident: R2, index: 0 }, party: a, acted: false })), Outcome::Rejected, "no plan yet");
+        assert_eq!(sm.apply(5, &cmd(200, claim(a, false))), Outcome::Ok);
+        assert_eq!(sm.apply(6, &cmd(201, claim(a, false))), Outcome::Duplicate);
+        assert_eq!(sm.apply(7, &cmd(202, claim(b, false))), Outcome::Rejected, "not acted on: simply refused");
+        assert_eq!(sm.apply(8, &cmd(203, claim(b, true))), Outcome::Conflict);
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Reconciling);
+        assert_eq!(sm.reconciling[&Contested::Task(t0)].id, ContestId { epoch: 0, n: 1 }, "the first contest on this task");
+        assert_eq!(sm.apply(9, &cmd(204, claim(b, true))), Outcome::Duplicate);
+        assert_eq!(sm.apply(10, &cmd(205, claim(c, false))), Outcome::Rejected);
+        assert_eq!(sm.apply(11, &cmd(206, claim(c, true))), Outcome::Conflict, "a second loser joins the same contest");
+        assert_eq!(sm.reconciling[&Contested::Task(t0)].losers.len(), 2);
+        // The holder lets go during the contest: nobody new gets the task until the contest ends.
+        assert_eq!(sm.apply(12, &cmd(207, release(a))), Outcome::Ok);
+        assert_eq!(sm.apply(13, &cmd(208, claim(party(4, 10), false))), Outcome::Rejected);
+        assert_eq!(sm.apply(14, &cmd(209, release(b))), Outcome::Ok);
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Reconciling, "c still counts on it");
+        assert_eq!(sm.apply(15, &cmd(210, release(c))), Outcome::Ok);
+        assert!(sm.reconciling.is_empty());
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Planned);
+        assert_eq!(sm.apply(16, &cmd(211, claim(b, true))), Outcome::Stale, "a late copy of a withdrawn claim");
+        assert_eq!(sm.apply(17, &cmd(212, release(b))), Outcome::Duplicate);
+        assert_eq!(sm.apply(18, &cmd(213, claim(party(4, 11), false))), Outcome::Ok, "free again");
+        // Collected with its plan.
+        sm.apply(19, &cmd(1_000_000, CmdKind::Gc { before_ms: 999_999 }));
+        assert!(sm.tasks.is_empty() && sm.task_settled.is_empty() && sm.reconciled.is_empty());
+    }
+
+    /// A snapshot carries open contests and tasks.
+    #[test]
+    fn a_snapshot_keeps_contests_and_tasks() {
+        let mut sm = planned();
+        sm.apply(3, &cmd(120, mark(1, party(1, 1), &[party(2, 1)])));
+        sm.apply(4, &cmd(121, CmdKind::ClaimTask { task: TaskRef { incident: R1, index: 1 }, party: party(5, 5), acted: false }));
+        let copy = StateMachine::restore(&sm.snapshot());
+        assert_eq!(copy.hash(), sm.hash());
+        assert_eq!(copy.reconcile_view(), sm.reconcile_view());
+    }
+
     /// Evidence for an assignment: usually of the kind the policy in force asks for, sometimes not.
     fn evidence(sm: &StateMachine, rng: &mut crate::util::SplitMix64) -> Selection {
         let bids = || Selection::Metric { bids: vec![], missing: vec![], bucket_micros: sm.config.bucket_micros, config_version: sm.config.version };
@@ -891,7 +1022,7 @@ mod tests {
     fn random_command(sm: &StateMachine, rng: &mut crate::util::SplitMix64, ts: u64) -> Command {
         let request = RequestId { client: 1 + rng.below(3), seq: rng.below(40) };
         let node = 1 + rng.below(4) as NodeId; // 4 is not a member
-        let kind = match rng.below(100) {
+        let kind = match rng.below(125) {
             0..=24 => CmdKind::Assign {
                 request,
                 incident: IncidentSpec { zone: rng.below(300) as ZoneId, severity: rng.below(7) as u8, ..incident() },
@@ -936,7 +1067,8 @@ mod tests {
             }
             92..=93 => {
                 let attempt = sm.requests.get(&request).map_or(1, |r| r.attempt);
-                CmdKind::Taken { request, attempt, worker: node, plan: Plan { priority: rng.below(2) as u32, ..Plan::default() }, claimed: vec![] }
+                let actions = vec![Action::Dispatch; rng.below(3) as usize];
+                CmdKind::Taken { request, attempt, worker: node, plan: Plan { priority: rng.below(2) as u32, actions, ..Plan::default() }, claimed: vec![] }
             }
             94..=95 => CmdKind::FaultInject { fault_id: ts, victim: node, duration_ms: 1_000 },
             96..=97 => CmdKind::SetConfig(SharedConfig {
@@ -947,9 +1079,37 @@ mod tests {
                 policy: [Policy::StaticId, Policy::StaticId, Policy::StaticId, Policy::Random, Policy::Metric][rng.below(5) as usize],
                 ..SharedConfig::default()
             }),
-            _ => CmdKind::Gc { before_ms: ts.saturating_sub(rng.below(2_000)) },
+            98..=99 => CmdKind::Gc { before_ms: ts.saturating_sub(rng.below(2_000)) },
+            // Claims, conflicts and the Reconciling state (design log D131-D134): contests on a few items with
+            // ids that go up, down or repeat, closes that come before their opens, and task claims.
+            100..=105 => {
+                let losers = (0..1 + rng.below(2)).map(|_| random_party(rng)).collect();
+                CmdKind::MarkReconciling { item: random_item(sm, rng), id: ContestId { epoch: 1, n: rng.below(6) }, holder: random_party(rng), losers, by: request }
+            }
+            106..=109 => CmdKind::ResolveReconciling { item: random_item(sm, rng), id: ContestId { epoch: 1, n: rng.below(6) }, how: Resolution::Withdrawn, by: request },
+            110..=118 => CmdKind::ClaimTask { task: random_task(sm, rng), party: random_party(rng), acted: rng.below(2) == 0 },
+            _ => CmdKind::ReleaseTask { task: random_task(sm, rng), party: random_party(rng), by: request },
         };
         Command { origin: 1 + rng.below(3) as NodeId, seq: ts, ts_ms: ts, kind }
+    }
+
+    fn random_party(rng: &mut crate::util::SplitMix64) -> Party {
+        Party { request: RequestId { client: 1 + rng.below(3), seq: rng.below(40) }, claimer: Claimer::Client(rng.below(3)) }
+    }
+
+    /// Usually a task of an incident whose plan is recorded, sometimes one that does not exist.
+    fn random_task(sm: &StateMachine, rng: &mut crate::util::SplitMix64) -> TaskRef {
+        let planned: Vec<RequestId> = sm.requests.iter().filter(|(_, r)| r.done.is_some()).map(|(id, _)| *id).collect();
+        let incident = if planned.is_empty() || rng.below(8) == 0 { RequestId { client: 1 + rng.below(3), seq: rng.below(40) } } else { planned[rng.below(planned.len() as u64) as usize] };
+        TaskRef { incident, index: rng.below(3) as u32 }
+    }
+
+    fn random_item(sm: &StateMachine, rng: &mut crate::util::SplitMix64) -> Contested {
+        if rng.below(3) == 0 {
+            Contested::Task(random_task(sm, rng))
+        } else {
+            Contested::Resource(ResourceRef { owner: 40 + rng.below(2), item: rng.below(2) as u32 })
+        }
     }
 
     /// Everything that makes up the replicated state, except counters of how often something was refused.
@@ -963,6 +1123,7 @@ mod tests {
             sm.requests.clone(),
             sm.open.clone(),
             (sm.offers.clone(), sm.next_resource, sm.zone_load.clone(), sm.hazard.clone()),
+            (sm.reconciling.clone(), sm.reconciled.clone(), sm.tasks.clone(), sm.task_settled.clone()),
         )
     }
 
