@@ -114,6 +114,9 @@ pub struct ReconcileStats {
 struct Entry {
     claim: OfflineClaim,
     state: SpecState,
+    /// Sent at least once: the owner may have it as it was then, so it may no longer be acted on, and an
+    /// answer is taken even after the claimer stopped waiting for one (design log D136).
+    sent: bool,
     /// When the first send of the current reconnect went out.
     first_send_ms: u64,
 }
@@ -142,15 +145,16 @@ impl Reconciler {
             return false;
         }
         self.stats.made += 1;
-        self.claims.insert(claim.item, Entry { claim, state: SpecState::Offline, first_send_ms: 0 });
+        self.claims.insert(claim.item, Entry { claim, state: SpecState::Offline, sent: false, first_send_ms: 0 });
         true
     }
 
-    /// The claimer acts on a claim it made offline. Only before the claim is sent: once the owner has it,
-    /// the claimer waits for the answer.
+    /// The claimer acts on a claim it made offline. Only before the claim is ever sent: once the owner may
+    /// have it as not acted on, the claimer waits for the answer, even if it stopped waiting and is offline
+    /// again (design log D136).
     pub fn act(&mut self, item: ResourceRef) -> bool {
         match self.claims.get_mut(&item) {
-            Some(e) if e.state == SpecState::Offline => {
+            Some(e) if e.state == SpecState::Offline && !e.sent => {
                 e.claim.acted = true;
                 true
             }
@@ -173,6 +177,7 @@ impl Reconciler {
             // A claim whose sends ran out while the owner was unreachable goes again too.
             if matches!(e.state, SpecState::Offline | SpecState::Sent { .. }) {
                 e.state = SpecState::Sent { sends: 1, last_ms: now_ms };
+                e.sent = true;
                 e.first_send_ms = now_ms;
                 self.stats.sent += 1;
                 out.push(speculative(claimer, &e.claim, now_ms));
@@ -188,7 +193,9 @@ impl Reconciler {
             _ => return,
         };
         let Some(e) = self.claims.get_mut(&item) else { return };
-        if e.claim.request != request || !matches!(e.state, SpecState::Sent { .. }) {
+        // An answer to a claim that was sent counts even if the claimer had stopped waiting for it.
+        let waiting = matches!(e.state, SpecState::Sent { .. }) || (e.state == SpecState::Offline && e.sent);
+        if e.claim.request != request || !waiting {
             return;
         }
         self.stats.answered += 1;
@@ -585,6 +592,34 @@ mod tests {
         let out = p.on_reconnect(vec![offline(8, o.row().key(), 100, false)], 300);
         assert_eq!(out.len(), 1);
         assert!(!p.act(PUMP), "the owner already has the claim as not acted on");
+    }
+
+    /// Found by the measurement run of design log D136: a claim sent four times with no answer in time goes
+    /// back to waiting for the next reconnect. The owner's answer (refused, not acted on) arrives just after,
+    /// and the claimer, offline again, may not act on it then: the owner has it as not acted on. The late
+    /// answer is taken, and acting is refused.
+    #[test]
+    fn a_late_answer_counts_and_a_sent_claim_is_never_acted_on() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let other = ClaimMsg::Claim { item: PUMP, request: req(3), attempt: 1, plan: 1, claimer: Claimer::Client(3) };
+        t.handle(&mut o, &other, 0);
+        let mut p = peer(7);
+        let out = p.on_reconnect(vec![offline(7, seen, 100, false)], 1_000);
+        let mut now = 1_000;
+        let mut last = out;
+        while p.state(PUMP) != Some(SpecState::Offline) {
+            now += 200;
+            let more = p.tick(now);
+            if !more.is_empty() {
+                last = more;
+            }
+        }
+        assert!(!p.act(PUMP), "sent once: the owner may have it as not acted on");
+        let answer = t.handle(&mut o, &last[0], 10).unwrap();
+        p.on_answer(&answer, now + 5);
+        assert_eq!(p.take_effects(), vec![Effect::Lost(PUMP)], "the late answer counts");
+        assert!(!p.believes(PUMP, now + 6));
     }
 
     /// The owner does not answer: the claim is sent `tries` times, then waits for the next reconnect.

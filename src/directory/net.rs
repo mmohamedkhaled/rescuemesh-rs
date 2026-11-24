@@ -593,6 +593,7 @@ impl ClientHost {
             s.closed_withdrawn += t.closed_withdrawn;
             s.closed_lease += t.closed_lease;
             s.reconciling_ms += t.reconciling_ms;
+            s.reconciling_ms_withdrawn += t.reconciling_ms_withdrawn;
             s.refused_contested += t.refused_contested;
             s.ignored_withdrawals += t.ignored_withdrawals;
         }

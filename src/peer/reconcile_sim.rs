@@ -80,6 +80,11 @@ struct Sim {
     outcomes: BTreeMap<&'static str, u64>,
     checks: u64,
     double_checks: u64,
+    /// Offline claims last `lease_lo` plus up to `lease_span` ms; one lost claim in `never_undo` is never
+    /// undone (its peer gives up), the rest within 200 ms.
+    lease_lo: u64,
+    lease_span: u64,
+    never_undo: u64,
 }
 
 fn owner_row(id: ClientId) -> Row {
@@ -131,6 +136,9 @@ impl Sim {
             outcomes: BTreeMap::new(),
             checks: 0,
             double_checks: 0,
+            lease_lo: 150,
+            lease_span: 900,
+            never_undo: 5,
         }
     }
 
@@ -205,7 +213,7 @@ impl Sim {
                     // Offline, a peer only claims what its copy showed free; some act on it at once.
                     if free.contains(&item.item) {
                         let acted = self.rng.below(2) == 0;
-                        let claim = OfflineClaim { item, request, seen, made_ms: now, lease_ms: 150 + self.rng.below(900), acted };
+                        let claim = OfflineClaim { item, request, seen, made_ms: now, lease_ms: self.lease_lo + self.rng.below(self.lease_span), acted };
                         self.peers[i].rec.claim_offline(claim, now);
                     }
                 }
@@ -228,7 +236,7 @@ impl Sim {
         }
         for e in self.peers[i].rec.take_effects() {
             if let Effect::Undo(it) = e {
-                let wait = if self.rng.below(5) == 0 { 2_000 } else { self.rng.below(200) };
+                let wait = if self.rng.below(self.never_undo) == 0 { 1_000_000 } else { self.rng.below(200) };
                 self.peers[i].undo_at.insert(it, now + wait);
             }
         }
@@ -454,8 +462,8 @@ impl Sim {
                 self.send_from(i, out);
             }
         }
-        // Long enough for undos that take 2 s, leases to end, and every report to be recorded.
-        self.run(4_000);
+        // Long enough for leases to end and every report to be recorded.
+        self.run(self.lease_lo + self.lease_span + 2_000);
     }
 }
 
@@ -464,9 +472,15 @@ fn an_item_is_held_by_one_party_or_is_reconciling_never_silently_by_two() {
     let mut totals = crate::directory::claim::ConflictStats::default();
     let (mut checks, mut doubles, mut visible, mut opened) = (0, 0, 0, 0);
     let mut outcomes: BTreeMap<&'static str, u64> = BTreeMap::new();
-    for seed in 0..40 {
+    // Short offline leases, then long ones: the long ones found the bug of design log D136.
+    for seed in (0..35).chain(1_000..1_030) {
+        let long = seed >= 1_000;
         let mut sim = Sim::new(seed);
-        sim.run(8_000);
+        if long {
+            sim.lease_lo = 1_000;
+            sim.lease_span = 1_000;
+        }
+        sim.run(if long { 20_000 } else { 8_000 });
         sim.settle();
         for (id, o) in &sim.owners {
             for item in 0..2 {
@@ -525,3 +539,53 @@ fn an_item_is_held_by_one_party_or_is_reconciling_never_silently_by_two() {
     assert!(outcomes.get("stale").copied().unwrap_or(0) > 0 && outcomes.get("duplicate").copied().unwrap_or(0) > 0, "{outcomes:?}");
     assert!(visible * 2 > opened, "most contests must show in the log: {visible} of {opened}");
 }
+
+/// The measurements of design log D135: conflicts by type, and how long items stay `Reconciling`, for
+/// offline leases of different lengths. `cargo test --release --lib reconcile_sim::measure -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn measure() {
+    println!("| offline lease (ms) | claims answered | granted | past overlap | stale | contested (losers) | contests | closed by withdrawal | closed by lease | mean Reconciling (ms) | per contest, withdrawn / lease end (ms) |");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|");
+    for lease in [250u64, 500, 1_000, 2_000, 4_000] {
+        let mut t = crate::directory::claim::ConflictStats::default();
+        let (mut ms_w, mut ms_l) = (0u64, 0u64);
+        for seed in 0..30 {
+            let mut sim = Sim::new(1_000 + seed);
+            sim.lease_lo = lease;
+            sim.lease_span = lease;
+            sim.run(20_000);
+            sim.settle();
+            for o in sim.owners.values() {
+                let s = &o.table.contests.stats;
+                t.spec_granted += s.spec_granted + s.spec_granted_changed;
+                t.spec_past_overlap += s.spec_past_overlap;
+                t.spec_stale += s.spec_stale;
+                t.contest_losers += s.contest_losers;
+                t.contests_opened += s.contests_opened;
+                t.closed_withdrawn += s.closed_withdrawn;
+                t.closed_lease += s.closed_lease;
+                t.reconciling_ms += s.reconciling_ms;
+                ms_w += s.reconciling_ms_withdrawn;
+                ms_l += s.reconciling_ms - s.reconciling_ms_withdrawn;
+            }
+        }
+        let answered = t.spec_granted + t.spec_past_overlap + t.spec_stale + t.contest_losers;
+        let closed = (t.closed_withdrawn + t.closed_lease).max(1);
+        println!(
+            "| {lease}-{} | {answered} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} / {:.0} |",
+            lease * 2,
+            t.spec_granted,
+            t.spec_past_overlap,
+            t.spec_stale,
+            t.contest_losers,
+            t.contests_opened,
+            t.closed_withdrawn,
+            t.closed_lease,
+            t.reconciling_ms as f64 / closed as f64,
+            ms_w as f64 / t.closed_withdrawn.max(1) as f64,
+            ms_l as f64 / t.closed_lease.max(1) as f64,
+        );
+    }
+}
+

@@ -103,8 +103,10 @@ pub struct ConflictStats {
     /// Contests closed because every loser withdrew, or because the losers' leases ran out.
     pub closed_withdrawn: u64,
     pub closed_lease: u64,
-    /// Total time contests stayed open, on the owner's clock.
+    /// Total time contests stayed open, on the owner's clock, and the part of it for contests closed by
+    /// withdrawal.
     pub reconciling_ms: u64,
+    pub reconciling_ms_withdrawn: u64,
     /// Claims refused because the item was in a contest.
     pub refused_contested: u64,
     /// Withdrawals that named no loser of an open contest (late copies).
@@ -387,7 +389,10 @@ impl ClaimTable {
         let book = &mut self.contests;
         book.stats.reconciling_ms += now_ms.saturating_sub(c.since_ms);
         match how {
-            Resolution::Withdrawn => book.stats.closed_withdrawn += 1,
+            Resolution::Withdrawn => {
+                book.stats.closed_withdrawn += 1;
+                book.stats.reconciling_ms_withdrawn += now_ms.saturating_sub(c.since_ms);
+            }
             _ => book.stats.closed_lease += 1,
         }
         book.next_report += 1;
