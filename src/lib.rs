@@ -10,6 +10,7 @@
 //! - `node`                  the event loop that ties them together
 //! - `raft`                  Raft, the earlier design: kept for comparison only, not used by rm-node
 //! - `baseline`              Bully and ring elections from the survey, for comparison only
+//! - `peer`                  Phase 2, the peers' side: claims made offline and reconciliation (student 4)
 
 pub mod baseline;
 pub mod client;
@@ -18,6 +19,7 @@ pub mod loadmon;
 pub mod net;
 pub mod node;
 pub mod paxos;
+pub mod peer;
 pub mod planner;
 pub mod raft;
 pub mod select;

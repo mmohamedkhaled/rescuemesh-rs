@@ -42,6 +42,20 @@ pub struct SmStats {
     pub stale_completions: u64,
     pub rejected: u64,
     pub leases_expired: u64,
+    /// Contests opened and closed in the log, and task claims (design log D131-D134).
+    pub contests_opened: u64,
+    pub contests_closed: u64,
+    pub task_claims: u64,
+    pub task_conflicts: u64,
+}
+
+/// An open contest in the shared log (design log D133).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileRecord {
+    pub id: ContestId,
+    pub holder: Party,
+    pub losers: BTreeSet<Party>,
+    pub since_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,6 +78,13 @@ pub struct StateMachine {
     pub hazard: Vec<u16>,
     pub applied: Index,
     pub stats: SmStats,
+    /// Items in `Reconciling`, and the highest contest closed on each item (design log D133).
+    pub reconciling: BTreeMap<Contested, ReconcileRecord>,
+    pub reconciled: BTreeMap<Contested, ContestId>,
+    /// Who holds each response task, and the parties that lost a contest on one and withdrew, so that a
+    /// late copy of their claim does not open it again (design log D134).
+    pub tasks: BTreeMap<TaskRef, Party>,
+    pub task_settled: BTreeSet<(TaskRef, Party)>,
 }
 
 fn is_hazard(c: Category) -> bool {
@@ -87,6 +108,10 @@ impl StateMachine {
             hazard: vec![0; ZONES as usize],
             applied: 0,
             stats: SmStats::default(),
+            reconciling: BTreeMap::new(),
+            reconciled: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            task_settled: BTreeSet::new(),
         }
     }
 
@@ -185,6 +210,10 @@ impl StateMachine {
             }
             CmdKind::Started { request, attempt, worker, incident } => self.started(*request, *attempt, *worker, incident, ts),
             CmdKind::Taken { request, attempt, worker, plan, .. } => self.taken(*request, *attempt, *worker, plan, ts),
+            CmdKind::MarkReconciling { item, id, holder, losers, .. } => self.mark_reconciling(*item, *id, *holder, losers, ts),
+            CmdKind::ResolveReconciling { item, id, .. } => self.resolve_reconciling(*item, *id),
+            CmdKind::ClaimTask { task, party, acted } => self.claim_task(*task, *party, *acted, index, ts),
+            CmdKind::ReleaseTask { task, party, .. } => self.release_task(*task, *party),
         };
         if outcome == Outcome::Rejected {
             self.stats.rejected += 1;
@@ -254,13 +283,11 @@ impl StateMachine {
             r.lease = Some(Lease { request, expires_ms });
             r.version += 1;
         }
-        if let Some(inc) = self.incidents.get_mut(&request) {
-            inc.status = IncidentStatus::Planned;
-        }
         let rec = self.requests.get_mut(&request).unwrap();
         rec.done = Some(Done { plan: plan.clone(), done_ms: ts });
         let worker = rec.worker;
         self.open.remove(&request);
+        self.settle_status(request);
         *self.stats.completed.entry(worker).or_default() += 1;
         Outcome::Ok
     }
@@ -281,13 +308,11 @@ impl StateMachine {
         if claimed.len() != plan.items.len() || !distinct {
             return Outcome::Rejected;
         }
-        if let Some(inc) = self.incidents.get_mut(&request) {
-            inc.status = IncidentStatus::Planned;
-        }
         let rec = self.requests.get_mut(&request).unwrap();
         rec.done = Some(Done { plan: plan.clone(), done_ms: ts });
         let worker = rec.worker;
         self.open.remove(&request);
+        self.settle_status(request);
         *self.stats.completed.entry(worker).or_default() += 1;
         Outcome::Ok
     }
@@ -304,9 +329,8 @@ impl StateMachine {
             if is_hazard(incident.category) {
                 self.hazard[zone] = self.hazard[zone].saturating_add(1);
             }
-            let done = self.requests.get(&request).is_some_and(|r| r.done.is_some());
-            let status = if done { IncidentStatus::Planned } else { IncidentStatus::Open };
-            slot.insert(Incident { id: request, spec: incident.clone(), status });
+            slot.insert(Incident { id: request, spec: incident.clone(), status: IncidentStatus::Open });
+            self.settle_status(request);
         }
         match self.requests.get_mut(&request) {
             None => {
@@ -338,9 +362,7 @@ impl StateMachine {
         }
         self.requests.insert(request, RequestRecord { attempt, worker, assigned_ms: ts, done: Some(Done { plan: plan.clone(), done_ms: ts }) });
         self.open.remove(&request);
-        if let Some(inc) = self.incidents.get_mut(&request) {
-            inc.status = IncidentStatus::Planned;
-        }
+        self.settle_status(request);
         *self.stats.completed.entry(worker).or_default() += 1;
         Outcome::Ok
     }
@@ -363,6 +385,179 @@ impl StateMachine {
             }
         });
         self.resources.retain(|_, r| r.lease.is_some() || r.expires_ms >= now_ms);
+        // A task goes with its plan record; so does a contest on it, and what was settled about it.
+        let planned: BTreeSet<RequestId> = self.requests.iter().filter(|(_, r)| r.done.is_some()).map(|(id, _)| *id).collect();
+        let gone = |t: &TaskRef| !planned.contains(&t.incident);
+        self.tasks.retain(|t, _| !gone(t));
+        self.task_settled.retain(|(t, _)| !gone(t));
+        let collected: Vec<(Contested, ContestId)> =
+            self.reconciling.iter().filter_map(|(item, r)| matches!(item, Contested::Task(t) if gone(t)).then_some((*item, r.id))).collect();
+        for (item, id) in collected {
+            self.close_contest(item, id);
+        }
+        self.reconciled.retain(|item, _| !matches!(item, Contested::Task(t) if gone(t)));
+    }
+
+    // ----- claims, conflicts and the Reconciling state (design log D131-D134) -----
+
+    /// What an incident's status is now: `Reconciling` while any open contest names its request,
+    /// otherwise `Planned` once a plan is recorded, else `Open`.
+    fn status_of(&self, request: RequestId) -> IncidentStatus {
+        let contested = self.reconciling.values().any(|r| r.holder.request == request || r.losers.iter().any(|l| l.request == request));
+        if contested {
+            IncidentStatus::Reconciling
+        } else if self.requests.get(&request).is_some_and(|r| r.done.is_some()) {
+            IncidentStatus::Planned
+        } else {
+            IncidentStatus::Open
+        }
+    }
+
+    fn settle_status(&mut self, request: RequestId) {
+        let status = self.status_of(request);
+        if let Some(inc) = self.incidents.get_mut(&request) {
+            inc.status = status;
+        }
+    }
+
+    fn settle_parties(&mut self, holder: Party, losers: &BTreeSet<Party>) {
+        self.settle_status(holder.request);
+        for l in losers {
+            self.settle_status(l.request);
+        }
+    }
+
+    /// Remove the open contest on `item`, remember `id` as closed, and settle the incidents it named.
+    fn close_contest(&mut self, item: Contested, id: ContestId) {
+        if let Some(r) = self.reconciling.remove(&item) {
+            self.stats.contests_closed += 1;
+            self.settle_parties(r.holder, &r.losers);
+        }
+        let closed = self.reconciled.entry(item).or_insert(id);
+        *closed = (*closed).max(id);
+    }
+
+    /// MarkIfNotClosed: open the contest `id`, or add losers to it. A contest already closed (its close
+    /// may reach the log first) or replaced by a newer one is stale. Opening a newer contest closes an
+    /// older one still open on the item.
+    fn mark_reconciling(&mut self, item: Contested, id: ContestId, holder: Party, losers: &[Party], ts: u64) -> Outcome {
+        if self.reconciled.get(&item).is_some_and(|c| *c >= id) {
+            return Outcome::Stale;
+        }
+        let losers: BTreeSet<Party> = losers.iter().copied().filter(|l| *l != holder).collect();
+        if losers.is_empty() {
+            return Outcome::Rejected;
+        }
+        match self.reconciling.get_mut(&item) {
+            Some(r) if r.id == id => {
+                let before = r.losers.len();
+                r.losers.extend(losers.iter().copied());
+                if r.losers.len() == before {
+                    return Outcome::Duplicate;
+                }
+            }
+            Some(r) if r.id > id => return Outcome::Stale,
+            other => {
+                if let Some(old) = other.map(|r| r.id) {
+                    self.close_contest(item, old);
+                }
+                self.reconciling.insert(item, ReconcileRecord { id, holder, losers: losers.clone(), since_ms: ts });
+                self.stats.contests_opened += 1;
+            }
+        }
+        self.settle_parties(holder, &losers);
+        Outcome::Ok
+    }
+
+    /// CloseIfOpen: close the contest `id` (and any older one) on `item`. A close for a contest the log
+    /// has not seen opened is remembered, so that the late open is stale.
+    fn resolve_reconciling(&mut self, item: Contested, id: ContestId) -> Outcome {
+        match self.reconciling.get(&item).map(|r| r.id) {
+            Some(open) if open <= id => {
+                self.close_contest(item, id);
+                Outcome::Ok
+            }
+            _ if self.reconciled.get(&item).is_some_and(|c| *c >= id) => Outcome::Duplicate,
+            // A close for an older contest than the one open: the newer one stays.
+            Some(_) => Outcome::Stale,
+            None => {
+                self.reconciled.insert(item, id);
+                Outcome::Ok
+            }
+        }
+    }
+
+    /// A response task exists once the plan for its incident is recorded: one per action of the plan.
+    fn task_exists(&self, task: TaskRef) -> bool {
+        self.requests.get(&task.incident).and_then(|r| r.done.as_ref()).is_some_and(|d| (task.index as usize) < d.plan.actions.len())
+    }
+
+    /// ClaimIfFree for a task. The log decides tasks, in log order. A claim made offline and acted on,
+    /// for a task someone else holds, opens a contest (`Conflict`); one not acted on is refused.
+    fn claim_task(&mut self, task: TaskRef, party: Party, acted: bool, index: Index, ts: u64) -> Outcome {
+        if !self.task_exists(task) {
+            return Outcome::Rejected;
+        }
+        if self.task_settled.contains(&(task, party)) {
+            return Outcome::Stale;
+        }
+        let item = Contested::Task(task);
+        if let Some(r) = self.reconciling.get(&item) {
+            if r.holder == party || r.losers.contains(&party) {
+                return Outcome::Duplicate;
+            }
+        }
+        let holder = self.tasks.get(&task).copied().or_else(|| self.reconciling.get(&item).map(|r| r.holder));
+        match holder {
+            None => {
+                self.tasks.insert(task, party);
+                self.stats.task_claims += 1;
+                Outcome::Ok
+            }
+            Some(h) if h == party => Outcome::Duplicate,
+            Some(_) if !acted => Outcome::Rejected,
+            Some(h) => {
+                self.stats.task_conflicts += 1;
+                let id = self.reconciling.get(&item).map_or(ContestId { epoch: 0, n: index }, |r| r.id);
+                self.mark_reconciling(item, id, h, &[party], ts);
+                Outcome::Conflict
+            }
+        }
+    }
+
+    /// The holder gives a task up, or a loser withdraws from the contest on it. When the last loser
+    /// withdraws, the contest closes.
+    fn release_task(&mut self, task: TaskRef, party: Party) -> Outcome {
+        let item = Contested::Task(task);
+        let lost = self.reconciling.get_mut(&item).is_some_and(|r| r.losers.remove(&party));
+        if lost {
+            self.task_settled.insert((task, party));
+            let r = &self.reconciling[&item];
+            let (id, empty) = (r.id, r.losers.is_empty());
+            if empty {
+                self.close_contest(item, id);
+            } else {
+                self.settle_status(party.request);
+            }
+            return Outcome::Ok;
+        }
+        if self.tasks.get(&task) == Some(&party) {
+            self.tasks.remove(&task);
+            return Outcome::Ok;
+        }
+        Outcome::Duplicate
+    }
+
+    /// The open contests and the incidents in `Reconciling`, for `rm-ctl` (design log D133).
+    pub fn reconcile_view(&self) -> ReconcileView {
+        ReconcileView {
+            applied: self.applied,
+            open: self.reconciling.iter().map(|(item, r)| ReconcileRow { item: *item, id: r.id, holder: r.holder, losers: r.losers.iter().copied().collect(), since_ms: r.since_ms }).collect(),
+            opened: self.stats.contests_opened,
+            closed: self.stats.contests_closed,
+            incidents: self.incidents.values().filter(|i| i.status == IncidentStatus::Reconciling).map(|i| i.id).collect(),
+            tasks_held: self.tasks.len() as u64,
+        }
     }
 
     // ----- queries used by the node -----

@@ -299,7 +299,7 @@ impl Client {
 
     /// Perform one operation, retrying until an answer arrives or the deadline passes.
     pub async fn request(&self, id: RequestId, op: ClientOp) -> Result<Reply, ClientError> {
-        crate::trace::event(id, "middleware.request", || serde_json::json!({"operation":match &op { ClientOp::SubmitIncident(_) => "submit", ClientOp::OfferResource(_) => "offer", ClientOp::GetStatus(_) => "status", ClientOp::ChangesSince { .. } => "changes" }}));
+        crate::trace::event(id, "middleware.request", || serde_json::json!({"operation":match &op { ClientOp::SubmitIncident(_) => "submit", ClientOp::OfferResource(_) => "offer", ClientOp::Reconcile(_) => "reconcile", ClientOp::ClaimTask { .. } => "claim_task", ClientOp::ReleaseTask { .. } => "release_task", ClientOp::GetStatus(_) => "status", ClientOp::ChangesSince { .. } => "changes" }}));
         let bytes = encode(&Frame::Client(ClientMsg::Request { id, op }));
         // If the caller gives up (drops this future), the entry must not stay behind. Declared
         // before the channel, so the receiver is dropped first and the guard can tell it is gone.

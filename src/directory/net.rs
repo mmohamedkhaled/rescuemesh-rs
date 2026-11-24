@@ -23,13 +23,13 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
-use super::claim::{ClaimRound, ClaimStats, ClaimTable, RoundConfig, RoundState};
+use super::claim::{ClaimRound, ClaimStats, ClaimTable, ConflictStats, Contest, RoundConfig, RoundState};
 use super::durable::{DurableStore, SavedOwner};
 use super::msg::*;
 use super::owner::Owner;
 use crate::client::Client;
 use crate::net::{encode, read_frame, write_frame, MsgClass, NetStats};
-use crate::types::{Frame, RequestId};
+use crate::types::{ClientOp, ContestReport, Frame, RequestId};
 use crate::util::{now_ms, Clock};
 
 const LINK_QUEUE: usize = 4_096;
@@ -38,6 +38,11 @@ const LINK_IDLE_MS: u64 = 30_000;
 const RECONNECT_MS: u64 = 200;
 /// Most resource listeners one server keeps links to at a time.
 const MAX_LINKS: usize = 4_096;
+/// Requests that carry an owner's contest reports to the servers use `client = REPORT_CLIENT | owner`, so
+/// they never share an ID with a user's request (design log D132).
+pub const REPORT_CLIENT: u64 = 1 << 62;
+/// A report the servers did not record is sent again after this long.
+const REPORT_RETRY_MS: u64 = 1_000;
 
 // ---------------------------------------------------------------------------
 // A server's links to resources
@@ -185,6 +190,8 @@ struct HostState {
     /// The whole host is cut off (`ClientHost::set_cut`, design log D144): as in a partition, its
     /// clients answer no claims (D145).
     cut: bool,
+    /// Contest reports on their way to the servers, by `(owner, report number)` (design log D132).
+    reporting: BTreeSet<(ClientId, u64)>,
 }
 
 /// A hold beginning at an owner (a new grant, not a repeated one) or ended by its holder's release.
@@ -207,7 +214,7 @@ impl HostState {
             return Err(io::Error::new(io::ErrorKind::Other, error.clone()));
         }
         if let Some(store) = &mut self.store {
-            let owners: Vec<SavedOwner> = self.clients.values().map(|h| SavedOwner { row: h.owner.row().clone(), table: h.table.clone() }).collect();
+            let owners: Vec<SavedOwner> = self.clients.values().map(|h| SavedOwner::new(h.owner.row().clone(), &h.table)).collect();
             if let Err(error) = store.save(&owners) {
                 self.storage_error = Some(error.to_string());
                 return Err(error);
@@ -262,6 +269,24 @@ impl HostState {
             }
         }
         (answer, update)
+    }
+
+    /// Contest reports not yet on their way: marked as sent, with the request ID each goes with.
+    fn take_reports(&mut self) -> Vec<(ClientId, u64, RequestId, ContestReport)> {
+        if self.storage_error.is_some() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (id, h) in self.clients.iter().filter(|(_, h)| !h.stopped) {
+            let incarnation = h.owner.row().incarnation;
+            for (n, report) in &h.table.contests.reports {
+                if self.reporting.insert((*id, *n)) {
+                    let request = RequestId { client: REPORT_CLIENT | *id, seq: (incarnation << 20) | (n & 0xF_FFFF) };
+                    out.push((*id, *n, request, report.clone()));
+                }
+            }
+        }
+        out
     }
 
     /// Leases that ran out, and every row that is due: changed, or a heartbeat.
@@ -322,16 +347,15 @@ impl ClientHost {
         let clock = Clock::new();
         let mut clients = BTreeMap::new();
         for saved in saved {
-            let mut row = saved.row;
+            let (mut row, mut table) = saved.table();
             let incarnation = row.incarnation.checked_add(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "owner incarnation exhausted"))?.max(now_ms());
             row.addr = addr.clone();
             let mut owner = Owner::new(row, incarnation, cfg.heartbeat_ms);
-            let mut table = saved.table;
             table.recover(&mut owner, clock.ms());
             table.set_lease_ms(cfg.lease_ms);
             clients.insert(owner.id(), Hosted { owner, table, stopped: false });
         }
-        let mut initial = HostState { clients, clock, cfg, granted: BTreeSet::new(), holds: Vec::new(), store, storage_error: None, cut: false };
+        let mut initial = HostState { clients, clock, cfg, granted: BTreeSet::new(), holds: Vec::new(), store, storage_error: None, cut: false, reporting: BTreeSet::new() };
         initial.persist()?;
         let state = Arc::new(Mutex::new(initial));
         let mut tasks = Vec::new();
@@ -362,6 +386,7 @@ impl ClientHost {
                 for u in &due {
                     srv.dir_send(u);
                 }
+                send_reports(&st, &srv);
             }
         }));
         Ok(ClientHost { state, addr, servers, tasks })
@@ -542,6 +567,43 @@ impl ClientHost {
         self.state.lock().unwrap().holds.clone()
     }
 
+    /// The contest on a resource, if it is `Reconciling` at its owner (design log D131).
+    pub fn contest(&self, item: ResourceRef) -> Option<Contest> {
+        let mut st = self.state.lock().unwrap();
+        let now = st.clock.ms();
+        let h = st.clients.get_mut(&item.owner)?;
+        h.table.expire(&mut h.owner, now);
+        h.table.contest(item.item).cloned()
+    }
+
+    /// What happened to claims made offline, summed over all hosted clients (design log D135).
+    pub fn conflict_stats(&self) -> ConflictStats {
+        let st = self.state.lock().unwrap();
+        let mut s = ConflictStats::default();
+        for h in st.clients.values() {
+            let t = &h.table.contests.stats;
+            s.spec_granted += t.spec_granted;
+            s.spec_past_overlap += t.spec_past_overlap;
+            s.spec_granted_changed += t.spec_granted_changed;
+            s.spec_repeated += t.spec_repeated;
+            s.spec_stale += t.spec_stale;
+            s.contests_opened += t.contests_opened;
+            s.contest_losers += t.contest_losers;
+            s.withdrawn += t.withdrawn;
+            s.closed_withdrawn += t.closed_withdrawn;
+            s.closed_lease += t.closed_lease;
+            s.reconciling_ms += t.reconciling_ms;
+            s.refused_contested += t.refused_contested;
+            s.ignored_withdrawals += t.ignored_withdrawals;
+        }
+        s
+    }
+
+    /// Contest reports the shared log has not acknowledged yet.
+    pub fn pending_reports(&self) -> usize {
+        self.state.lock().unwrap().clients.values().map(|h| h.table.contests.reports.len()).sum()
+    }
+
     /// The claim tables' counters, summed over all hosted clients.
     pub fn claim_stats(&self) -> ClaimStats {
         let st = self.state.lock().unwrap();
@@ -596,6 +658,29 @@ impl Drop for ClientHost {
     }
 }
 
+/// Send each new contest report to the servers, and keep sending it until the shared log holds it
+/// (design log D132). The owner forgets a report only then, so a contest is never lost on the way.
+fn send_reports(state: &Arc<Mutex<HostState>>, servers: &Client) {
+    let reports = state.lock().unwrap().take_reports();
+    for (owner, n, request, report) in reports {
+        let (st, srv) = (state.clone(), servers.clone());
+        tokio::spawn(async move {
+            loop {
+                if srv.request(request, ClientOp::Reconcile(report.clone())).await.is_ok() {
+                    let mut st = st.lock().unwrap();
+                    if let Some(h) = st.clients.get_mut(&owner) {
+                        h.table.reported(n);
+                    }
+                    st.reporting.remove(&(owner, n));
+                    let _ = st.persist();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(REPORT_RETRY_MS)).await;
+            }
+        });
+    }
+}
+
 /// One connection from a claimer: each claim gets its answer on the same connection.
 async fn serve_claims(stream: TcpStream, state: Arc<Mutex<HostState>>, servers: Client) {
     let (mut rd, wr) = stream.into_split();
@@ -608,6 +693,7 @@ async fn serve_claims(stream: TcpStream, state: Arc<Mutex<HostState>>, servers: 
         if let Some(u) = update {
             servers.dir_send(&u);
         }
+        send_reports(&state, &servers);
         if let Some(a) = answer {
             if write_frame(&mut w, &encode(&Frame::Claim(a))).await.is_err() || w.flush().await.is_err() {
                 return;

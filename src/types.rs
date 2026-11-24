@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::directory::msg::{ClaimMsg, DirMsg, ResourceRef};
+use crate::directory::msg::{ClaimMsg, Claimer, ClientId, DirMsg, ResourceRef};
 use crate::directory::DirStats;
 use crate::paxos::PaxosMsg;
 
@@ -95,6 +95,102 @@ pub enum IncidentStatus {
     Open,
     /// A response plan has been committed.
     Planned,
+    /// A resource or task of this incident is held by two parties who both acted on it, and the shared
+    /// log records the contest (design log D131-D133). Shown on all three servers until it is resolved;
+    /// the status then goes back to `Planned` or `Open`. Added last, so older encodings still read.
+    Reconciling,
+}
+
+// ---------------------------------------------------------------------------
+// Claims, conflicts and the Reconciling state (design log D130-D139)
+// ---------------------------------------------------------------------------
+
+/// One claim on an item: the request it was made for and who made it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Party {
+    pub request: RequestId,
+    pub claimer: Claimer,
+}
+
+/// Names one contest. Contests on one item only go up: an owner's are `(its incarnation, its own
+/// counter)`, a task's are `(0, the log index that opened it)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct ContestId {
+    pub epoch: u64,
+    pub n: u64,
+}
+
+/// A response task: one action of the plan taken for an incident (`plan.actions[index]`), which a
+/// volunteer can claim (design log D134).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct TaskRef {
+    pub incident: RequestId,
+    pub index: u32,
+}
+
+/// What can be contested: a resource (decided by its owner) or a response task (decided by the log).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Contested {
+    Resource(ResourceRef),
+    Task(TaskRef),
+}
+
+/// How a contest ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Resolution {
+    /// Every loser undid what it did and withdrew.
+    Withdrawn,
+    /// The losers' own leases ran out, so nobody but the holder counts on the item any more.
+    LeaseEnded,
+    /// A newer contest on the same item replaced it.
+    Superseded,
+    /// The incident was collected, and its tasks with it.
+    Collected,
+}
+
+/// What an owner tells the shared log about a contest on one of its items (design log D132).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContestReport {
+    Open { item: Contested, id: ContestId, holder: Party, losers: Vec<Party> },
+    Close { item: Contested, id: ContestId, how: Resolution },
+}
+
+/// The answer to a task claim or release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TaskOutcome {
+    /// The task is this party's.
+    Granted,
+    /// Someone else holds it; the claim was not acted on, so it is simply refused.
+    Refused,
+    /// Someone else holds it and this claim was acted on: the task is `Reconciling`.
+    Contested,
+    /// The party gave the task up (or withdrew from the contest).
+    Released,
+    /// The incident has no such task (yet), or it was collected.
+    NoSuchTask,
+}
+
+/// One open contest, as `rm-ctl reconciling` shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileRow {
+    pub item: Contested,
+    pub id: ContestId,
+    pub holder: Party,
+    pub losers: Vec<Party>,
+    /// The log timestamp of the command that opened it.
+    pub since_ms: u64,
+}
+
+/// A server's view of the Reconciling state: open contests, and counts since it started.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileView {
+    pub applied: Index,
+    pub open: Vec<ReconcileRow>,
+    pub opened: u64,
+    pub closed: u64,
+    /// Incidents whose status is `Reconciling` now.
+    pub incidents: Vec<RequestId>,
+    pub tasks_held: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +504,37 @@ pub enum CmdKind {
         plan: Plan,
         claimed: Vec<ResourceRef>,
     },
+    // Claims, conflicts and the Reconciling state (design log D131-D134). Added last.
+    /// Open a contest on `item`, or add losers to the one with this `id`. Reported by the item's owner,
+    /// or opened by the log itself for a task. `by` is the request that carried the report (its answer).
+    MarkReconciling {
+        item: Contested,
+        id: ContestId,
+        holder: Party,
+        losers: Vec<Party>,
+        by: RequestId,
+    },
+    /// Close the contest `id` on `item` (and any older one). A close may reach the log before its open;
+    /// the open is then stale.
+    ResolveReconciling {
+        item: Contested,
+        id: ContestId,
+        how: Resolution,
+        by: RequestId,
+    },
+    /// ClaimIfFree for a response task. `party.request` is the request that carried the claim. A claim
+    /// made offline that was `acted` on, for a task someone else holds, opens a contest instead.
+    ClaimTask {
+        task: TaskRef,
+        party: Party,
+        acted: bool,
+    },
+    /// The holder gives the task up, or a loser withdraws from its contest.
+    ReleaseTask {
+        task: TaskRef,
+        party: Party,
+        by: RequestId,
+    },
 }
 
 /// Result of applying one command to the state machine.
@@ -493,6 +620,21 @@ pub enum ClientOp {
         zones: Vec<ZoneId>,
         limit: u32,
     },
+    /// An owner's report about a contest on one of its items, for the shared log (design log D132).
+    Reconcile(ContestReport),
+    /// Claim a response task (design log D134). `acted`: a claim made offline that the claimer already
+    /// acted on.
+    ClaimTask {
+        task: TaskRef,
+        claimer: ClientId,
+        acted: bool,
+    },
+    /// Give a task up, or withdraw from its contest. `claim` is the request the claim was made with.
+    ReleaseTask {
+        task: TaskRef,
+        claimer: ClientId,
+        claim: RequestId,
+    },
 }
 
 /// One incident in a `ChangesSince` answer: its record, where it last changed in the log, and the plan
@@ -568,6 +710,10 @@ pub enum OpResult {
     /// The answer to `ChangesSince`, oldest change first. Ask again with `since = upto` to continue.
     /// `upto` is never lower than the `since` that was asked (design log D142).
     Changes { changes: Vec<IncidentChange>, upto: Index, more: bool },
+    /// A `Reconcile` report is in the shared log.
+    Recorded,
+    /// The answer to `ClaimTask` or `ReleaseTask`, with who holds the task now.
+    Task { outcome: TaskOutcome, holder: Option<Party> },
 }
 
 /// Control-plane requests. These are answered even while a node is "silent",
@@ -609,6 +755,8 @@ pub enum AdminReq {
     },
     /// Directory mode: this server's own records of confirmed requests, for `rm-ctl check`.
     Confirmed,
+    /// The open contests and the incidents in `Reconciling`, from this server's state (D133).
+    Reconciling,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -617,6 +765,7 @@ pub enum AdminResp {
     Ok,
     Err(String),
     Confirmed(Vec<ConfirmedRow>),
+    Reconciling(ReconcileView),
 }
 
 /// One request a server knows the outcome of: which plan the client took. `plan_hash` stands for the
@@ -663,6 +812,8 @@ pub struct ClaimCounters {
     /// directory (the copy was stale: it still showed the item free), or after (two claimers at once).
     pub refused_stale: u64,
     pub refused_contest: u64,
+    /// Refused because the item is in a contest (`Reconciling`, design log D131).
+    pub refused_reconciling: u64,
     /// Rounds that held every item with less than the margin left: released, and planned again.
     pub too_late: u64,
     /// Plans the log accepted after this server's count of the lease had run out.
@@ -792,6 +943,9 @@ pub struct NodeStatus {
     pub dir_notifies_sent: u64,
     /// `ChangesSince` reads answered (design log D142).
     pub changes_answered: u64,
+    /// Contests open in this server's state, and incidents in `Reconciling` (design log D133).
+    pub reconciling_open: u64,
+    pub reconciling_incidents: u64,
 }
 
 #[cfg(test)]
