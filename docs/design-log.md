@@ -1961,6 +1961,173 @@ Phase 2 is divided among six students in `docs/phase2-work-distribution.md`, eac
 numbers: D100-D109 student 1, D110-D119 student 2, D120-D129 student 3, D130-D139 student 4,
 D140-D149 student 5 (the directory and the cloud side), D150-D159 student 6.
 
+### D130. Claims when someone is offline: the problem, the options, and a proposal (2026-11-24) - option B chosen by the user
+**The problem.** Today a claim is safe because one place decides it: the resource's owner (D78, D89,
+D93). That only works while the claimer can reach the owner. Phase 2 adds three cases that nothing
+handles yet:
+1. A peer claims a resource, or a response task, directly, with no server in between.
+2. A peer, or the owner, is offline, and the peer still wants to claim. The project text asks for the
+   case where "two disconnected or delayed clients believe they have claimed the same resource".
+3. When a conflict cannot be resolved safely, the item must move into a reconciliation state that all
+   three servers show, instead of being held silently by two parties.
+
+Today a claim needs the owner to answer, `IncidentStatus` has only `Open` and `Planned`, and response
+tasks cannot be claimed at all.
+
+**Options.**
+- **A. No offline claims.** A claim needs an answer from the owner. Conflicts cannot happen, but an
+  offline peer can do nothing, and there is no conflict to show in the demo.
+- **B. Speculative claims that carry the version they saw, settled by the owner.** Offline, the peer
+  writes the claim to its local log with the version of the owner's row it last saw, and labels it
+  speculative. On reconnect it sends the claim to the owner. If the item still has that version and
+  is free, the owner grants it. If the version moved, someone claimed it in between: a conflict.
+  The owner stays the only authority for its items, so one version number per row (one writer, D77)
+  is enough to detect it.
+- **C. Vector clocks per item.** Detects concurrent claims exactly, even with no single authority.
+  More state and larger messages, and not needed while every item has one owner that orders all its
+  changes.
+- **D. Claims decided through the shared log.** The servers decide by Paxos. This works when the
+  owner is offline but the servers are reachable. It does not help a disconnected peer, and it puts
+  the log back in the request path, which D90 removed.
+
+**Proposal: B, with a visible `Reconciling` state.**
+- **Resolution rule.** A claim the owner granted while online wins over a speculative one. Between two
+  speculative claims, the first to reach the owner wins. The loser is refused with a new reason,
+  `Stale` (the version it saw has moved), and its speculative action is marked lost.
+- **When it cannot be resolved.** If the loser already acted on its claim (for example, a responder
+  was already sent), two parties believe they hold the item, and refusing one of them does not undo
+  that. The owner reports the conflict, and the item is recorded as `Reconciling` by a conditional
+  command in the shared log (`MarkReconciling { item, holders }`), so all three servers show it
+  (`rm-ctl`), and the incident whose plan depends on it shows `IncidentStatus::Reconciling`. It
+  leaves the state when one side releases or its lease runs out, recorded by `ResolveReconciling`.
+- **The owner offline.** Speculative claims wait at the claimers until the owner returns; the owner
+  then settles them in the order they arrive.
+- **Response tasks (tentative).** A task belongs to its incident, which already lives in replicated
+  state, so claiming a task is a conditional command in the log (`ClaimTask` if not yet claimed), with
+  the same speculative path when offline.
+
+**Invariant to test.** An item is held by one party or is `Reconciling`, never silently by two: a
+randomized test in the style of `claims_never_give_one_item_to_two_requests`, on `SimLinks` with
+disconnections.
+
+**Costs and limits.** An offline claim is only a hope until the owner confirms it. A conflict stays
+hidden while both sides are offline, and appears when they reconnect. To measure: the number and type
+of conflicts, and the time items stay `Reconciling` against the lease length.
+
+**For the team.** Student 3 hands the claims made offline to `reconcile::on_reconnect(claims)`. The
+contract needs `IncidentStatus::Reconciling`, the `Stale` refusal, and the commands `MarkReconciling`,
+`ResolveReconciling` and `ClaimTask`.
+
+### D131. Claims made offline are settled by the owner; a contest names everyone who counts on the item (2026-11-24)
+**Decision (option B of D130).** A peer that cannot reach an owner may claim on its own. The claim is
+*speculative*: the application must show it as such (`Reconciler::is_speculative`). It is kept with the
+owner's row key `(incarnation, version)` the peer last saw showing the item free, its own lease, and whether
+the peer has already acted on it. A claim not acted on may not be acted on until the owner confirms it. On
+reconnect it goes to the owner as `ClaimMsg::Speculative` with what is left of its lease. The owner decides
+(`ClaimTable::speculative`, `src/directory/claim.rs`):
+
+| The item at the owner | Not acted on | Acted on |
+|---|---|---|
+| free, unchanged since `seen` | granted | granted |
+| free, changed since `seen` | granted | granted, counted as a past overlap |
+| held by someone else, or in a contest | refused `Stale`: the peer drops it | a contest: refused `Contested` |
+
+A contest is open while anyone but the holder counts on the item. Its losers must undo what they did
+(`Effect::Undo`) and send `Withdraw`; it closes when every loser has, or when the losers' own leases have run
+out. Each loser's end is counted on the owner's clock from when its claim arrived plus what was left of its
+lease, so never before the loser stops counting on the item. While it lasts, the owner refuses every other
+claim on the item (`RefuseReason::Contested`) and shows the item taken, even if its holder lets it go.
+"Changed since `seen`" is per item: the owner keeps the row key at which each item last changed holder, so a
+change to another item or to the zone is not a conflict.
+
+**The rule kept.** An item is held by one party, or is in a contest that names everyone else who counts on it.
+It is never held silently by two. A double use that happens while both sides are offline cannot be seen
+until a claim reaches the owner; it is found then (the limit of D130).
+
+**Why per-item versions and not vector clocks (option C).** Every item has one owner that orders every
+change to it, so one counter per item tells whether anything happened since the claimer looked. A vector
+clock would also order changes the owner never sees, and would cost a vector per item.
+
+**A restarted owner.** A persistent owner saves its contests with its claim table (owner checkpoint version
+3, which still reads versions 1 and 2). From version 3 the checksum covers the version too: the existing test
+that corrupts every byte of a checkpoint found that a damaged version byte made a version-3 file read as
+version 2 and lose its contests. After a restart every item counts as changed, so a claim made against the
+old incarnation is never granted on trust while someone holds the item.
+
+### D132. The owner reports each contest to the shared log until it is recorded (2026-11-24)
+**Decision.** Each open, new loser and close of a contest is a `ContestReport` kept in the owner's book
+(`ContestBook::reports`) until the log has it. The owner's host sends it to all three servers as
+`ClientOp::Reconcile` under its own request ID (`client = REPORT_CLIENT | owner`), and sends it again every
+second until a server answers `Recorded`, which it does only once the command is applied. The servers take
+turns proposing it, like an offer. A server that already holds it answers at once.
+**Alternative.** Fire and forget. A lost report would leave a contest that the log never shows, or one it
+never closes.
+**Checked.** `a_report_made_while_a_server_is_silent_reaches_it_after_its_return` (`tests/claims.rs`): two
+servers record it, and the silent one shows it after it catches up.
+
+### D133. `Reconciling` in the shared log: conditional commands, visible on all three servers (2026-11-24)
+**Decision.** `MarkReconciling { item, id, holder, losers }` opens a contest or adds losers to it;
+`ResolveReconciling { item, id }` closes it and every older one on the item. Contest ids only go up per item:
+`(owner incarnation, owner counter)` for a resource, `(0, last closed + 1)` for a task. Both commands are
+conditional, so any order and any copy is harmless: a close that reaches the log before its open is
+remembered (`reconciled`), and the open is then stale; a newer contest replaces an older one. An incident
+named by an open contest (a party's request, or the incident a contested task belongs to) has
+`IncidentStatus::Reconciling`, and goes back to `Planned` or `Open` when it closes. `changes_since` reports
+those incidents as changed. `rm-ctl reconciling` shows every server's open contests and says whether they
+agree; `NodeStatus` counts them.
+**Checked.** `sm` tests `a_contest_marks_its_incidents_reconciling_until_it_is_closed`,
+`contest_reports_in_any_order`, `a_snapshot_keeps_contests_and_tasks`, and the existing property tests with the
+four new commands in their random stream (replicas that apply the same log agree; a command applied twice
+changes nothing more). The second of those found that a task contest numbered by its log index differs between
+two copies of the command; it is numbered from the state instead.
+
+### D134. Response tasks are claimed through the log (2026-11-24)
+**Decision.** A task is one action of the plan taken for an incident (`TaskRef { incident, index }`). It
+belongs to the incident, which already lives in replicated state, so the log decides it, in log order:
+`ClaimTask` takes a free task; a claim for a held task is refused unless it was acted on offline, which opens a
+contest; `ReleaseTask` gives the task up, or withdraws a loser, and the last withdrawal closes the contest. A
+loser that withdrew is remembered (`task_settled`), so that a late copy of its claim does not reopen the
+contest. Tasks, and contests on them, are collected with their plan record.
+**Alternative.** An owner per task, as for resources. A task has no process that owns it; the log is the
+natural authority, and claiming a task is rare enough for one log entry.
+**Checked.** `task_claims_and_their_contests`, and end to end `a_conflicting_task_claim_is_reconciling_until_the_loser_withdraws`.
+
+### D135. Measured: conflicts by type, and time `Reconciling` against the lease (2026-11-24)
+**Method.** The randomized test of `src/peer/reconcile_sim.rs`: 6 peers and 3 owners of 2 items each, 20 s per
+run, 30 runs per row. Peers go offline every 0.2-1 s for 0.05-0.65 s, and claim an item about every 60 ms,
+online or (from their last copy of the owners' rows) offline; half the offline claims are acted on at once. A
+loser undoes within 200 ms, except one in five, which never does. The network loses 8% and duplicates 6% of
+messages, with 1-25 ms delays; owners go down now and then and half the time restart with their saved state.
+Offline claims last between the lease shown and twice it. `cargo test --release --lib reconcile_sim::measure
+-- --ignored --nocapture`.
+
+| Offline lease (ms) | Claims answered | Granted | Past overlap | Stale | Contested (losers) | Contests | Closed by withdrawal | Closed by lease | Mean time Reconciling (ms) | Per contest: withdrawn / lease end (ms) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 250-500 | 3,461 | 598 | 734 | 738 | 1,391 | 1,277 | 654 | 623 | 140 | 123 / 157 |
+| 500-1,000 | 3,695 | 465 | 663 | 860 | 1,707 | 1,485 | 1,047 | 438 | 233 | 134 / 468 |
+| 1,000-2,000 | 2,912 | 372 | 496 | 637 | 1,407 | 1,197 | 897 | 300 | 416 | 137 / 1,251 |
+| 2,000-4,000 | 1,941 | 225 | 334 | 473 | 909 | 788 | 594 | 194 | 800 | 137 / 2,829 |
+| 4,000-8,000 | 1,157 | 142 | 210 | 276 | 529 | 450 | 331 | 119 | 1,617 | 138 / 5,729 |
+
+**What it shows.** A contest that the loser resolves takes about 130 ms whatever the lease: the time to undo
+and send `Withdraw`. A contest whose loser never undoes lasts until the loser's lease ends, so it grows with
+the lease (about 0.7 of the longest lease). The lease therefore bounds how long a crashed or careless peer
+can keep an item `Reconciling`, and a longer offline lease gives a peer more time offline at the price of a
+longer worst case. The workload is deliberately hostile (about half of all offline claims end in a contest),
+so the counts show the mix of outcomes, not their rate in practice.
+
+### D136. Found by the measurement run: a claim sent once is never acted on later, and a late answer counts (2026-11-24)
+With offline leases of 1-2 s, the randomized check failed (seed 1020, t = 6,854 ms): a peer acted on an item
+the owner had refused it. The claim, not acted on, was sent four times with no answer in time, so it went
+back to waiting for the next reconnect. The owner's `Stale` answer arrived just after and was ignored, because
+the peer was no longer waiting. Then the peer, offline again, acted on the claim. **Fix:** a claim that was
+sent once may no longer be acted on (the owner may have it as not acted on), and an answer to a sent claim
+counts even after the peer stopped waiting. Either fix alone prevents the failure; both are kept. Test:
+`a_late_answer_counts_and_a_sent_claim_is_never_acted_on`. The randomized check now also runs the seeds and
+lease lengths that found it (`1_000..1_030`, 1-2 s), and fails at the same moment if both fixes are undone.
+The mutation group `p2-claims` (`python tools/mutation_check.py --group p2-claims`) breaks each rule of
+D131-D136 on purpose and checks that a test fails.
+
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)
 **Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server
 answers in the list-then-watch style:
