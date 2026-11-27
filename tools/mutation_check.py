@@ -168,12 +168,23 @@ P2_DIRECTORY = [
     ("src/node/changes.rs", "            for id in &collected {\n                self.remove(id);\n            }", "            let _ = &collected;", "a_collected_incident_leaves_the_index", ["--lib"]),
 ]
 MUT += P2_DIRECTORY
+# Student 1's work in Phase 2 (design log D100-D109): `python tools/mutation_check.py --group p2-peer`
+P2_PEER = [
+    # The peer contract (peer/msg.rs, net.rs, D100): a receiver's checks of an envelope; a server skips peer traffic.
+    ("src/peer/msg.rs", "if self.id.incarnation == 0 || self.id.seq == 0 {", "if self.id.seq == 0 {", "check_refuses_a_zero_incarnation", ["--lib"]),
+    ("src/peer/msg.rs", "if self.id.incarnation == 0 || self.id.seq == 0 {", "if self.id.incarnation == 0 {", "check_refuses_a_zero_seq", ["--lib"]),
+    ("src/peer/msg.rs", "if self.from == self.to {", "if false {", "check_refuses_a_send_to_itself", ["--lib"]),
+    ("src/peer/msg.rs", "if self.hops > MAX_HOPS {", "if false {", "check_refuses_too_many_hops", ["--lib"]),
+    ("src/peer/msg.rs", "if self.hops > MAX_HOPS {", "if self.hops >= MAX_HOPS {", "check_accepts_a_good_envelope", ["--lib"]),
+    ("src/net.rs", "Frame::Reply(_) | Frame::Claim(_) | Frame::P2p(_) => continue,", "Frame::Reply(_) | Frame::Claim(_) => continue,\n            Frame::P2p(_) => break,", "a_server_ignores_peer_traffic", ["--lib"]),
+]
+MUT += P2_PEER
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
 if sys.argv[1:2] == ["--group"]:
-    MUT = {"p2-directory": P2_DIRECTORY}[sys.argv[2]]
+    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER}[sys.argv[2]]
 elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"
