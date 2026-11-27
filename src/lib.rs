@@ -8,6 +8,7 @@
 //! - `select`, `loadmon`     worker election by metric bids              (E)
 //! - `client`, `stats`       client middleware, experiment statistics    (F)
 //! - `node`                  the event loop that ties them together
+//! - `peer`                  phase 2 on the client side: held updates and offline clients
 //! - `raft`                  Raft, the earlier design: kept for comparison only, not used by rm-node
 //! - `baseline`              Bully and ring elections from the survey, for comparison only
 
@@ -18,6 +19,7 @@ pub mod loadmon;
 pub mod net;
 pub mod node;
 pub mod paxos;
+pub mod peer;
 pub mod planner;
 pub mod raft;
 pub mod select;
