@@ -1967,12 +1967,14 @@ student can write and test their part on the fake network without waiting for th
 is in `docs/superpowers/specs/2026-11-27-peer-contract-design.md`.
 - **The interface (outbox).** A core never touches the network. It takes what arrived and the time,
   and returns `Vec<Outgoing>`. A driver loop hands these to a `PeerLink` (`send`) and reads back
-  `LinkEvent`s (`poll`): `Received`, `Delivered` or `GaveUp`. The trait's documentation lists the six
-  promises every link keeps; the main one is at most once per `(from, id)`, and delivery while both
-  ends are reachable.
+  `LinkEvent`s (`poll`): `Received`, `Delivered` or `GaveUp`. The trait's documentation lists the seven
+  promises every link keeps. The main ones: at most once per `(from, to, id)` (the receiver is part of
+  the key, because one link serves many peers), delivery while both ends are reachable, and only
+  envelopes that passed `Envelope::check` reach a core (the link checks, and drops what fails).
 - **The envelope.** `Envelope { id, from, to, hops, created_ms, body }`. The `MsgId` (origin,
   incarnation, seq) is made once by the origin and kept when the message is forwarded or held; `from`
-  and `to` are this hop's.
+  and `to` are this hop's. IDs come from `MsgIds`, exactly one per peer, owned by the runtime and lent
+  to the cores, so two cores never reuse an ID.
 - **Two kinds of duplicate.** The link drops a resend from the same sender. A copy of the same `id`
   from another sender reaches the application, where dissemination's seen set counts it.
 - **The body.** `Summary(IncidentChange)`, the same type `changes_since` returns, with `changed_at` as
@@ -1981,8 +1983,10 @@ is in `docs/superpowers/specs/2026-11-27-peer-contract-design.md`.
 - **On the wire.** `Frame::P2p(P2pFrame)`, with `Deliver(Envelope)` and `Ack`, the link's receipt for
   every copy. A server skips any P2P frame and goes on serving the connection.
 - **Shared by offline support and reconciliation.** `IncidentStatus::Reconciling`, and `OfflineClaim`
-  with a `ClaimTarget` (a resource or a response task) and the version the claimer saw. The commands
-  that act on them belong to student 4.
+  with a `ClaimTarget` (a resource or a response task) and the version the claimer saw, as a directory
+  `Key` `(incarnation, version)`: an owner's row version starts again at 1 when it restarts, so the
+  version alone could make an old claim look current. The commands that act on them belong to
+  student 4.
 - **Limits.** `Envelope::check` refuses an ID that starts at 0, a send to oneself, and more than
   `MAX_HOPS` (32) hops; `MAX_P2P_FRAME` is 64 KiB.
 

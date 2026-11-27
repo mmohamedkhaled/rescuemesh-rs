@@ -7,7 +7,9 @@
 //! There are two kinds of duplicate:
 //!
 //! - **The link's duplicates.** A resend of the same envelope by the same sender, because an `Ack` was
-//!   lost. The link drops it: the application sees each `(from, id)` at most once.
+//!   lost. The link drops it: each receiver sees each `(from, id)` at most once. The key includes the
+//!   receiver (`(from, to, id)`): one forwarder sending the same message to two peers behind one
+//!   listener sends two different envelopes, and both arrive.
 //! - **The application's duplicates.** The same message (`id`) from two different senders, for example
 //!   two neighbours forwarding the same summary. The link passes both on. The dissemination core's seen
 //!   set, keyed by `id`, catches it and counts it, so the duplicate rate stays measurable.
@@ -17,7 +19,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::directory::msg::{ClientId, ResourceRef};
+use crate::directory::msg::{ClientId, Key, ResourceRef};
 use crate::types::{IncidentChange, Index, RequestId};
 
 /// A peer is a client: the same number as its directory row's `id`.
@@ -39,6 +41,31 @@ pub struct MsgId {
     pub seq: u64,
 }
 
+/// Makes one peer's message IDs. There is exactly one per peer, owned by the peer's runtime and lent to
+/// its cores (`&mut MsgIds`): two cores that numbered messages on their own would reuse an ID, and the
+/// link and the seen set would then drop a message as a copy of another.
+#[derive(Clone, Debug)]
+pub struct MsgIds {
+    origin: PeerId,
+    incarnation: u64,
+    next_seq: u64,
+}
+
+impl MsgIds {
+    /// `incarnation` is the peer's `Row::incarnation`; a restarted peer starts a new `MsgIds` with its
+    /// new incarnation.
+    pub fn new(origin: PeerId, incarnation: u64) -> Self {
+        MsgIds { origin, incarnation, next_seq: 1 }
+    }
+
+    /// An ID no earlier call returned. `seq` starts at 1.
+    pub fn fresh(&mut self) -> MsgId {
+        let id = MsgId { origin: self.origin, incarnation: self.incarnation, seq: self.next_seq };
+        self.next_seq += 1;
+        id
+    }
+}
+
 /// One message on one hop.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
@@ -55,8 +82,9 @@ pub struct Envelope {
 }
 
 impl Envelope {
-    /// Envelopes come from other clients, so a receiver checks one before using it, as servers check
-    /// rows (design log D26, D36).
+    /// Envelopes come from other clients, so they are checked as servers check rows (design log D26,
+    /// D36). The link runs this on every envelope it receives and drops one that fails (`PeerLink`,
+    /// promise 7), so a core only ever sees checked envelopes: a forwarder's `hops + 1` cannot overflow.
     pub fn check(&self) -> Result<(), &'static str> {
         if self.id.incarnation == 0 || self.id.seq == 0 {
             return Err("incarnation and seq start at 1");
@@ -114,9 +142,11 @@ pub enum ClaimTarget {
 pub struct OfflineClaim {
     pub target: ClaimTarget,
     pub claimer: PeerId,
-    /// The version the claimer saw: the owner's row version for a resource, the incident's `changed_at`
-    /// for a task.
-    pub seen_version: u64,
+    /// The version of the item the claimer saw, as a directory `Key` (`(incarnation, version)`, compared
+    /// as a pair). For a resource it is the owner's row key: the incarnation matters, because an owner's
+    /// version starts again at 1 when it restarts. For a task it is `(0, changed_at)`: a log index never
+    /// starts again.
+    pub seen: Key,
     /// The claimer's own clock when it claimed: for the report and the reconciliation delay, not a rule.
     pub made_ms: u64,
 }
@@ -193,10 +223,20 @@ mod tests {
     #[test]
     fn an_offline_claim_survives_encoding() {
         for target in [ClaimTarget::Resource(ResourceRef { owner: 5, item: 2 }), ClaimTarget::Task(RequestId { client: 7, seq: 3 })] {
-            let claim = OfflineClaim { target, claimer: 9, seen_version: 11, made_ms: 1_234 };
+            let claim = OfflineClaim { target, claimer: 9, seen: (3, 11), made_ms: 1_234 };
             let back: OfflineClaim = bincode::deserialize(&bincode::serialize(&claim).unwrap()).unwrap();
             assert_eq!(back, claim);
         }
+    }
+
+    #[test]
+    fn one_allocator_gives_each_message_its_own_id() {
+        let mut ids = MsgIds::new(7, 1_700_000_000_000);
+        let first = ids.fresh();
+        assert_eq!(first, MsgId { origin: 7, incarnation: 1_700_000_000_000, seq: 1 }, "seq starts at 1, which check() accepts");
+        let rest: std::collections::BTreeSet<MsgId> = (0..1_000).map(|_| ids.fresh()).collect();
+        assert_eq!(rest.len(), 1_000, "no ID repeats");
+        assert!(!rest.contains(&first));
     }
 
     /// Bincode 1 writes an enum's variant number first, as a little-endian u32.

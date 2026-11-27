@@ -103,7 +103,9 @@ pub struct Envelope {
 ### Two kinds of duplicate
 
 - **The link's duplicates.** A resend of the same envelope by the same sender, because an `Ack` was lost.
-  The link drops it: the application sees each `(from, id)` at most once.
+  The link drops it: each receiver sees each `(from, id)` at most once, so the key is `(from, to, id)`.
+  One link serves many peers (`SimLinks`, `PeerHost`), and the same message forwarded to two of them
+  is two envelopes that must both arrive.
 - **The application's duplicates.** The same message (`id`) from two different senders, for example
   two neighbours forwarding the same summary. The link passes both on. Student 2's seen set, keyed by
   `id`, catches it and counts it. This keeps the duplicate rate measurable.
@@ -175,7 +177,8 @@ pub trait PeerLink {
 
 The promises every `PeerLink` keeps:
 
-1. **At most once.** `Received` comes at most once per `(from, id)`.
+1. **At most once.** `Received` comes at most once per `(from, to, id)`, for as long as the receiver
+   remembers that envelope, which is at least as long as a sender goes on resending it.
 2. **Delivered while reachable.** If both ends stay reachable long enough, the envelope is `Received`
    and the sender gets `Delivered`.
 3. **One ending per send.** Each `send` ends in exactly one `Delivered` or one `GaveUp` for the sender.
@@ -184,6 +187,13 @@ The promises every `PeerLink` keeps:
 5. **No order.** Envelopes may arrive in any order, even between the same two peers.
 6. **Memory only.** Unacknowledged envelopes are lost if the sender's process stops. Student 3's local
    log keeps what must survive a restart.
+7. **Checked.** Every `Received` envelope has passed `Envelope::check`. The link drops one that fails
+   without passing it on or acknowledging it, so its sender ends in `GaveUp`.
+
+Message IDs come from `MsgIds { origin, incarnation, next_seq }` with `fresh() -> MsgId` (seq from 1):
+exactly one per peer, owned by the runtime and lent to the cores (`&mut MsgIds`). Two cores that
+numbered messages on their own would reuse an ID, and the link or the seen set would drop one message
+as a copy of another.
 
 A driver loop, written once in the runtime:
 
@@ -211,9 +221,9 @@ pub enum ClaimTarget {
 pub struct OfflineClaim {
     pub target: ClaimTarget,
     pub claimer: PeerId,
-    /// The version the claimer saw: the owner's row version for a resource, the incident's
-    /// `changed_at` for a task.
-    pub seen_version: u64,
+    /// The version the claimer saw, as a directory `Key` `(incarnation, version)`: the owner's row key
+    /// for a resource (its version starts again at 1 when the owner restarts), `(0, changed_at)` for a task.
+    pub seen: Key,
     /// The claimer's own clock when it claimed; for the report and the reconciliation delay, not a rule.
     pub made_ms: u64,
 }
@@ -264,5 +274,5 @@ exhaustively. The one exhaustive `match` on `Frame`, the server's read loop in `
 
 - The exact module docs and the wording of comments.
 - The loopback link's shape (test-only).
-- Give-up time, resend backoff and how long the receiver remembers `(from, id)`. These belong to the
+- Give-up time, resend backoff and how long the receiver remembers `(from, to, id)`. These belong to the
   `SimLinks` and TCP link designs, the next pieces.

@@ -40,7 +40,9 @@ pub enum LinkEvent {
 ///
 /// The promises every `PeerLink` keeps:
 ///
-/// 1. **At most once.** `Received` comes at most once per `(from, id)`.
+/// 1. **At most once.** `Received` comes at most once per `(from, to, id)`, for as long as the
+///    receiver remembers that envelope, which is at least as long as a sender goes on resending it.
+///    The key includes `to`: the same message sent to two peers behind one link arrives at both.
 /// 2. **Delivered while reachable.** If both ends stay reachable long enough, the envelope is
 ///    `Received` and the sender gets `Delivered`.
 /// 3. **One ending per send.** Each `send` ends in exactly one `Delivered` or one `GaveUp` for the
@@ -50,6 +52,8 @@ pub enum LinkEvent {
 /// 5. **No order.** Envelopes may arrive in any order, even between the same two peers.
 /// 6. **Memory only.** Unacknowledged envelopes are lost if the sender's process stops. The offline
 ///    client's local log keeps what must survive a restart.
+/// 7. **Checked.** Every `Received` envelope has passed `Envelope::check`. The link drops one that
+///    fails without passing it on or acknowledging it, so its sender ends in `GaveUp`.
 pub trait PeerLink {
     /// Hand over an envelope. Never blocks and never fails here: what happens to it comes back from
     /// `poll`.

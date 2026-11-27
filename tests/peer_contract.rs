@@ -2,9 +2,9 @@
 //! hands it to a link, and the link's events go back to the cores. The link here is a test-only
 //! loopback; `SimLinks` replaces it.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
-use rescuemesh::peer::msg::{Body, Envelope, IncidentAck, MsgId, PeerId};
+use rescuemesh::peer::msg::{Body, Envelope, IncidentAck, MsgIds, PeerId};
 use rescuemesh::peer::{LinkEvent, Outgoing, PeerLink};
 use rescuemesh::types::{Category, Incident, IncidentChange, IncidentSpec, IncidentStatus, RequestId};
 
@@ -28,11 +28,12 @@ impl PeerLink for Loopback {
 }
 
 /// A tiny core: it answers a summary addressed to `me` with an acknowledgement, sent back to the sender.
-fn echo(me: PeerId, env: &Envelope) -> Vec<Outgoing> {
+/// Its message IDs come from the peer's one allocator, which the runtime lends it.
+fn echo(me: PeerId, ids: &mut MsgIds, env: &Envelope) -> Vec<Outgoing> {
     match &env.body {
         Body::Summary(change) if env.to == me => {
             let ack = IncidentAck { incident: change.incident.id, by: me, version: change.changed_at };
-            let reply = Envelope { id: MsgId { origin: me, incarnation: 2, seq: 1 }, from: me, to: env.from, hops: 0, created_ms: 2_000, body: Body::IncidentAck(ack) };
+            let reply = Envelope { id: ids.fresh(), from: me, to: env.from, hops: 0, created_ms: 2_000, body: Body::IncidentAck(ack) };
             vec![Outgoing { addr: format!("peer-{}", env.from), env: reply }]
         }
         _ => Vec::new(),
@@ -45,7 +46,9 @@ fn an_echo_core_answers_through_the_driver_loop() {
     let incident = RequestId { client: a, seq: 1 };
     let spec = IncidentSpec { reporter: a, category: Category::Flooding, zone: 3, severity: 4, created_ms: 1_000, ttl_ms: 600_000 };
     let change = IncidentChange { incident: Incident { id: incident, spec, status: IncidentStatus::Open }, changed_at: 42, outcome: None };
-    let summary = Envelope { id: MsgId { origin: a, incarnation: 1, seq: 1 }, from: a, to: b, hops: 0, created_ms: 1_000, body: Body::Summary(change) };
+    // One allocator per peer, held by the runtime (here, the test).
+    let mut ids: BTreeMap<PeerId, MsgIds> = [(a, MsgIds::new(a, 1)), (b, MsgIds::new(b, 2))].into();
+    let summary = Envelope { id: ids.get_mut(&a).unwrap().fresh(), from: a, to: b, hops: 0, created_ms: 1_000, body: Body::Summary(change) };
 
     let mut link = Loopback::default();
     link.send(Outgoing { addr: format!("peer-{b}"), env: summary.clone() });
@@ -61,7 +64,7 @@ fn an_echo_core_answers_through_the_driver_loop() {
         for ev in events {
             match ev {
                 LinkEvent::Received(env) => {
-                    for out in echo(env.to, &env) {
+                    for out in echo(env.to, ids.get_mut(&env.to).expect("a peer of this test"), &env) {
                         link.send(out);
                     }
                     received.push(env);
