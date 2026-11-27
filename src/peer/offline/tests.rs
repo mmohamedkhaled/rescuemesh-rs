@@ -195,6 +195,23 @@ fn a_second_process_cannot_open_the_same_log_and_a_file_log_survives_a_restart()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// the default retention (256 updates, 64 kib per peer, d121) assumes an update is at most 256
+/// bytes, even a summary that carries a plan for a few resources.
+#[test]
+fn an_update_fits_the_default_retention() {
+    use crate::types::{Action, Plan, PlanItem, ResourceKind};
+    let a = incident(1, 1, T0, 600_000);
+    let bare = summary(&a, 9, 3);
+    let items = (0..3).map(|i| PlanItem { resource: i, version: 4, kind: ResourceKind::Medic, zone: 7, eta: 12 }).collect();
+    let plan = Plan { priority: 40, items, route: vec![7, 8, 9], actions: vec![Action::Dispatch, Action::Treat], unmet: vec![], rounds: 64 };
+    let planned = PeerUpdate { outcome: Some(IncidentOutcome { worker: 2, attempt: 1, plan }), ..bare.clone() };
+    let ack = PeerUpdate::ack(a, 9, 4);
+    let sizes = (Held::size(&bare), Held::size(&planned), Held::size(&ack));
+    println!("summary {} bytes, with a plan {} bytes, ack {} bytes", sizes.0, sizes.1, sizes.2);
+    let r = Retention::default();
+    assert!(sizes.1 * r.max_per_peer <= r.max_bytes_per_peer, "{sizes:?}");
+}
+
 // ---------------------------------------------------------------------------
 // the five steps
 // ---------------------------------------------------------------------------

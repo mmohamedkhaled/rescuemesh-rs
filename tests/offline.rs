@@ -275,6 +275,7 @@ async fn an_offline_peer_comes_back_with_every_update_meant_for_it() {
     // every update the view got was on disk first, and none was given twice
     let given: BTreeSet<(UpdateKey, Index)> = view.applied.iter().map(|u| (u.key(), u.version)).collect();
     assert_eq!(given.len(), view.applied.len(), "an update given to the view twice");
+    assert_eq!(view.applied.len(), r.held_new + r.changes_new, "every new update goes to the incident view");
     for u in &view.applied {
         assert!(peer.log().update(&u.key()).is_some_and(|h| h.version >= u.version));
     }
