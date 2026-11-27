@@ -1961,6 +1961,54 @@ Phase 2 is divided among six students in `docs/phase2-work-distribution.md`, eac
 numbers: D100-D109 student 1, D110-D119 student 2, D120-D129 student 3, D130-D139 student 4,
 D140-D149 student 5 (the directory and the cloud side), D150-D159 student 6.
 
+### D100. The peer contract: one envelope, and cores that return what to send (2026-11-27)
+**Decision.** The types and the one interface that every P2P part builds on (`src/peer/`), so that each
+student can write and test their part on the fake network without waiting for the others. The design
+is in `docs/superpowers/specs/2026-11-27-peer-contract-design.md`.
+- **The interface (outbox).** A core never touches the network. It takes what arrived and the time,
+  and returns `Vec<Outgoing>`. A driver loop hands these to a `PeerLink` (`send`) and reads back
+  `LinkEvent`s (`poll`): `Received`, `Delivered` or `GaveUp`. The trait's documentation lists the six
+  promises every link keeps; the main one is at most once per `(from, id)`, and delivery while both
+  ends are reachable.
+- **The envelope.** `Envelope { id, from, to, hops, created_ms, body }`. The `MsgId` (origin,
+  incarnation, seq) is made once by the origin and kept when the message is forwarded or held; `from`
+  and `to` are this hop's.
+- **Two kinds of duplicate.** The link drops a resend from the same sender. A copy of the same `id`
+  from another sender reaches the application, where dissemination's seen set counts it.
+- **The body.** `Summary(IncidentChange)`, the same type `changes_since` returns, with `changed_at` as
+  the version (0: not confirmed by the cloud yet), and `IncidentAck`. The other roles add variants after
+  these.
+- **On the wire.** `Frame::P2p(P2pFrame)`, with `Deliver(Envelope)` and `Ack`, the link's receipt for
+  every copy. A server skips any P2P frame and goes on serving the connection.
+- **Shared by offline support and reconciliation.** `IncidentStatus::Reconciling`, and `OfflineClaim`
+  with a `ClaimTarget` (a resource or a response task) and the version the claimer saw. The commands
+  that act on them belong to student 4.
+- **Limits.** `Envelope::check` refuses an ID that starts at 0, a send to oneself, and more than
+  `MAX_HOPS` (32) hops; `MAX_P2P_FRAME` is 64 KiB.
+
+**Alternatives.**
+- **Callbacks:** a core holds the link and calls `send`, and the link calls a closure on arrival. In Rust
+  a callback into a core that is itself sending needs shared locks, and an arrival can interleave with
+  a send: harder to reason about and to test.
+- **Async channels:** cores as tokio tasks. A core would then do I/O, against the Phase 2 rules, and the
+  fake network could no longer control time.
+- **A new ID for every hop:** simpler for the link, but a forwarded message would no longer be
+  recognisable as the same message, and the seen set would need its own ID inside every body.
+
+**Why.** No I/O in a core, the same style as `paxos` (`handle(.., now, out)`) and `directory::watch`
+(`on_changes(..) -> Vec<SubEvent>`), so the cores are deterministic and testable on virtual time. The
+duplicate rate stays measurable.
+
+**Compatibility.** `Frame::P2p` and `IncidentStatus::Reconciling` are the last variants, so old
+frames, logs and snapshots still decode (`existing_frame_variants_keep_their_numbers`,
+`incident_status_keeps_its_numbers`).
+
+**Left to the team.**
+- **Student 4:** confirm `ClaimTarget` and `OfflineClaim`, and whether `Reconciling` belongs on
+  incidents only.
+- **Student 6:** confirm that `changed_at` is the incident version and that 0 means speculative.
+- **Student 2:** say whether a summary needs more than `IncidentChange`.
+
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)
 **Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server
 answers in the list-then-watch style:
