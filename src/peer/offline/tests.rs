@@ -129,16 +129,34 @@ fn compaction_keeps_what_is_shown_and_never_reuses_a_request_id() {
     let a = incident(1, 1, T0, 600_000);
     log.receive(vec![summary(&a, 3, 0)], Some(3), T0).unwrap();
     let keep = log.log_action(T0, |seq| SpecAction::Report { id: RequestId { client: REPORTER, seq }, spec: spec(1, 1, T0, 600_000) }).unwrap();
-    for n in 0..300 {
+    // go on until a compaction is the very last write, so the reopened log has only what the
+    // compaction wrote: then the counter can come from nothing but the base record
+    let mut n = 0;
+    let mut upto = 3;
+    loop {
+        // every step writes two records; a one-record write now and then moves the point where
+        // the log compacts, so that it can fall on a settle
+        if n % 7 == 0 {
+            upto += 1;
+            log.receive(vec![], Some(upto), T0).unwrap();
+        }
         let seq = log.log_action(T0 + n, |seq| SpecAction::Report { id: RequestId { client: REPORTER, seq }, spec: spec(1, 1, T0, 600_000) }).unwrap();
+        // the settle must be the write that compacts: a compaction during log_action would copy
+        // that action into the new file, and replaying it would put the counter right by itself
+        let before = disk.bytes().len();
         log.settle(&[(seq, Settle::Confirmed)]).unwrap();
+        n += 1;
+        if n >= 300 && disk.bytes().len() < before {
+            break;
+        }
+        assert!(n < 1_000, "the log never compacted");
     }
     // 600 records without compaction would be far bigger than this
     assert!(disk.bytes().len() < 4_000, "the log was not compacted: {} bytes", disk.bytes().len());
     let again = OfflineLog::open(disk).unwrap();
     assert_eq!(again.next_seq(), log.next_seq());
     assert_eq!(again.unsettled().map(|l| l.seq).collect::<Vec<_>>(), vec![keep]);
-    assert_eq!((again.upto(), again.offline_since()), (3, Some(T0)));
+    assert_eq!((again.upto(), again.offline_since()), (upto, Some(T0)));
     assert_eq!(again.update(&key(&a)).map(|u| u.version), Some(3));
 }
 
