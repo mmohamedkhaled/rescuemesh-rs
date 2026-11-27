@@ -33,6 +33,14 @@ rm-dirbench [--nodes a:p,b:p,c:p] <command> [options]
   recover  --clients 1000 --node 2 --silence-ms 20000   a silenced copy until it matches its peers
   overhead --clients 0,100,1000,5000 --seconds 20 [--pids p1,p2,p3]   heartbeat messages, bytes, CPU
   claim    --clients 1000 --claims 200               a user client claims a free resource directly
+  push     --subscribers 10,100,1000 --changes 100 [--clients 1000] [--interval-ms 50] [--per-conn 50]
+           [--pids p1,p2,p3]                         a row changes; how long until each subscriber of
+                                                     its zone has it, and what each change costs a server
+                                                     (design log D140, D144)
+  expiry   --clients 1000 --seconds 60 [--during CMD --after CMD]
+                                                     clients that never stop: every expiry counted is a
+                                                     false one. CMD (sh -c) starts and ends a fault for
+                                                     the window, e.g. sim6.sh link u1 loss 10 / heal
 
 common: --runs R (default 5)  --heartbeat-ms MS (default 2000, as the nodes)  --out DIR (raw CSV)
         --seed S
@@ -115,12 +123,12 @@ impl Bench {
 fn population_row(id: ClientId, i: u64, rng: &mut SplitMix64) -> Row {
     let zone = rng.below(ZONES as u64) as ZoneId;
     if i % 10 == 9 {
-        return Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::bit(12), addr: String::new(), resources: Vec::new() };
+        return Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::bit(12), addr: String::new(), resources: Vec::new(), subscribed: vec![] };
     }
     // Counted among resource clients only, so every kind comes round equally often.
     let kind = ResourceKind::ALL[((i - (i + 1) / 10) % 10) as usize];
     let item = ResourceItem { item: 0, kind, quantity: 1 + rng.below(4) as u32, available: true };
-    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item] }
+    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item], subscribed: vec![] }
 }
 
 /// Mean and 95% interval across runs, as "12.3 ± 0.4".
@@ -266,7 +274,7 @@ async fn converge(b: &Bench, args: &Args) {
         let mut runs: Vec<[f64; 6]> = Vec::new();
         for run in 1..=b.runs {
             let id: ClientId = (0xC0u64 << 56) | ((run as u64) << 40) | (loss << 32) | (now_ms() & 0xFFFF_FFFF);
-            let row = Row { id, incarnation: 1, version: 1, role: Role::User, zone: 0, caps: Caps::NONE, addr: "probe".into(), resources: Vec::new() };
+            let row = Row { id, incarnation: 1, version: 1, role: Role::User, zone: 0, caps: Caps::NONE, addr: "probe".into(), resources: Vec::new(), subscribed: vec![] };
             let links = b.nodes.iter().map(|a| Client::connect(std::slice::from_ref(a), ClientConfig::default())).collect();
             let probe = Probe {
                 owner: Owner::new(row, now_ms(), b.heartbeat_ms),
@@ -531,6 +539,182 @@ async fn claim(b: &Bench, args: &Args) {
     b.drop_host(host).await;
 }
 
+// ---------------------------------------------------------------------------
+// push: a change, until every subscriber of its zone has it (design log D140, D144)
+// ---------------------------------------------------------------------------
+
+/// The zone every subscriber watches. A few background clients are in it too; they never change, so
+/// they only make the first list a little longer.
+const PUSH_ZONE: ZoneId = 7;
+
+async fn push(b: &Bench, args: &Args) {
+    let sizes: Vec<usize> = args.list("subscribers").iter().map(|x| x.parse().expect("subscribers")).collect();
+    let sizes = if sizes.is_empty() { vec![10, 100, 1_000] } else { sizes };
+    let changes: usize = args.num("changes", 100);
+    let interval = Duration::from_millis(args.num("interval-ms", 50));
+    let per_conn: usize = args.num::<usize>("per-conn", 50).max(1);
+    let pids = args.list("pids");
+    // A background table, as a running system would have, plus the one client that changes.
+    let background = b.host(args.num("clients", 1_000), 7).await;
+    let mover_host = ClientHost::start("127.0.0.1:0", None, b.servers(), HostConfig { heartbeat_ms: b.heartbeat_ms, ..HostConfig::default() }).await.expect("listener");
+    let mover: ClientId = (0x9Fu64 << 56) | (now_ms() & 0xFFFF_FFFF);
+    mover_host.add(Row { id: mover, incarnation: 1, version: 1, role: Role::User, zone: PUSH_ZONE, caps: Caps::bit(20), addr: "127.0.0.1:1".into(), resources: vec![], subscribed: vec![] });
+    println!("| subscribers | changes | p50 ms | p95 ms | p99 ms | last subscriber p50 ms | pushes per change per server | server CPU ms per change |");
+    println!("|---|---|---|---|---|---|---|---|");
+    for s in sizes {
+        // Subscriptions share client connections, `per_conn` to a client (each client has one
+        // connection to each server), so that thousands fit in one process.
+        let conns: Vec<Client> = (0..s.div_ceil(per_conn)).map(|_| b.servers()).collect();
+        let seen: Arc<Mutex<Vec<(u64, Instant)>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut tasks = Vec::new();
+        let mut subs = Vec::new();
+        for i in 0..s {
+            subs.push(conns[i / per_conn].dir_subscribe(rescuemesh::directory::Filter { zone: Some(PUSH_ZONE), ..Default::default() }));
+        }
+        // Every subscription listed by every server, and holding the mover's row.
+        let ready = Instant::now();
+        while subs.iter().any(|x| x.stats().lists < 3 || !x.rows().iter().any(|r| r.id == mover)) {
+            if ready.elapsed() > Duration::from_secs(60) {
+                eprintln!("not every subscription was listed within 60 s");
+                std::process::exit(1);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        for mut sub in subs {
+            let seen = seen.clone();
+            tasks.push(tokio::spawn(async move {
+                while let Some(ev) = sub.recv().await {
+                    if let rescuemesh::directory::watch::SubEvent::Up(r) = ev {
+                        if r.id == mover {
+                            seen.lock().unwrap().push((r.version, Instant::now()));
+                        }
+                    }
+                }
+            }));
+        }
+        let mut res: Vec<[f64; 6]> = Vec::new();
+        for run in 1..=b.runs {
+            seen.lock().unwrap().clear();
+            let (st0, c0) = { let st = b.statuses().await; let c = cpu_of(&st, &pids); (st, c) };
+            let mut sent: BTreeMap<u64, Instant> = BTreeMap::new();
+            for _ in 0..changes {
+                let at = Instant::now();
+                mover_host.change(mover, |r| r.caps = Caps(r.caps.0 ^ (1 << 21)));
+                sent.insert(mover_host.row(mover).expect("hosted").version, at);
+                tokio::time::sleep(interval).await;
+            }
+            // Let the last pushes arrive.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let (st1, c1) = { let st = b.statuses().await; let c = cpu_of(&st, &pids); (st, c) };
+            let got = seen.lock().unwrap().clone();
+            let mut lat = Vec::new();
+            let mut last: BTreeMap<u64, f64> = BTreeMap::new();
+            for (v, t) in &got {
+                if let Some(at) = sent.get(v) {
+                    let ms = t.duration_since(*at).as_secs_f64() * 1e3;
+                    lat.push(ms);
+                    let e = last.entry(*v).or_insert(0.0);
+                    *e = e.max(ms);
+                }
+            }
+            let delivered = lat.len();
+            let missing = changes * s - delivered.min(changes * s);
+            let lasts: Vec<f64> = last.values().copied().collect();
+            let pushes: Vec<f64> = st0.iter().zip(&st1).filter_map(|(a, z)| Some((z.as_ref()?.dir_notifies_sent - a.as_ref()?.dir_notifies_sent) as f64 / changes as f64)).collect();
+            let cpu: Vec<f64> = c0.iter().zip(&c1).map(|(a, z)| (z - a) * 1e3 / changes as f64).collect();
+            let (ls, ll) = (summarize(&lat), summarize(&lasts));
+            let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+            b.raw(
+                "push.csv",
+                "subscribers,run,changes,delivered,missing,p50_ms,p95_ms,p99_ms,max_ms,last_p50_ms,last_p99_ms,pushes_per_change_per_server,cpu_ms_per_change_per_server",
+                &format!("{s},{run},{changes},{delivered},{missing},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4}", ls.p50, ls.p95, ls.p99, ls.max, ll.p50, ll.p99, mean(&pushes), mean(&cpu)),
+            );
+            if missing > 0 {
+                eprintln!("run {run}: {missing} of {} deliveries missing", changes * s);
+            }
+            res.push([ls.p50, ls.p95, ls.p99, ll.p50, mean(&pushes), mean(&cpu)]);
+        }
+        let col = |i: usize| res.iter().map(|x| x[i]).collect::<Vec<f64>>();
+        println!("| {s} | {} x {changes} | {} | {} | {} | {} | {} | {} |", b.runs, pm(&col(0)), pm(&col(1)), pm(&col(2)), pm(&col(3)), pm(&col(4)), pm(&col(5)));
+        for t in tasks {
+            t.abort();
+        }
+        drop(conns);
+        // The servers end the subscriptions once the connections have closed (design log D144).
+        b.wait_copies("the subscriptions to end", |st| st.dir_subscribers == 0).await;
+    }
+    mover_host.shutdown();
+    b.drop_host(background).await;
+}
+
+// ---------------------------------------------------------------------------
+// expiry: clients that never stop, so every expiry is a false one (design log D80, D144)
+// ---------------------------------------------------------------------------
+
+async fn expiry(b: &Bench, args: &Args) {
+    let n: usize = args.num("clients", 1_000);
+    let seconds: f64 = args.num("seconds", 60.0);
+    let host = b.host(n, 8).await;
+    println!("| clients | seconds | false expiries per server | per server per minute | rows back per server | ms until every copy holds every client | runs that got there |");
+    println!("|---|---|---|---|---|---|---|");
+    let mut res: Vec<[f64; 4]> = Vec::new();
+    let mut agreed = 0;
+    // Shell commands run at the start and the end of each measured window: a fault on the clients'
+    // link, and its end. The status is read before the fault and after its end, so that the
+    // measurement itself does not cross the faulty link.
+    let (during, after) = (args.get("during").map(str::to_string), args.get("after").map(str::to_string));
+    let sh = |cmd: &Option<String>| {
+        if let Some(c) = cmd {
+            let ok = std::process::Command::new("sh").args(["-c", c]).status().map(|s| s.success()).unwrap_or(false);
+            if !ok {
+                eprintln!("command failed: {c}");
+                std::process::exit(1);
+            }
+        }
+    };
+    for run in 1..=b.runs {
+        let s0 = b.statuses().await;
+        sh(&during);
+        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+        sh(&after);
+        // From the end of the fault until every copy holds every client again, with the same rows: up
+        // to 120 s. A link that was lossy can stay silent for a while after it heals (TCP backs off).
+        let healed = Instant::now();
+        let mut s1 = b.statuses().await;
+        let all_back = |st: &[Option<NodeStatus>]| {
+            let up: Vec<&NodeStatus> = st.iter().flatten().collect();
+            up.len() == b.nodes.len() && up.iter().all(|s| s.dir_rows == n as u64 && s.dir_hash == up[0].dir_hash)
+        };
+        while !all_back(&s1) && healed.elapsed() < Duration::from_secs(120) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            s1 = b.statuses().await;
+        }
+        let agree = all_back(&s1);
+        let recover_ms = healed.elapsed().as_secs_f64() * 1e3;
+        let per: Vec<(f64, f64)> = s0.iter().zip(&s1).filter_map(|(a, z)| {
+            let (a, z) = (a.as_ref()?, z.as_ref()?);
+            Some(((z.dir.expired - a.dir.expired) as f64, (z.dir.added - a.dir.added) as f64))
+        }).collect();
+        let k = per.len().max(1) as f64;
+        let expired = per.iter().map(|x| x.0).sum::<f64>() / k;
+        let back = per.iter().map(|x| x.1).sum::<f64>() / k;
+        b.raw(
+            "expiry.csv",
+            "clients,run,seconds,false_expiries_per_server,rows_back_per_server,agree,recover_ms",
+            &format!("{n},{run},{seconds},{expired:.2},{back:.2},{},{recover_ms:.0}", agree as u8),
+        );
+        res.push([expired, expired / seconds * 60.0, back, recover_ms]);
+        agreed += agree as usize;
+        if !agree {
+            let rows: Vec<u64> = s1.iter().flatten().map(|s| s.dir_rows).collect();
+            eprintln!("run {run}: the copies still differ 120 s after the fault ended (rows {rows:?})");
+        }
+    }
+    let col = |i: usize| res.iter().map(|x| x[i]).collect::<Vec<f64>>();
+    println!("| {n} | {} x {seconds} | {} | {} | {} | {} | {agreed} of {} |", b.runs, pm(&col(0)), pm(&col(1)), pm(&col(2)), pm(&col(3)), b.runs);
+    b.drop_host(host).await;
+}
+
 #[tokio::main]
 async fn main() {
     let args = Args::from_env();
@@ -546,6 +730,8 @@ async fn main() {
         Some("recover") => recover(&b, &args).await,
         Some("overhead") => overhead(&b, &args).await,
         Some("claim") => claim(&b, &args).await,
+        Some("push") => push(&b, &args).await,
+        Some("expiry") => expiry(&b, &args).await,
         _ => {
             eprint!("{USAGE}");
             std::process::exit(2);

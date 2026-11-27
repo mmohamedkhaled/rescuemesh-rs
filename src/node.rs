@@ -32,9 +32,9 @@ use tokio::sync::mpsc;
 use crate::directory::claim::{ClaimRound, RoundConfig, RoundState};
 use crate::directory::msg::{ClaimMsg, Claimer, DirMsg, RefuseReason, ResourceRef};
 use crate::directory::net::ClaimNet;
-use crate::directory::{Applied, DirConfig, Directory, Notice};
+use crate::directory::{Applied, DirConfig, Directory, Notice, SubId};
 use crate::loadmon::LoadMon;
-use crate::net::{self, Chaos, MsgClass, NetStats, PeerNet, ReplyTx};
+use crate::net::{self, Chaos, ClientConn, MsgClass, NetStats, PeerNet, ReplyTx};
 use crate::paxos::storage::{Storage, WalStorage};
 use crate::paxos::{Apply, Out, Paxos, PaxosConfig, PaxosEvent, PaxosMsg};
 use crate::planner::{self, ResView, World, WorldView};
@@ -43,8 +43,19 @@ use crate::sm::StateMachine;
 use crate::types::*;
 use crate::util::{now_ms, now_us, Clock, FirstSeen, SplitMix64};
 
+mod changes;
 mod direct;
 mod trace;
+
+use changes::ChangeIndex;
+
+/// One client subscription to the directory (design log D140): the client's own number for it, and
+/// the connection its pushes go back on.
+struct ClientSub {
+    sid: u64,
+    reply: ReplyTx,
+    conn: Arc<ClientConn>,
+}
 use direct::{Confirmed, DReq};
 
 /// How often an unapplied command is sent again, and how many times.
@@ -67,6 +78,13 @@ const WAITER_TTL_MS: u64 = 120_000;
 const RANK_DELAY_MS: u64 = 100;
 /// How often the directory copy deletes rows whose clients have gone quiet.
 const DIR_EXPIRE_MS: u64 = 250;
+/// Most incidents in one `ChangesSince` answer (design log D142); the client continues from `upto`.
+const CHANGES_MAX: usize = 1_000;
+/// Rows and changes pushed to one client connection and not yet written to it, beyond which it gets no
+/// more until it reads (design log D145). The copy's own queue (`SUB_QUEUE`) holds the rest.
+const SUB_BACKLOG: usize = crate::directory::SUB_QUEUE;
+/// Rows looked at for subscription lists in one turn of the loop, about (design log D145).
+const LIST_BUDGET: usize = 50_000;
 /// Directory mode: the random wait before planning again after a refused claim.
 const REPLAN_BACKOFF_MS: (u64, u64) = (10, 60);
 
@@ -231,10 +249,12 @@ pub enum Event {
         micros: u64,
     },
     Shutdown,
-    /// A directory message from a client: its own row, or a query.
+    /// A directory message from a client: its own row, a query, or a subscription. `conn` is the
+    /// connection it came on (design log D145).
     Dir {
         msg: DirMsg,
         reply: ReplyTx,
+        conn: Arc<ClientConn>,
     },
     /// A resource's answer to one of this node's claims.
     Claim(ClaimMsg),
@@ -332,6 +352,9 @@ enum Delayed {
 
 #[derive(Default)]
 struct Counters {
+    dir_lists_sent: u64,
+    dir_notifies_sent: u64,
+    changes_answered: u64,
     jobs_done: u64,
     jobs_stale: u64,
     jobs_conflict: u64,
@@ -453,6 +476,17 @@ pub struct Node {
     /// This node's copy of the directory (design log D77), in memory only.
     dir: Directory,
     next_dir_expire: u64,
+    /// Clients' subscriptions to the directory, by the copy's own subscription number (design log D140).
+    client_subs: BTreeMap<SubId, ClientSub>,
+    /// The same, by connection and the client's number for it.
+    sub_index: HashMap<(u64, u64), SubId>,
+    /// Subscriptions owed a full list: new ones, and all of them after a silence.
+    subs_to_list: BTreeSet<SubId>,
+    /// Subscriptions with something to send that wait: their connection has a backlog, or the loop's
+    /// budget for lists is spent (design log D145).
+    subs_waiting: BTreeSet<SubId>,
+    /// Where each incident last changed in the log, on this node (design log D142).
+    changes: ChangeIndex,
     claim_net: ClaimNet,
     /// Directory mode: the claims of the plan this node is working on, per request.
     claiming: HashMap<RequestId, Claiming>,
@@ -604,9 +638,13 @@ impl Node {
         let (mut paxos, restore) = Paxos::new(pc, storage, clock.ms(), now_us());
         // A (re)started node is not caught up until it has heard from a peer.
         paxos.rejoin();
-        let sm = match restore {
-            Some((_, data)) => StateMachine::restore(&data),
-            None => StateMachine::new(&all),
+        let (sm, changes) = match restore {
+            Some((index, data)) => {
+                let sm = StateMachine::restore(&data);
+                let changes = ChangeIndex::from_snapshot(index, &sm);
+                (sm, changes)
+            }
+            None => (StateMachine::new(&all), ChangeIndex::default()),
         };
 
         let file = match &cfg.event_log {
@@ -673,6 +711,11 @@ impl Node {
             counters: Counters::default(),
             dir,
             next_dir_expire: now,
+            client_subs: BTreeMap::new(),
+            sub_index: HashMap::new(),
+            subs_to_list: BTreeSet::new(),
+            subs_waiting: BTreeSet::new(),
+            changes,
             claim_net,
             claiming: HashMap::new(),
             closed_rounds: Vec::new(),
@@ -912,7 +955,7 @@ impl Node {
                 self.paxos.on_synced(ticket, micros, &mut self.out);
             }
             Event::Shutdown => {}
-            Event::Dir { msg, reply } => self.on_dir(msg, &reply, now),
+            Event::Dir { msg, reply, conn } => self.on_dir(msg, &reply, &conn, now),
             Event::Claim(msg) => self.on_claim_answer(msg),
             Event::Take { request, worker, attempt, plan, reply } => {
                 // Every mode acknowledges; in cloud mode the log has decided already, so nothing changes.
@@ -1024,6 +1067,7 @@ impl Node {
         let e = match a {
             Apply::Snapshot(index, data) => {
                 self.sm = StateMachine::restore(&data);
+                self.changes = ChangeIndex::from_snapshot(index, &self.sm);
                 // In directory mode the log decides nothing about this node's rounds and claims (D90);
                 // in cloud mode a round's assignment may be in the snapshot.
                 if !self.direct() {
@@ -1041,6 +1085,9 @@ impl Node {
             CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } => Some(*request),
             _ => None,
         };
+        // A new command about a request (D143's release, for one) must be listed above to reach
+        // `changes_since` (design log D145).
+        self.changes.on_apply(e.index, traced_request, outcome == Outcome::Ok, matches!(e.cmd.kind, CmdKind::Gc { .. }), &self.sm);
         if let Some(request) = traced_request {
             crate::trace::event(request, "agreement.applied", || serde_json::json!({"node":self.id(),"index":e.index,"outcome":format!("{outcome:?}")}));
         }
@@ -1253,6 +1300,18 @@ impl Node {
                     return;
                 }
                 self.schedule(id, Delayed::Read(target, reply))
+            }
+            // Answered at once from this node's applied state, by every node that can (design log
+            // D142): one that is not caught up, is silent, or has applied less than the client already
+            // knows stays quiet, and the client takes another's answer.
+            ClientOp::ChangesSince { since, zones, limit } => {
+                if !self.ready || self.is_silent() || self.changes.applied() < since {
+                    return;
+                }
+                let limit = (limit as usize).clamp(1, CHANGES_MAX);
+                let (changes, upto, more) = self.changes.since(since, &zones, limit, &self.sm);
+                self.counters.changes_answered += 1;
+                self.send_reply(&reply, id, OpResult::Changes { changes, upto, more });
             }
         }
     }
@@ -1605,7 +1664,7 @@ impl Node {
     // The directory (design log D77)
     // -----------------------------------------------------------------------
 
-    fn on_dir(&mut self, msg: DirMsg, reply: &ReplyTx, now: u64) {
+    fn on_dir(&mut self, msg: DirMsg, reply: &ReplyTx, conn: &Arc<ClientConn>, now: u64) {
         match msg {
             DirMsg::Update(u) => {
                 if let Applied::Invalid(why) = self.dir.apply(&u, now) {
@@ -1629,8 +1688,110 @@ impl Node {
                 self.stats.add(MsgClass::DirOut, bincode::serialized_size(&answer).unwrap_or(0) as usize + 4);
                 let _ = reply.send(NodeReply::Dir(answer));
             }
+            DirMsg::Subscribe { sid, filter } => {
+                // The same `sid` again on the same connection: with the same filter it is a repeat and
+                // changes nothing; with another filter it replaces the old one and gets a fresh list.
+                // (After a reconnect the subscription arrives on a new connection and starts afresh.)
+                if let Some(&old) = self.sub_index.get(&(conn.id, sid)) {
+                    // The same subscription twice on one connection: a client queues it and also
+                    // re-sends it when its link connects (design log D144). Keep the first.
+                    if self.dir.filter_of(old) == Some(filter) {
+                        return;
+                    }
+                    self.end_sub(old);
+                }
+                let id = self.dir.subscribe(filter);
+                self.client_subs.insert(id, ClientSub { sid, reply: reply.clone(), conn: conn.clone() });
+                self.sub_index.insert((conn.id, sid), id);
+                self.subs_to_list.insert(id);
+            }
+            DirMsg::Unsubscribe { sid } => {
+                if let Some(&old) = self.sub_index.get(&(conn.id, sid)) {
+                    self.end_sub(old);
+                }
+            }
             // Messages between servers, or from a server to a client, are not taken from a client.
-            DirMsg::QueryResult { .. } | DirMsg::SnapshotReq | DirMsg::SnapshotReply(_) => {}
+            DirMsg::QueryResult { .. } | DirMsg::SnapshotReq | DirMsg::SnapshotReply(_) | DirMsg::Subscribed { .. } | DirMsg::Notify { .. } => {}
+        }
+        self.flush_subs(now);
+    }
+
+    /// Push what each client subscription has not seen yet (design log D140). A subscription first gets
+    /// the full list of matching rows, once this copy is settled; after that only changes. A copy that
+    /// lost track (the subscriber's queue overflowed) sends the full list again. Nothing goes out while
+    /// this server is silent or its copy is not settled: the changes wait in the queue, and a server that
+    /// was silent lists everything again (`end_silence`). A subscription whose connection has closed ends.
+    ///
+    /// Two bounds (design log D145):
+    /// - A connection that has not yet written `SUB_BACKLOG` rows and changes pushed to it gets no
+    ///   more. Its changes wait in the copy's queue (at most `SUB_QUEUE`); past that the queue
+    ///   overflows and it is listed again once it reads. So a client that stops reading costs a
+    ///   bounded amount of memory.
+    /// - Lists are paced: at most about `LIST_BUDGET` rows looked at per call. The others wait for the
+    ///   next tick (5 ms), so that listing every subscription after a silence does not stall the loop.
+    fn flush_subs(&mut self, now: u64) {
+        if self.client_subs.is_empty() || self.is_silent() || !self.dir.is_settled(now) {
+            return;
+        }
+        let me = self.id();
+        let mut due: BTreeSet<SubId> = self.dir.take_ready().into_iter().collect();
+        due.extend(self.subs_to_list.iter().copied());
+        due.append(&mut self.subs_waiting);
+        let mut closed = Vec::new();
+        let mut budget = LIST_BUDGET;
+        for id in due {
+            let Some(sub) = self.client_subs.get(&id) else { continue };
+            if sub.conn.dir_backlog() >= SUB_BACKLOG {
+                self.subs_waiting.insert(id);
+                continue;
+            }
+            let list = self.subs_to_list.contains(&id) || self.dir.overflowed(id);
+            if list && budget == 0 {
+                self.subs_waiting.insert(id);
+                continue;
+            }
+            let (changes, _) = self.dir.take(id);
+            let msg = if list {
+                let filter = self.dir.filter_of(id).unwrap_or_default();
+                let rows = self.dir.matching(&filter);
+                budget = budget.saturating_sub(self.dir.len() + rows.len());
+                self.counters.dir_lists_sent += 1;
+                DirMsg::Subscribed { sid: sub.sid, server: me, rows }
+            } else if changes.is_empty() {
+                continue;
+            } else {
+                self.counters.dir_notifies_sent += 1;
+                DirMsg::Notify { sid: sub.sid, server: me, changes }
+            };
+            self.stats.add(MsgClass::DirOut, bincode::serialized_size(&msg).unwrap_or(0) as usize + 4);
+            let reply = NodeReply::Dir(msg);
+            sub.conn.queued(&reply);
+            if sub.reply.send(reply).is_err() {
+                closed.push(id);
+            } else {
+                self.subs_to_list.remove(&id);
+            }
+        }
+        // Connections that closed without anything to send are found on the expiry timer (`tick`).
+        for id in closed {
+            self.end_sub(id);
+        }
+    }
+
+    fn end_sub(&mut self, id: SubId) {
+        if let Some(sub) = self.client_subs.remove(&id) {
+            self.sub_index.remove(&(sub.conn.id, sub.sid));
+        }
+        self.subs_to_list.remove(&id);
+        self.subs_waiting.remove(&id);
+        self.dir.unsubscribe(id);
+    }
+
+    /// End the subscriptions of connections whose client has gone, or has closed its side.
+    fn drop_closed_subs(&mut self) {
+        let closed: Vec<SubId> = self.client_subs.iter().filter(|(_, s)| s.conn.read_closed() || s.reply.is_closed()).map(|(id, _)| *id).collect();
+        for id in closed {
+            self.end_sub(id);
         }
     }
 
@@ -1641,7 +1802,7 @@ impl Node {
                 let taken = self.dir.restore(&snap, now);
                 self.log.write("dir_restored", serde_json::json!({ "from": from, "rows": snap.rows.len(), "taken": taken, "now_rows": self.dir.len() }));
             }
-            DirMsg::Update(_) | DirMsg::Query { .. } | DirMsg::QueryResult { .. } => {}
+            DirMsg::Update(_) | DirMsg::Query { .. } | DirMsg::QueryResult { .. } | DirMsg::Subscribe { .. } | DirMsg::Unsubscribe { .. } | DirMsg::Subscribed { .. } | DirMsg::Notify { .. } => {}
         }
     }
 
@@ -1877,6 +2038,9 @@ impl Node {
         // no work (directory mode) for one heartbeat; meanwhile it takes in the peers' tables
         // (design log D77, D83). Merging both is safe, since no key goes down.
         self.dir.mark_behind(now);
+        // Subscribers get the full list again once the copy is settled: the changes queued during the
+        // silence do not include those this server missed (design log D140).
+        self.subs_to_list.extend(self.client_subs.keys().copied());
         for (peer, _) in &self.cfg.peers {
             self.net.send(*peer, PeerMsg::Dir(DirMsg::SnapshotReq));
         }
@@ -1939,7 +2103,10 @@ impl Node {
         if now >= self.next_dir_expire {
             self.next_dir_expire = now + DIR_EXPIRE_MS;
             self.dir.expire(now);
+            self.drop_closed_subs();
         }
+        // Expiries, and subscriptions waiting for this copy to settle.
+        self.flush_subs(now);
         if !self.is_silent() {
             self.tick_claims(now);
         }
@@ -2228,6 +2395,10 @@ impl Node {
             suspected: self.suspected_list(),
             working: self.working_list(),
             record: self.cfg.record.as_str().into(),
+            dir_subscribers: self.client_subs.len() as u64,
+            dir_lists_sent: self.counters.dir_lists_sent,
+            dir_notifies_sent: self.counters.dir_notifies_sent,
+            changes_answered: self.counters.changes_answered,
         }
     }
 }
@@ -2466,7 +2637,7 @@ mod tests {
         let id = RequestId { client: 1, seq: 1 };
         let granted = ClaimMsg::Granted { item, request: id, attempt: 1, plan: 1, lease_ms: 1_000, version: 2 };
         assert!(is_urgent(Event::Claim(granted)), "its lease is already running at the resource");
-        assert!(!is_urgent(Event::Dir { msg: DirMsg::Query { qid: 1, query: crate::directory::msg::Query::Online }, reply: reply() }));
+        assert!(!is_urgent(Event::Dir { msg: DirMsg::Query { qid: 1, query: crate::directory::msg::Query::Online }, reply: reply(), conn: ClientConn::new() }));
         assert!(!is_urgent(Event::Peer(2, PeerMsg::Dir(DirMsg::SnapshotReq))));
     }
 
@@ -2485,10 +2656,168 @@ mod tests {
             let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
             let (mut node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
             let (tx, mut rx) = mpsc::unbounded_channel();
-            node.on_event(Event::Dir { msg: DirMsg::Query { qid: 7, query: Query::Online }, reply: tx });
+            node.on_event(Event::Dir { msg: DirMsg::Query { qid: 7, query: Query::Online }, reply: tx, conn: ClientConn::new() });
             assert_eq!(rx.try_recv().is_ok(), answers, "heartbeat {heartbeat_ms} ms");
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    // ----- client subscriptions (design log D140, D145) -----
+
+    /// A lone node whose directory copy settles `heartbeat_ms` after it starts.
+    fn dir_node(name: &str, heartbeat_ms: u64) -> (Node, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rm-node-{name}-{}", now_us()));
+        let mut cfg = NodeConfig::new(1, Vec::new(), dir.clone());
+        cfg.fsync = false;
+        cfg.dir_heartbeat_ms = heartbeat_ms;
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let (job_tx, _jobs) = std::sync::mpsc::channel();
+        let slow: Slowdown = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (node, _tasks) = Node::assemble(cfg, &events_tx, job_tx, slow, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())).unwrap();
+        (node, dir)
+    }
+
+    fn dir_user(id: u64, zone: ZoneId) -> crate::directory::msg::Row {
+        use crate::directory::msg::{Caps, Role, Row};
+        Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: "10.0.0.1:7000".into(), resources: vec![], subscribed: vec![] }
+    }
+
+    fn subscribe(sid: u64, zone: ZoneId, reply: ReplyTx) -> Event {
+        let filter = crate::directory::Filter { zone: Some(zone), ..Default::default() };
+        Event::Dir { msg: DirMsg::Subscribe { sid, filter }, reply, conn: ClientConn::new() }
+    }
+
+    fn is_list(r: Option<NodeReply>) -> Option<usize> {
+        match r {
+            Some(NodeReply::Dir(DirMsg::Subscribed { rows, .. })) => Some(rows.len()),
+            _ => None,
+        }
+    }
+
+    /// A copy that may be missing clients sends no list: the first one waits until it is settled (an
+    /// untested rule in the review of 2026-11-17).
+    #[tokio::test]
+    async fn a_subscription_is_listed_only_once_the_copy_is_settled() {
+        let (mut node, dir) = dir_node("sub-settle", 50);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        node.on_event(subscribe(1, 3, tx));
+        node.on_tick();
+        assert!(rx.try_recv().is_err(), "no list from a copy that is not settled");
+        std::thread::sleep(Duration::from_millis(60));
+        node.on_tick();
+        assert_eq!(is_list(rx.try_recv().ok()), Some(0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A silent server pushes nothing; when it returns it sends the full list, not the changes it
+    /// queued (an untested rule in the review of 2026-11-17).
+    #[tokio::test]
+    async fn a_silent_server_pushes_nothing_and_lists_again_when_it_returns() {
+        let (mut node, dir) = dir_node("sub-silent", 0);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        node.on_event(subscribe(1, 3, tx));
+        assert_eq!(is_list(rx.try_recv().ok()), Some(0));
+        node.begin_silence(60_000);
+        let now = node.clock.ms();
+        node.dir.apply(&crate::directory::msg::Update::Publish(dir_user(7, 3)), now);
+        node.flush_subs(now);
+        node.on_tick();
+        assert!(rx.try_recv().is_err(), "a silent server pushes nothing");
+        node.begin_silence(0);
+        node.on_tick();
+        node.on_tick();
+        assert_eq!(is_list(rx.try_recv().ok()), Some(1), "the full list after the silence");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A subscriber whose queue overflowed gets the full list, not the changes that are left (an
+    /// untested rule in the review of 2026-11-17).
+    #[tokio::test]
+    async fn a_subscriber_whose_queue_overflowed_gets_the_full_list() {
+        use crate::directory::SUB_QUEUE;
+        let (mut node, dir) = dir_node("sub-overflow", 0);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        node.on_event(subscribe(1, 3, tx));
+        assert_eq!(is_list(rx.try_recv().ok()), Some(0));
+        let now = node.clock.ms();
+        let n = SUB_QUEUE as u64 + 10;
+        for i in 0..n {
+            node.dir.apply(&crate::directory::msg::Update::Publish(dir_user(1_000 + i, 3)), now);
+        }
+        node.flush_subs(now);
+        assert_eq!(is_list(rx.try_recv().ok()), Some(n as usize));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Lists are paced (design log D145): after a silence a server owes every subscription a full list,
+    /// and sends only about `LIST_BUDGET` rows' worth per turn of its loop, the rest on later ticks.
+    #[tokio::test]
+    async fn lists_owed_after_a_silence_are_paced_over_ticks() {
+        let (mut node, dir) = dir_node("sub-paced", 0);
+        let now = node.clock.ms();
+        for i in 0..5_000u64 {
+            node.dir.apply(&crate::directory::msg::Update::Publish(dir_user(1 + i, 3)), now);
+        }
+        // Thirty subscriptions made during a silence are all owed a list when it ends.
+        node.begin_silence(60_000);
+        let mut rxs = Vec::new();
+        for sid in 0..30 {
+            let (tx, rx) = mpsc::unbounded_channel();
+            node.on_event(subscribe(sid, 3, tx));
+            rxs.push(rx);
+        }
+        node.begin_silence(0);
+        node.on_tick();
+        let lists = |rxs: &mut Vec<mpsc::UnboundedReceiver<NodeReply>>| rxs.iter_mut().filter_map(|rx| is_list(rx.try_recv().ok())).count();
+        // Each list here looks at 10,000 rows (the table and the list): five fit in one turn.
+        let first = lists(&mut rxs);
+        assert!((1..=6).contains(&first), "{first} of 30 lists in one turn of the loop");
+        for _ in 0..10 {
+            node.on_tick();
+        }
+        assert_eq!(first + lists(&mut rxs), 30, "every subscription is listed within a few ticks");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review of 2026-11-17, problem 9: a subscriber that reads nothing (its process is stopped, or its
+    /// network stalls) must not grow the server's memory without bound. Its pushes stop at a limit,
+    /// and it is listed again once it reads.
+    #[tokio::test]
+    async fn a_stalled_subscriber_costs_bounded_memory() {
+        use crate::directory::SUB_QUEUE;
+        let (mut node, dir) = dir_node("sub-stalled", 0);
+        let (tx, rx) = mpsc::unbounded_channel();
+        node.on_event(subscribe(1, 3, tx));
+        let (other, _other_rx) = mpsc::unbounded_channel();
+        for i in 0..30_000u64 {
+            node.on_event(Event::Dir { msg: DirMsg::Update(crate::directory::msg::Update::Publish(dir_user(10_000 + i, 3))), reply: other.clone(), conn: ClientConn::new() });
+        }
+        assert!(rx.len() <= SUB_QUEUE + 2, "{} messages queued for a subscriber that reads nothing", rx.len());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An installed snapshot rebuilds the change index: every incident in it counts as changed at the
+    /// snapshot's index (design log D142; an untested rule in the review of 2026-11-17).
+    #[tokio::test]
+    async fn an_installed_snapshot_rebuilds_the_change_index() {
+        let (mut node, _jobs, dir) = lone_node("snap-index", 1);
+        let mut sm = StateMachine::new(&[1, 2, 3]);
+        for seq in 1..=3 {
+            let incident = IncidentSpec { reporter: 1, category: Category::Medical, zone: 2, severity: 1, created_ms: 0, ttl_ms: 1_000_000 };
+            sm.apply(seq, &Command { origin: 1, seq: 0, ts_ms: 1_000, kind: CmdKind::Started { request: RequestId { client: 5, seq }, attempt: 1, worker: 2, incident } });
+        }
+        node.on_apply(Apply::Snapshot(7, Arc::new(sm.snapshot())));
+        node.ready = true;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        node.on_client(RequestId { client: 9, seq: 1 }, ClientOp::ChangesSince { since: 0, zones: vec![], limit: 100 }, tx);
+        match rx.try_recv() {
+            Ok(NodeReply::Response { result: OpResult::Changes { changes, upto, more }, .. }) => {
+                assert_eq!(changes.iter().map(|c| (c.incident.id.seq, c.changed_at)).collect::<Vec<_>>(), vec![(1, 7), (2, 7), (3, 7)]);
+                assert_eq!((upto, more), (7, false));
+            }
+            other => panic!("{other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Found by the recovery measurement (D83): a copy returning from a silence held only the rows
@@ -2510,7 +2839,7 @@ mod tests {
         node.on_tick();
         assert!(!node.is_silent());
         let (tx, mut rx) = mpsc::unbounded_channel();
-        node.on_event(Event::Dir { msg: DirMsg::Query { qid: 1, query: Query::Online }, reply: tx });
+        node.on_event(Event::Dir { msg: DirMsg::Query { qid: 1, query: Query::Online }, reply: tx, conn: ClientConn::new() });
         assert!(rx.try_recv().is_err(), "no answer right after the silence");
         let _ = std::fs::remove_dir_all(dir);
     }

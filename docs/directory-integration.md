@@ -68,4 +68,28 @@ client's `Take` decides; the log records `Started` and `Taken`. Section 1 descri
 
 - The measurements on the physical PCs. The quick runs on one laptop are in
   `docs/directory-measurements.md` (D83); `tools/dir_measure.sh` repeats them anywhere.
-- The dashboard does not show the directory.
+- The dashboard does not show the directory. *Since D144 it does: the panel "Directory: discovery and
+  presence".*
+
+## 5. Phase 2, student 5 (branch `p2-directory`, D140-D145)
+
+What changed, by file. How to use it is in `docs/directory-design.md`, section 9.
+
+| File | Change |
+|---|---|
+| `src/directory/msg.rs` | `Row::subscribed`, `Filter::listening`, `Query::Listening` (last); `Filter` and `Change` moved here; `DirMsg::Subscribe`, `Unsubscribe`, `Subscribed`, `Notify` (last) |
+| `src/directory/mod.rs` | Subscribers indexed by zone and listened zone; `matching`, `take_ready`, `overflowed`, `filter_of` |
+| `src/directory/watch.rs` (new) | The client's merged view of three servers' streams (D140; holders since D145) |
+| `src/directory/durable.rs` | Resource-owner checkpoint version 2 (`RMOWNR02`); version 1 still read |
+| `src/directory/net.rs` | `ClientHost::disconnect`, `reconnect`, `set_cut`, `ids`; a cut host answers no claims |
+| `src/node.rs` | Client subscriptions (`flush_subs`, with a backlog bound per connection and paced lists), `ChangesSince` answered from `node/changes.rs`, status fields |
+| `src/node/changes.rs` (new) | `ChangeIndex`: where each incident last changed in the log |
+| `src/net.rs` | `ClientConn`, a record shared by a client connection and the node; subscriptions pass the silent switch; the reply writer runs until its senders are gone |
+| `src/types.rs` | `ClientOp::ChangesSince`, `OpResult::Changes`, `IncidentChange`, `IncidentOutcome` (all last); `NodeStatus` subscription counters |
+| `src/client.rs` | `dir_subscribe` / `Subscription`, `changes_since`, `set_cut`; subscribing again on every connection; a closed link told to the views |
+| `src/bin/rm-ctl.rs`, `rm-load.rs`, `rm-dirbench.rs` | `dir subs`, `dir watch`, `dir query --listening`, `changes`; `--cut-at`, `--offline-at`; `push`, `expiry` |
+| `scripts/sim6.sh`, `scripts/ssh-cluster.sh` | `link` faults on one machine, with a heal timer cancelled by the next fault |
+| `dashboard/` | The directory panel, directory mode, resource clients |
+| `tests/directory.rs`, `tests/directory_roles.rs` (new) | 10 more end-to-end tests; one test per other Phase 2 role |
+| `tools/mutation_check.py` | The group `p2-directory`, 39 entries |
+| `tools/p2_dir_measure.sh` (new) | The first directory campaign on the emulated machines (D144) |

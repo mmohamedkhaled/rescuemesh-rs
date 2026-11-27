@@ -67,6 +67,7 @@ MUT = [
     ("src/directory/msg.rs", "if self.zone >= ZONES {", "if false && self.zone >= ZONES {", "rows_from_clients_are_checked", ["--lib"]),
     ("src/directory/claim.rs", "                self.stats.refused_held += 1;\n                return refuse(RefuseReason::Held, owner.row().version, now_ms.saturating_sub(h.since_ms));", "                self.stats.refused_held += 1;\n                let _ = h;", "claims_never_give_one_item", ["--lib"]),
     ("src/directory/claim.rs", "if attempt < seen.0 {", "if false && attempt < seen.0 {", "claims_never_give_one_item", ["--lib"]),
+    # Phase 2: client subscriptions, subscribed zones, changes since (design log D140-D142).
     ("src/directory/claim.rs", "h.request == request && h.attempt == attempt && h.claimer == claimer && plan >= h.plan", "h.request == request && h.claimer == claimer && plan >= h.plan", "claims_never_give_one_item", ["--lib"]),
     ("src/directory/claim.rs", "h.claimer == claimer && plan >= h.plan", "h.claimer == claimer", "claims_never_give_one_item", ["--lib"]),
     ("src/directory/claim.rs", "lease_ms: h.until_ms.saturating_sub(now_ms), version: h.version", "lease_ms: self.lease_ms, version: h.version", "claims_never_give_one_item", ["--lib"]),
@@ -78,7 +79,7 @@ MUT = [
     ("src/node.rs", "                if self.is_silent() || !self.dir.is_settled(now) {", "                if self.is_silent() {", "only_a_settled_copy_answers_queries", ["--lib"]),
     ("src/sm.rs", "            return Outcome::Stale;\n        }\n        // One owner and item per plan item", "        }\n        // One owner and item per plan item", "a_claimed_plan_is_accepted_for_the_current_attempt_only", ["--lib"]),
     ("src/node.rs", "        self.dir.mark_behind(now);\n", "", "a_copy_returning_from_a_silence_answers_no_query", ["--lib"]),
-    ("src/net.rs", "                    ClientMsg::Dir(msg) => {\n                        if silent.load(Ordering::Relaxed) {\n                            continue;\n                        }", "                    ClientMsg::Dir(msg) => {", "a_silenced_server_recovers_its_table", ["--test", "directory"]),
+    ("src/net.rs", "                        if silent.load(Ordering::Relaxed) && !subscription {\n                            continue;\n                        }", "", "a_silenced_server_recovers_its_table", ["--test", "directory"]),
     # Choosing the worker without the log (design log D84-D93).
     ("src/node/direct.rs", "        if old == Some(me) && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_none()) {", "        if false && old == Some(me) && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_none()) {", "a_cheaper_late_bid_stops", ["--lib"]),
     ("src/node/direct.rs", "        if old == Some(me) && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_none()) {", "        if false && old == Some(me) && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_none()) {", "late_bids_from_a_server_the_requests_reach_late", ["--test", "direct"]),
@@ -117,9 +118,63 @@ MUT = [
     ("src/loadmon.rs", "self.service_at_ms = now_ms;", "let _ = now_ms;", "a_finished_job_restarts_the_idle_wait", ["--lib"]),
     ("src/node.rs", "            self.mon.fade_idle_service(now);\n", "", "a_server_that_was_slow_gets_work_again", ["--test", "direct"]),
 ]
+# Student 5's work in Phase 2 (design log D140-D145): `python tools/mutation_check.py --group p2-directory`
+# runs every one of these, whatever file it is in.
+P2_DIRECTORY = [
+    # The merged view of three servers' streams (directory/watch.rs, D140, D145).
+    ("src/directory/watch.rs", "            if key > have.key() {", "            if key >= have.key() {", "the_same_change_from_three_servers", ["--lib"]),
+    ("src/directory/watch.rs", "if key < g.key || (g.retired && key == g.key) {", "if key < g.key {", "after_a_leave_only_a_higher_key", ["--lib"]),
+    ("src/directory/watch.rs", "        held.retain(|_, k| *k > key);", "        held.retain(|_, k| *k >= key);", "a_leave_is_final_even_after_another_servers_expiry", ["--lib"]),
+    ("src/directory/watch.rs", "if held.remove(&server).is_none() || !held.is_empty() {", "if held.remove(&server).is_none() {", "one_servers_expiry_does_not_hide_a_row_the_others_hold", ["--lib"]),
+    ("src/directory/watch.rs", "            self.retire(row.id, key, DownWhy::MovedOut, now_ms, out);\n            return;", "            return;", "an_older_version_does_not_come_back_after_a_newer_one_moved_out", ["--lib"]),
+    ("src/directory/watch.rs", "            self.retire(row.id, key, DownWhy::MovedOut, now_ms, out);\n            return;", "            return;", "a_zone_move_is_down", ["--lib"]),
+    ("src/directory/watch.rs", "            None => {\n                self.gone.insert(id, Gone { key, retired: true, until_ms });\n            }", "            None => {}", "a_leave_for_a_row_the_view_never_got_stops_a_late_copy", ["--lib"]),
+    ("src/directory/watch.rs", "        for id in ids {\n            self.let_go(server, id, DownWhy::Gone, now_ms, &mut out);", "        for id in ids {\n            let _ = id;", "a_row_only_a_lost_server_held_leaves_the_view", ["--lib"]),
+    ("src/directory/watch.rs", "        for id in dropped {\n            self.let_go(", "        for id in dropped.into_iter().take(0) {\n            self.let_go(", "a_list_replaces_what_its_server_holds_in_the_view", ["--lib"]),
+    ("src/directory/watch.rs", "self.gone.insert(id, Gone { key, retired: false, until_ms: now_ms + self.forget_ms });", "self.gone.insert(id, Gone { key, retired: true, until_ms: now_ms + self.forget_ms });", "an_expiry_is_down_once_and_the_same_key_brings_the_row_back", ["--lib"]),
+    ("src/directory/watch.rs", "        for id in dropped {\n            self.let_go(", "        for id in dropped.into_iter().take(0) {\n            self.let_go(", "the_view_matches_the_servers", ["--lib"]),
+    # Subscribed zones and the subscriber index (directory/msg.rs and mod.rs, D141, D145).
+    ("src/directory/msg.rs", "if self.subscribed[..i].contains(z) {", "if false {", "zone_subscribers_are_found", ["--test", "directory"]),
+    ("src/directory/mod.rs", "        for r in std::iter::once(row).chain(old) {", "        for r in std::iter::once(row) {", "a_change_reaches_exactly_the_subscribers_it_matches", ["--lib"]),
+    ("src/directory/mod.rs", "            for z in &r.subscribed {\n                if let Some(set) = self.by_listening.get(z) {", "            for z in r.subscribed.iter().take(0) {\n                if let Some(set) = self.by_listening.get(z) {", "a_change_reaches_exactly_the_subscribers_it_matches", ["--lib"]),
+    # The server side of subscriptions (node.rs, net.rs, D140, D144, D145).
+    ("src/node.rs", "        self.subs_to_list.extend(self.client_subs.keys().copied());", "", "after_a_silence_a_server_lists_again", ["--test", "directory"]),
+    ("src/node.rs", "if self.dir.filter_of(old) == Some(filter) {", "if false {", "a_subscriber_sees_a_join", ["--test", "directory"]),
+    ("src/node.rs", "if self.client_subs.is_empty() || self.is_silent() || !self.dir.is_settled(now) {", "if self.client_subs.is_empty() || self.is_silent() {", "a_subscription_is_listed_only_once_the_copy_is_settled", ["--lib"]),
+    ("src/node.rs", "if self.client_subs.is_empty() || self.is_silent() || !self.dir.is_settled(now) {", "if self.client_subs.is_empty() || !self.dir.is_settled(now) {", "a_silent_server_pushes_nothing_and_lists_again_when_it_returns", ["--lib"]),
+    ("src/node.rs", "let list = self.subs_to_list.contains(&id) || self.dir.overflowed(id);", "let list = self.subs_to_list.contains(&id);", "a_subscriber_whose_queue_overflowed_gets_the_full_list", ["--lib"]),
+    ("src/node.rs", "            if sub.conn.dir_backlog() >= SUB_BACKLOG {", "            if false {", "a_stalled_subscriber_costs_bounded_memory", ["--lib"]),
+    ("src/node.rs", "            if list && budget == 0 {", "            if false {", "lists_owed_after_a_silence_are_paced_over_ticks", ["--lib"]),
+    ("src/node.rs", "                self.changes = ChangeIndex::from_snapshot(index, &self.sm);\n                // In directory mode", "                // In directory mode", "an_installed_snapshot_rebuilds_the_change_index", ["--lib"]),
+    ("src/net.rs", "        let n = dir_weight(&first);", "        if conn.read_closed() { return; }\n        let n = dir_weight(&first);", "a_client_that_half_closes_its_connection_still_gets_every_reply", ["--test", "directory"]),
+    ("src/net.rs", "if silent.load(Ordering::Relaxed) && !subscription {", "if silent.load(Ordering::Relaxed) {", "a_subscription_made_while_a_server_is_silent_reaches_it_afterwards", ["--test", "directory"]),
+    ("src/net.rs", "    conn.close_read();\n}", "}", "a_client_that_goes_away", ["--test", "directory"]),
+    # The client side (client.rs, D140, D144, D145).
+    ("src/client.rs", "            for frame in inner.subscribe_frames() {", "            for frame in Vec::<Vec<u8>>::new() {", "a_subscription_is_sent_again", ["--lib"]),
+    ("src/client.rs", "        if was && !cut {", "        if false {", "a_cut_client_catches_up", ["--test", "directory"]),
+    ("src/client.rs", "            reader.abort();\n            inner.on_link_lost(index);\n        }", "            reader.abort();\n        }", "a_row_held_only_by_a_server_that_went_away_leaves_the_view", ["--lib"]),
+    ("src/client.rs", "                                inner.cut_dropped.fetch_add(1, Ordering::Relaxed);\n                                continue;", "                                inner.cut_dropped.fetch_add(1 + std::iter::from_fn(|| rx.try_recv().ok()).count() as u64, Ordering::Relaxed);\n                                continue;", "reconnecting_after_a_cut_always_subscribes_again", ["--lib"]),
+    ("src/client.rs", "            held.push(self.sid);\n            return;", "            return;", "a_subscription_dropped_while_cut_ends_on_every_server", ["--test", "directory"]),
+    ("src/client.rs", "            let _ = self.links[from].send(encode(&Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid }))));", "", "a_push_for_a_dropped_subscription_is_answered_with_unsubscribe", ["--lib"]),
+    # Client-side faults on the host (directory/net.rs, D144, D145).
+    ("src/directory/net.rs", "                h.stopped = false;\n                h.table.expire(&mut h.owner, now);", "                h.table.expire(&mut h.owner, now);", "a_disconnected_client_expires_and_returns", ["--test", "directory"]),
+    ("src/directory/net.rs", "                h.stopped = false;\n                h.table.expire(&mut h.owner, now);", "                h.stopped = false;", "a_reconnected_client_publishes_its_row_as_it_is_now", ["--lib"]),
+    ("src/directory/net.rs", "if self.storage_error.is_some() || self.cut {", "if self.storage_error.is_some() {", "a_cut_host_answers_no_claims", ["--lib"]),
+    # "Changes since" (node/changes.rs, D142, D145).
+    ("src/node/changes.rs", "if changes.len() >= limit && changes.last().is_some_and(|c| c.changed_at < at) {", "if changes.len() >= limit {", "none_is_split", ["--lib"]),
+    ("src/node/changes.rs", "Bound::Excluded((since, RequestId { client: u64::MAX, seq: u64::MAX }))", "Bound::Included((since, RequestId { client: 0, seq: 0 }))", "changes_since_an_index", ["--lib"]),
+    ("src/node/changes.rs", "if let Some(id) = request.filter(|_| changed) {", "if let Some(id) = request {", "a_duplicate_record_is_not_a_change", ["--lib"]),
+    ("src/node/changes.rs", "                self.planned.remove(&id);\n                self.set(id, index);", "                self.planned.remove(&id);", "a_plan_collected_while_its_incident_stays_is_a_change", ["--lib"]),
+    ("src/node/changes.rs", "            for id in &collected {\n                self.remove(id);\n            }", "            let _ = &collected;", "a_collected_incident_leaves_the_index", ["--lib"]),
+]
+MUT += P2_DIRECTORY
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.
-if len(sys.argv) > 1:
+# `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
+# entries).
+if sys.argv[1:2] == ["--group"]:
+    MUT = {"p2-directory": P2_DIRECTORY}[sys.argv[2]]
+elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"
 # A source file is changed in place while its test runs. If the machine stops in that moment the

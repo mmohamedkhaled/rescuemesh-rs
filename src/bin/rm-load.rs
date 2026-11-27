@@ -61,6 +61,13 @@ directory mode (the nodes run with --resources directory):
   --claims-listen ADDR where that listener binds (default 127.0.0.1:0)
   --claims-advertise ADDR  the address the servers reach it at (default: the bound address)
   --dir-heartbeat-ms MS    must match the nodes' (default 2000)
+client-side faults (design log D144; seconds after the warm-up; no root needed):
+  --cut-at S [--cut-ms MS]   cut every client of this process off from the servers (default 5000 ms):
+                       requests, heartbeats and pushes are lost both ways, the connections stay open
+  --offline-at S [--offline-ms MS] [--offline-share F]
+                       disconnect a share F (default 0.1) of the simulated directory clients for MS
+                       (default 10000): no heartbeats, no answers to claims; they return with their row
+  For a fault on a whole machine's link: scripts/sim6.sh link, scripts/ssh-cluster.sh link.
 ";
 
 #[derive(Clone)]
@@ -89,6 +96,17 @@ struct Params {
     chaos: (f64, f64),
     sample_ms: u64,
     dir: Option<DirLoad>,
+    /// Client-side faults (design log D144): every client of this process cut off at a second, for
+    /// a time; and a share of the simulated directory clients disconnected at a second, for a time.
+    cut: Option<(f64, u64)>,
+    offline: Option<(f64, u64, f64)>,
+}
+
+/// A client-side fault starting (`true`) or ending (`false`), design log D144.
+#[derive(Clone, Copy)]
+enum ClientFault {
+    Cut(bool),
+    Offline(bool),
 }
 
 /// Directory mode (design log D82): simulated clients in this process, behind one listener (D79).
@@ -387,11 +405,11 @@ async fn start_directory(p: &Params, d: &DirLoad, run_nonce: u64) -> ClientHost 
         let id = run_nonce | 0x8000_0000 | i as u64;
         let spec = gen_resource(&mut rng, id);
         let item = ResourceItem { item: 0, kind: spec.kind, quantity: spec.quantity, available: true };
-        rows.push(Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: spec.zone, caps: Caps::kind(spec.kind), addr: String::new(), resources: vec![item] });
+        rows.push(Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: spec.zone, caps: Caps::kind(spec.kind), addr: String::new(), resources: vec![item], subscribed: vec![] });
     }
     for u in 0..p.users {
         let zone = rng.below(ZONES as u64) as ZoneId;
-        rows.push(Row { id: run_nonce | u as u64, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new() });
+        rows.push(Row { id: run_nonce | u as u64, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new(), subscribed: vec![] });
     }
     const BATCHES: usize = 20;
     for chunk in rows.chunks(rows.len().div_ceil(BATCHES).max(1)) {
@@ -584,15 +602,69 @@ async fn run_once(p: &Params) -> RunSummary {
         injections.push((at, "users", 0, users as u64, 0));
     }
 
+    // Client-side faults (design log D144), done by this task at their times, so that they need no
+    // handle on the host from another task.
+    let mut client_faults: Vec<(Duration, ClientFault)> = Vec::new();
+    if let Some((at, ms)) = p.cut {
+        injections.push((at, "cut", 0, 0, ms));
+        let from = warmup + Duration::from_secs_f64(at);
+        client_faults.push((from, ClientFault::Cut(true)));
+        client_faults.push((from + Duration::from_millis(ms), ClientFault::Cut(false)));
+    }
+    let mut offline_ids = Vec::new();
+    if let (Some((at, ms, share)), Some(h)) = (p.offline, &host) {
+        // A share of the hosted clients, drawn from the run's seed.
+        offline_ids = h.ids().into_iter().filter(|id| rescuemesh::util::mix(id ^ p.seed ^ 0x0FF1) % 10_000 < (share * 10_000.0) as u64).collect();
+        injections.push((at, "offline", 0, offline_ids.len() as u64, ms));
+        let from = warmup + Duration::from_secs_f64(at);
+        client_faults.push((from, ClientFault::Offline(true)));
+        client_faults.push((from + Duration::from_millis(ms), ClientFault::Offline(false)));
+    }
+    client_faults.sort_by_key(|f| f.0);
+    let mut next_fault = 0;
+    let mut do_faults = |upto: Duration| {
+        while next_fault < client_faults.len() && client_faults[next_fault].0 <= upto {
+            match client_faults[next_fault].1 {
+                ClientFault::Cut(cut) => {
+                    for c in &clients {
+                        c.set_cut(cut);
+                    }
+                    if let Some(h) = &host {
+                        h.set_cut(cut);
+                    }
+                }
+                ClientFault::Offline(off) => {
+                    if let Some(h) = &host {
+                        for id in &offline_ids {
+                            if off {
+                                h.disconnect(*id);
+                            } else {
+                                h.reconnect(*id);
+                            }
+                        }
+                    }
+                }
+            }
+            next_fault += 1;
+        }
+    };
+
     if p.requests.is_some() {
         // Stop when the users have used the budget (or after a generous time limit).
         let limit = warmup + Duration::from_secs_f64(p.duration_s.max(600.0));
         while t0.elapsed() < limit && tasks.iter().any(|t| !t.is_finished()) {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            do_faults(t0.elapsed());
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     } else {
-        tokio::time::sleep(warmup + Duration::from_secs_f64(p.duration_s)).await;
+        let end = warmup + Duration::from_secs_f64(p.duration_s);
+        while t0.elapsed() < end {
+            do_faults(t0.elapsed());
+            tokio::time::sleep(Duration::from_millis(20).min(end.saturating_sub(t0.elapsed()))).await;
+        }
     }
+    // A fault still in place at the end is ended, so the run leaves every client connected.
+    do_faults(Duration::MAX);
     let measured_s = t0.elapsed().as_secs_f64() - p.warmup_s;
     stop.store(true, Ordering::Relaxed);
     let mut records = Vec::new();
@@ -776,6 +848,11 @@ async fn run_once(p: &Params) -> RunSummary {
             claims(&|c| c.not_accepted),
             claims(&|c| c.late_acceptances)
         ));
+        if p.cut.is_some() || p.offline.is_some() {
+            let dropped: u64 = clients.iter().map(|c| c.cut_dropped()).sum::<u64>() + host.cut_dropped();
+            let line = format!("; client faults: {} frames dropped while cut, {} clients disconnected", dropped, offline_ids.len());
+            s.directory.as_mut().expect("set above").push_str(&line);
+        }
         host.shutdown();
     }
 
@@ -1085,6 +1162,14 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
         ramp,
         chaos: (args.num::<f64>("chaos-drop", 0.0).clamp(0.0, 100.0), args.num::<f64>("chaos-dup", 0.0).clamp(0.0, 100.0)),
         sample_ms: args.num("sample-ms", 0),
+        cut: args.get("cut-at").map(|at| (at.parse().expect("cut-at"), args.num("cut-ms", 5_000u64))),
+        offline: args.get("offline-at").map(|at| {
+            if dir.is_none() {
+                eprintln!("--offline-at needs directory mode (--resource-clients N)");
+                std::process::exit(2);
+            }
+            (at.parse().expect("offline-at"), args.num("offline-ms", 10_000u64), args.num::<f64>("offline-share", 0.1).clamp(0.0, 1.0))
+        }),
         dir,
     }
 }

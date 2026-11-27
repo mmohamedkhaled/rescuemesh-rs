@@ -14,13 +14,13 @@ use crate::util::SplitMix64;
 const SEEDS: u64 = 200;
 
 fn user_row(id: ClientId, zone: ZoneId) -> Row {
-    Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: format!("10.0.0.9:{}", 8_000 + id), resources: Vec::new() }
+    Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: format!("10.0.0.9:{}", 8_000 + id), resources: Vec::new(), subscribed: vec![] }
 }
 
 fn resource_row(id: ClientId, zone: ZoneId, kinds: &[ResourceKind]) -> Row {
     let resources = kinds.iter().enumerate().map(|(i, k)| ResourceItem { item: i as u32 + 1, kind: *k, quantity: 1, available: true }).collect();
     let caps = kinds.iter().fold(Caps::NONE, |c, k| c.with(Caps::kind(*k)));
-    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps, addr: "10.0.0.8:9000".into(), resources }
+    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps, addr: "10.0.0.8:9000".into(), resources, subscribed: vec![] }
 }
 
 fn keyed(row: &Row, incarnation: u64, version: u64) -> Update {
@@ -385,8 +385,8 @@ fn an_update_older_than_a_leave_does_not_bring_the_row_back() {
 #[test]
 fn a_zone_move_shows_in_queries_and_to_subscribers() {
     let mut d = Directory::new(DirConfig::default(), 0);
-    let (zone3, zone4) = (d.subscribe(Filter { zone: Some(3), caps: Caps::NONE }), d.subscribe(Filter { zone: Some(4), caps: Caps::NONE }));
-    let pumps = d.subscribe(Filter { zone: None, caps: Caps::kind(ResourceKind::Pump) });
+    let (zone3, zone4) = (d.subscribe(Filter { zone: Some(3), caps: Caps::NONE, listening: None }), d.subscribe(Filter { zone: Some(4), caps: Caps::NONE, listening: None }));
+    let pumps = d.subscribe(Filter { zone: None, caps: Caps::kind(ResourceKind::Pump), listening: None });
     let row = resource_row(7, 3, &[ResourceKind::Pump]);
     d.apply(&keyed(&row, 1, 5), 10);
     d.apply(&keyed(&Row { zone: 4, ..row.clone() }, 1, 6), 20);
@@ -400,6 +400,33 @@ fn a_zone_move_shows_in_queries_and_to_subscribers() {
     assert!(matches!(seen4.as_slice(), [Change::Changed { .. }]), "zone 4 sees only the move: {seen4:?}");
     assert_eq!(d.take(pumps).0.len(), 2);
     assert!(d.take(zone3).0.is_empty(), "each change is delivered once");
+}
+
+/// Subscribers are indexed by the zone their filter names, or the zone they listen to (design log
+/// D145): a change reaches every subscriber that matches the row before or after it, through moves and
+/// changes of the subscribed zones, and an ended subscription gets nothing.
+#[test]
+fn a_change_reaches_exactly_the_subscribers_it_matches() {
+    let mut d = Directory::new(DirConfig::default(), 0);
+    let zone3 = d.subscribe(Filter { zone: Some(3), ..Filter::default() });
+    let zone4 = d.subscribe(Filter { zone: Some(4), ..Filter::default() });
+    let listen5 = d.subscribe(Filter { listening: Some(5), ..Filter::default() });
+    let listen5_in_4 = d.subscribe(Filter { zone: Some(4), listening: Some(5), ..Filter::default() });
+    let everyone = d.subscribe(Filter::default());
+    let gone = d.subscribe(Filter { zone: Some(3), ..Filter::default() });
+    d.unsubscribe(gone);
+    let mut row = user_row(7, 3);
+    row.subscribed = vec![5];
+    d.apply(&keyed(&row, 1, 1), 10);
+    // Moves to zone 4 and stops listening to 5, in one change.
+    d.apply(&keyed(&Row { zone: 4, subscribed: vec![9], ..row.clone() }, 1, 2), 20);
+    let mut ready = d.take_ready();
+    ready.sort_unstable();
+    assert_eq!(ready, vec![zone3, zone4, listen5, everyone]);
+    let counts: Vec<usize> = [zone3, zone4, listen5, listen5_in_4, everyone, gone].iter().map(|s| d.take(*s).0.len()).collect();
+    // zone 3: the join and the move out; zone 4: the move in; listening to 5: the join and the change
+    // that ends it; zone 4 and listening to 5: neither version matches; everyone: both.
+    assert_eq!(counts, vec![2, 1, 2, 0, 2, 0]);
 }
 
 #[test]

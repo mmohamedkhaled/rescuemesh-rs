@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 
 use crate::node::Event;
 use crate::paxos::PaxosMsg;
+use crate::directory::msg::DirMsg;
 use crate::types::{ClientMsg, Frame, NetCounters, NodeId, NodeReply, PeerMsg};
 
 /// Largest frame accepted; a snapshot is the only large message.
@@ -31,6 +32,62 @@ const PEER_QUEUE: usize = 8_192;
 const RECONNECT_MS: u64 = 100;
 
 pub type ReplyTx = mpsc::UnboundedSender<NodeReply>;
+
+/// What a client connection's tasks and the node share about it (design log D145). The node gets it
+/// with each directory message, so that subscriptions can be tied to their connection.
+#[derive(Debug, Default)]
+pub struct ClientConn {
+    /// A number for this connection, unique in this process.
+    pub id: u64,
+    /// The client's side has closed: it will send nothing more, so its subscriptions end. Answers
+    /// still owed to it are written (a client may half-close after its last request).
+    read_closed: AtomicBool,
+    /// Rows and changes in directory pushes handed to this connection and not yet written to it.
+    dir_queued: AtomicUsize,
+}
+
+static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
+
+impl ClientConn {
+    pub fn new() -> Arc<ClientConn> {
+        Arc::new(ClientConn { id: NEXT_CONN.fetch_add(1, Ordering::Relaxed), ..ClientConn::default() })
+    }
+
+    pub fn read_closed(&self) -> bool {
+        self.read_closed.load(Ordering::Relaxed)
+    }
+
+    pub fn close_read(&self) {
+        self.read_closed.store(true, Ordering::Relaxed);
+    }
+
+    /// Rows and changes pushed to this connection that it has not written yet: a client that reads
+    /// slowly, or not at all, holds them here.
+    pub fn dir_backlog(&self) -> usize {
+        self.dir_queued.load(Ordering::Relaxed)
+    }
+
+    /// The node hands this connection a push of `dir_weight(reply)` rows or changes.
+    pub fn queued(&self, reply: &NodeReply) {
+        self.dir_queued.fetch_add(dir_weight(reply), Ordering::Relaxed);
+    }
+
+    /// `n` rows or changes (`dir_weight`) were written.
+    pub fn written(&self, n: usize) {
+        if n > 0 {
+            let _ = self.dir_queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |q| Some(q.saturating_sub(n)));
+        }
+    }
+}
+
+/// The size of a directory push, in rows or changes (at least 1); 0 for any other reply.
+pub fn dir_weight(reply: &NodeReply) -> usize {
+    match reply {
+        NodeReply::Dir(DirMsg::Subscribed { rows, .. }) => rows.len().max(1),
+        NodeReply::Dir(DirMsg::Notify { changes, .. }) => changes.len().max(1),
+        _ => 0,
+    }
+}
 
 pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Vec<u8>> {
     let len = r.read_u32().await? as usize;
@@ -266,6 +323,9 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
     // The reply path exists only for client connections; it is created on first use.
     let mut reply: Option<ReplyTx> = None;
     let mut wr = Some(wr);
+    // Marked when the client's side closes: the node then ends the client's directory subscriptions
+    // (design log D144, D145). The reply writer goes on until every answer owed is written.
+    let conn = ClientConn::new();
     loop {
         let Ok(bytes) = read_frame(&mut rd).await else { break };
         let Ok(frame) = bincode::deserialize::<Frame>(&bytes) else { break };
@@ -281,7 +341,7 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
             Frame::Client(msg) => {
                 let tx = reply.get_or_insert_with(|| {
                     let (tx, rx) = mpsc::unbounded_channel();
-                    tokio::spawn(reply_writer(wr.take().expect("writer unused"), rx));
+                    tokio::spawn(reply_writer(wr.take().expect("writer unused"), rx, conn.clone()));
                     tx
                 });
                 match msg {
@@ -295,13 +355,17 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
                         Event::Client { id, op, reply: tx.clone() }
                     }
                     // Directory traffic goes through the same switch, so a silent server's copy
-                    // misses updates as it would after a real failure (design log D77).
+                    // misses updates as it would after a real failure (design log D77). A
+                    // subscription is the exception: it is kept and served when the silence ends, as
+                    // it would be after a real failure, when the client reconnects and subscribes
+                    // again (D145). Otherwise one made during the silence never reached this server.
                     ClientMsg::Dir(msg) => {
-                        if silent.load(Ordering::Relaxed) {
+                        let subscription = matches!(msg, DirMsg::Subscribe { .. } | DirMsg::Unsubscribe { .. });
+                        if silent.load(Ordering::Relaxed) && !subscription {
                             continue;
                         }
                         stats.add(MsgClass::DirIn, bytes.len() + 4);
-                        Event::Dir { msg, reply: tx.clone() }
+                        Event::Dir { msg, reply: tx.clone(), conn: conn.clone() }
                     }
                     // The client's choice of plan (design log D84-). A silent server misses it, as it
                     // would after a real failure; the client re-sends until each server acknowledges.
@@ -331,18 +395,28 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
             break;
         }
     }
+    conn.close_read();
 }
 
-async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>) {
+/// Write the node's replies to one client connection. It ends when every sender is gone or a write
+/// fails, not when the client's side closes: a client may half-close after its last request and still
+/// read the answers (design log D145; before, 0-9 of 50 such answers arrived).
+async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>, conn: Arc<ClientConn>) {
     let mut w = BufWriter::new(wr);
     while let Some(first) = rx.recv().await {
         if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(first.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
-        if write_frame(&mut w, &encode(&Frame::Reply(first))).await.is_err() {
+        let n = dir_weight(&first);
+        let ok = write_frame(&mut w, &encode(&Frame::Reply(first))).await.is_ok();
+        conn.written(n);
+        if !ok {
             return;
         }
         while let Ok(more) = rx.try_recv() {
             if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(more.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
-            if write_frame(&mut w, &encode(&Frame::Reply(more))).await.is_err() {
+            let n = dir_weight(&more);
+            let ok = write_frame(&mut w, &encode(&Frame::Reply(more))).await.is_ok();
+            conn.written(n);
+            if !ok {
                 return;
             }
         }

@@ -1,5 +1,66 @@
 # Handover for the next Claude session
 
+**Update of 2026-11-17: Phase 2 is divided among six students.** The plan is in
+`docs/phase2-work-distribution.md`. It covers six roles, the shared contract (types) to agree by
+Nov 19, milestones up to Dec 5, a block of design-log numbers per student (D100-D159), and the
+branch rules. All of Phase 2 builds on the final Phase 1 build: the shared log, direct bidding and
+the directory with publish-subscribe. It uses directory mode only. On 2026-11-17 the branches
+`shared-log`, `pubsub-middleware`, `direct-bidding` and `physical-testing-flow-20261103` were
+already merged into `main`. `ipc-rpc-tests` (15 commits, D99) was not merged; it merges cleanly and
+is to be merged first. The local `main` on the `E:` checkout was fast-forwarded to `origin/main`
+(`a4ed442`).
+
+**Update of 2026-11-20: the review of `p2-directory` is fixed (D145), not yet committed.** The branch
+holds student 5's work in 9 commits after `a4ed442`. A review on 2026-11-17 found twelve problems
+(`docs/student5-work.md`, section 7). Each now has a test that failed before its fix, and the
+fixes are in the working tree, uncommitted:
+- the merged view counts the servers that hold each row;
+- a connection holds a bounded number of pushes;
+- a half-closed client gets its answers again;
+- subscriptions pass a server's silence;
+- cut clients unsubscribe and resubscribe reliably;
+- `changes_since` sees a collected plan, and ignores duplicate records.
+
+Also new:
+- `tests/directory_roles.rs`, which uses the API as students 1, 2, 3, 4 and 6 will;
+- the mutation group `python tools/mutation_check.py --group p2-directory` (39 entries).
+
+Found in Phase 1 code and left alone: a node drops a command it cannot get chosen within 6 s
+(`retry_pending`). With one server silent and another restarting, a background `Taken` record can be
+lost (D145; `docs/known-issues.md`, item 15).
+
+The API the other students build on is unchanged in shape by D145; four behaviours changed, and six
+additions are proposed but not decided (`docs/known-issues.md`, item 16). What each role can rely on,
+and how to work around what is missing, is in `docs/directory-design.md`, section 9 ("For the other
+roles").
+
+**Also on 2026-11-17: student 5's first part is built, on the local branch `p2-directory`
+(committed since).** It is what students 2 and 3 depend on:
+- client subscriptions to the directory (`Client::dir_subscribe`, `directory/watch.rs`, D140);
+- subscribed zones in the row and `Query::Listening` (D141), with resource-owner checkpoints moved to
+  version 2 and version 1 still read;
+- the "changes since" read (`Client::changes_since`, `node/changes.rs`, D142).
+
+The usage is in `docs/directory-design.md`, section 9.
+
+Later the same day (D144):
+- client-side fault injection at three levels (`Client::set_cut`, `ClientHost::disconnect`,
+  `sim6.sh`/`ssh-cluster.sh link`), and `rm-load --cut-at`/`--offline-at`;
+- `rm-ctl dir subs|watch` and `changes`;
+- the dashboard's directory panel;
+- two subscription fixes;
+- the first directory campaign on the emulated machines (`results/p2-dir/campaign1`, from
+  `tools/p2_dir_measure.sh`), which kept the heartbeat and expiry at 2,000 / 6,000 ms.
+
+The lab PCs are still to do. D143 records the user's choice of presumed
+abort for D92; that part is not built. The tests pass on Linux (`~/rm-p2`; `~/rm-p2-base` is a
+worktree of `a4ed442` for comparisons). On Windows they pass
+except `persistent_owner_restart_preserves_a_grant_even_with_shorter_new_leases`, which fails the
+same way on unchanged `a4ed442` (os error 33, a Windows file-lock error), so it is not caused by
+this work. Run `cargo test --release --no-fail-fast` on Windows: without it cargo stops at that
+failure and skips the end-to-end suites. The scripts and tools show as mode-only changes (100755 in git, which this Windows
+checkout cannot keep); they are not edits.
+
 **Update of 2026-11-02: the worker is chosen without the log (directory mode).** After a meeting on
 2026-11-01 the instructor asked that the cheapest bidder start planning at once, with no round
 through the log. The branch `direct-bidding` (on `pubsub-middleware`; design log D84-D94) does that in
@@ -88,14 +149,18 @@ The repository is `E:\rescuemesh-rs\rescuemesh-rs` (the outer `E:\rescuemesh-rs`
 | `src/bin/` | `rm-node`, `rm-load` (workload and experiment runner), `rm-ctl` (control) |
 | `scripts/` | `cluster.sh` (local), `sim6.sh` (emulated machines), `demo.sh`, `experiments.sh`, `plot.py` |
 | `tools/` | `campaign.sh`, `study.sh` (experiments on the emulated machines); `launch.sh` (sync, build, start one of them detached); `summ.py`, `study_summ.py`, `events.py` (summaries); `verify_run.py`, `selfcheck.sh`, `mutation_check.py` (checks, see `docs/verification.md`); `hunt2.sh`, `skew.sh` and small helpers used while debugging |
-| `tests/cluster.rs` | Thirteen end-to-end tests on three real nodes over loopback |
+| `tests/cluster.rs` | Seventeen end-to-end tests on three real nodes over loopback |
+| `tests/directory.rs`, `tests/direct.rs`, `tests/directory_roles.rs` | The directory and claims (16), directory mode without the log (5), and student 5's API used as the other Phase 2 roles will (5), each on three real nodes |
 | `src/baseline.rs` | Bully and ring elections from the survey, in simulation only (D56) |
 | `examples/` | Seven small programs (`quickstart`, `failover`, `worker_election`, `conflicting_claims`, `planner`, `raft_in_memory`, `election_baselines`); `examples/common/mod.rs` starts three peers in one process |
 | `results/` | Git-ignored. `sim-full/` holds the first emulated campaign (older code; see section 5) |
 
-Tests: 79 unit, 1 in `rm-ctl`, 7 in `rm-load`, 13 end-to-end. They pass on Windows and on Linux, release
-and debug. The end-to-end suite passed 40 release and 20 debug runs in a row on Windows after the flaky
-assertion was changed (D52). `tools/mutation_check.py`: 29 mutations.
+Tests on 2026-11-20 (`p2-directory` with the D145 fixes): 241 library, 8 `rm-audit-log`, 2 `rm-ctl`,
+2 `rm-dirbench`, 9 `rm-load`, 1 `rm-openloop`; end to end 17 cluster, 5 direct, 16 directory,
+5 directory_roles, 1 tracing. All pass on Linux. On Windows all pass except the os error 33 test
+(section at the top). `tools/mutation_check.py`: 138 mutations, all caught; `--group p2-directory`
+runs student 5's 39. (In October: 79 unit and 13 end-to-end tests; the end-to-end suite passed 40
+release and 20 debug runs in a row on Windows after the flaky assertion was changed, D52.)
 
 ## 3. How the system works, in one page
 
@@ -167,6 +232,14 @@ Traps that cost time in earlier sessions:
 9. Foreground tool calls time out at 10 minutes. Poll long jobs with `until grep -q done log; do sleep 30; done`.
 10. Log sync time bounds throughput and drifted between 2 ms and 8 ms on this disk. Compare runs
    only at similar `fsync_ms` (a column in `runs.csv`).
+11. The scripts are executable (100755) in git, and the Windows checkout on `E:` cannot keep that
+   bit, so `git status` lists them as modified with no content change. Because of this, `git stash
+   pop` refuses to run ("would be overwritten"). Use `git -c core.filemode=false stash pop`, which
+   worked on 2026-11-17. Better still, compare against another commit in a separate worktree
+   (`git worktree add --detach DIR COMMIT`) than by stashing.
+12. A measurement under heavy client-link loss must not read the servers' status over the faulty
+   link. TCP backs off, and the status calls time out together with the heartbeats being measured.
+   `rm-dirbench expiry --during/--after` puts the fault on only for the measured window (D144).
 
 ## 5. Phase 1: what is finished and what is not
 

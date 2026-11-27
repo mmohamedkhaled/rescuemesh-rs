@@ -19,10 +19,11 @@ Chromium workflows pass. Physical-machine and Phase 2 coverage remain outside th
 ## 1. Commands
 
 ```bash
-cargo test --release                 # 182 library, 5 rm-audit-log, 1 rm-ctl, 2 rm-dirbench, 7 rm-load, 14 + 4 + 6 end-to-end
+cargo test --release                 # 241 library, 8 rm-audit-log, 2 rm-ctl, 2 rm-dirbench, 9 rm-load, 1 rm-openloop; end to end 17 cluster, 5 direct, 16 directory, 5 directory_roles, 1 tracing (2026-11-20)
 cargo test                           # the same in a debug build: overflow checks are on
 cargo fmt --check                    # style (rustfmt.toml)
-python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (94, one to two hours; all caught on 2026-11-02)
+python tools/mutation_check.py       # removes each fix in turn; every one must be CAUGHT (138, about 1.5 hours; all caught on 2026-11-20)
+python tools/mutation_check.py --group p2-directory   # student 5's Phase 2 work, whatever file it is in (39; all caught on 2026-11-20)
 python tools/mutation_check.py src/node/direct.rs   # only directory mode without the log (15 mutations)
 python tools/mutation_check.py paxos # only the shared-log core (12 mutations)
 python tools/mutation_check.py src/directory/   # only the directory and claim cores (12 mutations)
@@ -182,6 +183,24 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | `rm-audit-log` counts the records and refuses a log with two different taken plans | `rm-audit-log` test `counts_directory_mode_records_and_refuses_two_taken_plans` |
 | The six demonstration scenarios work in directory mode | `scripts/demo-direct.sh`, run on one laptop on 2026-11-01 (by hand: its output is read, not asserted) |
 | Removing the log from the request path saves time; recording in the background costs little or much (option A against Off) | Measured on one laptop: `tools/direct_compare.sh`, `docs/direct-bidding-measurements.md` (D94) |
+
+### Phase 2: subscriptions, subscribed zones, "changes since" (D140-D145)
+
+| Claim | Check |
+|---|---|
+| The view merged from three servers equals the rows the servers hold, after any interleaving of joins, changes, moves, restarts, leaves, expiries, lost changes and lost servers; no key goes down | `directory::watch::tests::the_view_matches_the_servers_after_any_interleaving` (1,000 seeds) |
+| A row stays while any server holds it; a leave or a move out is final for its key; a lost server takes its holds with it | `one_servers_expiry_does_not_hide_a_row_the_others_hold`, `a_leave_is_final_even_after_another_servers_expiry`, `an_older_version_does_not_come_back_after_a_newer_one_moved_out`, `a_row_only_a_lost_server_held_leaves_the_view`; end to end through the client: `client::tests::a_row_held_only_by_a_server_that_went_away_leaves_the_view` |
+| Each change is one event, however many servers report it | `the_same_change_from_three_servers_is_one_event`; end to end: `a_subscriber_sees_a_join_a_move_and_a_leave_once_each` |
+| A server lists only once settled, pushes nothing while silent, lists again after a silence or an overflow, paces its lists, and holds at most 10,000 unsent rows and changes per connection | `node::tests::a_subscription_is_listed_only_once_the_copy_is_settled`, `a_silent_server_pushes_nothing_and_lists_again_when_it_returns`, `a_subscriber_whose_queue_overflowed_gets_the_full_list`, `lists_owed_after_a_silence_are_paced_over_ticks`, `a_stalled_subscriber_costs_bounded_memory` |
+| A change reaches exactly the subscribers it matches (zone index) | `directory::tests::a_change_reaches_exactly_the_subscribers_it_matches` |
+| A subscription reaches a server that was silent; it ends when the client's side closes, when it is dropped (also while cut), and a push for a dropped one is answered with `Unsubscribe` | `a_subscription_made_while_a_server_is_silent_reaches_it_afterwards`, `a_client_that_goes_away_loses_its_subscriptions_without_any_change`, `a_subscription_dropped_while_cut_ends_on_every_server`, `a_push_for_a_dropped_subscription_is_answered_with_unsubscribe` |
+| A client that half-closes still gets every answer | `a_client_that_half_closes_its_connection_still_gets_every_reply` |
+| `set_cut(false)` always subscribes again; a cut client catches up | `client::tests::reconnecting_after_a_cut_always_subscribes_again` (up to 1,000 tries), `a_cut_client_catches_up_when_it_reconnects` |
+| A cut host answers no claims; a reconnected client sends its row as it is now | `directory::net::tests::a_cut_host_answers_no_claims`, `a_reconnected_client_publishes_its_row_as_it_is_now`, `a_disconnected_client_expires_and_returns_with_the_same_key` |
+| "Changes since" misses no change, never splits an index, counts only accepted commands, sees a collected plan, prunes collected incidents, and is rebuilt by a snapshot | `node::changes::tests` (8 tests), `node::tests::an_installed_snapshot_rebuilds_the_change_index`; end to end: `a_returning_client_gets_the_incidents_that_changed_since_it_left` |
+| The API does what the other Phase 2 roles need | `tests/directory_roles.rs`, one test per role (1, 2, 3, 4, 6) |
+| A version 1 resource-owner checkpoint is still read | `durable::tests::a_version_1_checkpoint_is_still_read`; across builds, by hand on 2026-11-20 (D145) |
+| Each rule is shown to be caught when broken | `tools/mutation_check.py --group p2-directory` |
 
 ### Transport, client, tools
 

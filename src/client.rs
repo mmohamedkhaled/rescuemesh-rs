@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,8 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::directory::msg::{DirMsg, Query, Row, Update};
+use crate::directory::msg::{DirMsg, Filter, Query, Row, Update};
+use crate::directory::watch::{SubEvent, Watch, WatchStats};
 use crate::net::{encode, read_frame, write_frame};
 use crate::types::*;
 
@@ -110,6 +111,90 @@ struct Inner {
     not_taken: AtomicU64,
     take_resends: AtomicU64,
     take_unacked: AtomicU64,
+    /// Directory subscriptions, by the client's own number for each (design log D140).
+    subs: Mutex<HashMap<u64, SubEntry>>,
+    /// The clock the subscriptions' views run on.
+    epoch: Instant,
+    /// Fault injection (design log D144): while set, nothing is sent and everything received is
+    /// dropped, as if the client's network were cut. The connections stay open, as in a partition.
+    cut: AtomicBool,
+    pub(crate) cut_dropped: AtomicU64,
+    /// Taken by `set_cut` and by a `Subscription` being dropped, so that an `Unsubscribe` made while
+    /// cut is never lost: it is held here and sent when the client is reconnected (design log D145).
+    unsubscribed_while_cut: Mutex<Vec<u64>>,
+    /// The server at the other end of each link, learnt from its pushes, so that a closed connection
+    /// can be told to the subscriptions' views (`Watch::on_server_lost`, D145).
+    link_server: Mutex<Vec<Option<NodeId>>>,
+}
+
+/// One subscription: its merged view of the three servers' streams, and where its events go.
+struct SubEntry {
+    watch: Watch,
+    tx: mpsc::UnboundedSender<SubEvent>,
+}
+
+/// How long a subscription's view remembers a row that left it, so that a late copy from a slower
+/// server does not bring it back. At least the servers' `DirConfig::forget_ms`.
+const SUB_FORGET_MS: u64 = 30_000;
+
+/// A directory subscription (design log D140): the rows that match its filter, kept current by the
+/// servers' pushes, and an event for every change. It is made on all three servers; the copies of each
+/// change are merged into one view, so the application sees each change once. After a reconnect the
+/// client subscribes again by itself. Dropping it ends the subscription on every server.
+pub struct Subscription {
+    sid: u64,
+    rx: mpsc::UnboundedReceiver<SubEvent>,
+    inner: Arc<Inner>,
+}
+
+impl Subscription {
+    /// The next change, or `None` once the client is gone.
+    pub async fn recv(&mut self) -> Option<SubEvent> {
+        self.rx.recv().await
+    }
+
+    /// A change that has already arrived, without waiting.
+    pub fn try_recv(&mut self) -> Option<SubEvent> {
+        self.rx.try_recv().ok()
+    }
+
+    /// The rows the view holds now, by client ID.
+    pub fn rows(&self) -> Vec<Row> {
+        self.inner.subs.lock().unwrap().get(&self.sid).map_or_else(Vec::new, |e| e.watch.rows().cloned().collect())
+    }
+
+    /// Lists and changes received, duplicates among them, and events passed on.
+    pub fn stats(&self) -> WatchStats {
+        self.inner.subs.lock().unwrap().get(&self.sid).map_or_else(WatchStats::default, |e| e.watch.stats.clone())
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let mut held = self.inner.unsubscribed_while_cut.lock().unwrap();
+        self.inner.subs.lock().unwrap().remove(&self.sid);
+        if self.inner.cut.load(Ordering::SeqCst) {
+            // It would be lost now; `set_cut(false)` sends it (design log D145).
+            held.push(self.sid);
+            return;
+        }
+        drop(held);
+        let bytes = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid: self.sid })));
+        for l in &self.inner.links {
+            let _ = l.send(bytes.clone());
+        }
+    }
+}
+
+/// The answer to `changes_since`: every incident that changed after the index asked for (design log
+/// D142), from the first server that could answer.
+#[derive(Debug)]
+pub struct ChangesAnswer {
+    pub changes: Vec<IncidentChange>,
+    /// Ask again from here next time.
+    pub upto: Index,
+    pub replied_by: NodeId,
+    pub latency_us: u64,
 }
 
 #[derive(Clone)]
@@ -138,11 +223,53 @@ impl Client {
             not_taken: AtomicU64::new(0),
             take_resends: AtomicU64::new(0),
             take_unacked: AtomicU64::new(0),
+            subs: Mutex::new(HashMap::new()),
+            epoch: Instant::now(),
+            cut: AtomicBool::new(false),
+            cut_dropped: AtomicU64::new(0),
+            unsubscribed_while_cut: Mutex::new(Vec::new()),
+            link_server: Mutex::new(vec![None; addrs.len()]),
         });
         for (i, (addr, rx)) in addrs.iter().zip(rxs).enumerate() {
             tokio::spawn(link(i, addr.clone(), rx, inner.clone()));
         }
         Client { inner }
+    }
+
+    /// Cut this client off from every server, or reconnect it (design log D144). While cut, every frame
+    /// in either direction is dropped and the connections stay open, as in a network partition; the
+    /// middleware's retries go on, and are lost too. On reconnecting, every subscription is made again,
+    /// so each server sends its full list: the pushes made while cut were dropped. A subscription
+    /// dropped while cut is ended on the servers then (D145).
+    pub fn set_cut(&self, cut: bool) {
+        let mut held = self.inner.unsubscribed_while_cut.lock().unwrap();
+        let was = self.inner.cut.swap(cut, Ordering::SeqCst);
+        if was && !cut {
+            for sid in held.drain(..) {
+                let off = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid })));
+                for l in &self.inner.links {
+                    let _ = l.send(off.clone());
+                }
+            }
+            let subs: Vec<(u64, Filter)> = self.inner.subs.lock().unwrap().iter().map(|(sid, e)| (*sid, e.watch.filter())).collect();
+            for (sid, filter) in subs {
+                let off = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid })));
+                let on = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid, filter })));
+                for l in &self.inner.links {
+                    let _ = l.send(off.clone());
+                    let _ = l.send(on.clone());
+                }
+            }
+        }
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.inner.cut.load(Ordering::SeqCst)
+    }
+
+    /// Frames dropped in either direction while cut.
+    pub fn cut_dropped(&self) -> u64 {
+        self.inner.cut_dropped.load(Ordering::Relaxed)
     }
 
     /// Requests waiting for an answer.
@@ -172,7 +299,7 @@ impl Client {
 
     /// Perform one operation, retrying until an answer arrives or the deadline passes.
     pub async fn request(&self, id: RequestId, op: ClientOp) -> Result<Reply, ClientError> {
-        crate::trace::event(id, "middleware.request", || serde_json::json!({"operation":match &op { ClientOp::SubmitIncident(_) => "submit", ClientOp::OfferResource(_) => "offer", ClientOp::GetStatus(_) => "status" }}));
+        crate::trace::event(id, "middleware.request", || serde_json::json!({"operation":match &op { ClientOp::SubmitIncident(_) => "submit", ClientOp::OfferResource(_) => "offer", ClientOp::GetStatus(_) => "status", ClientOp::ChangesSince { .. } => "changes" }}));
         let bytes = encode(&Frame::Client(ClientMsg::Request { id, op }));
         // If the caller gives up (drops this future), the entry must not stay behind. Declared
         // before the channel, so the receiver is dropped first and the guard can tell it is gone.
@@ -243,6 +370,95 @@ impl Client {
                 }
             }
         }
+    }
+}
+
+impl Client {
+    /// Subscribe to the rows matching `filter` on every server (design log D140). The subscription's
+    /// view fills as the servers' lists arrive (a server sends one once its copy is settled); then
+    /// `recv` gives one event per change, however many servers report it.
+    pub fn dir_subscribe(&self, filter: Filter) -> Subscription {
+        let sid = self.inner.next_qid.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.inner.subs.lock().unwrap().insert(sid, SubEntry { watch: Watch::new(filter, SUB_FORGET_MS), tx });
+        let bytes = encode(&Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid, filter })));
+        for l in &self.inner.links {
+            let _ = l.send(bytes.clone());
+        }
+        Subscription { sid, rx, inner: self.inner.clone() }
+    }
+
+    /// Every incident in `zones` (all if empty) that changed in the shared log after index `since`
+    /// (design log D142): for a client catching up after being offline. Continues through as many
+    /// answers as it takes; each request uses a fresh ID made from `client` and `next_seq`.
+    pub async fn changes_since(&self, client: u64, next_seq: &AtomicU64, since: Index, zones: &[ZoneId]) -> Result<ChangesAnswer, ClientError> {
+        let started = Instant::now();
+        let mut changes = Vec::new();
+        let mut since = since;
+        let mut odd = 0;
+        loop {
+            let id = RequestId { client, seq: next_seq.fetch_add(1, Ordering::Relaxed) };
+            let reply = self.request(id, ClientOp::ChangesSince { since, zones: zones.to_vec(), limit: 1_000 }).await?;
+            let OpResult::Changes { changes: got, upto, more } = reply.result else {
+                // Another answer to this ID: `next_seq` gave an ID already used for something else.
+                odd += 1;
+                if odd >= 3 {
+                    return Err(ClientError::Timeout { retries: odd });
+                }
+                continue;
+            };
+            changes.extend(got);
+            since = upto;
+            if !more {
+                return Ok(ChangesAnswer { changes, upto, replied_by: reply.replied_by, latency_us: started.elapsed().as_micros() as u64 });
+            }
+        }
+    }
+}
+
+impl Inner {
+    /// A server's list or changes for subscription `sid`, merged into its view; the events go to the
+    /// application. A subscription whose `Subscription` was dropped is ended on that server.
+    fn on_sub_msg(&self, from: usize, sid: u64, server: NodeId, list: Option<&[Row]>, changes: &[crate::directory::Change]) {
+        let now_ms = self.epoch.elapsed().as_millis() as u64;
+        self.link_server.lock().unwrap()[from] = Some(server);
+        let mut subs = self.subs.lock().unwrap();
+        let Some(entry) = subs.get_mut(&sid) else {
+            drop(subs);
+            let _ = self.links[from].send(encode(&Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid }))));
+            return;
+        };
+        let events = match list {
+            Some(rows) => entry.watch.on_list(server, rows, now_ms),
+            None => entry.watch.on_changes(server, changes, now_ms),
+        };
+        for ev in events {
+            let _ = entry.tx.send(ev);
+        }
+    }
+
+    /// The connection on link `from` closed: the server at its other end no longer vouches for the rows
+    /// it pushed, so they leave each view unless another server holds them (design log D145). The
+    /// client subscribes again on its next connection, and that server's list puts them back.
+    fn on_link_lost(&self, from: usize) {
+        let Some(server) = self.link_server.lock().unwrap()[from] else { return };
+        let now_ms = self.epoch.elapsed().as_millis() as u64;
+        let mut subs = self.subs.lock().unwrap();
+        for entry in subs.values_mut() {
+            for ev in entry.watch.on_server_lost(server, now_ms) {
+                let _ = entry.tx.send(ev);
+            }
+        }
+    }
+
+    /// The `Subscribe` messages for every live subscription, to send on a link that has just connected:
+    /// the server on the other end has forgotten them with the old connection.
+    fn subscribe_frames(&self) -> Vec<Vec<u8>> {
+        // A cut client sends nothing; `set_cut(false)` subscribes again.
+        if self.cut.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        self.subs.lock().unwrap().iter().map(|(sid, e)| encode(&Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid: *sid, filter: e.watch.filter() })))).collect()
     }
 }
 
@@ -363,6 +579,10 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
             let reader_inner = inner.clone();
             let reader = tokio::spawn(async move {
                 while let Ok(bytes) = read_frame(&mut rd).await {
+                    if reader_inner.cut.load(Ordering::SeqCst) {
+                        reader_inner.cut_dropped.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
                     match bincode::deserialize::<Frame>(&bytes) {
                         Ok(Frame::Reply(NodeReply::Response { id, node, result })) => reader_inner.on_response(index, id, node, result),
                         Ok(Frame::Reply(NodeReply::TakeAck { request })) => {
@@ -379,27 +599,48 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                                 reader_inner.duplicates.fetch_add(1, Ordering::Relaxed);
                             }
                         },
+                        Ok(Frame::Reply(NodeReply::Dir(DirMsg::Subscribed { sid, server, rows }))) => reader_inner.on_sub_msg(index, sid, server, Some(&rows), &[]),
+                        Ok(Frame::Reply(NodeReply::Dir(DirMsg::Notify { sid, server, changes }))) => reader_inner.on_sub_msg(index, sid, server, None, &changes),
                         _ => {}
                     }
                 }
                 let _ = closed_tx.send(());
             });
             let mut w = BufWriter::new(wr);
+            // A new connection: the server forgot this client's subscriptions with the old one. A
+            // subscription also queued in `rx` arrives twice; the server keeps one (design log D140).
+            let mut resubscribed = true;
+            for frame in inner.subscribe_frames() {
+                resubscribed &= write_frame(&mut w, &frame).await.is_ok();
+            }
+            if !resubscribed || w.flush().await.is_err() {
+                reader.abort();
+                inner.on_link_lost(index);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
             'conn: loop {
                 tokio::select! {
                     msg = rx.recv() => {
                         let Some(first) = msg else { reader.abort(); return };
-                        if write_frame(&mut w, &first).await.is_err() {
-                            break;
-                        }
-                        crate::trace::encoded(&first, "tcp.client_buffered", || serde_json::json!({"peer":addr,"bytes":first.len()+4}));
-                        while let Ok(more) = rx.try_recv() {
-                            if write_frame(&mut w, &more).await.is_err() {
+                        // Coalesce whatever else is queued into one flush.
+                        let mut wrote = false;
+                        let mut next = Some(first);
+                        while let Some(frame) = next.take().or_else(|| rx.try_recv().ok()) {
+                            // Cut off (design log D144): what would have been sent is lost. Checked frame
+                            // by frame, so that the frames `set_cut(false)` queues after clearing the
+                            // switch are never dropped with those of the cut (D145).
+                            if inner.cut.load(Ordering::SeqCst) {
+                                inner.cut_dropped.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
+                            if write_frame(&mut w, &frame).await.is_err() {
                                 break 'conn;
                             }
-                            crate::trace::encoded(&more, "tcp.client_buffered", || serde_json::json!({"peer":addr,"bytes":more.len()+4}));
+                            wrote = true;
+                            crate::trace::encoded(&frame, "tcp.client_buffered", || serde_json::json!({"peer":addr,"bytes":frame.len()+4}));
                         }
-                        if w.flush().await.is_err() {
+                        if wrote && w.flush().await.is_err() {
                             break;
                         }
                     }
@@ -407,6 +648,7 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                 }
             }
             reader.abort();
+            inner.on_link_lost(index);
         }
         // Requests queued while the peer was unreachable are dropped here; their retry timers re-send them.
         while rx.try_recv().is_ok() {}
@@ -469,6 +711,178 @@ pub async fn status(addr: &str) -> Option<NodeStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that dies closes the client's connection with it; the client must subscribe again on
+    /// its new connection, and a server's list and changes reach the subscription (design log D140).
+    #[tokio::test]
+    async fn a_subscription_is_sent_again_on_a_new_connection() {
+        use crate::directory::msg::{Caps, Change, Role};
+        use crate::directory::watch::SubEvent;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let client = Client::connect(&[addr], ClientConfig::default());
+        let mut sub = client.dir_subscribe(Filter { zone: Some(3), ..Filter::default() });
+        let row = Row { id: 7, incarnation: 1, version: 1, role: Role::User, zone: 3, caps: Caps::NONE, addr: String::new(), resources: vec![], subscribed: vec![] };
+        async fn read_subscribe(stream: &mut TcpStream) -> (u64, Filter) {
+            loop {
+                let bytes = read_frame(stream).await.unwrap();
+                if let Ok(Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid, filter }))) = bincode::deserialize::<Frame>(&bytes) {
+                    return (sid, filter);
+                }
+            }
+        }
+        // The first server answers with a list, then dies.
+        let (mut first, _) = listener.accept().await.unwrap();
+        let (sid, filter) = read_subscribe(&mut first).await;
+        assert_eq!(filter.zone, Some(3));
+        write_frame(&mut first, &encode(&Frame::Reply(NodeReply::Dir(DirMsg::Subscribed { sid, server: 1, rows: vec![row.clone()] })))).await.unwrap();
+        first.flush().await.unwrap();
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), sub.recv()).await.unwrap(), Some(SubEvent::Up(row.clone())));
+        drop(first);
+        // The only server that held the row is gone: the row leaves the view (design log D145).
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(2), sub.recv()).await.unwrap(), Some(SubEvent::Down { id: 7, .. })));
+        // The client reconnects by itself and subscribes again, with the same number; the server
+        // lists first, then pushes changes.
+        let (mut second, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+        let (again, _) = tokio::time::timeout(Duration::from_secs(2), read_subscribe(&mut second)).await.unwrap();
+        assert_eq!(again, sid);
+        write_frame(&mut second, &encode(&Frame::Reply(NodeReply::Dir(DirMsg::Subscribed { sid, server: 1, rows: vec![row.clone()] })))).await.unwrap();
+        second.flush().await.unwrap();
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), sub.recv()).await.unwrap(), Some(SubEvent::Up(row.clone())));
+        let newer = Row { version: 2, ..row.clone() };
+        write_frame(&mut second, &encode(&Frame::Reply(NodeReply::Dir(DirMsg::Notify { sid, server: 1, changes: vec![Change::Changed { old: row, new: newer.clone() }] })))).await.unwrap();
+        second.flush().await.unwrap();
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), sub.recv()).await.unwrap(), Some(SubEvent::Up(newer)));
+        // Dropping the subscription tells the server.
+        drop(sub);
+        let unsubscribed = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let bytes = read_frame(&mut second).await.unwrap();
+                if let Ok(Frame::Client(ClientMsg::Dir(DirMsg::Unsubscribe { sid: s }))) = bincode::deserialize::<Frame>(&bytes) {
+                    return s;
+                }
+            }
+        });
+        assert_eq!(unsubscribed.await.unwrap(), sid);
+    }
+
+    fn sub_row(id: u64) -> Row {
+        use crate::directory::msg::{Caps, Role};
+        Row { id, incarnation: 1, version: 1, role: Role::User, zone: 3, caps: Caps::NONE, addr: String::new(), resources: vec![], subscribed: vec![] }
+    }
+
+    async fn send_reply(stream: &mut TcpStream, msg: DirMsg) {
+        write_frame(stream, &encode(&Frame::Reply(NodeReply::Dir(msg)))).await.unwrap();
+        stream.flush().await.unwrap();
+    }
+
+    /// Read frames until a directory message that `pick` accepts.
+    async fn read_dir<T>(stream: &mut TcpStream, pick: impl Fn(DirMsg) -> Option<T>) -> T {
+        loop {
+            let bytes = read_frame(stream).await.unwrap();
+            if let Ok(Frame::Client(ClientMsg::Dir(m))) = bincode::deserialize::<Frame>(&bytes) {
+                if let Some(t) = pick(m) {
+                    return t;
+                }
+            }
+        }
+    }
+
+    /// Review of 2026-11-17, problem 5: a row that only one server held must leave the view when that
+    /// server goes away for good, as it would have if the server had expired it.
+    #[tokio::test]
+    async fn a_row_held_only_by_a_server_that_went_away_leaves_the_view() {
+        use crate::directory::watch::{DownWhy, SubEvent};
+        let mut listeners = Vec::new();
+        for _ in 0..3 {
+            listeners.push(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+        }
+        let addrs: Vec<String> = listeners.iter().map(|l| l.local_addr().unwrap().to_string()).collect();
+        let client = Client::connect(&addrs, ClientConfig::default());
+        let mut sub = client.dir_subscribe(Filter { zone: Some(3), ..Filter::default() });
+        let mut streams = Vec::new();
+        for (i, l) in listeners.iter().enumerate() {
+            let (mut s, _) = l.accept().await.unwrap();
+            let sid = read_dir(&mut s, |m| if let DirMsg::Subscribe { sid, .. } = m { Some(sid) } else { None }).await;
+            let rows = if i == 0 { vec![sub_row(7)] } else { vec![] };
+            send_reply(&mut s, DirMsg::Subscribed { sid, server: i as NodeId + 1, rows }).await;
+            streams.push(s);
+        }
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), sub.recv()).await.unwrap(), Some(SubEvent::Up(sub_row(7))));
+        // Server 1 dies and does not come back.
+        drop(listeners.remove(0));
+        drop(streams.remove(0));
+        let ev = tokio::time::timeout(Duration::from_secs(3), sub.recv()).await.expect("the row left the view");
+        assert!(matches!(ev, Some(SubEvent::Down { id: 7, why: DownWhy::Gone, .. })), "{ev:?}");
+        assert!(sub.rows().is_empty());
+    }
+
+    /// A push for a subscription the application dropped is answered with `Unsubscribe`, so a server
+    /// that missed the first one stops pushing (an untested rule in the review of 2026-11-17).
+    #[tokio::test]
+    async fn a_push_for_a_dropped_subscription_is_answered_with_unsubscribe() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::connect(&[listener.local_addr().unwrap().to_string()], ClientConfig::default());
+        let (mut s, _) = listener.accept().await.unwrap();
+        send_reply(&mut s, DirMsg::Notify { sid: 42, server: 1, changes: vec![] }).await;
+        let sid = tokio::time::timeout(Duration::from_secs(2), read_dir(&mut s, |m| if let DirMsg::Unsubscribe { sid } = m { Some(sid) } else { None })).await.unwrap();
+        assert_eq!(sid, 42);
+        drop(client);
+    }
+
+    /// Review of 2026-11-17, problem 8: `set_cut(false)` must always send the subscription again, even
+    /// when the link's writer is dropping a flood of frames at that moment.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn reconnecting_after_a_cut_always_subscribes_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::connect(&[listener.local_addr().unwrap().to_string()], ClientConfig::default());
+        let _sub = client.dir_subscribe(Filter { zone: Some(3), ..Filter::default() });
+        let (mut s, _) = listener.accept().await.unwrap();
+        // The server reports every `Subscribe` it reads.
+        let (subs_tx, mut subs_rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok(bytes) = read_frame(&mut s).await {
+                if let Ok(Frame::Client(ClientMsg::Dir(DirMsg::Subscribe { sid, .. }))) = bincode::deserialize::<Frame>(&bytes) {
+                    let _ = subs_tx.send(sid);
+                }
+            }
+        });
+        assert!(tokio::time::timeout(Duration::from_secs(2), subs_rx.recv()).await.unwrap().is_some());
+        // Heartbeats flood the link the whole time.
+        let stop = Arc::new(AtomicBool::new(false));
+        let flood = {
+            let (client, stop) = (client.clone(), stop.clone());
+            tokio::spawn(async move {
+                let u = Update::Publish(sub_row(9));
+                // Paced so that the link keeps up when it is not cut: the test is about frames lost,
+                // not about frames delayed behind a backlog.
+                while !stop.load(Ordering::Relaxed) {
+                    for _ in 0..40 {
+                        client.dir_send(&u);
+                    }
+                    tokio::time::sleep(Duration::from_micros(100)).await;
+                }
+            })
+        };
+        let (mut lost, mut late, mut tries) = (0, 0, 0);
+        while tries < 1_000 && lost < 3 {
+            tries += 1;
+            client.set_cut(true);
+            tokio::time::sleep(Duration::from_micros(300)).await;
+            while subs_rx.try_recv().is_ok() {}
+            client.set_cut(false);
+            if tokio::time::timeout(Duration::from_secs(1), subs_rx.recv()).await.is_err() {
+                // Late (a loaded machine) or lost: a lost one never comes.
+                match tokio::time::timeout(Duration::from_secs(5), subs_rx.recv()).await {
+                    Ok(_) => late += 1,
+                    Err(_) => lost += 1,
+                }
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        let _ = flood.await;
+        assert_eq!(lost, 0, "set_cut(false) lost its own Subscribe {lost} times in {tries} ({late} late)");
+    }
 
     #[tokio::test]
     async fn a_request_the_caller_gives_up_on_leaves_nothing_behind() {

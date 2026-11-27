@@ -100,8 +100,12 @@ a client that was cut off for a while still sends the version it had, and that b
 
 **Expiry on each server's own clock.** "Last heard" is the time the update arrived, on that
 server's clock. No timestamps from other machines are compared (the same rule as design log D44).
-Defaults: heartbeat every 2,000 ms, expiry after 6,000 ms (three missed heartbeats). Both will be
-command-line flags of `rm-node` and the client, and both are to be measured.
+Defaults: heartbeat every 2,000 ms, expiry after 6,000 ms (three missed heartbeats); both are
+`rm-node` flags (`--dir-heartbeat-ms`, `--dir-expiry-ms`), and the clients must use the same
+heartbeat.
+- **Measured** (D144, emulated machines): with no false expiry at up to 5% loss on a client's link,
+  and the fewest at 15%, this was the most robust of three settings, so it stays.
+- **What it costs:** a client that leaves without a word is noticed after about 6 s.
 
 **Memory only.** The directory is soft state. Nothing is written to disk, so the rule "nothing is
 revealed before it is on disk" does not apply to it. After any restart, heartbeats rebuild the
@@ -136,8 +140,8 @@ resources, quantity 1 to 1,000, no item number twice.
 changed, expired, left) to subscribers in the same server process. A subscriber chooses a zone, a
 capability, or both. It receives a change if the row matches before or after it (so a zone-3
 subscriber sees a row leave zone 3). A subscriber that does not read keeps at most 10,000 changes.
-It is then told how many it missed, and should read a fresh query. Clients cannot subscribe yet;
-that is a later Phase 2 task.
+It is then told how many it missed, and should read a fresh query. Since 2026-11-17, clients can
+subscribe too: see section 9.
 
 ## 5. Claims: the resource decides
 
@@ -313,3 +317,164 @@ numbers are not on the slides; check them in the book before quoting one.
 | Replication, failure and mobility transparency | Ch. 1, slides 33-34 | A client sends to all three servers and uses any answer; a zone move is just a new version. |
 | NFS freshness interval; AFS callback promise | Ch. 12 (assigned) | NFS accepts a cached copy that is stale for a bounded time; AFS pushes changes to holders of a copy. The directory has a bounded staleness (one heartbeat) and pushes changes to subscribers. |
 | Ordered updates against highly available ("gossip") replication | Ch. 18 (not assigned) | The shared log orders assignments and plans; the directory takes the highly available side. |
+
+## 9. Phase 2: subscriptions, subscribed zones, and "changes since"
+
+Built on 2026-11-17 for the parts of Phase 2 that use the directory (design log D140-D142), and
+revised on 2026-11-20 after a review (D145). This section is for whoever builds dissemination
+(student 2) or offline support (student 3) on top of it. `tests/directory_roles.rs` shows each other
+role's use of it as a test.
+
+### Finding the peers of a zone
+
+A peer puts the zones it wants updates for in its row, `Row::subscribed`. It may name up to 16
+zones, none twice. Its address for direct messages is `Row::addr`.
+
+| To find | Use |
+|---|---|
+| Who listens to zone Z, once | `client.dir_query(Query::Listening(z))` |
+| Who is in zone Z | `Query::InZone(z)` |
+| Who has a capability, optionally in a zone | `Query::WithCaps { caps, zone }` |
+| Any of these, kept current | `client.dir_subscribe(filter)` with a `Filter { zone, caps, listening }` |
+
+### A subscription
+
+```rust,ignore
+let mut sub = client.dir_subscribe(Filter { listening: Some(5), ..Filter::default() });
+while let Some(ev) = sub.recv().await {
+    match ev {
+        SubEvent::Up(row) => { /* row.id listens to zone 5 now, at row.addr (new, or changed) */ }
+        SubEvent::Down { id, why, .. } => { /* id no longer does: Expired, Left, MovedOut or Gone */ }
+    }
+}
+// sub.rows() is the current view at any time; sub.stats() counts lists, duplicates, ups and downs.
+```
+
+How it works:
+- **Subscribing.** The client subscribes on all three servers.
+- **The first list.** Each server first sends every matching row, once its copy is settled.
+- **Then the changes.** After that, each server pushes every change right after the update that
+  caused it.
+- **Merging.** The client merges the three streams by `(incarnation, version)`, the same rule as the
+  copies (section 3), so each change becomes one event, however many servers report it.
+- **A row is in the view while at least one server holds it** (D145). The view records which servers
+  hold each row. One server's expiry, or a list without the row, only removes that server's hold.
+  The row leaves with its last holder. A leave or a move out of the filter is final for that version
+  and every older one, whichever server reports it first.
+- **A server that cannot vouch** for the changes it sent sends the full list again. That happens
+  after the subscriber fell behind (its queue overflowed), or after the server was silent. A list
+  replaces what that server holds in the view.
+- **A connection that closes** takes that server's holds with it: a row that only it held leaves the
+  view. After a reconnect the client subscribes again by itself, and the server's list puts them back.
+- **Dropping the subscription** ends it on every server, also when it is dropped while the client is
+  cut off (the `Unsubscribe` is sent when it is reconnected).
+
+| Time | Message | Event at the client |
+|---|---|---|
+| 0 ms | S1, S2, S3: `Subscribed`, empty | none |
+| 10 ms | U7 registers in zone 3; S1, S2, S3: `Notify Added(U7 v1)` | `Up(U7 v1)` once, 2 duplicates |
+| 500 ms | U7 moves to zone 4; S1, S2, S3: `Notify Changed(v1 to v2)` | `Down(U7, MovedOut)` once |
+| 9 s | U7 is cut off; S2 expires it first, S1 and S3 a little later | `Down(U7, Expired)` once, with the last of them |
+
+**Three opinions about one row.** Each server expires a row on its own clock, so the view keeps a row
+until the last server that held it lets it go: up to one 250 ms sweep, plus the spread of the last
+heartbeat's arrival, after the first. A row that any connected server holds is never missing from the
+view. The other side: a server that is silent with its connection still open keeps the rows only it
+holds until it lists again or the connection closes (D145).
+
+### What a returning client missed
+
+```rust,ignore
+let a = client.changes_since(my_id, &next_seq, last_index_i_knew, &zones).await?;
+for ch in a.changes { /* ch.incident, ch.changed_at, ch.outcome (worker, attempt, plan) */ }
+let last_index_i_knew = a.upto;
+```
+
+This returns every incident in `zones` (every zone if the list is empty) that changed in the shared
+log after the index the client knew, with the plan taken for it, if one was.
+- **Who answers.** The first server whose applied log has reached that index.
+- **What may come back.** An answer may include an incident that did not change (after a server
+  installed a snapshot), but never misses one that did.
+- **What counts as a change** (D145). A command about the incident that the log's state machine
+  accepted; a copy of a record already applied does not count, so `changed_at` does not move while the
+  incident does not change. A `Gc` that collects the plan's record, while the incident stays, is a
+  change: the incident comes back with no plan.
+- **Size.** About 1,000 incidents per answer. Incidents changed at one index are never split, so
+  after a snapshot one answer holds every incident. `changes_since` continues by itself.
+- **How fresh it is.** In directory mode the log records outcomes in the background, so an answer
+  can lag the servers by up to a second or two (D90, D94).
+- **Collected incidents.** An incident whose TTL has run out and that was collected is simply no
+  longer listed.
+
+### Limits
+
+- **Flow control, server side** (D145). A connection holds at most 10,000 rows and changes pushed
+  and not yet written. Past that its changes wait in the copy's queue (10,000 per subscription), which
+  overflows into a full list once the client reads again. Lists are paced: about 50,000 rows looked
+  at per turn of the server's loop.
+- **No flow control, client side.** The subscription's event channel is unbounded.
+- **Whole lists.** A list is sent whole.
+- **Rebuild together.** The row's encoding changed (`subscribed`), so servers, clients and resource
+  hosts must be built from the same commit. Resource-owner checkpoints written before the change
+  are still read.
+- **Push cost** (D144, emulated machines): p99 is 1.5 ms with 10 subscribers of a zone and 10 ms with
+  3,000. The cost is linear, about 3.3 µs of server CPU per push. It has not been measured on the lab
+  PCs yet.
+
+### For the other roles: what to rely on, and what is missing
+
+The API above is what the other students build on. The review fixes of 2026-11-20 (D145) did not
+rename or reshape any of it, but four behaviours changed:
+
+| Role | Changed behaviour |
+|---|---|
+| 2 (dissemination) | A row leaves a subscription's view only when the last server that held it lets it go. A `Down(Expired)` can come a fraction of a second later than the first server's expiry. |
+| 3 and 6 | A `Gc` that collects an incident's plan shows in `changes_since` as a newer `changed_at` with no plan. |
+| 6 (incident view) | A copy of a record already applied no longer moves `changed_at`. It moves only when the incident changes, so it can serve as the incident's version: a higher one wins. A server that installed a snapshot may give a higher `changed_at` for the same content. |
+| 4 (claims) | A host cut off with `ClientHost::set_cut` answers no claims. After `reconnect` a client sends its row as it is now. |
+
+Six additions are proposed but not built (`docs/student5-work.md`, section 8). Until the team decides,
+work around the gaps like this:
+
+| Need | Today |
+|---|---|
+| Know when a new subscription's view is complete | Wait until `sub.stats().lists` reaches the number of servers (3) |
+| Bound the memory of a slow application | Read `sub.recv()` promptly, or read `sub.rows()` and drain with `try_recv()` |
+| Avoid request-ID clashes in `changes_since` | Give it a client ID used for nothing else, with its own counter |
+| Know the log's current index | Call `changes_since` from the last `upto` you saved, and keep its `upto` |
+| Cut a client off from one server only | Nothing exact: silencing that server (`AdminReq::Silence`) cuts it off from every client, and `sim6.sh link` acts on a whole machine |
+| Learn that an incident was collected | Treat it as gone once its TTL (`created_ms + ttl_ms`) has passed; a read from `since = 0` lists every incident still kept |
+
+Each role's use of this API is a test in `tests/directory_roles.rs`.
+
+### Watching it, and cutting clients off (D144)
+
+| To | Use |
+|---|---|
+| See every change of a filter live, once each | `rm-ctl dir watch [--zone Z] [--kind K] [--listening Z] [--secs S]` |
+| See each server's subscriptions, lists, pushes and changes-since reads | `rm-ctl dir subs` |
+| Find a zone's subscribers on every copy | `rm-ctl dir query --listening Z` |
+| Read what changed in the log after an index | `rm-ctl changes --since N [--zone Z,...]` |
+| Cut one client process off (partition, no root needed) | `Client::set_cut(true/false)`; `rm-load --cut-at S --cut-ms MS` |
+| Take some simulated clients offline and back | `ClientHost::disconnect/reconnect`; `rm-load --offline-at S --offline-ms MS --offline-share F` |
+| Put a fault on one emulated machine's link | `sudo scripts/sim6.sh link u1 cut\|loss PCT\|delay MS\|heal [FOR_MS]` |
+| The same on a lab PC (needs passwordless sudo for `tc`) | `scripts/ssh-cluster.sh link client\|cloud N cut\|loss PCT\|delay MS\|heal [FOR_MS]` |
+| The dashboard's view | Overview, "Directory: discovery and presence"; directory mode and resource clients are set in Engine configuration and the client-group form |
+
+**What a cut means at each level:**
+- **`set_cut`:** the client process's connections stay open, and every frame in both directions is
+  dropped, as in a network partition. When the client is reconnected it subscribes again, so each
+  server lists it in full; nothing pushed meanwhile is lost to the view. A subscription dropped while
+  cut is ended then. `ClientHost::set_cut` also stops the host's answers to claims (D145).
+- **`disconnect`:** one simulated client stops its heartbeats and its answers to claims. The servers
+  expire it, and on `reconnect` it comes back with the same key (section 4). Leases that ran out
+  meanwhile end first, so the row it sends is its row as it is now (D145).
+- **`sim6.sh link`:** this acts on packets, so TCP hides short losses as delay. Under heavy loss,
+  TCP's backoff can keep a connection quiet for seconds after the link heals (D144).
+
+**A client that disappears.** A server ends a connection's subscriptions within 250 ms of the client's
+side closing, even if nothing changes (D144, D145). Answers still owed on that connection are written:
+a client may half-close after its last request.
+
+**Timed faults.** `sim6.sh link NS ... FOR_MS` and `ssh-cluster.sh link ... FOR_MS` heal by themselves.
+A later `link` command on the same machine cancels a heal still pending (D145).
