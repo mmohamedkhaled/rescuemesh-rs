@@ -89,6 +89,7 @@ pub(super) fn name(kind: &CmdKind) -> &'static str {
         CmdKind::CompleteClaimed { .. } => "CompleteClaimed",
         CmdKind::Started { .. } => "Started",
         CmdKind::Taken { .. } => "Taken",
+        CmdKind::Aborted { .. } => "Aborted",
     }
 }
 
@@ -97,6 +98,7 @@ pub(super) fn about(kind: &CmdKind) -> Option<(RequestId, &'static str)> {
     match kind {
         CmdKind::Started { request, .. } => Some((*request, "Started")),
         CmdKind::Taken { request, .. } => Some((*request, "Taken")),
+        CmdKind::Aborted { request, .. } => Some((*request, "Aborted")),
         CmdKind::CompleteClaimed { request, .. } => Some((*request, "CompleteClaimed")),
         CmdKind::Assign { request, .. } => Some((*request, "Assign")),
         CmdKind::Reassign { request, .. } => Some((*request, "Reassign")),

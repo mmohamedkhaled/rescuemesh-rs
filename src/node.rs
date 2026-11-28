@@ -180,6 +180,10 @@ pub struct NodeConfig {
     pub record: RecordMode,
     /// Keep a trace of every N-th request for the live view; 0: no trace (`node/trace.rs`).
     pub trace_every: u64,
+    /// Directory mode, presumed abort (design log D150): a plan sent to the client and not taken this
+    /// long after it was sent is given up, and its claims are released once the log accepts that. 0 never
+    /// gives one up (the build before D150: it is forgotten with its request after 120 s).
+    pub take_timeout_ms: u64,
 }
 
 impl NodeConfig {
@@ -203,6 +207,7 @@ impl NodeConfig {
             claim_margin_ms: 500,
             record: RecordMode::Background,
             trace_every: 0,
+            take_timeout_ms: 2_000,
         }
     }
 }
@@ -320,6 +325,15 @@ struct MyJob {
     /// Directory mode: the plan as sent to the client, once it has been sent, with the resources it holds
     /// (`claimed[i]` is `plan.items[i]`).
     sent: Option<(Plan, Vec<ResourceRef>)>,
+    /// When the plan was sent, on this node's clock (design log D150).
+    sent_at: u64,
+    /// Presumed abort (D150): no `Take` came in time and `Aborted` has been proposed; the claims are kept
+    /// until the log accepts it. `Take`s that arrive meanwhile wait here for the log's answer.
+    aborting: bool,
+    late_takes: Vec<ReplyTx>,
+    /// While aborting: a report that the client took this plan came, and `Taken` was proposed so that
+    /// the log decides between it and the abort.
+    take_proposed: bool,
 }
 
 /// Directory mode: one plan's claims, from the first claim until the log decides.
@@ -378,6 +392,13 @@ struct Counters {
     accept_conflicts: u64,
     takes: u64,
     not_taken_in: u64,
+    // Presumed abort (design log D150); see `NodeStatus`.
+    presumed_aborts: u64,
+    aborts_released: u64,
+    aborts_overruled: u64,
+    takes_refused: u64,
+    retries_after_abort: u64,
+    abort_release_ms: u64,
 }
 
 /// JSON-lines event log. Lines are handed to a writer thread: a file write can
@@ -502,6 +523,9 @@ pub struct Node {
     /// on its own clock), and which peers have said they are ready.
     dreqs: HashMap<RequestId, DReq>,
     confirmed: HashMap<RequestId, Confirmed>,
+    /// Plans given up by presumed abort that this server knows of without the log: its own with
+    /// `--record off` (design log D150), with when they were given up.
+    aborted_here: HashMap<RequestId, (BTreeSet<(u32, NodeId)>, u64)>,
     suspected: HashMap<NodeId, u64>,
     peer_ready: HashMap<NodeId, bool>,
     /// Peer messages sent by the directory-mode code, kept for the tests to read.
@@ -723,6 +747,7 @@ impl Node {
             claim_counters: ClaimCounters::default(),
             dreqs: HashMap::new(),
             confirmed: HashMap::new(),
+            aborted_here: HashMap::new(),
             suspected: HashMap::new(),
             peer_ready: HashMap::new(),
             #[cfg(test)]
@@ -958,20 +983,28 @@ impl Node {
             Event::Dir { msg, reply, conn } => self.on_dir(msg, &reply, &conn, now),
             Event::Claim(msg) => self.on_claim_answer(msg),
             Event::Take { request, worker, attempt, plan, reply } => {
-                // Every mode acknowledges; in cloud mode the log has decided already, so nothing changes.
                 self.counters.takes += 1;
-                self.stats.add(MsgClass::ClientOut, 0);
-                let _ = reply.send(NodeReply::TakeAck { request });
                 self.trace(request, TraceKind::TakeIn { worker, attempt });
                 if self.direct() {
-                    self.d_confirm(request, worker, attempt, plan, direct::Source::Client);
+                    // Acknowledged, refused, or (a plan being given up) answered once the log decides (D150).
+                    self.d_take(request, worker, attempt, plan, reply);
+                } else {
+                    // In cloud mode the log has decided already, so nothing changes.
+                    self.stats.add(MsgClass::ClientOut, 0);
+                    let _ = reply.send(NodeReply::TakeAck { request });
                 }
             }
             Event::NotTaken { request, worker, attempt, plan } => {
                 self.counters.not_taken_in += 1;
                 self.trace(request, TraceKind::NotTakenIn { worker, attempt });
                 if self.direct() {
-                    self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
+                    if self.d_is_aborted(request, attempt, worker) {
+                        // The client took a plan that was given up: this server's plan is not taken
+                        // either, and the request waits for the client's retry (D150).
+                        self.d_stop(request, "not_taken");
+                    } else {
+                        self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
+                    }
                 }
             }
         }
@@ -1082,7 +1115,7 @@ impl Node {
         let outcome = self.sm.apply(e.index, &e.cmd);
         self.trace_applied(e.index, e.cmd.origin, &e.cmd.kind);
         let traced_request = match &e.cmd.kind {
-            CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } => Some(*request),
+            CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } | CmdKind::Aborted { request, .. } => Some(*request),
             _ => None,
         };
         // A new command about a request (D143's release, for one) must be listed above to reach
@@ -1245,6 +1278,11 @@ impl Node {
                     self.d_confirm(*request, *worker, *attempt, plan.clone(), direct::Source::Log);
                 }
             }
+            CmdKind::Aborted { request, attempt, worker } => {
+                if self.direct() {
+                    self.d_on_aborted(*request, *attempt, *worker, outcome);
+                }
+            }
         }
     }
 
@@ -1346,6 +1384,8 @@ impl Node {
                 // chosen before the read arrived.
                 // Another server's copy of the record was applied first: nothing to do.
                 Delayed::Taken { .. } if self.sm.requests.get(&id).is_some_and(|r| r.done.is_some()) => {}
+                // The plan was given up and the log accepted that first (D150): it can no longer be taken.
+                Delayed::Taken { worker, attempt, .. } if self.sm.is_aborted(id, attempt, worker) => {}
                 Delayed::Taken { worker, attempt, plan } => {
                     self.submit(CmdKind::Taken { request: id, attempt, worker, plan, claimed: Vec::new() });
                 }
@@ -1581,7 +1621,7 @@ impl Node {
         let conflicts = prev.as_ref().map_or(0, |j| j.conflicts);
         let (plans, skip) = prev.map_or((0, BTreeSet::new()), |j| (j.plans, j.skip));
         let cancel = Arc::new(AtomicBool::new(false));
-        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None });
+        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None, sent_at: 0, aborting: false, late_takes: Vec::new(), take_proposed: false });
         crate::trace::event(request, "ipc.planner_queued", || serde_json::json!({"node":self.id(),"attempt":attempt,"queue_before":self.mon.queue.load(Ordering::Relaxed)}));
         self.mon.queue.fetch_add(1, Ordering::Relaxed);
         let _ = self.job_tx.send(Job { request, attempt, cancel });
@@ -2399,6 +2439,12 @@ impl Node {
             dir_lists_sent: self.counters.dir_lists_sent,
             dir_notifies_sent: self.counters.dir_notifies_sent,
             changes_answered: self.counters.changes_answered,
+            presumed_aborts: self.counters.presumed_aborts,
+            aborts_released: self.counters.aborts_released,
+            aborts_overruled: self.counters.aborts_overruled,
+            takes_refused: self.counters.takes_refused,
+            retries_after_abort: self.counters.retries_after_abort,
+            abort_release_ms: self.counters.abort_release_ms,
         }
     }
 }

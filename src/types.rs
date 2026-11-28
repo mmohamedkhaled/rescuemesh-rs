@@ -411,6 +411,16 @@ pub enum CmdKind {
         plan: Plan,
         claimed: Vec<ResourceRef>,
     },
+    /// Directory mode, presumed abort (design log D143, D150): `worker` gives up its plan for `attempt`
+    /// because the client's `Take` did not arrive in time. AbortIfNotTaken: accepted only if no plan of
+    /// the request has been taken. The first of `Taken` and `Aborted` for one plan wins; the worker
+    /// releases its claims only once its `Aborted` is accepted, so a `Take` that wins the race still
+    /// finds them held. An accepted abort leaves the request waiting for the client's retry.
+    Aborted {
+        request: RequestId,
+        attempt: u32,
+        worker: NodeId,
+    },
 }
 
 /// Result of applying one command to the state machine.
@@ -556,6 +566,15 @@ pub enum NodeReply {
     TakeAck {
         request: RequestId,
     },
+    /// The plan the client took for this request was given up by the cloud (presumed abort, design log
+    /// D150): its resources were released, and nothing records it as taken. The client asks again with
+    /// the same request ID for a new plan. Can come after a `TakeAck` from a server that had not yet
+    /// learnt of the abort.
+    TakeRefused {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -563,6 +582,9 @@ pub enum RequestState {
     Unknown,
     Assigned { worker: NodeId, attempt: u32 },
     Completed { worker: NodeId, attempt: u32 },
+    /// Directory mode: the newest plan was given up (presumed abort, design log D150); the request waits
+    /// for the client's retry.
+    Aborted { worker: NodeId, attempt: u32 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -854,6 +876,16 @@ pub struct NodeStatus {
     pub dir_notifies_sent: u64,
     /// `ChangesSince` reads answered (design log D142).
     pub changes_answered: u64,
+    /// Presumed abort (design log D150): plans this server gave up because no `Take` came within
+    /// `take_timeout_ms`; those the log accepted (claims released) and those a `Take` won in the log;
+    /// `Take`s answered with `TakeRefused`; client retries that started a new attempt after an abort;
+    /// and the time from sending a plan to releasing it, summed over the released ones.
+    pub presumed_aborts: u64,
+    pub aborts_released: u64,
+    pub aborts_overruled: u64,
+    pub takes_refused: u64,
+    pub retries_after_abort: u64,
+    pub abort_release_ms: u64,
 }
 
 #[cfg(test)]

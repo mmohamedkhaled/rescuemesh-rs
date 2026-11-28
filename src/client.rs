@@ -16,6 +16,11 @@
 //! A later plan with another worker or attempt is answered with `NotTaken`, naming the plan taken; a
 //! later copy of the taken plan (every server sends it in cloud mode) is just a duplicate.
 //!
+//! A plan that is not taken in time is given up by the cloud (presumed abort, design log D150). If the
+//! `Take` arrives after that, a server answers `TakeRefused`: the plan the application got is void, its
+//! resources were released, and the application asks again with the same request ID for a new plan.
+//! The refusals are counted (`takes_refused`) and handed to the application (`take_refusals`).
+//!
 //! Parallelization model: one `Client` owns one TCP connection per cloud peer
 //! and may be shared by any number of concurrent tasks (simulated users).
 //!
@@ -73,6 +78,9 @@ pub enum ClientError {
 struct Waiting {
     started: Instant,
     txs: Vec<oneshot::Sender<(NodeId, OpResult)>>,
+    /// Take the first plan (send `Take`). False only for `request_without_take`, which stands for a
+    /// client that crashes between receiving its plan and sending `Take` (design log D150).
+    take: bool,
 }
 
 type Pending = Mutex<HashMap<RequestId, Waiting>>;
@@ -84,6 +92,8 @@ struct Taken {
     plan: Plan,
     /// Which servers have acknowledged the `Take`, by link.
     acked: Vec<bool>,
+    /// A server answered `TakeRefused`: the plan was given up (design log D150). Nothing is re-sent.
+    refused: bool,
 }
 
 /// Directory queries waiting for their first answer, by query ID.
@@ -111,6 +121,10 @@ struct Inner {
     not_taken: AtomicU64,
     take_resends: AtomicU64,
     take_unacked: AtomicU64,
+    /// Plans taken and then refused by the cloud (presumed abort, design log D150), oldest first, until
+    /// the application reads them (`take_refusals`); and how many in all.
+    refusals: Mutex<Vec<(RequestId, NodeId, u32)>>,
+    takes_refused: AtomicU64,
     /// Directory subscriptions, by the client's own number for each (design log D140).
     subs: Mutex<HashMap<u64, SubEntry>>,
     /// The clock the subscriptions' views run on.
@@ -223,6 +237,8 @@ impl Client {
             not_taken: AtomicU64::new(0),
             take_resends: AtomicU64::new(0),
             take_unacked: AtomicU64::new(0),
+            refusals: Mutex::new(Vec::new()),
+            takes_refused: AtomicU64::new(0),
             subs: Mutex::new(HashMap::new()),
             epoch: Instant::now(),
             cut: AtomicBool::new(false),
@@ -297,8 +313,31 @@ impl Client {
         self.inner.take_unacked.load(Ordering::Relaxed)
     }
 
+    /// Plans the client took and the cloud then refused (`TakeRefused`, design log D150), as
+    /// `(request, worker, attempt)`, since the last call. Each such request should be asked again, with
+    /// the same ID, for a new plan.
+    pub fn take_refusals(&self) -> Vec<(RequestId, NodeId, u32)> {
+        std::mem::take(&mut *self.inner.refusals.lock().unwrap())
+    }
+
+    /// How many taken plans the cloud refused.
+    pub fn takes_refused(&self) -> u64 {
+        self.inner.takes_refused.load(Ordering::Relaxed)
+    }
+
+    /// As `request`, but a plan that comes back is not taken: no `Take` is sent, as if the client had
+    /// crashed between receiving its plan and taking it (design log D92, D150). For tests, the demo and
+    /// the workload. A later `request` with the same ID is the client's retry.
+    pub async fn request_without_take(&self, id: RequestId, op: ClientOp) -> Result<Reply, ClientError> {
+        self.request_with(id, op, false).await
+    }
+
     /// Perform one operation, retrying until an answer arrives or the deadline passes.
     pub async fn request(&self, id: RequestId, op: ClientOp) -> Result<Reply, ClientError> {
+        self.request_with(id, op, true).await
+    }
+
+    async fn request_with(&self, id: RequestId, op: ClientOp, take: bool) -> Result<Reply, ClientError> {
         crate::trace::event(id, "middleware.request", || serde_json::json!({"operation":match &op { ClientOp::SubmitIncident(_) => "submit", ClientOp::OfferResource(_) => "offer", ClientOp::GetStatus(_) => "status", ClientOp::ChangesSince { .. } => "changes" }}));
         let bytes = encode(&Frame::Client(ClientMsg::Request { id, op }));
         // If the caller gives up (drops this future), the entry must not stay behind. Declared
@@ -306,7 +345,12 @@ impl Client {
         let _forget = Forget { inner: &self.inner, id };
         let (tx, mut rx) = oneshot::channel();
         let started = Instant::now();
-        self.inner.pending.lock().unwrap().entry(id).or_insert_with(|| Waiting { started, txs: Vec::new() }).txs.push(tx);
+        {
+            let mut pending = self.inner.pending.lock().unwrap();
+            let w = pending.entry(id).or_insert_with(|| Waiting { started, txs: Vec::new(), take });
+            w.take |= take;
+            w.txs.push(tx);
+        }
         let mut timeout = self.inner.cfg.timeout_ms;
         let mut retries = 0;
         loop {
@@ -492,6 +536,17 @@ impl Drop for Forget<'_> {
 }
 
 impl Inner {
+    /// A server refused the plan taken for `request`: it was given up (presumed abort, design log D150).
+    /// Counted once per plan, and handed to the application; nothing more is re-sent for it.
+    fn on_take_refused(&self, request: RequestId, worker: NodeId, attempt: u32) {
+        crate::trace::event(request, "middleware.take_refused", || serde_json::json!({"worker":worker,"attempt":attempt}));
+        let mut taken = self.taken.lock().unwrap();
+        let Some(t) = taken.get_mut(&request).filter(|t| (t.worker, t.attempt) == (worker, attempt) && !t.refused) else { return };
+        t.refused = true;
+        self.takes_refused.fetch_add(1, Ordering::Relaxed);
+        self.refusals.lock().unwrap().push((request, worker, attempt));
+    }
+
     /// An answer to request `id` from the server on link `from`. The first answer goes to the callers;
     /// if it is a plan, it is taken: `Take` goes to every server before the callers get it.
     fn on_response(self: &Arc<Self>, from: usize, id: RequestId, node: NodeId, result: OpResult) {
@@ -499,10 +554,10 @@ impl Inner {
         let first = {
             let mut pending = self.pending.lock().unwrap();
             let waiting = pending.remove(&id);
-            if let (Some(w), OpResult::Plan { plan, worker, attempt }) = (&waiting, &result) {
+            if let (Some(w), OpResult::Plan { plan, worker, attempt }) = (waiting.as_ref().filter(|w| w.take), &result) {
                 // Recorded while the request is still marked as waiting, so that a second plan read on
                 // another link at the same moment finds it taken.
-                let rec = Taken { worker: *worker, attempt: *attempt, plan: plan.clone(), acked: vec![false; self.links.len()] };
+                let rec = Taken { worker: *worker, attempt: *attempt, plan: plan.clone(), acked: vec![false; self.links.len()], refused: false };
                 self.taken.lock().unwrap().insert(id, rec);
                 let deadline = w.started + Duration::from_millis(self.cfg.deadline_ms);
                 let take = encode(&Frame::Client(ClientMsg::Take { request: id, worker: *worker, attempt: *attempt, plan: plan.clone() }));
@@ -510,7 +565,7 @@ impl Inner {
                 for l in &self.links {
                     let _ = l.send(take.clone());
                 }
-                tokio::spawn(resend_takes(self.clone(), id, take, deadline));
+                tokio::spawn(resend_takes(self.clone(), id, (*worker, *attempt), take, deadline));
             }
             waiting
         };
@@ -524,8 +579,9 @@ impl Inner {
         // was taken; a copy of the taken plan is a duplicate.
         crate::trace::event(id, "middleware.late_reply", || serde_json::json!({"node":node}));
         let other = match &result {
+            // A plan that was refused (D150) names nothing: the application asks again.
             OpResult::Plan { worker, attempt, .. } => {
-                self.taken.lock().unwrap().get(&id).filter(|t| (t.worker, t.attempt) != (*worker, *attempt)).map(|t| (t.worker, t.attempt, t.plan.clone()))
+                self.taken.lock().unwrap().get(&id).filter(|t| !t.refused && (t.worker, t.attempt) != (*worker, *attempt)).map(|t| (t.worker, t.attempt, t.plan.clone()))
             }
             _ => None,
         };
@@ -544,14 +600,17 @@ impl Inner {
 /// Send `Take` again to every server that has not acknowledged it, with the request's backoff, until
 /// all have or the request's deadline passes; then keep the record until that deadline, to answer
 /// later plans with `NotTaken`.
-async fn resend_takes(inner: Arc<Inner>, id: RequestId, take: Vec<u8>, deadline: Instant) {
+async fn resend_takes(inner: Arc<Inner>, id: RequestId, plan: (NodeId, u32), take: Vec<u8>, deadline: Instant) {
     let mut timeout = inner.cfg.timeout_ms;
+    // The record is this task's only while it names this plan: after a refusal the application may ask
+    // again and take a new plan, which has its own task (design log D150).
+    let mine = |t: &Taken| (t.worker, t.attempt) == plan;
     loop {
         let now = Instant::now();
         tokio::time::sleep(Duration::from_millis(timeout).min(deadline.saturating_duration_since(now))).await;
         let unacked: Vec<usize> = match inner.taken.lock().unwrap().get(&id) {
-            Some(t) => t.acked.iter().enumerate().filter(|(_, a)| !**a).map(|(i, _)| i).collect(),
-            None => return,
+            Some(t) if mine(t) && !t.refused => t.acked.iter().enumerate().filter(|(_, a)| !**a).map(|(i, _)| i).collect(),
+            _ => return,
         };
         if unacked.is_empty() {
             break;
@@ -567,7 +626,10 @@ async fn resend_takes(inner: Arc<Inner>, id: RequestId, take: Vec<u8>, deadline:
         timeout = (timeout * 2).min(inner.cfg.max_timeout_ms);
     }
     tokio::time::sleep_until(deadline.into()).await;
-    inner.taken.lock().unwrap().remove(&id);
+    let mut taken = inner.taken.lock().unwrap();
+    if taken.get(&id).is_some_and(mine) {
+        taken.remove(&id);
+    }
 }
 
 async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8>>, inner: Arc<Inner>) {
@@ -591,6 +653,7 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                                 t.acked[index] = true;
                             }
                         }
+                        Ok(Frame::Reply(NodeReply::TakeRefused { request, worker, attempt })) => reader_inner.on_take_refused(request, worker, attempt),
                         Ok(Frame::Reply(NodeReply::Dir(DirMsg::QueryResult { qid, server, rows }))) => match reader_inner.queries.lock().unwrap().remove(&qid) {
                             Some(tx) => {
                                 let _ = tx.send((server, rows));
@@ -912,13 +975,20 @@ mod tests {
     /// A stand-in server. It answers each request with a plan from `worker` (attempt 1) after `delay_ms`,
     /// acknowledges a `Take` from the `ack_from`-th one on (0: never), and records what it gets.
     async fn stand_in(worker: NodeId, delay_ms: u64, ack_from: usize) -> (String, Seen) {
+        stand_in_with(worker, delay_ms, Arc::new(move |request, takes| (ack_from > 0 && takes >= ack_from).then_some(NodeReply::TakeAck { request }))).await
+    }
+
+    /// The answer to the `n`-th `Take` (from 1) on one connection.
+    type TakeAnswer = Arc<dyn Fn(RequestId, usize) -> Option<NodeReply> + Send + Sync>;
+
+    async fn stand_in_with(worker: NodeId, delay_ms: u64, on_take: TakeAnswer) -> (String, Seen) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let seen: Seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let log = log.clone();
+                let (log, on_take) = (log.clone(), on_take.clone());
                 tokio::spawn(async move {
                     let (mut rd, mut wr) = stream.into_split();
                     let mut takes = 0;
@@ -936,7 +1006,7 @@ mod tests {
                             }
                             ClientMsg::Take { request, .. } => {
                                 takes += 1;
-                                (ack_from > 0 && takes >= ack_from).then_some(NodeReply::TakeAck { request })
+                                on_take(request, takes)
                             }
                             _ => None,
                         };
@@ -979,6 +1049,49 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!((client.take_resends(), client.not_taken()), (0, 0));
         assert_eq!(client.duplicates(), 1, "the second server's copy of the same plan");
+    }
+
+    /// Design log D150: a server refuses the `Take` of a plan the cloud gave up. The refusal is counted
+    /// once, handed to the application, and nothing more is sent for that plan, even to a server that had
+    /// not acknowledged. A retry of the request then takes its new plan as usual.
+    #[tokio::test]
+    async fn a_refused_take_is_reported_once_and_ends_the_resends() {
+        let refuse: TakeAnswer = Arc::new(|request, _| Some(NodeReply::TakeRefused { request, worker: 2, attempt: 1 }));
+        let (a, seen_a) = stand_in_with(2, 0, refuse.clone()).await;
+        let (b, seen_b) = stand_in(2, 0, 0).await;
+        // Re-sends 300 ms apart: the stand-in's answers can take tens of ms (no TCP_NODELAY).
+        let client = Client::connect(&[a, b], ClientConfig { timeout_ms: 300, max_timeout_ms: 300, deadline_ms: 5_000 });
+        let id = RequestId { client: 1, seq: 30 };
+        assert!(matches!(client.request(id, incident()).await.unwrap().result, OpResult::Plan { worker: 2, attempt: 1, .. }));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(client.takes_refused(), 1);
+        assert_eq!(client.take_refusals(), vec![(id, 2, 1)]);
+        assert!(client.take_refusals().is_empty(), "handed over once");
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let (na, nb) = (takes(&seen_a).len(), takes(&seen_b).len());
+        assert_eq!((na, nb), (1, 1), "no resends after the refusal, not even to the server that never acknowledged");
+        // A plan that arrives later for the refused request names nothing: no `NotTaken` goes out.
+        client.inner.on_response(0, id, 2, OpResult::Plan { plan: Plan::default(), worker: 3, attempt: 2 });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(client.not_taken(), 0);
+    }
+
+    /// A client that crashes between its plan and its `Take` (design log D92) is played by
+    /// `request_without_take`: the plan comes back, and no `Take` goes out.
+    #[tokio::test]
+    async fn a_request_without_take_sends_no_take() {
+        let (a, seen) = stand_in(1, 0, 1).await;
+        // Re-sends 1 s apart: the stand-in's acknowledgement can take tens of ms (it does not set
+        // TCP_NODELAY), and none is needed within this test's window.
+        let client = Client::connect(&[a], ClientConfig { timeout_ms: 1_000, max_timeout_ms: 1_000, deadline_ms: 5_000 });
+        let id = RequestId { client: 1, seq: 31 };
+        assert!(matches!(client.request_without_take(id, incident()).await.unwrap().result, OpResult::Plan { .. }));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(takes(&seen).is_empty() && !client.inner.taken.lock().unwrap().contains_key(&id));
+        // The retry takes its plan.
+        client.request(id, incident()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(takes(&seen).len(), 1);
     }
 
     #[tokio::test]
