@@ -193,6 +193,12 @@ P2_PEER = [
     ("src/peer/sim.rs", "P2pFrame::Deliver(_) => self.at.get(&f.to) == f.addr.as_ref(),", "P2pFrame::Deliver(_) => self.at.contains_key(&f.to),", "a_send_to_an_old_address_gives_up", ["--test", "peer_sim"]),
     ("src/peer/sim.rs", "(Some(w), Some(t)) => w <= t,", "(Some(w), Some(t)) => w < t,", "an_ack_that_arrives_at_the_deadline_counts", ["--test", "peer_sim"]),
     ("src/peer/sim.rs", "f.delay_ms.1 <= t.remember_ms - t.give_up_ms,", "true,", "a_delay_longer_than_the_memory_is_refused", ["--test", "peer_sim"]),
+    # Rule 5 (forget a stopped process), and memory forgotten on a healthy link (D101, review fixes).
+    ("src/peer/link.rs", "let sends: Vec<Key> = self.pending.keys().filter(|k| k.0 == peer).copied().collect();", "let sends: Vec<Key> = Vec::new();", "forgetting_a_peer_ends_its_sends_silently_and_clears_its_memory", ["--lib"]),
+    ("src/peer/link.rs", "let memory: Vec<(Key, u64)> = self.seen.iter().filter(|(k, _)| k.0 == peer).map(|(k, &at)| (*k, at)).collect();", "let memory: Vec<(Key, u64)> = Vec::new();", "forgetting_a_peer_ends_its_sends_silently_and_clears_its_memory", ["--lib"]),
+    ("src/peer/link.rs", "        self.prune(now_ms);\n        if !self.served.contains(&env.to) {", "        if !self.served.contains(&env.to) {", "memory_is_forgotten_as_new_copies_arrive", ["--lib"]),
+    ("src/peer/sim.rs", "self.wire.retain(|_, f| f.to != peer);", "", "a_restarted_receiver_receives_a_resend_again", ["--test", "peer_sim"]),
+    ("src/peer/sim.rs", "        self.core.forget(peer);\n        self.drop_events_of(peer);", "        self.core.forget(peer);", "a_restart_or_leave_drops_an_ending_not_yet_polled", ["--test", "peer_sim"]),
 ]
 MUT += P2_PEER
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";

@@ -211,6 +211,7 @@ impl LinkCore {
     }
 
     fn on_deliver(&mut self, env: Envelope, now_ms: u64) -> Arrival {
+        self.prune(now_ms);
         if !self.served.contains(&env.to) {
             self.counters.not_served += 1;
             return Arrival::default();
@@ -255,13 +256,7 @@ impl LinkCore {
     /// The resends and give-ups due at or before `now_ms`, each send at most once per call, and the
     /// memory that is old enough to forget.
     pub fn on_tick(&mut self, now_ms: u64) -> Step {
-        while let Some(&(at, key)) = self.expiries.first() {
-            if at > now_ms {
-                break;
-            }
-            self.expiries.pop_first();
-            self.seen.remove(&key);
-        }
+        self.prune(now_ms);
         let mut step = Step::default();
         while let Some(&(at, key)) = self.due.first() {
             if at > now_ms {
@@ -287,14 +282,32 @@ impl LinkCore {
         step
     }
 
+    /// Forgets what is `remember_ms` old. Done as each `Deliver` arrives and on each tick: on a healthy
+    /// link no timer fires (every `Ack` is back before the first resend), and memory must still shrink.
+    fn prune(&mut self, now_ms: u64) {
+        while let Some(&(at, key)) = self.expiries.first() {
+            if at > now_ms {
+                break;
+            }
+            self.expiries.pop_first();
+            self.seen.remove(&key);
+        }
+    }
+
     /// When `on_tick` next has a resend or a give-up to do. Forgetting old memory is not counted: it
-    /// changes nothing a caller sees, because `on_frame` checks the time itself.
+    /// happens as frames arrive, and `on_frame` checks the time itself.
     pub fn next_due(&self) -> Option<u64> {
         self.due.first().map(|&(at, _)| at)
     }
 
     pub fn counters(&self) -> LinkCounters {
         self.counters
+    }
+
+    /// How many `(from, to, id)` the receivers remember now: bounded by what arrived in the last
+    /// `remember_ms`. For tests and load runs that watch memory.
+    pub fn remembered(&self) -> usize {
+        self.seen.len()
     }
 }
 
@@ -491,6 +504,17 @@ mod tests {
         assert!(!c.serves(9));
         assert_eq!(c.on_frame(P2pFrame::Deliver(from11), 5_010), Arrival::default());
         assert_eq!(c.counters().not_served, 1);
+    }
+
+    #[test]
+    fn memory_is_forgotten_as_new_copies_arrive() {
+        // On a healthy link no timer ever fires: every Ack is back before the first resend. What a
+        // receiver remembers must still be forgotten, as new frames arrive.
+        let mut c = core();
+        for i in 0..5 {
+            c.on_frame(P2pFrame::Deliver(env(7, 9, i + 1)), i * 20_000);
+            assert_eq!(c.remembered(), 1, "after copy {}, each older one is past remember_ms", i + 1);
+        }
     }
 
     #[test]

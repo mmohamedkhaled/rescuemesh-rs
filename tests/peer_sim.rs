@@ -8,7 +8,7 @@ use rescuemesh::peer::link::{deliver_len, LinkTimers};
 use rescuemesh::peer::msg::{Body, Envelope, IncidentAck, MsgId, MsgIds, P2pFrame, PeerId};
 use rescuemesh::peer::sim::{DropRule, SimCounters, SimFaults, SimLinks};
 use rescuemesh::peer::{LinkEvent, Outgoing, PeerLink};
-use rescuemesh::types::{Frame, RequestId};
+use rescuemesh::types::{Category, Frame, Incident, IncidentChange, IncidentOutcome, IncidentSpec, IncidentStatus, Plan, RequestId};
 use rescuemesh::util::SplitMix64;
 
 fn env(ids: &mut MsgIds, from: PeerId, to: PeerId) -> Envelope {
@@ -287,6 +287,31 @@ fn a_removed_peer_neither_sends_nor_receives() {
     link.send(out("peer-9", &to9));
     assert_eq!(run_to(&mut link, 6_000), vec![(6_000, LinkEvent::GaveUp(to9))]);
     assert_eq!(link.counters().misrouted, 6);
+}
+
+/// An envelope over `MAX_P2P_FRAME` (a plan with a long route), whose send gives up at once.
+fn too_large(ids: &mut MsgIds, from: PeerId, to: PeerId) -> Envelope {
+    let id = RequestId { client: from, seq: 1 };
+    let spec = IncidentSpec { reporter: from, category: Category::Flooding, zone: 3, severity: 4, created_ms: 0, ttl_ms: 600_000 };
+    let plan = Plan { route: vec![0; 40_000], ..Plan::default() };
+    let outcome = IncidentOutcome { worker: 1, attempt: 1, plan };
+    let change = IncidentChange { incident: Incident { id, spec, status: IncidentStatus::Planned }, changed_at: 1, outcome: Some(outcome) };
+    Envelope { body: Body::Summary(change), ..env(ids, from, to) }
+}
+
+#[test]
+fn a_restart_or_leave_drops_an_ending_not_yet_polled() {
+    let mut link = world(15, SimFaults::default(), &[7, 9]);
+    let mut ids = MsgIds::new(7, 1);
+    let e = too_large(&mut ids, 7, 9);
+    link.send(out("peer-9", &e));
+    assert_eq!(link.poll(0), vec![LinkEvent::GaveUp(e)], "a send too large gives up at the next poll");
+    link.send(out("peer-9", &too_large(&mut ids, 7, 9)));
+    link.restart(7);
+    assert_eq!(link.poll(0), Vec::new(), "promise 6: the old process's send ends with no event");
+    link.send(out("peer-9", &too_large(&mut ids, 7, 9)));
+    link.remove_peer(7);
+    assert_eq!(link.poll(0), Vec::new(), "nor does the send of a peer that left");
 }
 
 #[test]

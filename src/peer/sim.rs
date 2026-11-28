@@ -157,8 +157,19 @@ impl SimLinks {
     /// The peer left for good.
     pub fn remove_peer(&mut self, peer: PeerId) {
         self.core.stop_serving(peer);
+        self.drop_events_of(peer);
         self.at.remove(&peer);
         self.offline.remove(&peer);
+    }
+
+    /// Events waiting for the next poll that belong to `peer`'s stopped process: a `GaveUp` from a send
+    /// that gave up at once. Its sends end with no event (promise 6), these included.
+    fn drop_events_of(&mut self, peer: PeerId) {
+        self.events.retain(|ev| match ev {
+            LinkEvent::Received(e) => e.to != peer,
+            LinkEvent::Delivered { from, .. } => *from != peer,
+            LinkEvent::GaveUp(e) => e.from != peer,
+        });
     }
 
     pub fn set_online(&mut self, peer: PeerId, online: bool) {
@@ -192,6 +203,7 @@ impl SimLinks {
     /// The peer's process stopped and started again.
     pub fn restart(&mut self, peer: PeerId) {
         self.core.forget(peer);
+        self.drop_events_of(peer);
         let before = self.wire.len();
         self.wire.retain(|_, f| f.to != peer);
         self.counters.dropped_restart += (before - self.wire.len()) as u64;
