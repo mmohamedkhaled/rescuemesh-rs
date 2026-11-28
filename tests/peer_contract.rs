@@ -1,10 +1,11 @@
 //! The peer contract (design log D100) used end to end: a core returns what to send, the driver loop
-//! hands it to a link, and the link's events go back to the cores. The link here is a test-only
-//! loopback; `SimLinks` replaces it.
+//! hands it to a link, and the link's events go back to the cores. The same round runs on a test-only
+//! loopback and on `SimLinks`, the fake network (D101).
 
 use std::collections::{BTreeMap, VecDeque};
 
 use rescuemesh::peer::msg::{Body, Envelope, IncidentAck, MsgIds, PeerId};
+use rescuemesh::peer::sim::SimLinks;
 use rescuemesh::peer::{LinkEvent, Outgoing, PeerLink};
 use rescuemesh::types::{Category, Incident, IncidentChange, IncidentSpec, IncidentStatus, RequestId};
 
@@ -40,8 +41,8 @@ fn echo(me: PeerId, ids: &mut MsgIds, env: &Envelope) -> Vec<Outgoing> {
     }
 }
 
-#[test]
-fn an_echo_core_answers_through_the_driver_loop() {
+/// A sends B a summary and B's echo core answers it, through the driver loop on `link`.
+fn echo_round(link: &mut impl PeerLink) {
     let (a, b): (PeerId, PeerId) = (7, 9);
     let incident = RequestId { client: a, seq: 1 };
     let spec = IncidentSpec { reporter: a, category: Category::Flooding, zone: 3, severity: 4, created_ms: 1_000, ttl_ms: 600_000 };
@@ -50,18 +51,14 @@ fn an_echo_core_answers_through_the_driver_loop() {
     let mut ids: BTreeMap<PeerId, MsgIds> = [(a, MsgIds::new(a, 1)), (b, MsgIds::new(b, 2))].into();
     let summary = Envelope { id: ids.get_mut(&a).unwrap().fresh(), from: a, to: b, hops: 0, created_ms: 1_000, body: Body::Summary(change) };
 
-    let mut link = Loopback::default();
+    // A link's time starts at 0; on a real clock the runtime polls once before its first send.
+    assert_eq!(link.poll(1_000), Vec::new());
     link.send(Outgoing { addr: format!("peer-{b}"), env: summary.clone() });
     let (mut received, mut delivered, mut gave_up) = (Vec::new(), Vec::new(), 0);
     // The driver loop: what arrives goes to the core of its receiver, and what that core returns goes to
-    // the link, until nothing more happens.
-    let mut now = 1_000;
-    loop {
-        let events = link.poll(now);
-        if events.is_empty() {
-            break;
-        }
-        for ev in events {
+    // the link.
+    for now in 1_000..=1_200 {
+        for ev in link.poll(now) {
             match ev {
                 LinkEvent::Received(env) => {
                     for out in echo(env.to, ids.get_mut(&env.to).expect("a peer of this test"), &env) {
@@ -73,7 +70,6 @@ fn an_echo_core_answers_through_the_driver_loop() {
                 LinkEvent::GaveUp(_) => gave_up += 1,
             }
         }
-        now += 1;
     }
 
     let at = |p: PeerId| received.iter().filter(|e| e.to == p).cloned().collect::<Vec<Envelope>>();
@@ -85,4 +81,17 @@ fn an_echo_core_answers_through_the_driver_loop() {
     assert!(delivered.contains(&(a, b, summary.id)), "A learned that its summary arrived");
     assert!(delivered.contains(&(b, a, answers[0].id)), "B learned that its answer arrived");
     assert_eq!(gave_up, 0);
+}
+
+#[test]
+fn an_echo_core_answers_through_the_driver_loop() {
+    echo_round(&mut Loopback::default());
+}
+
+#[test]
+fn an_echo_core_answers_through_simlinks() {
+    let mut link = SimLinks::new(1);
+    link.add_peer(7, "peer-7");
+    link.add_peer(9, "peer-9");
+    echo_round(&mut link);
 }

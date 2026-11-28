@@ -11,10 +11,13 @@
 //! for ev in link.poll(now) { /* route ev to the core of ev's peer */ }
 //! ```
 //!
-//! The same cores run on the fake network (`SimLinks`, virtual time) and on TCP.
+//! The same cores run on the fake network (`sim::SimLinks`, virtual time) and on TCP. Both run one
+//! receipt protocol, `link::LinkCore` (D101). A link's time starts at 0 and a send counts from the last
+//! poll, so a caller on the wall clock polls once before its first send.
 
 pub mod link;
 pub mod msg;
+pub mod sim;
 
 use msg::{Envelope, MsgId, PeerId};
 
