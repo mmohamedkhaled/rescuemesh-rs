@@ -18,6 +18,7 @@
 pub mod link;
 pub mod msg;
 pub mod sim;
+pub mod state;
 
 use msg::{Envelope, MsgId, PeerId};
 
