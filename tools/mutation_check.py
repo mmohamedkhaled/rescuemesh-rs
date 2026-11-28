@@ -211,6 +211,10 @@ P2_PEER = [
     ("src/peer/net.rs", "_ = tokio::time::sleep(Duration::from_millis(backoff)) => {}", "_ = tokio::time::sleep(Duration::ZERO) => {}", "a_send_to_an_address_nobody_listens_on_gives_up_and_backs_off", ["--test", "peer_tcp"]),
     ("src/peer/net.rs", "if budget > t.remember_ms - t.give_up_ms {", "if false {", "refused_settings", ["--test", "peer_tcp"]),
     ("src/peer/net.rs", "if let Some(frame) = first {", "if let Some(frame) = first.filter(|_| false) {", "a_handed_over_connection_works_like_an_accepted_one", ["--test", "peer_tcp"]),
+    # Review fixes (D102): an Ack clears its entries from the unacked list, and a reader never waits
+    # for room in the inbox (the version found in review, which let a copy be Received twice).
+    ("src/peer/net.rs", "list.drain(..=pos);", "let _ = pos;", "a_healthy_connection_is_never_taken_for_stalled", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";

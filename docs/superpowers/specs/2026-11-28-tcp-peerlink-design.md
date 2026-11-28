@@ -216,8 +216,16 @@ frames can wait in three places, and each has a limit:
      also leads to an abort after 5 s. That costs a reconnect, not a duplicate.
 3. **The receiver's inbox.** A frame that waited longer than `inbox_age_ms` (5 s) for a poll is
    dropped.
+4. **The receiver's kernel.** A reset throws away only what the sender's kernel still holds. Bytes
+   already in the receiver's kernel can still be read. So a reader never waits for room in the
+   inbox: a full inbox drops the frame (`dropped_inbox_full`) and the reader goes on reading, so
+   nothing waits unread there. (Added after review: a reader that waited let a copy be `Received`
+   twice.)
 
-Total: 11 s, inside 24 s, with room for the propagation the limits don't count.
+Total: 11 s, inside 24 s, with room for the propagation the limits don't count. One case stays
+outside the budget: a receiving process that is frozen (suspended or stopped) with frames in its
+kernel buffer. When it resumes, it reads them as new arrivals. Only a sender timestamp on the wire
+could catch that, and the frame format is fixed.
 
 The memory is raised from 12 s to 30 s for TCP to make that room. It costs memory: one entry per
 envelope received in the last 30 s, about 30,000 at 1,000 envelopes per second.
@@ -236,7 +244,7 @@ socket stay there; the receiver's `LinkCore` handles them.
 
 | Promise | On TCP |
 |---|---|
-| 1. At most once | `LinkCore`'s memory (30 s), and the wire budget (11 s). Every copy reaches the receiver's core within 11 s or never. |
+| 1. At most once | `LinkCore`'s memory (30 s), and the wire budget (11 s). Every copy reaches the receiver's core within 11 s or never, unless the receiving process was frozen with it in its kernel buffer. |
 | 2. Delivered while reachable | Connect on first use, reconnect with backoff of at most 1.6 s, resends until 6 s. |
 | 3. One ending per send | `LinkCore`. |
 | 4. `GaveUp` is not "not delivered" | As on `SimLinks`: an `Ack` lost to an abort or a drop. |

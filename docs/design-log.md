@@ -2085,10 +2085,17 @@ D101 unchanged and adds the sockets. The design is in
   2. 5 s on a connection for a `Deliver`'s `Ack`, after which the connection is aborted. Every close of
      an outgoing connection is a reset (zero linger, and no FIN first), so the kernel throws away what
      it holds rather than delivering it late;
-  3. 5 s in the receiver's inbox, waiting for a poll.
+  3. 5 s in the receiver's inbox, waiting for a poll;
+  4. none in the receiver's kernel. A reset throws away only what the sender's kernel holds; the
+     receiver can still read what reached its own. So a reader never waits for room in the inbox: a
+     full inbox drops the frame (`dropped_inbox_full`). The review found a reader that waited, which
+     let a copy be `Received` twice, and `a_copy_held_back_by_a_full_inbox_is_not_received_twice`
+     now pins it.
 
   The memory is raised from 12 s to 30 s on TCP so that the 11 s fit inside 24 s. `start` refuses
-  settings where they do not fit.
+  settings where they do not fit. One case stays outside the budget: a receiving process that is
+  frozen (suspended or stopped) with frames in its kernel buffer reads them as new when it resumes.
+  Catching it would need a sender timestamp on the wire.
 - **Time.** `poll(now_ms)` drives the protocol, as on `SimLinks`. `Ack`s are written when the receiver
   polls, so a driver waits on `wake()` (a frame arrived) or until `next_due()`, not a fixed sleep.
 
@@ -2103,7 +2110,7 @@ D101 unchanged and adds the sockets. The design is in
 
 **Why.** The demo, the latency and server-bytes measurements, and the cross-test under `rm-load` need
 the real network, with the promises tested on it.
-- The 23 tests in `tests/peer_tcp.rs` run on real sockets. They cover each promise, garbage and
+- The 25 tests in `tests/peer_tcp.rs` run on real sockets. They cover each promise, garbage and
   oversized frames, a handed-over connection, restarts on the same port, a receiver that never
   reads, and a proxy that holds bytes past the stall limit (they never arrive).
 - `delivery_invariant_holds_over_tcp_with_breaks_and_restarts` runs 5 seeds of cuts, stalls,

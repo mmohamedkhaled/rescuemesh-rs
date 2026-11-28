@@ -381,9 +381,10 @@ fn dropping_a_link_after_its_runtime_is_gone_does_not_panic() {
 // Failures: backoff, idle close, and the wire budget
 // ---------------------------------------------------------------------------
 
-/// A TCP proxy in front of a listener, for what a real network does to a connection. It behaves as a
-/// kernel would: bytes it holds are thrown away if the sender resets the connection, and still
-/// delivered if the sender closes it normally.
+/// A TCP proxy in front of a listener, for what a real network does to a connection. Bytes it holds
+/// stand for bytes held up in the network or in the sender's kernel. They are thrown away if the sender
+/// resets the connection, and still delivered if the sender closes it normally. Bytes that already
+/// reached the receiver's kernel are another case: see `a_copy_held_back_by_a_full_inbox_*`.
 struct Proxy {
     addr: String,
     ctl: Arc<ProxyCtl>,
@@ -610,6 +611,51 @@ async fn a_slow_poll_drops_stale_arrivals() {
     assert!(b.counters().dropped_stale_inbox >= 1, "{:?}", b.counters());
     assert_eq!(received(&after[1]), 1);
     assert_eq!(delivered(&before[0]) + delivered(&after[0]), 1);
+}
+
+/// A receiver whose inbox is full must keep reading its sockets. Otherwise a copy waits in its kernel
+/// buffer, where no limit of the wire budget counts it, and is `Received` a second time once the
+/// receiver has forgotten the first (found in review). B's idle limit (2 x 5 s) keeps its connection
+/// open through the stall.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_held_back_by_a_full_inbox_is_not_received_twice() {
+    let clock = Clock::new();
+    let mut a = bound(fast(), &clock).await;
+    let mut b = bound(TcpConfig { inbox_len: 1, idle_ms: 5_000, ..fast() }, &clock).await;
+    a.add_peer(1);
+    b.add_peer(2);
+    a.send(out(b.addr().unwrap(), &env(&mut MsgIds::new(1, 1), 1, 2)));
+    // A alone: its copies at 0, 50, 150 and 350 ms reach B, which does not poll.
+    let mut a_log = drive(&mut [&mut a], &clock, 400).await.remove(0);
+    let now = clock.ms();
+    let first: Log = b.poll(now).into_iter().map(|ev| (now, ev)).collect();
+    // B's driver stalls for longer than its memory (5 s) while A runs on.
+    a_log.extend(drive(&mut [&mut a], &clock, 6_000).await.remove(0));
+    let after = drive(&mut [&mut b], &clock, 1_000).await.remove(0);
+    assert_eq!(received(&first) + received(&after), 1, "one receiver got the same envelope twice: {after:?}");
+    assert_eq!(delivered(&a_log), 1);
+    assert!(b.counters().dropped_inbox_full >= 1, "{:?}", b.counters());
+}
+
+/// Steady traffic on one healthy connection for three times the stall limit. Each `Ack` clears its
+/// `Deliver` from the connection's unacknowledged list, so the connection is never taken for stalled
+/// (found in review: no test caught a broken clearing).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_healthy_connection_is_never_taken_for_stalled() {
+    let clock = Clock::new();
+    let (mut a, mut b) = (bound(fast(), &clock).await, bound(fast(), &clock).await);
+    a.add_peer(1);
+    b.add_peer(2);
+    let mut ids = MsgIds::new(1, 1);
+    let mut a_log = Vec::new();
+    for _ in 0..75 {
+        a.send(out(b.addr().unwrap(), &env(&mut ids, 1, 2)));
+        a_log.extend(drive(&mut [&mut a, &mut b], &clock, 20).await.remove(0));
+    }
+    a_log.extend(drive(&mut [&mut a, &mut b], &clock, 300).await.remove(0));
+    assert_eq!(delivered(&a_log), 75);
+    let c = a.counters();
+    assert_eq!((c.aborted_stalled, c.connects), (0, 1), "{c:?}");
 }
 
 /// Sends 500 big envelopes to `addr` and polls for 1.5 s: the events, and the slowest call.

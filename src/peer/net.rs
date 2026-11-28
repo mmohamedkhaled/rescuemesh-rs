@@ -52,6 +52,9 @@ pub struct TcpConfig {
     /// `remember_ms - give_up_ms` after its sender's protocol sent it. These three limits add up to at
     /// most that: a frame waits at most `queue_age_ms` to be written, a connection with a `Deliver`
     /// unacknowledged for `stall_ms` is aborted, and a frame waits at most `inbox_age_ms` for a poll.
+    /// Readers never stop reading (a full inbox drops the frame), so nothing waits unread in the
+    /// receiver's kernel. The one case left outside the budget is a receiving process that is frozen
+    /// (suspended, stopped) with frames in its kernel buffer.
     pub stall_ms: u64,
     pub queue_age_ms: u64,
     pub inbox_age_ms: u64,
@@ -127,6 +130,8 @@ pub struct TcpCounters {
     pub dropped_no_link: u64,
     pub dropped_stale_queue: u64,
     pub dropped_stale_inbox: u64,
+    /// A frame that arrived while the inbox was full: dropped, so that readers never stop reading.
+    pub dropped_inbox_full: u64,
     /// An `Ack` whose connection is gone or whose queue is full.
     pub dropped_reply: u64,
     /// Bytes that do not decode as `Frame::P2p`; the connection is closed.
@@ -154,6 +159,7 @@ struct Stats {
     dropped_no_link: AtomicU64,
     dropped_stale_queue: AtomicU64,
     dropped_stale_inbox: AtomicU64,
+    dropped_inbox_full: AtomicU64,
     dropped_reply: AtomicU64,
     bad_frames: AtomicU64,
     too_large_frames: AtomicU64,
@@ -184,6 +190,7 @@ impl Stats {
             dropped_no_link: g(&self.dropped_no_link),
             dropped_stale_queue: g(&self.dropped_stale_queue),
             dropped_stale_inbox: g(&self.dropped_stale_inbox),
+            dropped_inbox_full: g(&self.dropped_inbox_full),
             dropped_reply: g(&self.dropped_reply),
             bad_frames: g(&self.bad_frames),
             too_large_frames: g(&self.too_large_frames),
@@ -482,10 +489,9 @@ async fn out_link(addr: String, mut queue: mpsc::Receiver<Queued>, reply: mpsc::
 async fn serve_in(rd: OwnedReadHalf, wr: OwnedWriteHalf, first: Option<P2pFrame>, ctx: Ctx) {
     let (reply, mut replies) = mpsc::channel(ctx.cfg.queue_len);
     if let Some(frame) = first {
-        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {
+        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {
             return;
         }
-        ctx.wake.notify_one();
     }
     let mut stop = ctx.stop.clone();
     // Twice the sender's idle time: the sender closes first, and this only catches senders that
@@ -598,11 +604,23 @@ async fn read_loop(mut rd: OwnedReadHalf, reply: mpsc::Sender<Queued>, unacked: 
                 list.drain(..=pos);
             }
         }
-        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {
+        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {
             return;
         }
-        ctx.wake.notify_one();
     }
+}
+
+/// Offers an arrived frame to the inbox without waiting; false if the link is gone. A reader never
+/// waits for room: a frame left unread in the kernel's buffer would wait where no limit of the wire
+/// budget counts it, and could be `Received` again after the receiver forgot the first copy. So a
+/// full inbox drops the frame (the protocol resends it) and the reader goes on reading.
+fn to_inbox(item: Inbound, ctx: &Ctx) -> bool {
+    match ctx.inbox.try_send(item) {
+        Ok(()) => ctx.wake.notify_one(),
+        Err(TrySendError::Full(_)) => add(&ctx.stats.dropped_inbox_full, 1),
+        Err(TrySendError::Closed(_)) => return false,
+    }
+    true
 }
 
 /// One frame, or `None` if the connection ended or must be closed. The announced length is checked
