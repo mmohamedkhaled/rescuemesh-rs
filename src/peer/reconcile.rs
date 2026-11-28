@@ -45,6 +45,17 @@ pub struct OfflineClaim {
 }
 
 impl OfflineClaim {
+    /// A claim in the contract's form (`peer::msg::OfflineClaim`, D100), as student 3's local log hands
+    /// it over. The contract does not carry yet whether the peer acted on the claim or how long it may
+    /// count on the item (asked of student 1 on 2026-11-28), so the caller gives them, and the request ID
+    /// the claim is made under. A task claim is `None`: tasks go to the log (`ClientOp::ClaimTask`, D134).
+    pub fn from_contract(c: &crate::peer::msg::OfflineClaim, request: RequestId, lease_ms: u64, acted: bool) -> Option<OfflineClaim> {
+        match c.target {
+            crate::peer::msg::ClaimTarget::Resource(item) => Some(OfflineClaim { item, request, seen: c.seen, made_ms: c.made_ms, lease_ms, acted }),
+            crate::peer::msg::ClaimTarget::Task(_) => None,
+        }
+    }
+
     fn ends_ms(&self) -> u64 {
         self.made_ms.saturating_add(self.lease_ms)
     }
@@ -620,6 +631,17 @@ mod tests {
         p.on_answer(&answer, now + 5);
         assert_eq!(p.take_effects(), vec![Effect::Lost(PUMP)], "the late answer counts");
         assert!(!p.believes(PUMP, now + 6));
+    }
+
+    /// Student 3 hands claims in the contract's form; a resource claim keeps its item, seen key and time.
+    #[test]
+    fn a_contract_claim_converts() {
+        use crate::peer::msg::{ClaimTarget, OfflineClaim as Contract};
+        let c = Contract { target: ClaimTarget::Resource(PUMP), claimer: 7, seen: (1, 5), made_ms: 100 };
+        let mine = OfflineClaim::from_contract(&c, req(7), 30_000, true).unwrap();
+        assert_eq!(mine, OfflineClaim { item: PUMP, request: req(7), seen: (1, 5), made_ms: 100, lease_ms: 30_000, acted: true });
+        let task = Contract { target: ClaimTarget::Task(req(5)), claimer: 7, seen: (0, 9), made_ms: 100 };
+        assert!(OfflineClaim::from_contract(&task, req(7), 30_000, true).is_none());
     }
 
     /// The owner does not answer: the claim is sent `tries` times, then waits for the next reconnect.
