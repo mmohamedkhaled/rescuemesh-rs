@@ -457,7 +457,14 @@ async fn peer_loop(
     let t = |t0: Instant| t0.elapsed().as_secs_f64() * 1e3 - warmup.as_secs_f64() * 1e3;
     while !stop.load(Ordering::Relaxed) {
         if p.think_ms > 0.0 {
-            tokio::time::sleep(Duration::from_secs_f64(rng.exp(p.think_ms) / 1e3)).await;
+            // In slices, so that a peer stops soon after the window ends: with a 5 s mean, the longest of
+            // 1,000 think times is about 35 s, and the incidents would expire before the end of the run
+            // is measured (design log D157). An operation under way (a crash's retry, an offline
+            // period) is always finished, so that it is recorded whole.
+            let until = Instant::now() + Duration::from_secs_f64(rng.exp(p.think_ms) / 1e3);
+            while !stop.load(Ordering::Relaxed) && Instant::now() < until {
+                tokio::time::sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_millis(100))).await;
+            }
         }
         if stop.load(Ordering::Relaxed) {
             break;

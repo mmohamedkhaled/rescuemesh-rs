@@ -2722,3 +2722,67 @@ checked against its raw data. Scenarios 1-5 run what exists today and are marked
 and `SimLinks`) was 16 commits behind it; `main` was merged into `p2-integration`. One conflict, in
 `src/node.rs` (`mod trace;` against the change index and `ClientSub`): both kept. The full suite
 passed before any Phase 2 change of this role.
+
+### D157. Found by the first campaign and by the mutation check (student 6, 2026-11-28)
+**1. A `Take` that has arrived lost to the abort's timer under overload (fixed).** In the first
+campaign's stress runs, up to 360 `Take`s per run were refused. Their clients were alive: the `Take`
+had arrived, but it waited in the event loop's low-priority queue behind the load (D90's priority
+order), while the timer runs on every tick. A plan is now given up only if no answer about it has
+*arrived*. When an abort is due and the loop has a backlog, the queued `Take`s, `NotTaken`s and
+`AlreadyTaken`s are looked at first, and those plans wait (counter `aborts_deferred`). The scan of
+the backlog happens only when an abort is due, which is rare. Test:
+`a_take_waiting_in_the_queue_defers_the_abort`. *Alternative:* make `Take` urgent. It is small and
+it releases resources, but that changes D90's priority order for every request, whereas this
+changes only the abort.
+
+**2. The load generator stalled itself (fixed; a measurement bug, not the system's).** With 1,000
+peers the users' throughput fell from 679 to 11 req/s, while the servers' CPU did not change. The
+1,000 peer tasks shared the P2P world behind a `std::sync::Mutex`, and a task waiting for it blocked a
+runtime thread. The resource owners hosted in the same process then answered claims 47 times slower
+(the claim round went from 1.2 to 56 ms), and their rows reached the servers late (refusals because
+of a stale copy rose from about 100 to about 1,400 per run). The P2P world now runs on a thread of its
+own and takes commands from a channel: the claim round is back to 1.1 ms. A cost that remains: under
+that overload the one thread simulating 1,000 peers is itself busy, and the fake network's P2P
+latency (p50 254 ms) is the simulator's, not a network's.
+
+**3. The first campaign's workload saturated the cloud.** 1,000 peers acting every 0.5 s offer
+about 1,400 reports per second, twice the cloud's capacity on that machine. That answers "past
+saturation", not "does Phase 2 make Phase 1 worse". The second campaign gives the users a think time
+(a fixed offered load below saturation) and the peers a realistic one (5 s), and keeps the overload
+in `stress` only (`docs/p2-measurements.md`).
+
+**4. Incidents concentrated in few zones make claims contend (a property, not a bug).** With the
+peers in 16 of the 256 zones, 36% of claim rounds are refused, against 13% when the same peers are
+spread over all zones. Each refusal is a wasted plan, and the same planners finish 30% fewer requests.
+It is the cost of D78 (claims decided by the resource, no reservation in advance) under a hotspot.
+
+**5. The mutation check: 32 entries, two gaps closed.** 30 were caught at first. The incident view's
+merge of speculative reports was never exercised, because every generated history had a confirmed
+version. The pending store's "newest per incident" passed its test by the order of the test. New
+tests close both: `speculative_reports_that_disagree_still_converge` and
+`the_store_keeps_the_newest_held_envelope_in_either_order`. The first also found an unconfirmed
+incident whose only plan was refused shown as `Planned`; it is shown `Open`. All 32 are caught
+(`python tools/mutation_check.py --group p2-integration`).
+
+**6. Smaller ones.**
+- The client tests' stand-in server does not set `TCP_NODELAY`, so its acknowledgements can come
+  40 ms late, and the two new client tests resend 300 ms to 1 s apart.
+- `verify_run.py` and `rm-load` disagree on the longest gap when a fault is scheduled after the
+  window ends (0 against a negative number). This is a pre-existing edge case; the campaign schedules
+  its fault a third of the way into the window.
+- "Zone agreement" is low by design with one hop and a fanout smaller than a zone, so the delivery
+  ratio (to the peers a summary was sent to) was added.
+- With a take timeout equal to the lease, the owners' leases run out before the abort's release; the
+  end-to-end test uses 5 s leases to show the release itself.
+- `runs.csv` had two `takes_refused` columns; the peers' one is `peer_takes_refused`.
+
+### D158. Cross-testing role 1's runtime (student 6, 2026-11-28)
+The ring has role 6 test role 1's TCP runtime under the workload. On 2026-11-28 the TCP link and
+`PeerHost` were not on any branch: only the contract (D100) and `SimLinks` (D101) were. The
+cross-test is written against the `PeerLink` contract (`tests/p2_link_cross.rs`), and runs the Phase
+2 workload over any link: 200 peers behind four addresses, 5% loss, 3% duplicates, delays, and peers
+going offline and back. It checks the promises from outside the link (at most once per
+`(from, to, id)`, one ending per send once the network is quiet, delivery once both ends are
+reachable), and that every peer a summary was sent to holds it. It passes on `SimLinks` over 10 seeds.
+When the TCP link is merged it needs one implementation of `TestNet` (add a peer, take one offline)
+and one line. Not yet done: role 1's PR review.
