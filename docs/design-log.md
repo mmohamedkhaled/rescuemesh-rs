@@ -2224,6 +2224,21 @@ lease lengths that found it (`1_000..1_030`, 1-2 s), and fails at the same momen
 The mutation group `p2-claims` (`python tools/mutation_check.py --group p2-claims`) breaks each rule of
 D131-D136 on purpose and checks that a test fails.
 
+### D137. Limits of the claim rule, accepted (2026-11-28)
+- **An owner that does not save its state forgets its contests.** `ClientHost::start` (the simulation host)
+  keeps its claim table in memory only; after a restart it knows neither holders nor contests, so a loser
+  still counting on an item is not known to it. Only a persistent owner (`ClientHost::start_persistent`,
+  checkpoint version 3) keeps the rule across restarts, which the randomized test checks with restarts.
+- **Clocks must run at the same rate, not show the same time.** Leases are durations: the owner counts a
+  loser's lease from when the claim arrived, the peer from when it claimed. That the owner never ends
+  first relies on both clocks advancing at the same speed. A clock that runs fast by a few parts per
+  million changes this by microseconds per second of lease; a clock that jumps is not covered.
+- **A double use while both sides are offline is found late.** Nothing can see it until one of the claims
+  reaches the owner (D130). The owner then counts it: as a past overlap if the item is free again, or as a
+  contest if someone holds it.
+- **Undoing an action is the application's job.** The claim protocol tells a loser to undo (`Effect::Undo`)
+  and waits for its `Withdraw`, or for its lease to end. It cannot recall a responder by itself.
+
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)
 **Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server
 answers in the list-then-watch style:
