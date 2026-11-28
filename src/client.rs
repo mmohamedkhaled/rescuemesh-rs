@@ -1038,4 +1038,116 @@ mod tests {
         }
         assert_eq!(client.pending(), 0);
     }
+
+    /// A server that stays quiet until the `answer_at`-th copy of a request, then answers with a plan.
+    /// Records the raw bytes of every frame and when it arrived.
+    async fn quiet_until(answer_at: usize) -> (String, Arc<Mutex<Vec<(Instant, Vec<u8>)>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut rd, mut wr) = stream.into_split();
+            while let Ok(bytes) = read_frame(&mut rd).await {
+                let Ok(Frame::Client(ClientMsg::Request { id, .. })) = bincode::deserialize::<Frame>(&bytes) else { continue };
+                let copies = {
+                    let mut log = log.lock().unwrap();
+                    log.push((Instant::now(), bytes));
+                    log.len()
+                };
+                if copies == answer_at {
+                    let result = OpResult::Plan { plan: Plan::default(), worker: 1, attempt: 1 };
+                    let a = encode(&Frame::Reply(NodeReply::Response { id, node: 1, result }));
+                    if write_frame(&mut wr, &a).await.is_err() || wr.flush().await.is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        (addr, seen)
+    }
+
+    /// A retry is the same request: the same bytes on the wire, and a longer wait each time.
+    #[tokio::test]
+    async fn a_resend_is_the_same_bytes_and_waits_longer_each_time() {
+        let (a, seen) = quiet_until(4).await;
+        let client = Client::connect(&[a], ClientConfig { timeout_ms: 50, max_timeout_ms: 200, deadline_ms: 10_000 });
+        // Let the link connect, so that the first send is not held back and the first wait is a full one.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let reply = client.request(RequestId { client: 7, seq: 42 }, incident()).await.unwrap();
+        assert_eq!(reply.retries, 3, "answered on the fourth copy");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert!(seen.iter().all(|(_, bytes)| *bytes == seen[0].1), "every copy is byte for byte the first");
+        let waits: Vec<u128> = seen.windows(2).map(|w| (w[1].0 - w[0].0).as_millis()).collect();
+        // 50 ms, then 100 ms and 200 ms (each plus jitter). Lower bounds only: a busy machine can only add to them.
+        assert!(waits[0] >= 40 && waits[1] >= 90 && waits[2] >= 180, "waits {waits:?}");
+        assert!(waits[2] > waits[0], "waits {waits:?}");
+    }
+
+    /// Design log D86, the race itself: two servers' plans read on two links at the same moment. Each
+    /// request ends with one plan taken, the same one for the caller and for both servers, and the
+    /// other plan is answered with `NotTaken`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_plans_at_the_same_moment_take_only_one() {
+        const REQUESTS: u64 = 300;
+        let (a, seen_a) = stand_in(1, 0, 1).await;
+        let (b, seen_b) = stand_in(2, 0, 1).await;
+        let client = Client::connect(&[a, b], ClientConfig { timeout_ms: 5_000, max_timeout_ms: 5_000, deadline_ms: 20_000 });
+        let calls: Vec<_> = (0..REQUESTS)
+            .map(|seq| {
+                let client = client.clone();
+                tokio::spawn(async move {
+                    let id = RequestId { client: 1, seq };
+                    match client.request(id, incident()).await.unwrap().result {
+                        OpResult::Plan { worker, .. } => (id, worker),
+                        other => panic!("expected a plan, got {other:?}"),
+                    }
+                })
+            })
+            .collect();
+        let mut returned = HashMap::new();
+        for call in calls {
+            let (id, worker) = call.await.unwrap();
+            returned.insert(id, worker);
+        }
+        // Every request was answered by both servers, so each has one plan taken and one later plan.
+        let settled = Instant::now();
+        while client.not_taken() + client.duplicates() < REQUESTS && settled.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!((client.not_taken(), client.duplicates()), (REQUESTS, 0), "the second plan always finds the first one taken");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for seen in [&seen_a, &seen_b] {
+            let seen = seen.lock().unwrap();
+            let mut takes = 0;
+            for (_, m) in seen.iter() {
+                if let ClientMsg::Take { request, worker, .. } = m {
+                    takes += 1;
+                    assert_eq!(returned[request], *worker, "the servers are told the plan the caller got");
+                }
+            }
+            assert_eq!(takes, REQUESTS, "one Take for each request, with no re-send");
+        }
+    }
+
+    /// A known limit (design log D92 has the crash case): once the caller has its timeout, a plan that
+    /// arrives later is not taken. No `Take` is sent, so the servers are not told that nobody wants it.
+    #[tokio::test]
+    async fn a_plan_after_the_deadline_is_not_taken() {
+        // One send only (the first wait ends at the deadline), so that a `Take` would not queue behind
+        // re-sent requests at this server, which handles one message at a time.
+        let (a, seen) = stand_in(1, 200, 1).await;
+        let client = Client::connect(&[a], ClientConfig { timeout_ms: 100, max_timeout_ms: 100, deadline_ms: 100 });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let id = RequestId { client: 1, seq: 13 };
+        assert!(matches!(client.request(id, incident()).await, Err(ClientError::Timeout { .. })));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(client.duplicates(), 1, "the late plan did arrive");
+        assert!(takes(&seen).is_empty(), "and no Take went out for it");
+        assert_eq!(client.not_taken(), 0);
+        assert!(client.inner.taken.lock().unwrap().is_empty());
+        assert_eq!(client.pending(), 0);
+    }
 }

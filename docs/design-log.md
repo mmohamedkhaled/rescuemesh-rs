@@ -28,6 +28,7 @@ earlier one says so in a line starting "Closed" or "Answered".
 | 16 | D70-D72 | Local dashboard audit, measurement fixes, and the pre-vote ballot deadline correction |
 | 17 | D73-D76 | Raft replaced by a leaderless shared log (branch `shared-log`; Raft kept at tag `raft-final`): the decision, what changed around it, two bugs found, first measurements |
 | 18 | D77-D83 | The publish-subscribe directory and resource-decided claims (branch `pubsub-middleware`): a full copy on each server kept in step without the log, claims decided by the resource, directory mode |
+| 5 (added later) | D99 | TCP rather than UDP, recorded after the fact |
 
 ---
 
@@ -281,6 +282,24 @@ which breaks transparency, and a failed peer costs a client timeout.
 **Why.** This is the failure the project describes ("ignore communication"). It is harder than a
 crash in one respect: the node keeps its timers and may still believe it is the coordinator. The
 control channel (`status`, `silence`) stays reachable so the demo can show the node's state.
+
+### D99. TCP rather than UDP for every link (2026-11-02, Adham Ahmed)
+Recorded after the fact: the choice was made with D20-D22 but never written down. It still holds
+for the shared log (D73) and the directory and claim links (D77-D78).
+**Decision.** Server-to-server, client-to-server and claim traffic all use TCP, with our own
+length-prefixed frames (`net.rs`, `directory/net.rs`).
+**Alternatives.** UDP datagrams, which would also allow IP multicast of client requests.
+**Why.** (1) Some messages are large: a catch-up `Slots` message carries up to 512 slots of up to 512
+commands each, and a snapshot can be megabytes, while a UDP datagram is limited to about 64 KB, so
+UDP would need our own fragmentation, numbering, retransmission and reassembly. (2) One TCP link
+delivers frames whole and in order. (3) TCP reports a broken connection, so a link knows when to
+reconnect (every 100 ms between servers, 200 ms for clients and claim links). (4) Loss tolerance is
+not lost: links drop rather than queue (D20), and Paxos, bidding, claims and the client retry on
+their own timers.
+**Cost.** (a) No IP multicast: the client sends one copy per server (application-level multicast,
+D21). (b) Loss on the wire appears as a retransmission stall rather than a missing message (D27).
+(c) The running system cannot drop or reorder on its own, so loss and duplication are injected at
+the transport's send (D59), and reordering is covered only in the simulations.
 
 ---
 

@@ -45,6 +45,7 @@ use crate::util::{now_ms, now_us, Clock, FirstSeen, SplitMix64};
 
 mod changes;
 mod direct;
+mod trace;
 
 use changes::ChangeIndex;
 
@@ -177,6 +178,8 @@ pub struct NodeConfig {
     pub claim_margin_ms: u64,
     /// Directory mode: record `Started` and `Taken` in the shared log, or not (D84-).
     pub record: RecordMode,
+    /// Keep a trace of every N-th request for the live view; 0: no trace (`node/trace.rs`).
+    pub trace_every: u64,
 }
 
 impl NodeConfig {
@@ -199,6 +202,7 @@ impl NodeConfig {
             dir_expiry_ms: 6_000,
             claim_margin_ms: 500,
             record: RecordMode::Background,
+            trace_every: 0,
         }
     }
 }
@@ -423,6 +427,7 @@ pub struct Node {
     job_tx: std::sync::mpsc::Sender<Job>,
     slow: Slowdown,
 
+    trace: Option<trace::Trace>,
     next_seq: u64,
     pending: HashMap<u64, PendingCmd>,
     rounds: HashMap<RequestId, Round>,
@@ -656,6 +661,7 @@ impl Node {
         let answers = events_tx.clone();
         let claim_net = ClaimNet::new(Arc::new(move |m| drop(answers.send(Event::Claim(m)))), silent.clone(), stats.clone());
         let dir = Directory::new(DirConfig { heartbeat_ms: cfg.dir_heartbeat_ms, expiry_ms: cfg.dir_expiry_ms, ..DirConfig::default() }, now);
+        let trace = (cfg.trace_every > 0).then(|| trace::Trace::new(cfg.trace_every));
         let node = Node {
             mon: LoadMon::new(cfg.workers as u32, cfg.system_cpu),
             rng: SplitMix64::from_time(cfg.id as u64),
@@ -671,6 +677,7 @@ impl Node {
             net,
             silent,
             chaos,
+            trace,
             stats,
             job_tx,
             slow,
@@ -817,8 +824,18 @@ impl Node {
             // same client requests. Queueing them here only delays its own recovery.
             if !self.ready && !low.is_empty() {
                 let before = low.len();
-                low.retain(|ev| !sheddable(ev));
+                let mut dropped = Vec::new();
+                low.retain(|ev| {
+                    let shed = sheddable(ev);
+                    if let (true, Event::Client { id, .. }) = (shed, ev) {
+                        dropped.push(*id);
+                    }
+                    !shed
+                });
                 self.counters.shed += (before - low.len()) as u64;
+                for id in dropped {
+                    self.trace(id, TraceKind::Shed);
+                }
             }
             let started = Instant::now();
             let mut n = high.len();
@@ -864,6 +881,7 @@ impl Node {
                 break;
             }
             for (to, m) in out.msgs {
+                self.trace_paxos(true, to, &m);
                 self.net.send(to, PeerMsg::Paxos(m));
             }
             for ev in out.events {
@@ -944,12 +962,14 @@ impl Node {
                 self.counters.takes += 1;
                 self.stats.add(MsgClass::ClientOut, 0);
                 let _ = reply.send(NodeReply::TakeAck { request });
+                self.trace(request, TraceKind::TakeIn { worker, attempt });
                 if self.direct() {
                     self.d_confirm(request, worker, attempt, plan, direct::Source::Client);
                 }
             }
             Event::NotTaken { request, worker, attempt, plan } => {
                 self.counters.not_taken_in += 1;
+                self.trace(request, TraceKind::NotTakenIn { worker, attempt });
                 if self.direct() {
                     self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
                 }
@@ -960,6 +980,7 @@ impl Node {
     fn on_peer(&mut self, from: NodeId, msg: PeerMsg, now: u64) {
         match msg {
             PeerMsg::Paxos(m) => {
+                self.trace_paxos(false, from, &m);
                 if let PaxosMsg::Alive { ready, .. } = &m {
                     self.peer_ready.insert(from, *ready);
                 }
@@ -992,6 +1013,9 @@ impl Node {
     /// Send a command to the shared log and keep retrying until this node sees it applied.
     /// Every command is conditional, so a duplicate caused by a retry is harmless.
     fn submit(&mut self, kind: CmdKind) -> u64 {
+        if let Some((request, what)) = trace::about(&kind) {
+            self.trace(request, TraceKind::LogProposed { what: what.to_string() });
+        }
         self.next_seq += 1;
         let seq = self.next_seq;
         let cmd = Command { origin: self.id(), seq, ts_ms: now_ms(), kind };
@@ -1056,6 +1080,7 @@ impl Node {
             Apply::Entry(e) => e,
         };
         let outcome = self.sm.apply(e.index, &e.cmd);
+        self.trace_applied(e.index, e.cmd.origin, &e.cmd.kind);
         let traced_request = match &e.cmd.kind {
             CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } => Some(*request),
             _ => None,
@@ -1852,6 +1877,14 @@ impl Node {
             ClaimMsg::Granted { request, attempt, plan, .. } | ClaimMsg::Refused { request, attempt, plan, .. } => (*request, *attempt, *plan),
             ClaimMsg::Claim { .. } | ClaimMsg::Release { .. } => return,
         };
+        if self.tracing(request) {
+            let (granted, reason) = match &msg {
+                ClaimMsg::Refused { reason, .. } => (false, Some(format!("{reason:?}"))),
+                _ => (true, None),
+            };
+            let item = msg.item();
+            self.trace(request, TraceKind::ClaimAnswer { attempt, owner: item.owner, item: item.item, granted, reason });
+        }
         let of = |r: &ClaimRound| (r.request, r.attempt, r.plan) == (request, attempt, plan);
         let releases = if let Some(c) = self.claiming.get_mut(&request).filter(|c| of(&c.round)) {
             c.round.on_answer(&msg)
@@ -2258,6 +2291,13 @@ impl Node {
                 }
             }
             AdminReq::Confirmed => AdminResp::Confirmed(self.confirmed_rows()),
+            AdminReq::Trace { after } => match &mut self.trace {
+                Some(t) => {
+                    let (next, events) = t.read(after);
+                    AdminResp::Trace { enabled: true, next, events, now_ms: now_ms(), newest: t.newest() }
+                }
+                None => AdminResp::Trace { enabled: false, next: after, events: Vec::new(), now_ms: now_ms(), newest: 0 },
+            },
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {
