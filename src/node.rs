@@ -399,6 +399,7 @@ struct Counters {
     takes_refused: u64,
     retries_after_abort: u64,
     abort_release_ms: u64,
+    aborts_deferred: u64,
 }
 
 /// JSON-lines event log. Lines are handed to a writer thread: a file write can
@@ -526,6 +527,9 @@ pub struct Node {
     /// Plans given up by presumed abort that this server knows of without the log: its own with
     /// `--record off` (design log D150), with when they were given up.
     aborted_here: HashMap<RequestId, (BTreeSet<(u32, NodeId)>, u64)>,
+    /// Requests with a `Take`, `NotTaken` or `AlreadyTaken` waiting in the event queue, gathered when an
+    /// abort is due (design log D157): their plans are not given up while their answer waits.
+    answers_waiting: BTreeSet<RequestId>,
     suspected: HashMap<NodeId, u64>,
     peer_ready: HashMap<NodeId, bool>,
     /// Peer messages sent by the directory-mode code, kept for the tests to read.
@@ -748,6 +752,7 @@ impl Node {
             dreqs: HashMap::new(),
             confirmed: HashMap::new(),
             aborted_here: HashMap::new(),
+            answers_waiting: BTreeSet::new(),
             suspected: HashMap::new(),
             peer_ready: HashMap::new(),
             #[cfg(test)]
@@ -884,8 +889,16 @@ impl Node {
                 last_backlog_log = self.clock.ms();
                 self.log.write("backlog", serde_json::json!({ "waiting": low.len() }));
             }
+            // Presumed abort (design log D150, D157): a plan is given up only if no `Take` for it has
+            // arrived, not merely if none has been handled. Under overload a `Take` waits in `low`
+            // behind the load while the timer runs here, so when an abort is due the waiting answers
+            // are looked at first (only then: it costs a pass over the backlog).
+            if direct && !low.is_empty() && self.d_abort_due(self.clock.ms()) {
+                self.answers_waiting = low.iter().filter_map(direct::answer_for).collect();
+            }
             let started = Instant::now();
             self.on_tick();
+            self.answers_waiting.clear();
             let ticked = started.elapsed();
             self.pump();
             // A slow iteration delays the shared log and can look like a failure, so it is worth recording.
@@ -2445,6 +2458,7 @@ impl Node {
             takes_refused: self.counters.takes_refused,
             retries_after_abort: self.counters.retries_after_abort,
             abort_release_ms: self.counters.abort_release_ms,
+            aborts_deferred: self.counters.aborts_deferred,
         }
     }
 }

@@ -886,6 +886,9 @@ pub struct NodeStatus {
     pub takes_refused: u64,
     pub retries_after_abort: u64,
     pub abort_release_ms: u64,
+    /// Aborts that were due but waited, because the plan's `Take` (or another answer) had arrived and
+    /// was still queued behind the load (design log D157).
+    pub aborts_deferred: u64,
 }
 
 #[cfg(test)]

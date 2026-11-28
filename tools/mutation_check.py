@@ -201,12 +201,55 @@ P2_PEER = [
     ("src/peer/sim.rs", "        self.core.forget(peer);\n        self.drop_events_of(peer);", "        self.core.forget(peer);", "a_restart_or_leave_drops_an_ending_not_yet_polled", ["--test", "peer_sim"]),
 ]
 MUT += P2_PEER
+# Student 6's work in Phase 2 (design log D150-D159): `python tools/mutation_check.py --group p2-integration`
+P2_INTEGRATION = [
+    # Presumed abort in the state machine (sm.rs, D150): the first of Taken and Aborted wins; an abort names
+    # one plan; a request left waiting is not open, and Gc collects it; an old snapshot restores.
+    ("src/sm.rs", "        if self.is_aborted(request, attempt, worker) {\n            // Its worker gave it up first", "        if false && self.is_aborted(request, attempt, worker) {\n            // Its worker gave it up first", "of_a_take_and_an_abort_of_one_plan_the_first_in_the_log_wins", ["--lib"]),
+    ("src/sm.rs", "        if self.requests.get(&request).is_some_and(|r| r.done.is_some()) {\n            return Outcome::Stale;\n        }\n        let a = self.aborted", "        if false {\n            return Outcome::Stale;\n        }\n        let a = self.aborted", "of_a_take_and_an_abort_of_one_plan_the_first_in_the_log_wins", ["--lib"]),
+    ("src/sm.rs", "r.done.is_none() && !self.is_aborted(request, r.attempt, r.worker));", "r.done.is_none());", "of_a_take_and_an_abort_of_one_plan_the_first_in_the_log_wins", ["--lib"]),
+    ("src/sm.rs", "self.aborted.get(&request).is_some_and(|a| a.plans.contains(&(attempt, worker)))", "self.aborted.get(&request).is_some_and(|a| a.plans.iter().any(|p| p.0 == attempt))", "an_abort_refuses_only_the_plan_it_names", ["--lib"]),
+    ("src/sm.rs", "None => open.contains(id) || aborted.get(id).map_or(true, |a| a.at_ms >= before_ms),", "None => true || open.contains(id) || aborted.contains_key(id),", "gc_collects_one_left_waiting", ["--lib"]),
+    ("src/sm.rs", "Err(_) => bincode::deserialize::<StateMachineV1>(data).expect(\"snapshot deserializes\").into(),", "Err(e) => panic!(\"{e}\"),", "a_snapshot_from_before_presumed_abort_restores", ["--lib"]),
+    # Presumed abort in the node (node/direct.rs, D150, D157).
+    ("src/node/direct.rs", "            self.submit(CmdKind::Aborted { request, attempt, worker: me });\n", "            self.submit(CmdKind::Aborted { request, attempt, worker: me });\n            self.d_release_aborted(request, now);\n", "a_plan_never_taken_is_given_up_and_released_once_the_log_accepts_it", ["--lib"]),
+    ("src/node/direct.rs", "            self.submit(CmdKind::Aborted { request, attempt, worker: me });\n", "            self.submit(CmdKind::Aborted { request, attempt, worker: me });\n            self.d_release_aborted(request, now);\n", "a_take_that_races_the_abort_is_decided_by_the_log", ["--lib"]),
+    ("src/node/direct.rs", "j.sent.is_some() && !j.aborting && now.saturating_sub(j.sent_at) >= timeout).map(|(id, _)| *id).collect();", "j.sent.is_some() && !j.aborting && now.saturating_sub(j.sent_at) >= timeout * 100).map(|(id, _)| *id).collect();", "a_plan_never_taken_is_given_up_and_released_once_the_log_accepts_it", ["--lib"]),
+    ("src/node/direct.rs", "        if self.d_is_aborted(request, attempt, worker) {\n            self.counters.takes_refused += 1;", "        if false && self.d_is_aborted(request, attempt, worker) {\n            self.counters.takes_refused += 1;", "a_take_after_the_abort_is_refused_and_confirms_nothing", ["--lib"]),
+    ("src/node/direct.rs", "let Some(job) = self.my_jobs.get_mut(&request).filter(|j| j.attempt == attempt && j.aborting) else { return false };", "let Some(job) = self.my_jobs.get_mut(&request).filter(|j| j.attempt == attempt && false) else { return false };", "a_take_that_races_the_abort_is_decided_by_the_log", ["--lib"]),
+    ("src/node/direct.rs", "if self.d_is_aborted(request, attempt, worker) || self.d_aborting_take(request, worker, attempt, &plan) {", "if self.d_aborting_take(request, worker, attempt, &plan) {", "a_take_after_the_abort_is_refused_and_confirms_nothing", ["--lib"]),
+    ("src/node/direct.rs", "        if self.confirmed.get(&request).is_some_and(|c| (c.worker, c.attempt) == (worker, attempt)) {", "        if false {", "an_early_confirmation_is_undone_when_the_abort_is_applied", ["--lib"]),
+    ("src/node/direct.rs", "                if r.winner.is_some_and(|w| self.d_is_aborted(*id, *a, w)) {", "                if false {", "a_given_up_request_waits_for_the_retry_which_starts_the_next_attempt", ["--lib"]),
+    ("src/node/direct.rs", "(r.decided_at.is_some() && r.winner == Some(x) && !self.d_is_aborted(*id, *a, x))", "(r.decided_at.is_some() && r.winner == Some(x))", "a_given_up_request_waits_for_the_retry_which_starts_the_next_attempt", ["--lib"]),
+    ("src/node/direct.rs", "if let Some((a, _, _)) = newest.filter(|_| newest_dead) {", "if let Some((a, _, _)) = newest.filter(|_| false) {", "a_given_up_request_waits_for_the_retry_which_starts_the_next_attempt", ["--lib"]),
+    ("src/node/direct.rs", "self.my_jobs.get(&id).filter(|j| !j.aborting).and_then(", "self.my_jobs.get(&id).and_then(", "the_worker_does_not_send_a_plan_it_is_giving_up_and_retries_above_it", ["--lib"]),
+    ("src/node/direct.rs", "        if self.d_highest_aborted(request).is_some_and(|a| attempt <= a) {", "        if false {", "the_worker_does_not_send_a_plan_it_is_giving_up_and_retries_above_it", ["--lib"]),
+    ("src/node/direct.rs", "                if self.answers_waiting.contains(&request) {", "                if false {", "a_take_waiting_in_the_queue_defers_the_abort", ["--lib"]),
+    # The end-to-end check of the release (tests/direct.rs).
+    ("src/node/direct.rs", "        self.d_stop(request, \"presumed_abort\");", "        self.my_jobs.remove(&request);", "a_plan_never_taken_frees_its_resources_within_the_timeout_plus_one_lease", ["--test", "direct"]),
+    # The client (client.rs, D150).
+    ("src/client.rs", "        t.refused = true;\n", "", "a_refused_take_is_reported_once_and_ends_the_resends", ["--lib"]),
+    ("src/client.rs", "(waiting.as_ref().filter(|w| w.take), &result)", "(waiting.as_ref(), &result)", "a_request_without_take_sends_no_take", ["--lib"]),
+    # The incident view (peer/state.rs, D151).
+    ("src/peer/state.rs", "Some(c) if change.changed_at > c.changed_at => self.confirmed = Some(change.clone()),", "Some(c) if change.changed_at != c.changed_at => self.confirmed = Some(change.clone()),", "the_view_is_the_same_whatever_the_order_and_source", ["--lib"]),
+    ("src/peer/state.rs", "self.plans.iter().rev().find(|(k, _)| !self.refused.contains(k)).map(|(_, o)| o)", "self.plans.iter().rev().next().map(|(_, o)| o)", "a_refused_plan_is_never_shown_even_when_a_peer_repeats_it", ["--lib"]),
+    ("src/peer/state.rs", "let speculative = self.confirmed.is_none() || spec.is_some();", "let speculative = self.confirmed.is_none();", "a_speculative_plan_shows_over_a_planless_version_until_a_plan_is_confirmed", ["--lib"]),
+    ("src/peer/state.rs", "                entry.take_orphan(o);", "                let _ = o;", "acknowledgements_are_kept_per_peer_also_before_the_incident", ["--lib"]),
+    ("src/peer/state.rs", "            Some(v) if *v >= ack.version => false,", "            Some(_) => false,", "the_view_is_the_same_whatever_the_order_and_source", ["--lib"]),
+    ("src/peer/state.rs", "        if expires(&change.incident) <= now_ms {\n            return Applied::Expired;\n        }", "", "expired_incidents_are_dropped_and_not_taken_back", ["--lib"]),
+    ("src/peer/state.rs", "                    if key(&change.incident) > key(r) {", "                    if true {", "the_view_is_the_same_whatever_the_order_and_source", ["--lib"]),
+    # The workload's stand-ins (peer/workload.rs, D152).
+    ("src/peer/workload.rs", "            if !newer_or_same(&env, old) {", "            if false {", "a_newer_version_held_for_a_receiver_makes_the_older_obsolete", ["--lib"]),
+    ("src/peer/workload.rs", "        if back {\n            self.resend_held(Some(id));", "        if false {\n            self.resend_held(Some(id));", "an_offline_listener_gets_the_held_summary_when_it_returns", ["--lib"]),
+    ("src/peer/workload.rs", "                    self.hold(env);", "                    let _ = env;", "every_zone_converges_under_loss_and_offline_periods", ["--lib"]),
+]
+MUT += P2_INTEGRATION
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
 if sys.argv[1:2] == ["--group"]:
-    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER}[sys.argv[2]]
+    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-integration": P2_INTEGRATION}[sys.argv[2]]
 elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"

@@ -52,7 +52,17 @@ def load(out):
     data = {}
     for path in sorted(glob.glob(os.path.join(out, "*", "runs.csv"))):
         exp = os.path.basename(os.path.dirname(path))
-        for row in csv.DictReader(open(path)):
+        reader = csv.reader(open(path))
+        header = next(reader)
+        # A name that appears twice (an early build wrote `takes_refused` for the servers and the peers)
+        # keeps its first place; the second becomes `<name>_2`.
+        seen = {}
+        names = []
+        for h in header:
+            seen[h] = seen.get(h, 0) + 1
+            names.append(h if seen[h] == 1 else f"{h}_{seen[h]}")
+        for values in reader:
+            row = dict(zip(names, values))
             data.setdefault(exp, {}).setdefault(row["label"], []).append(row)
     return data
 
@@ -73,7 +83,7 @@ PEERS = [("peers", "peers", 0), ("peer_report_rps", "peers' req/s", 1), ("peer_r
          ("p2p_p99_ms", "P2P p99 ms", 1), ("p2p_delivery_ratio", "delivery", 4), ("p2p_duplicate_rate", "duplicates", 3),
          ("p2p_frames_per_news", "frames/news", 1), ("held", "held", 0), ("held_dropped", "held dropped", 0),
          ("crashes", "crashes", 0), ("crash_retry_p99_ms", "crash retry p99 ms", 0), ("presumed_aborts", "aborts", 0),
-         ("takes_refused", "refused Takes", 0), ("reconnect_p99_ms", "changes_since p99 ms", 1), ("cpu_cores", "server CPU cores", 2)]
+         ("takes_refused", "refused Takes (servers)", 0), ("reconnect_p99_ms", "changes_since p99 ms", 1), ("cpu_cores", "server CPU cores", 2)]
 
 
 def table(title, labels, data, cols):

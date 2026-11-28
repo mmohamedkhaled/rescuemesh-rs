@@ -64,7 +64,7 @@ checkout with `tools/fetch_results.sh`; `results/` is git-ignored. To produce ev
 | 9 | **Another job on the test host** | A mutation-testing job (`pmu-heavy2.service`) shares the WSL machine and restarts by itself. It loaded the host during the first three experiments of the campaign, which were therefore repeated (D64). Check the load average before measuring. |
 | 10 | **The machine crashed once** | Oct 12, 19:32, cause unknown (D58). |
 | 11 | **Parts of the survey's plan left out** | Delay to the client in the bid; Bully and ring in the running cloud; reordering on the running system. Each was judged not worth doing (D62), and the report must say so. |
-| 12 | **Phase 2** | The discovery/presence service and claiming are built (D77-D83, `docs/directory-design.md`); so are subscriptions, subscribed zones and "changes since" (D140-D145, branch `p2-directory`). Not started: direct P2P exchange, dissemination, offline support, the visible reconciliation state. Requirements: `docs/HANDOVER.md`, section 7. Divided among six students on 2026-11-17: `docs/phase2-work-distribution.md`. |
+| 12 | **Phase 2** | The discovery/presence service and claiming are built (D77-D83, `docs/directory-design.md`); so are subscriptions, subscribed zones and "changes since" (D140-D145, branch `p2-directory`), the peer contract and `SimLinks` (D100-D101), and on `p2-integration` presumed abort, the incident view and the Phase 2 workload with its campaign (D150-D158). Not merged yet: the TCP P2P link, dissemination, offline support, the visible reconciliation state (the workload has stand-ins for dissemination and the pending store, D152). Requirements: `docs/HANDOVER.md`, section 7. Divided among six students on 2026-11-17: `docs/phase2-work-distribution.md`. |
 | 14 | **Directory mode without the log: on one machine only, and option A or B still open** | The measurement against the tag `log-in-path` and against no recording (`docs/direct-bidding-measurements.md`, D94) ran on one laptop, three nodes in WSL sharing its CPU. The lab PCs (on the wired network) are still to do with `tools/direct_compare.sh`. The user chooses between option A (Paxos records nobody waits for, built) and option B (each server's own list of facts, copied on return; not built) from these numbers. |
 | 15 | **A background record can be lost** (Phase 1 code, found 2026-11-20, D145) | A node drops a command it cannot get chosen within 40 tries, 6 s (`retry_pending`). In directory mode the outcomes reach the log only in the background (D90), so with one server silent and another restarting a plan's `Taken` record can be lost for good; `changes_since` then never shows that plan. Seen on Windows in 2 of 3 runs of a role test before that test was reordered. Not fixed: it is the shared log's behaviour, and it matters to the owner of D90/D92 and to students 3 and 6. |
 | 16 | **Student 5's API: six additions proposed, not decided** | `docs/student5-work.md`, section 8: a "view complete" event, a bounded event channel, `changes_since` with its own request IDs, the current index alone, a cut on one server, collected incidents reported (a wire change). None is needed for the merge; without them the other roles use the workarounds in `docs/directory-design.md`, section 9. |
@@ -127,10 +127,13 @@ The directory and claims (D77-D83):
   can publish a row under another client's ID.
 
 Directory mode without the log in the request path (D84-D93):
-- **A client that crashes before sending `Take` is not handled.** Its request stays open until the
-  client retries with the same request ID; the planning server's leases run out at the owners. A real
-  rescue system would need a fallback, for example the servers making a plan final themselves after
-  a long timeout. It is not built (D92).
+- **A client that crashes before sending `Take`** is handled by presumed abort (D92, D143, D150): after
+  `take_timeout_ms` (2 s) its worker gives the plan up, the log decides between that and a late `Take`,
+  and the claims are released once the abort is accepted. The request waits for the client's retry,
+  which starts a new attempt. Limits: a `Take` more than about 2 s late is refused (`TakeRefused`) and
+  the client must ask again; the application has the plan before its `Take` is acknowledged, so a
+  refusal comes after it; with `--record off` nothing decides the race, and another server may confirm
+  a late `Take` the worker refuses.
 - **Duplicate planning can happen in rare cases:** a cheaper bid that arrives after the winner's plan
   was sent, a wrong suspicion, or a server that missed the client's multicast and decided from fewer
   bids. The client takes one plan and the others are released (`not_taken`, `late_bid_stops`,

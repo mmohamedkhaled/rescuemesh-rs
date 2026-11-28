@@ -23,6 +23,8 @@ use rescuemesh::util::{now_ms, Args, SplitMix64};
 // In a directory of its own, so that Cargo does not take it for another binary.
 #[path = "rm-load/peers.rs"]
 mod peers;
+#[path = "rm-load/crash.rs"]
+mod crash;
 
 const USAGE: &str = "\
 rm-load [--nodes a:p,b:p,c:p] <command> [options]
@@ -1375,6 +1377,10 @@ async fn main() {
             }
         }
         Some("aggregate") => aggregate(&PathBuf::from(args.string("in", "results/runs.csv"))),
+        Some("crash") => {
+            wait_for_cluster(&nodes).await;
+            crash::run(&nodes, args.num("resource-clients", 30), args.flag("late-take"), args.num("zone", 5), args.get("claims-advertise")).await;
+        }
         Some("sweep") => {
             configure(&args, &nodes).await;
             let base = params(&args, nodes);
@@ -1409,7 +1415,7 @@ async fn main() {
             }
         }
         _ => {
-            eprint!("{USAGE}{}", peers::PeerLoad::usage());
+            eprint!("{USAGE}{}{}", crash::USAGE, peers::PeerLoad::usage());
             std::process::exit(2);
         }
     }

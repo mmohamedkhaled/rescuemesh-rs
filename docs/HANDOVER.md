@@ -53,7 +53,7 @@ Later the same day (D144):
   `tools/p2_dir_measure.sh`), which kept the heartbeat and expiry at 2,000 / 6,000 ms.
 
 The lab PCs are still to do. D143 records the user's choice of presumed
-abort for D92; that part is not built. The tests pass on Linux (`~/rm-p2`; `~/rm-p2-base` is a
+abort for D92; it is built on `p2-integration` (D150). The tests pass on Linux (`~/rm-p2`; `~/rm-p2-base` is a
 worktree of `a4ed442` for comparisons). On Windows they pass
 except `persistent_owner_restart_preserves_a_grant_even_with_shorter_new_leases`, which fails the
 same way on unchanged `a4ed442` (os error 33, a Windows file-lock error), so it is not caused by

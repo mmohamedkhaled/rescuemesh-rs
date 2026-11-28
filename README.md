@@ -100,7 +100,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | Binary | Purpose |
 |---|---|
 | `rm-node` | One cloud peer |
-| `rm-load` | Workload generator and experiment runner (many simulated users per process) |
+| `rm-load` | Workload generator and experiment runner (many simulated users per process); `--peers N` adds the Phase 2 workload (D152), `rm-load crash` shows a client that crashes before `Take` (D150) |
 | `rm-ctl`  | Inspect the cluster, inject faults and load, change shared configuration |
 | `rm-dashboard-bridge` | JSON interface used by the local dashboard for existing client and admin operations |
 | `rm-audit-log` | Read-only replay and completion-precondition audit of a stopped peer's retained log |
@@ -113,6 +113,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `scripts/ssh-cluster.sh` | The same on three real cloud machines, over SSH; also deploys, compares clocks, collects event logs |
 | `scripts/demo.sh` | Normal operation, load imbalance, server failure, server recovery, agreed fault |
 | `scripts/demo-direct.sh` | The six demonstration scenarios in directory mode: normal operation, load imbalance, server failure, server recovery, peer discovery, scale and stress |
+| `scripts/demo-phase2.sh` | The Phase 2 demonstration's frame: one scenario per student (D154) |
 | `scripts/experiments.sh` | The measurement campaigns (`quick` or `full`) |
 | `scripts/plot.py` | Figures from the experiment results (and `figures/key_numbers.md`) |
 | `scripts/plot_demo.py` | One figure per demonstration scenario from `scripts/demo.sh` |
@@ -126,6 +127,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `tools/dir_measure.sh` | The directory's measurements in quick mode, and incident service before and after it (`docs/directory-measurements.md`) |
 | `tools/direct_compare.sh`, `tools/direct_summ.py` | The log in the request path (tag `log-in-path`) against recording in the background against no recording, alternating run by run; Markdown tables (`docs/direct-bidding-measurements.md`) |
 | `tools/verify_run.py` | Recompute a run's reported numbers from its raw request log |
+| `tools/p2_campaign.sh`, `tools/p2_check.py`, `tools/p2_summary.py`, `tools/p2_figures.py` | The Phase 2 campaign, each run checked against its raw data, the report and its figures (D153, `docs/p2-campaign.md`) |
 | `tools/selfcheck.sh`, `tools/mutation_check.py` | Tests plus a measurement check on Linux; proof that each test fails without its fix |
 | `tools/summ.py`, `tools/study_summ.py`, `tools/events.py` | Summaries of results and of the nodes' event logs |
 
@@ -509,6 +511,8 @@ cargo test --release --test direct     # directory mode without the log in the r
 cargo test --release --test directory_roles  # student 5's API used as the other Phase 2 roles will use it
 python tools/mutation_check.py       # remove each fix in turn; its test must fail (138 mutations, about 1.5 hours)
 python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2 work (39 mutations)
+cargo test --release --test p2_link_cross   # the Phase 2 workload over a PeerLink (role 6's cross-test of role 1)
+python tools/mutation_check.py --group p2-integration # only student 6's Phase 2 work (32 mutations)
 ```
 
 - `paxos::tests` runs the shared log on a simulated network with virtual time: delay, loss, duplication,
@@ -531,7 +535,11 @@ python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2
 - `node::direct::tests` and `tests/direct.rs` cover directory mode without the log in the request path:
   the winner starts at once, late bids stop a plan, the client takes one plan, a server that knows the
   outcome answers a re-bid, re-bids on suspicion leave the suspect out, a returning server catches up,
-  and no plan the client took loses a resource (D84-D93).
+  and no plan the client took loses a resource (D84-D93). A plan the client never takes is given up and
+  its resources released once the log accepts that, and a late `Take` is refused (D150).
+- `peer::state::tests` checks that a peer's incident view comes out the same whatever the order and the
+  source of its updates (1,000 random histories, four orders each, with copies and expiry), and
+  `peer::workload::tests` that every zone converges under loss and offline periods (D151, D152).
 - `docs/verification.md` lists every claim with the test or measurement behind it, and what has none.
 
 ## Limitations
@@ -546,9 +554,9 @@ python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2
   have forgotten a vote given just before the loss (the same class of limit as `--no-fsync`).
 - A worker that is replaced may still finish its plan. The result is rejected, so the cost is wasted CPU, not inconsistency.
 - Directory mode: duplicate planning can happen (a late bid after a plan was sent, a wrong suspicion);
-  the servers' lists of working servers can differ for a short time; a client that crashes before
-  sending `Take` leaves its request open until it retries with the same ID (D92); the consistency
-  check covers confirmed requests only.
+  the servers' lists of working servers can differ for a short time; a plan whose client never sends
+  `Take` is given up after 2 s and its resources released once the log accepts that (presumed abort,
+  D150), and a `Take` later than that is refused; the consistency check covers confirmed requests only.
 - "Communication delay" in the bid is round-trip time between peers, not to the originating client.
 - A snapshot is sent as one message.
 - With `--no-fsync`, an operating-system crash can lose promises and accepted values a peer had already

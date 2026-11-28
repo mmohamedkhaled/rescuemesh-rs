@@ -540,15 +540,26 @@ impl Node {
         let retain = self.sm.config.retain_ms;
         self.confirmed.retain(|_, c| now.saturating_sub(c.at_ms) < retain);
         self.aborted_here.retain(|_, (_, at)| now.saturating_sub(*at) < retain);
-        // Presumed abort (D150): a plan sent and not taken within the timeout is given up.
+        // Presumed abort (D150): a plan sent and not taken within the timeout is given up, unless an
+        // answer about it has arrived and waits in the queue (D157).
         let timeout = self.cfg.take_timeout_ms;
         if timeout > 0 {
             let due: Vec<RequestId> =
                 self.my_jobs.iter().filter(|(_, j)| j.sent.is_some() && !j.aborting && now.saturating_sub(j.sent_at) >= timeout).map(|(id, _)| *id).collect();
             for request in due {
+                if self.answers_waiting.contains(&request) {
+                    self.counters.aborts_deferred += 1;
+                    continue;
+                }
                 self.d_abort(request, now);
             }
         }
+    }
+
+    /// Whether a plan of this server's is due to be given up (the event loop then looks at its queue).
+    pub(super) fn d_abort_due(&self, now: u64) -> bool {
+        let timeout = self.cfg.take_timeout_ms;
+        timeout > 0 && self.my_jobs.values().any(|j| j.sent.is_some() && !j.aborting && now.saturating_sub(j.sent_at) >= timeout)
     }
 
     // -----------------------------------------------------------------------
@@ -750,6 +761,15 @@ impl Node {
                 self.d_open(request, attempt + 1, exclude);
             }
         }
+    }
+}
+
+/// The request a queued answer about a plan is for: the client's `Take` or `NotTaken`, or a peer's
+/// `AlreadyTaken` (design log D157).
+pub(super) fn answer_for(ev: &Event) -> Option<RequestId> {
+    match ev {
+        Event::Take { request, .. } | Event::NotTaken { request, .. } | Event::Peer(_, PeerMsg::AlreadyTaken { request, .. }) => Some(*request),
+        _ => None,
     }
 }
 
@@ -1588,6 +1608,27 @@ mod tests {
         assert!(acked(&mut ack));
         node.d_duties(node.clock.ms() + 1_000);
         assert_eq!((node.counters.presumed_aborts, logged(&node, |k| matches!(k, CmdKind::Aborted { .. }))), (0, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// D157, found by the campaign: under overload a `Take` waits in the event queue behind the load
+    /// while the abort's timer runs on the tick. A plan whose `Take` has arrived is not given up.
+    #[tokio::test]
+    async fn a_take_waiting_in_the_queue_defers_the_abort() {
+        let (mut node, jobs, dir) = direct_node("abort-queued", 3);
+        node.cfg.take_timeout_ms = 50;
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        let (_, _, plan) = plan_reply(&mut rx).unwrap();
+        let later = node.clock.ms() + 60;
+        assert!(node.d_abort_due(later));
+        let (queued, _ack) = take(R, 3, 1, plan);
+        node.answers_waiting = [queued].iter().filter_map(answer_for).collect();
+        node.d_duties(later);
+        assert_eq!((node.counters.presumed_aborts, node.counters.aborts_deferred), (0, 1), "the Take that waits is handled first");
+        node.answers_waiting.clear();
+        node.d_duties(later);
+        assert_eq!(node.counters.presumed_aborts, 1, "without it, the plan is given up");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

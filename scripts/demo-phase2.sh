@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# The Phase 2 demonstration (design log D154): one scenario per student, in directory mode. Each
+# scenario prints what to look for. This is the frame: scenario 6 is complete; each of the other
+# students replaces the body of their own function (keep its name, its number and the `say` line) and
+# says "what to look for" in the same way. Until then each runs what exists today, labelled as such.
+#
+#   scripts/demo-phase2.sh            all six scenarios on a fresh local three-node cluster
+#   scripts/demo-phase2.sh 6          only scenario 6 (the cluster must already be up)
+#   scripts/demo-phase2.sh 2 6        scenarios 2 and 6
+#
+#   1  direct P2P exchange                                    student 1 (D100-D109)
+#   2  zone dissemination without a broadcast storm           student 2 (D110-D119)
+#   3  an offline peer                                        student 3 (D120-D129)
+#   4  a conflicting claim and the Reconciling state          student 4 (D130-D139)
+#   5  peer discovery                                         student 5 (D140-D149)
+#   6  scale and stress, and a client that crashes before Take   student 6 (D150-D159)
+#
+# For the lab PCs, start rm-node on each cloud machine with --resources directory and set
+#   NODES=host1:7001,host2:7001,host3:7001 CLAIMS_ADVERTISE=<this machine>:7400 scripts/demo-phase2.sh
+#
+# Environment: RM_BIN (default target/release; set it to skip the build), NODES, OUT
+# (results/demo-phase2), USERS (12), PEERS (500), RESOURCE_CLIENTS (2000), RM_DATA (data),
+# RM_BASE_PORT (7001), PAUSE (seconds between scenarios, default 3; 0 for none).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+BIN=${RM_BIN:-target/release}
+BASE=${RM_BASE_PORT:-7001}
+NODES=${NODES:-127.0.0.1:$BASE,127.0.0.1:$((BASE + 1)),127.0.0.1:$((BASE + 2))}
+OUT=${OUT:-results/demo-phase2}
+USERS=${USERS:-12}
+PEERS=${PEERS:-500}
+RC=${RESOURCE_CLIENTS:-2000}
+PAUSE=${PAUSE:-3}
+CLAIMS=()
+[[ -n "${CLAIMS_LISTEN:-}" ]] && CLAIMS+=(--claims-listen "$CLAIMS_LISTEN")
+[[ -n "${CLAIMS_ADVERTISE:-}" ]] && CLAIMS+=(--claims-advertise "$CLAIMS_ADVERTISE")
+ctl() { "$BIN/rm-ctl" --nodes "$NODES" "$@"; }
+load() { "$BIN/rm-load" --nodes "$NODES" run --resource-clients "$RC" "${CLAIMS[@]+"${CLAIMS[@]}"}" "$@"; }
+say() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
+look() { printf '\033[36mLook for:\033[0m %s\n' "$*"; }
+pause() { [[ "$PAUSE" == 0 ]] || sleep "$PAUSE"; }
+only=("$@")
+want() { [[ ${#only[@]} == 0 ]] || [[ " ${only[*]} " == *" $1 "* ]]; }
+
+if [[ ${#only[@]} == 0 && "$NODES" == 127.0.0.1:* ]]; then
+  [[ -n "${RM_BIN:-}" ]] || cargo build --release
+  RM_BIN=$BIN bash scripts/cluster.sh clean
+  RM_BIN=$BIN bash scripts/cluster.sh start --resources directory
+  sleep 3
+fi
+mkdir -p "$OUT"
+
+# ---------------------------------------------------------------------------------------------------
+# 1. Direct P2P exchange (student 1). Replace with the TCP PeerLink and PeerHost once they are in:
+#    two peers exchange envelopes directly, the servers' counters show no P2P payload.
+# ---------------------------------------------------------------------------------------------------
+scenario1() {
+  say "1. Direct P2P exchange (student 1) - for now on the fake network, SimLinks"
+  cargo test --release --test peer_sim delivery_invariant_holds_under_random_faults -- --nocapture 2>&1 | tail -3
+  look "every message reaches its receiver at most once, and arrives once both ends are reachable (D101)."
+}
+
+# ---------------------------------------------------------------------------------------------------
+# 2. Zone dissemination without a broadcast storm (student 2). Replace with the gossip core: seen set,
+#    hop limit and fanout, and the P2P dashboard panel.
+# ---------------------------------------------------------------------------------------------------
+scenario2() {
+  say "2. Zone dissemination (student 2) - for now the workload's one-hop stand-in"
+  load --users 0 --peers "$PEERS" --peer-zones 8 --peer-mix 100,0,0,0 --fanout 4 --duration 10 --label dissemination --out "$OUT/dissemination" | tail -2
+  look "'delivered to X/X': every listener a summary was sent to has it; 'frames per news' stays near the fanout."
+}
+
+# ---------------------------------------------------------------------------------------------------
+# 3. An offline peer (student 3). Replace with the pending store, the local log and the reconnection
+#    order (re-register, held updates, changes_since, logged updates, claims to reconciliation).
+# ---------------------------------------------------------------------------------------------------
+scenario3() {
+  say "3. An offline peer (student 3) - for now the workload's held updates and changes_since"
+  load --users 4 --peers 100 --peer-mix 50,0,0,50 --peer-offline-ms 4000 --duration 12 --label offline --out "$OUT/offline" | tail -2
+  look "'held N ... received M': updates kept while a peer was away and delivered on its return; 'changes_since p99'."
+}
+
+# ---------------------------------------------------------------------------------------------------
+# 4. A conflicting claim (student 4). Replace with two peers claiming one item offline, the Reconciling
+#    state on all three servers (rm-ctl), and its resolution.
+# ---------------------------------------------------------------------------------------------------
+scenario4() {
+  say "4. A conflicting claim (student 4) - for now the Phase 1 example of two claimers"
+  cargo run --release --quiet --example conflicting_claims 2>&1 | tail -12
+  look "one item, two claimers: the owner grants one and refuses the other (D78)."
+}
+
+# ---------------------------------------------------------------------------------------------------
+# 5. Peer discovery (student 5): subscriptions on all three servers, Query::Listening, changes_since.
+# ---------------------------------------------------------------------------------------------------
+scenario5() {
+  say "5. Peer discovery (student 5)"
+  ctl dir subs || true
+  ctl dir query --listening 3 || true
+  look "each server's subscriptions, and who listens to zone 3 on every copy (D140, D141)."
+}
+
+# ---------------------------------------------------------------------------------------------------
+# 6. Scale and stress, and a client that crashes before Take (student 6, D150-D153).
+# ---------------------------------------------------------------------------------------------------
+scenario6() {
+  say "6a. A client crashes between its plan and its Take (D92, presumed abort D150)"
+  "$BIN/rm-load" --nodes "$NODES" crash --resource-clients 20 --late-take "${CLAIMS[@]+"${CLAIMS[@]}"}"
+  look "the worker gives the plan up after its take timeout (2 s); the log accepts the abort and only then are"
+  look "the items released; the late Take is refused by every server; the retry gets attempt 2, which is taken."
+  ctl check || true
+  pause
+  say "6b. Scale and stress: $USERS users and $PEERS peers, 10% of reports crash before Take, 5% P2P loss, a worker silenced"
+  load --users "$USERS" --peers "$PEERS" --crash-before-take 0.1 --p2p-loss 5 --peer-mix 60,10,10,20 --duration 20 \
+    --silence-at 8 --silence-node worker --silence-ms 4000 --label stress --out "$OUT/stress" | tail -8
+  python3 tools/p2_check.py "$OUT/stress" | tail -3
+  look "users and peers keep being served while a worker is silent; 'presumed abort: N given up (N released)';"
+  look "every crashed client's retry got a plan; 'delivered to X/X'; the check recomputes every number from the raw data."
+  ctl check || true
+}
+
+for n in 1 2 3 4 5 6; do
+  if want "$n"; then
+    "scenario$n"
+    pause
+  fi
+done
+echo
+echo "Results in $OUT/"

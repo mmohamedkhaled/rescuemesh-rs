@@ -17,8 +17,12 @@
 #   stress       twice the users, PEERS peers, 10% of clients crash before Take, 5% P2P loss, a third
 #                of the peers' operations offline periods
 #
-# Environment: RUNS (5), DURATION (20 s), WARMUP (3 s), USERS (16), PEERS (1000), SCALE
-# (100,500,1000,2000), RESOURCE_CLIENTS (2000), CRASH (0.02, in phase2/scale), SEED (1).
+# Environment: RUNS (5), DURATION (20 s), WARMUP (3 s), USERS (16), THINK_MS (50: the users' think
+# time, so that Phase 1 offers a fixed load below saturation, about 240 req/s on one machine; 0 makes
+# them a saturating closed loop), PEERS (1000), PEER_THINK_MS (5000: a peer acts every 5 s on average,
+# so 1000 peers report about 140 incidents/s), SCALE (100,500,1000,2000), RESOURCE_CLIENTS (2000),
+# CRASH (0.02, in phase2/scale), SEED (1). The stress experiment ignores THINK_MS and PEER_THINK_MS: it
+# overloads the cloud on purpose (twice the users with no think time, peers every 300 ms).
 # Without NODES the script starts a fresh local cluster (scripts/cluster.sh, RM_BASE_PORT, default 7401)
 # for every run, in directory mode with fsync on. With NODES (the lab PCs, started by
 # scripts/ssh-cluster.sh in directory mode) it uses that cluster as it is; set CLAIMS_ADVERTISE to this
@@ -34,6 +38,8 @@ PEERS=${PEERS:-1000}
 SCALE=${SCALE:-100,500,1000,2000}
 RC=${RESOURCE_CLIENTS:-2000}
 CRASH=${CRASH:-0.02}
+THINK_MS=${THINK_MS:-50}
+PEER_THINK_MS=${PEER_THINK_MS:-5000}
 SEED=${SEED:-1}
 EXPERIMENTS=${EXPERIMENTS:-baseline,phase2,failover,scale,stress}
 # The silenced worker's 5 s start a third of the way into the measured window.
@@ -57,7 +63,7 @@ cleanup() { [[ $LOCAL == 1 ]] && scripts/cluster.sh clean >/dev/null 2>&1 || tru
 trap cleanup EXIT
 
 [[ -n "${RM_BIN_READY:-}" ]] || cargo build --release --bins 2>&1 | tail -1
-log "campaign in $OUT: runs $RUNS x ${DURATION}s (warm-up ${WARMUP}s), users $USERS, peers $PEERS, scale $SCALE, resource clients $RC"
+log "campaign in $OUT: runs $RUNS x ${DURATION}s (warm-up ${WARMUP}s), users $USERS (think $THINK_MS ms), peers $PEERS (think $PEER_THINK_MS ms), scale $SCALE, resource clients $RC"
 log "nodes: $NODES ($([[ $LOCAL == 1 ]] && echo "local, a fresh cluster per run" || echo "an existing cluster"))"
 log "load average: $(cat /proc/loadavg 2>/dev/null || echo n/a); cpus: $(nproc 2>/dev/null || echo ?)"
 # The commit, and a fingerprint of uncommitted source changes (an uncommitted tree is not its commit).
@@ -74,9 +80,10 @@ fresh() {
   log "the nodes did not come up"; exit 1
 }
 
-# run EXPERIMENT LABEL REPETITION [rm-load options...]: one run, then its check.
+# run EXPERIMENT LABEL REPETITION [rm-load options...]: one run, then its check. Later options win.
 run() {
   local exp=$1 label=$2 r=$3; shift 3
+  set -- --think-ms "$THINK_MS" --peer-think-ms "$PEER_THINK_MS" "$@"
   local dir="$OUT/$exp/${label}_r$r"
   mkdir -p "$OUT/$exp"
   fresh
@@ -107,7 +114,7 @@ for r in $(seq 1 "$RUNS"); do
     IFS=, read -ra NS <<<"$SCALE"
     for n in "${NS[@]}"; do run scale "peers$n" "$r" --peers "$n" --crash-before-take "$CRASH"; done
   fi
-  want stress && run stress stress "$r" --users "$((USERS * 2))" --peers "$PEERS" --crash-before-take 0.1 --p2p-loss 5 \
+  want stress && run stress stress "$r" --users "$((USERS * 2))" --think-ms 0 --peers "$PEERS" --crash-before-take 0.1 --p2p-loss 5 \
     --peer-mix 50,10,10,30 --peer-think-ms 300 --peer-offline-ms 3000
 done
 
