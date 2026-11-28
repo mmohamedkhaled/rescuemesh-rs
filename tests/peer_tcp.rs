@@ -1,6 +1,7 @@
 //! The TCP peer link (design log D102): the contract's promises over real sockets on 127.0.0.1, and
 //! what the link does when a connection breaks, stalls or carries garbage.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use rescuemesh::peer::msg::{Body, Envelope, IncidentAck, MsgIds, P2pFrame, PeerI
 use rescuemesh::peer::net::{TcpConfig, TcpLinks};
 use rescuemesh::peer::{LinkEvent, Outgoing, PeerLink};
 use rescuemesh::types::{AdminReq, Category, ClientMsg, Frame, Incident, IncidentChange, IncidentOutcome, IncidentSpec, IncidentStatus, Plan, RequestId};
-use rescuemesh::util::Clock;
+use rescuemesh::util::{Clock, SplitMix64};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -259,19 +260,23 @@ async fn a_handed_over_connection_works_like_an_accepted_one() {
         let (second, _) = listener.accept().await.unwrap();
         acceptor.adopt(second);
     });
-    let (mut a1, mut a2) = (bound(fast(), &clock).await, bound(fast(), &clock).await);
-    a1.add_peer(1);
-    a2.add_peer(3);
+    // The first sender is a raw socket that sends its `Deliver` once and never again: only the frame
+    // the other listener read and handed over can be received and acknowledged.
     let e1 = env(&mut MsgIds::new(1, 1), 1, 2);
+    let mut raw = TcpStream::connect(&addr).await.unwrap();
+    raw_write(&mut raw, &encode(&Frame::P2p(P2pFrame::Deliver(e1.clone())))).await;
+    let first = drive(&mut [&mut b], &clock, 300).await;
+    assert_eq!(events(&first[0]), vec![LinkEvent::Received(e1.clone())]);
+    let bytes = tokio::time::timeout(Duration::from_secs(1), read_frame(&mut raw)).await.expect("an Ack within 1 s").expect("a frame");
+    let Ok(Frame::P2p(ack)) = bincode::deserialize::<Frame>(&bytes) else { panic!("a P2P frame") };
+    assert_eq!(ack, P2pFrame::Ack { from: 2, to: 1, id: e1.id }, "the Ack goes back on the handed-over connection");
+    let mut a2 = bound(fast(), &clock).await;
+    a2.add_peer(3);
     let e3 = env(&mut MsgIds::new(3, 1), 3, 2);
-    a1.send(out(&addr, &e1));
-    let first = drive(&mut [&mut a1, &mut a2, &mut b], &clock, 300).await;
     a2.send(out(&addr, &e3));
-    let second = drive(&mut [&mut a1, &mut a2, &mut b], &clock, 300).await;
-    assert_eq!(events(&first[2]), vec![LinkEvent::Received(e1.clone())]);
-    assert_eq!(events(&second[2]), vec![LinkEvent::Received(e3.clone())]);
-    assert_eq!(events(&first[0]), vec![LinkEvent::Delivered { from: 1, to: 2, id: e1.id }]);
-    assert_eq!(events(&second[1]), vec![LinkEvent::Delivered { from: 3, to: 2, id: e3.id }]);
+    let second = drive(&mut [&mut a2, &mut b], &clock, 300).await;
+    assert_eq!(events(&second[1]), vec![LinkEvent::Received(e3.clone())]);
+    assert_eq!(events(&second[0]), vec![LinkEvent::Delivered { from: 3, to: 2, id: e3.id }]);
     let c = b.counters();
     assert_eq!((c.adopted, c.accepted), (2, 0));
 }
@@ -389,6 +394,11 @@ struct ProxyCtl {
     hold_ms: AtomicU64,
     resets: AtomicU64,
     eofs: AtomicU64,
+    /// Raised by `cut`: every connection older than this generation is reset.
+    cuts: AtomicU64,
+    cut_now: tokio::sync::Notify,
+    /// While `Instant::now()` is before this, a new connection is reset as soon as it is accepted.
+    refuse_until: std::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl Proxy {
@@ -400,10 +410,28 @@ impl Proxy {
         tokio::spawn(async move {
             loop {
                 let (client, _) = listener.accept().await.unwrap();
+                // A reset, not a normal close, whenever the proxy drops the client's side.
+                let _ = client.set_zero_linger();
+                let refusing = c.refuse_until.lock().unwrap().is_some_and(|until| tokio::time::Instant::now() < until);
+                if refusing {
+                    drop(client);
+                    continue;
+                }
                 tokio::spawn(forward(client, target.clone(), c.clone()));
             }
         });
         Proxy { addr, ctl }
+    }
+
+    /// Reset every connection open now, as a network failure would.
+    fn cut(&self) {
+        self.ctl.cuts.fetch_add(1, Ordering::Relaxed);
+        self.ctl.cut_now.notify_waiters();
+    }
+
+    /// For `ms`, reset every new connection as soon as it is accepted.
+    fn refuse(&self, ms: u64) {
+        *self.ctl.refuse_until.lock().unwrap() = Some(tokio::time::Instant::now() + Duration::from_millis(ms));
     }
 
     fn addr(&self) -> String {
@@ -442,8 +470,14 @@ async fn forward(client: TcpStream, target: String, ctl: Arc<ProxyCtl>) {
         let _ = to_server.shutdown().await;
     });
     let mut buf = vec![0u8; 64 << 10];
+    let generation = ctl.cuts.load(Ordering::Relaxed);
     loop {
-        match from_client.read(&mut buf).await {
+        let read = tokio::select! {
+            r = from_client.read(&mut buf) => r,
+            _ = ctl.cut_now.notified() => Err(std::io::ErrorKind::ConnectionReset.into()),
+        };
+        let read = if ctl.cuts.load(Ordering::Relaxed) != generation { Err(std::io::ErrorKind::ConnectionReset.into()) } else { read };
+        match read {
             Ok(0) => {
                 ctl.eofs.fetch_add(1, Ordering::Relaxed);
                 drop(held_tx);
@@ -652,4 +686,183 @@ async fn more_addresses_than_max_links_are_dropped_not_grown() {
     let logs = drive(&mut [&mut a], &clock, 1_300).await;
     assert_eq!(gave_up(&logs[0]).len(), 10);
     assert!(a.counters().dropped_no_link >= 1, "{:?}", a.counters());
+}
+
+// ---------------------------------------------------------------------------
+// The invariant under random breaks, and a burst
+// ---------------------------------------------------------------------------
+
+/// `(from, to, id)` of a send.
+type SendKey = (PeerId, PeerId, rescuemesh::peer::msg::MsgId);
+
+/// How often each fault happened over a run, so the test knows it tested something.
+#[derive(Default, Debug)]
+struct Coverage {
+    cuts: u64,
+    stall_aborts: u64,
+    refusals: u64,
+    restarts: u64,
+}
+
+/// One seeded run: four links, each with two peers and a proxy in front of it. For 3 s the proxies cut,
+/// stall and refuse connections and links restart; then 2 s of quiet, with sends until 4 s.
+async fn chaos_run(seed: u64, cov: &mut Coverage) {
+    const LINKS: usize = 4;
+    let peers = |i: usize| [10 * i as PeerId + 1, 10 * i as PeerId + 2];
+    let clock = Clock::new();
+    let mut rng = SplitMix64::new(seed);
+    let mut links = Vec::new();
+    for i in 0..LINKS {
+        let mut link = bound(fast(), &clock).await;
+        for p in peers(i) {
+            link.add_peer(p);
+        }
+        links.push(link);
+    }
+    let addrs: Vec<String> = links.iter().map(|l| l.addr().unwrap().to_string()).collect();
+    let mut proxies = Vec::new();
+    for a in &addrs {
+        proxies.push(Proxy::start(a).await);
+    }
+    let mut incarnation = [1u64; LINKS];
+    let mut ids: BTreeMap<PeerId, MsgIds> = (0..LINKS).flat_map(peers).map(|p| (p, MsgIds::new(p, 1))).collect();
+    // What each incarnation of each link sent (with when), how each send ended, and what it received.
+    let mut sends: BTreeMap<(usize, u64, SendKey), u64> = BTreeMap::new();
+    let mut endings: BTreeMap<(usize, u64, SendKey), Vec<bool>> = BTreeMap::new();
+    let mut received: BTreeMap<(usize, u64, SendKey), u32> = BTreeMap::new();
+    let mut unhold_at = [None::<u64>; LINKS];
+    let start = clock.ms();
+    let (mut next_send, mut next_fault) = (0, 100);
+    loop {
+        let t = clock.ms() - start;
+        for (i, link) in links.iter_mut().enumerate() {
+            for ev in link.poll(clock.ms()) {
+                match ev {
+                    LinkEvent::Received(e) => *received.entry((i, incarnation[i], (e.from, e.to, e.id))).or_default() += 1,
+                    LinkEvent::Delivered { from, to, id } => endings.entry((i, incarnation[i], (from, to, id))).or_default().push(true),
+                    LinkEvent::GaveUp(e) => endings.entry((i, incarnation[i], (e.from, e.to, e.id))).or_default().push(false),
+                }
+            }
+        }
+        if t >= 5_300 {
+            break;
+        }
+        for (i, at) in unhold_at.iter_mut().enumerate() {
+            if at.is_some_and(|at| t >= at) || (t >= 3_000 && at.is_some()) {
+                proxies[i].hold(0);
+                *at = None;
+            }
+        }
+        if t >= next_send && t < 4_000 {
+            next_send += 10;
+            let (i, j) = (rng.below(LINKS as u64) as usize, rng.below(LINKS as u64 - 1) as usize);
+            let j = if j >= i { j + 1 } else { j };
+            let from = peers(i)[rng.below(2) as usize];
+            let to = peers(j)[rng.below(2) as usize];
+            let e = env(ids.get_mut(&from).unwrap(), from, to);
+            sends.insert((i, incarnation[i], (from, to, e.id)), t);
+            links[i].send(out(&proxies[j].addr(), &e));
+        }
+        if t >= next_fault && t < 3_000 {
+            next_fault += 100;
+            let k = rng.below(LINKS as u64) as usize;
+            match rng.below(5) {
+                0 => {
+                    proxies[k].cut();
+                    cov.cuts += 1;
+                }
+                1 => {
+                    proxies[k].hold(800);
+                    unhold_at[k] = Some(t + 400);
+                }
+                2 => {
+                    proxies[k].refuse(300);
+                    cov.refusals += 1;
+                }
+                3 => {
+                    // The process stops and starts again on the same port. Its pending sends end with no
+                    // event (promise 6), and its peers' new messages get a new incarnation.
+                    cov.stall_aborts += links[k].counters().aborted_stalled;
+                    drop(links.remove(k));
+                    let began = Instant::now();
+                    let mut again = loop {
+                        match TcpLinks::start(Some(&addrs[k]), fast()).await {
+                            Ok(link) => break link,
+                            Err(err) => {
+                                assert!(began.elapsed() < Duration::from_secs(1), "port still taken: {err}");
+                                tokio::time::sleep(Duration::from_millis(5)).await;
+                            }
+                        }
+                    };
+                    for p in peers(k) {
+                        again.add_peer(p);
+                    }
+                    again.poll(clock.ms());
+                    links.insert(k, again);
+                    incarnation[k] += 1;
+                    for p in peers(k) {
+                        ids.insert(p, MsgIds::new(p, incarnation[k]));
+                    }
+                    cov.restarts += 1;
+                }
+                _ => {}
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    cov.stall_aborts += links.iter().map(|l| l.counters().aborted_stalled).sum::<u64>();
+    // Promise 1: no incarnation of a receiver got the same envelope twice.
+    for (key, n) in &received {
+        assert_eq!(*n, 1, "seed {seed}: {key:?} received {n} times");
+    }
+    // Promise 3: at most one ending per send, and exactly one unless its own process was dropped.
+    // Promise 2: once the network is quiet, every send is delivered.
+    for (key @ (i, inc, _), sent_at) in &sends {
+        let ends = endings.get(key).map_or(&[][..], |v| &v[..]);
+        assert!(ends.len() <= 1, "seed {seed}: {key:?} ended {ends:?}");
+        if *inc == incarnation[*i] {
+            assert_eq!(ends.len(), 1, "seed {seed}: {key:?}, sent at {sent_at}, never ended");
+            if (3_200..4_000).contains(sent_at) {
+                assert_eq!(ends, [true], "seed {seed}: {key:?}, sent at {sent_at} in the quiet, was not delivered");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delivery_invariant_holds_over_tcp_with_breaks_and_restarts() {
+    let mut cov = Coverage::default();
+    for seed in 1..=5 {
+        chaos_run(seed, &mut cov).await;
+    }
+    println!("{cov:?}");
+    assert!(cov.cuts >= 1 && cov.stall_aborts >= 1 && cov.refusals >= 1 && cov.restarts >= 1, "{cov:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ten_thousand_sends_in_one_burst_all_end() {
+    let clock = Clock::new();
+    let (mut a, mut b) = (bound(TcpConfig::default(), &clock).await, bound(TcpConfig::default(), &clock).await);
+    a.add_peer(1);
+    b.add_peer(2);
+    let mut ids = MsgIds::new(1, 1);
+    let started = Instant::now();
+    for _ in 0..10_000 {
+        a.send(out(b.addr().unwrap(), &env(&mut ids, 1, 2)));
+    }
+    let (mut delivered_n, mut ended) = (0, 0);
+    while ended < 10_000 && started.elapsed() < Duration::from_secs(15) {
+        let now = clock.ms();
+        for ev in a.poll(now) {
+            ended += 1;
+            delivered_n += matches!(ev, LinkEvent::Delivered { .. }) as usize;
+        }
+        b.poll(now);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let elapsed = started.elapsed();
+    println!("10 000 sends ended in {elapsed:?}: {:?}", a.counters());
+    assert_eq!(delivered_n, 10_000);
+    assert!(a.counters().connects <= 2, "{:?}", a.counters());
+    assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
 }
