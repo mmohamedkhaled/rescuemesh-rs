@@ -16,10 +16,10 @@
 //! Dropping the link stops every task it started and closes every socket: its pending sends end with
 //! no event (promise 6), and its port can be bound again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
@@ -363,7 +363,14 @@ impl PeerLink for TcpLinks {
     fn poll(&mut self, now_ms: u64) -> Vec<LinkEvent> {
         self.now = self.now.max(now_ms);
         let now = self.now;
+        let inbox_age = Duration::from_millis(self.ctx.cfg.inbox_age_ms);
         while let Ok(item) = self.inbox.try_recv() {
+            // The wire budget's third limit: a frame that waited this long for a poll may be a copy
+            // the receiver would no longer remember.
+            if item.at.elapsed() > inbox_age {
+                add(&self.ctx.stats.dropped_stale_inbox, 1);
+                continue;
+            }
             let arrival = self.core.on_frame(item.frame, now);
             self.events.extend(arrival.events);
             if let Some(reply) = arrival.reply {
@@ -414,36 +421,58 @@ async fn accept_loop(listener: TcpListener, ctx: Ctx) {
     }
 }
 
-/// One address's link: connects when a frame comes and writes frames until the connection ends.
+/// One address's link: connects when a frame comes and writes frames until the connection ends. After
+/// a failure it backs off, dropping what comes meanwhile. With nothing to send for `idle_ms` it ends;
+/// the next frame for the address starts another.
 async fn out_link(addr: String, mut queue: mpsc::Receiver<Queued>, reply: mpsc::Sender<Queued>, ctx: Ctx) {
+    let cfg = ctx.cfg;
     let mut stop = ctx.stop.clone();
+    let mut backoff = cfg.backoff_first_ms;
     loop {
         let first = tokio::select! {
             _ = stop.changed() => return,
-            q = queue.recv() => match q { Some(q) => q, None => return },
+            q = tokio::time::timeout(Duration::from_millis(cfg.idle_ms), queue.recv()) => match q {
+                Ok(Some(q)) => q,
+                Ok(None) | Err(_) => return,
+            },
         };
+        if first.at.elapsed() > Duration::from_millis(cfg.queue_age_ms) {
+            add(&ctx.stats.dropped_stale_queue, 1);
+            continue;
+        }
         let connected = tokio::select! {
             _ = stop.changed() => return,
-            c = TcpStream::connect(addr.as_str()) => c,
+            c = tokio::time::timeout(Duration::from_millis(cfg.connect_timeout_ms), TcpStream::connect(addr.as_str())) => c,
         };
-        let stream = match connected {
-            Ok(stream) => stream,
-            Err(_) => {
+        let end = match connected {
+            Ok(Ok(stream)) => {
+                add(&ctx.stats.connects, 1);
+                backoff = cfg.backoff_first_ms;
+                let _ = stream.set_nodelay(true);
+                // Every close of an outgoing connection resets it: the kernel throws away what it has
+                // not sent rather than delivering it late (the wire budget).
+                let _ = stream.set_zero_linger();
+                let (rd, wr) = stream.into_split();
+                let unacked = Some(Arc::new(Mutex::new(VecDeque::new())));
+                run_conn(rd, wr, &mut queue, reply.clone(), Some(first), unacked, cfg.idle_ms, &ctx, &mut stop).await
+            }
+            Ok(Err(_)) | Err(_) => {
                 add(&ctx.stats.connect_failed, 1);
-                add(&ctx.stats.dropped_down, 1 + drain(&mut queue));
-                continue;
+                add(&ctx.stats.dropped_down, 1);
+                End::Failed
             }
         };
-        add(&ctx.stats.connects, 1);
-        let _ = stream.set_nodelay(true);
-        // Every close of an outgoing connection resets it: the kernel throws away what it has not sent
-        // rather than delivering it late (the wire budget).
-        let _ = stream.set_zero_linger();
-        let (rd, wr) = stream.into_split();
-        match run_conn(rd, wr, &mut queue, reply.clone(), Some(first), &ctx, &mut stop).await {
+        match end {
             End::Stopped => return,
+            End::Idle => return add(&ctx.stats.closed_idle, 1),
             End::Failed => {
                 add(&ctx.stats.dropped_down, drain(&mut queue));
+                tokio::select! {
+                    _ = stop.changed() => return,
+                    _ = tokio::time::sleep(Duration::from_millis(backoff)) => {}
+                }
+                add(&ctx.stats.dropped_down, drain(&mut queue));
+                backoff = backoff.saturating_mul(2).min(cfg.backoff_max_ms);
             }
         }
     }
@@ -459,19 +488,45 @@ async fn serve_in(rd: OwnedReadHalf, wr: OwnedWriteHalf, first: Option<P2pFrame>
         ctx.wake.notify_one();
     }
     let mut stop = ctx.stop.clone();
-    run_conn(rd, wr, &mut replies, reply, None, &ctx, &mut stop).await;
+    // Twice the sender's idle time: the sender closes first, and this only catches senders that
+    // vanished without closing.
+    run_conn(rd, wr, &mut replies, reply, None, None, ctx.cfg.idle_ms.saturating_mul(2), &ctx, &mut stop).await;
 }
 
 enum End {
     Stopped,
+    Idle,
     Failed,
 }
 
-/// Runs one connection: a reader task feeds the inbox, and this task writes what `queue` holds.
-async fn run_conn(rd: OwnedReadHalf, wr: OwnedWriteHalf, queue: &mut mpsc::Receiver<Queued>, reply: mpsc::Sender<Queued>, mut first: Option<Queued>, ctx: &Ctx, stop: &mut watch::Receiver<()>) -> End {
-    let mut reader = ctx.handle.spawn(read_loop(rd, reply, ctx.clone()));
+/// The `Deliver`s written on an outgoing connection with no `Ack` yet, oldest first, with when each
+/// was written: the wire budget's second limit.
+type Unacked = Arc<Mutex<VecDeque<(Key, Instant)>>>;
+
+/// When a connection with `unacked` must be given up: `stall_ms` after its oldest unanswered write.
+fn stall_deadline(unacked: &Option<Unacked>, stall: Duration) -> Option<Instant> {
+    let list = unacked.as_ref()?.lock().unwrap();
+    list.front().map(|&(_, at)| at + stall)
+}
+
+/// Runs one connection: a reader task feeds the inbox, and this task writes what `queue` holds. An
+/// outgoing connection (`unacked` set) is aborted once a `Deliver` on it has waited `stall_ms` for its
+/// `Ack`, and every write must finish by then. Its close is a reset, so the kernel never delivers what
+/// it held later; an incoming one closes normally.
+#[allow(clippy::too_many_arguments)]
+async fn run_conn(rd: OwnedReadHalf, wr: OwnedWriteHalf, queue: &mut mpsc::Receiver<Queued>, reply: mpsc::Sender<Queued>, mut first: Option<Queued>, unacked: Option<Unacked>, idle_ms: u64, ctx: &Ctx, stop: &mut watch::Receiver<()>) -> End {
+    let cfg = ctx.cfg;
+    let (stall, idle, queue_age) = (Duration::from_millis(cfg.stall_ms), Duration::from_millis(idle_ms), Duration::from_millis(cfg.queue_age_ms));
+    let tick = Duration::from_millis((cfg.stall_ms / 5).max(10)).min(idle);
+    let heard = Arc::new(Mutex::new(Instant::now()));
+    let mut reader = ctx.handle.spawn(read_loop(rd, reply, unacked.clone(), heard.clone(), ctx.clone()));
     let mut w = BufWriter::new(wr);
+    let mut wrote = Instant::now();
     let end = 'conn: loop {
+        if stall_deadline(&unacked, stall).is_some_and(|d| Instant::now() >= d) {
+            add(&ctx.stats.aborted_stalled, 1);
+            break End::Failed;
+        }
         let q = match first.take() {
             Some(q) => q,
             None => tokio::select! {
@@ -479,26 +534,50 @@ async fn run_conn(rd: OwnedReadHalf, wr: OwnedWriteHalf, queue: &mut mpsc::Recei
                 // The other side closed, or sent something that is not a P2P frame.
                 _ = &mut reader => break End::Failed,
                 q = queue.recv() => match q { Some(q) => q, None => break End::Stopped },
+                // Wake for the idle check, or exactly when the oldest unanswered `Deliver` stalls.
+                _ = tokio::time::sleep(stall_deadline(&unacked, stall).map_or(tick, |d| d.saturating_duration_since(Instant::now()).min(tick))) => {
+                    let last = wrote.max(*heard.lock().unwrap());
+                    if last.elapsed() >= idle {
+                        break End::Idle;
+                    }
+                    continue;
+                }
             },
         };
         let mut next = Some(q);
         while let Some(q) = next {
-            if !write_one(&mut w, q, ctx).await {
-                break 'conn End::Failed;
+            // The wire budget's first limit: a frame that waited this long to be written is dropped.
+            if q.at.elapsed() > queue_age {
+                add(&ctx.stats.dropped_stale_queue, 1);
+            } else {
+                if let (Some(list), Some(key)) = (&unacked, q.key) {
+                    list.lock().unwrap().push_back((key, Instant::now()));
+                }
+                let deadline = stall_deadline(&unacked, stall).unwrap_or_else(|| Instant::now() + stall).min(Instant::now() + stall);
+                if !write_one(&mut w, q, deadline, ctx).await {
+                    break 'conn End::Failed;
+                }
+                wrote = Instant::now();
             }
             next = queue.try_recv().ok();
         }
-        if w.flush().await.is_err() {
+        let deadline = stall_deadline(&unacked, stall).unwrap_or_else(|| Instant::now() + stall);
+        if !matches!(tokio::time::timeout_at(deadline.into(), w.flush()).await, Ok(Ok(()))) {
             add(&ctx.stats.write_failed, 1);
             break End::Failed;
         }
     };
+    if unacked.is_some() {
+        // No FIN: the socket closes when the reader's half is dropped, with a zero linger, as a reset.
+        w.into_inner().forget();
+    }
     reader.abort();
     end
 }
 
-async fn write_one(w: &mut BufWriter<OwnedWriteHalf>, q: Queued, ctx: &Ctx) -> bool {
-    if write_frame(w, &q.bytes).await.is_err() {
+/// Writes one frame, by `deadline`.
+async fn write_one(w: &mut BufWriter<OwnedWriteHalf>, q: Queued, deadline: Instant, ctx: &Ctx) -> bool {
+    if !matches!(tokio::time::timeout_at(deadline.into(), write_frame(w, &q.bytes)).await, Ok(Ok(()))) {
         add(&ctx.stats.write_failed, 1);
         return false;
     }
@@ -507,9 +586,18 @@ async fn write_one(w: &mut BufWriter<OwnedWriteHalf>, q: Queued, ctx: &Ctx) -> b
     true
 }
 
-/// Reads P2P frames into the inbox until the connection closes or carries something else.
-async fn read_loop(mut rd: OwnedReadHalf, reply: mpsc::Sender<Queued>, ctx: Ctx) {
+/// Reads P2P frames into the inbox until the connection closes or carries something else. An `Ack` on
+/// an outgoing connection also clears its key, and every entry written before it, from `unacked`: TCP
+/// keeps order, so those arrived.
+async fn read_loop(mut rd: OwnedReadHalf, reply: mpsc::Sender<Queued>, unacked: Option<Unacked>, heard: Arc<Mutex<Instant>>, ctx: Ctx) {
     while let Some(frame) = read_p2p(&mut rd, &ctx.stats).await {
+        *heard.lock().unwrap() = Instant::now();
+        if let (Some(list), P2pFrame::Ack { from, to, id }) = (&unacked, &frame) {
+            let mut list = list.lock().unwrap();
+            if let Some(pos) = list.iter().position(|(k, _)| *k == (*to, *from, *id)) {
+                list.drain(..=pos);
+            }
+        }
         if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {
             return;
         }

@@ -2,6 +2,8 @@
 //! what the link does when a connection breaks, stalls or carries garbage.
 
 use std::io::ErrorKind;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rescuemesh::net::{encode, read_frame, write_frame};
@@ -45,7 +47,6 @@ fn env(ids: &mut MsgIds, from: PeerId, to: PeerId) -> Envelope {
 }
 
 /// An envelope of about 30 KiB, to fill socket buffers quickly.
-#[allow(dead_code)]
 fn big_env(ids: &mut MsgIds, from: PeerId, to: PeerId) -> Envelope {
     let id = RequestId { client: from, seq: 1 };
     let spec = IncidentSpec { reporter: from, category: Category::Flooding, zone: 3, severity: 4, created_ms: 0, ttl_ms: 600_000 };
@@ -369,4 +370,286 @@ fn dropping_a_link_after_its_runtime_is_gone_does_not_panic() {
     a.send(out("127.0.0.1:9", &env(&mut MsgIds::new(1, 1), 1, 2)));
     drop(rt);
     drop(a);
+}
+
+// ---------------------------------------------------------------------------
+// Failures: backoff, idle close, and the wire budget
+// ---------------------------------------------------------------------------
+
+/// A TCP proxy in front of a listener, for what a real network does to a connection. It behaves as a
+/// kernel would: bytes it holds are thrown away if the sender resets the connection, and still
+/// delivered if the sender closes it normally.
+struct Proxy {
+    addr: String,
+    ctl: Arc<ProxyCtl>,
+}
+
+#[derive(Default)]
+struct ProxyCtl {
+    hold_ms: AtomicU64,
+    resets: AtomicU64,
+    eofs: AtomicU64,
+}
+
+impl Proxy {
+    async fn start(target: &str) -> Proxy {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let ctl = Arc::new(ProxyCtl::default());
+        let (c, target) = (ctl.clone(), target.to_string());
+        tokio::spawn(async move {
+            loop {
+                let (client, _) = listener.accept().await.unwrap();
+                tokio::spawn(forward(client, target.clone(), c.clone()));
+            }
+        });
+        Proxy { addr, ctl }
+    }
+
+    fn addr(&self) -> String {
+        self.addr.clone()
+    }
+
+    /// Hold every byte from a client this long before passing it on (0: pass at once).
+    fn hold(&self, ms: u64) {
+        self.ctl.hold_ms.store(ms, Ordering::Relaxed);
+    }
+
+    fn resets(&self) -> u64 {
+        self.ctl.resets.load(Ordering::Relaxed)
+    }
+
+    fn eofs(&self) -> u64 {
+        self.ctl.eofs.load(Ordering::Relaxed)
+    }
+}
+
+async fn forward(client: TcpStream, target: String, ctl: Arc<ProxyCtl>) {
+    let Ok(server) = TcpStream::connect(&target).await else { return };
+    let (mut from_client, mut to_client) = client.into_split();
+    let (mut from_server, mut to_server) = server.into_split();
+    let back = tokio::spawn(async move {
+        let _ = tokio::io::copy(&mut from_server, &mut to_client).await;
+    });
+    let (held_tx, mut held) = tokio::sync::mpsc::unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
+    let ahead = tokio::spawn(async move {
+        while let Some((due, bytes)) = held.recv().await {
+            tokio::time::sleep_until(due).await;
+            if to_server.write_all(&bytes).await.is_err() {
+                return;
+            }
+        }
+        let _ = to_server.shutdown().await;
+    });
+    let mut buf = vec![0u8; 64 << 10];
+    loop {
+        match from_client.read(&mut buf).await {
+            Ok(0) => {
+                ctl.eofs.fetch_add(1, Ordering::Relaxed);
+                drop(held_tx);
+                return;
+            }
+            Ok(n) => {
+                let due = tokio::time::Instant::now() + Duration::from_millis(ctl.hold_ms.load(Ordering::Relaxed));
+                let _ = held_tx.send((due, buf[..n].to_vec()));
+            }
+            Err(_) => {
+                ctl.resets.fetch_add(1, Ordering::Relaxed);
+                ahead.abort();
+                back.abort();
+                return;
+            }
+        }
+    }
+}
+
+/// An address nobody listens on: a port just bound and released.
+async fn dead_addr() -> String {
+    TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().to_string()
+}
+
+/// A listener that accepts and keeps every connection, reading `chunk` bytes every 20 ms (0: never),
+/// and never answering.
+async fn sink(chunk: usize) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; chunk.max(1)];
+                loop {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    if chunk > 0 && matches!(s.read(&mut buf).await, Ok(0) | Err(_)) {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_connection_closes_and_the_next_send_reopens_it() {
+    let clock = Clock::new();
+    let (mut a, mut b) = (bound(fast(), &clock).await, bound(fast(), &clock).await);
+    a.add_peer(1);
+    b.add_peer(2);
+    let mut ids = MsgIds::new(1, 1);
+    a.send(out(b.addr().unwrap(), &env(&mut ids, 1, 2)));
+    let first = drive(&mut [&mut a, &mut b], &clock, 200).await;
+    drive(&mut [&mut a, &mut b], &clock, 600).await;
+    a.send(out(b.addr().unwrap(), &env(&mut ids, 1, 2)));
+    let second = drive(&mut [&mut a, &mut b], &clock, 200).await;
+    assert_eq!((delivered(&first[0]), delivered(&second[0])), (1, 1));
+    let c = a.counters();
+    assert!(c.closed_idle >= 1, "{c:?}");
+    assert_eq!(c.connects, 2, "{c:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_send_to_an_address_nobody_listens_on_gives_up_and_backs_off() {
+    let clock = Clock::new();
+    let mut a = bound(fast(), &clock).await;
+    a.add_peer(1);
+    let addr = dead_addr().await;
+    let mut ids = MsgIds::new(1, 1);
+    // A new send every 10 ms for 1 s, so frames reach the dead address all the time: only the backoff
+    // keeps the connects few.
+    let first_sent = clock.ms();
+    let mut logs = Vec::new();
+    for _ in 0..100 {
+        a.send(out(&addr, &env(&mut ids, 1, 2)));
+        logs.extend(drive(&mut [&mut a], &clock, 10).await.remove(0));
+    }
+    logs.extend(drive(&mut [&mut a], &clock, 1_300).await.remove(0));
+    let ends = gave_up(&logs);
+    assert_eq!(ends.len(), 100);
+    assert!((first_sent + 950..=first_sent + 1_300).contains(&ends[0]), "the first gave up at {} after a send at {first_sent}", ends[0]);
+    let c = a.counters();
+    assert!((1..=15).contains(&c.connect_failed), "connects backed off: {c:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_receiver_that_starts_late_still_gets_the_envelope() {
+    let clock = Clock::new();
+    let mut a = bound(fast(), &clock).await;
+    a.add_peer(1);
+    let addr = dead_addr().await;
+    a.send(out(&addr, &env(&mut MsgIds::new(1, 1), 1, 2)));
+    let early = drive(&mut [&mut a], &clock, 300).await;
+    let mut b = TcpLinks::start(Some(&addr), fast()).await.unwrap();
+    b.add_peer(2);
+    b.poll(clock.ms());
+    let late = drive(&mut [&mut a, &mut b], &clock, 650).await;
+    assert!(early[0].is_empty());
+    assert_eq!((delivered(&late[0]), received(&late[1])), (1, 1), "{:?}", late[0]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_connection_is_aborted_and_its_frames_never_arrive_late() {
+    let clock = Clock::new();
+    let (mut a, mut b) = (bound(fast(), &clock).await, bound(fast(), &clock).await);
+    a.add_peer(1);
+    b.add_peer(2);
+    let proxy = Proxy::start(b.addr().unwrap()).await;
+    proxy.hold(2_000);
+    a.send(out(&proxy.addr(), &env(&mut MsgIds::new(1, 1), 1, 2)));
+    let logs = drive(&mut [&mut a, &mut b], &clock, 3_000).await;
+    assert_eq!(gave_up(&logs[0]).len(), 1);
+    assert_eq!(received(&logs[1]), 0, "a frame held past the stall limit was delivered late");
+    assert!(a.counters().aborted_stalled >= 1, "{:?}", a.counters());
+    assert!(proxy.resets() >= 1);
+    assert_eq!(proxy.eofs(), 0, "every outgoing close is a reset");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_poll_drops_stale_arrivals() {
+    let clock = Clock::new();
+    let (mut a, mut b) = (bound(fast(), &clock).await, bound(fast(), &clock).await);
+    a.add_peer(1);
+    b.add_peer(2);
+    a.send(out(b.addr().unwrap(), &env(&mut MsgIds::new(1, 1), 1, 2)));
+    let before = drive(&mut [&mut a], &clock, 700).await;
+    let after = drive(&mut [&mut a, &mut b], &clock, 500).await;
+    assert!(b.counters().dropped_stale_inbox >= 1, "{:?}", b.counters());
+    assert_eq!(received(&after[1]), 1);
+    assert_eq!(delivered(&before[0]) + delivered(&after[0]), 1);
+}
+
+/// Sends 500 big envelopes to `addr` and polls for 1.5 s: the events, and the slowest call.
+async fn flood(a: &mut TcpLinks, clock: &Clock, addr: &str) -> (Log, Duration) {
+    let mut ids = MsgIds::new(1, 1);
+    let mut slowest = Duration::ZERO;
+    for _ in 0..500 {
+        let e = big_env(&mut ids, 1, 2);
+        let t = Instant::now();
+        a.send(out(addr, &e));
+        slowest = slowest.max(t.elapsed());
+    }
+    let mut log = Vec::new();
+    let end = clock.ms() + 1_500;
+    while clock.ms() < end {
+        let t = Instant::now();
+        let now = clock.ms();
+        log.extend(a.poll(now).into_iter().map(|ev| (now, ev)));
+        slowest = slowest.max(t.elapsed());
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    (log, slowest)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_receiver_that_never_reads_cannot_block_the_sender() {
+    let clock = Clock::new();
+    let mut a = bound(fast(), &clock).await;
+    a.add_peer(1);
+    let (log, slowest) = flood(&mut a, &clock, &sink(0).await).await;
+    assert!(slowest < Duration::from_millis(100), "a call took {slowest:?}");
+    let c = a.counters();
+    assert!(c.aborted_stalled + c.write_failed >= 1, "{c:?}");
+    assert_eq!(gave_up(&log).len(), 500);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_frame_that_waited_too_long_in_its_queue_is_dropped() {
+    let clock = Clock::new();
+    let mut a = bound(fast(), &clock).await;
+    a.add_peer(1);
+    // Read fast enough that the writer keeps moving (a socket is writable again only once much of its
+    // buffer is free), slow enough that frames wait in the queue past `queue_age_ms`.
+    let (log, _) = flood(&mut a, &clock, &sink(256 << 10).await).await;
+    let c = a.counters();
+    assert!(c.dropped_stale_queue >= 1, "{c:?}");
+    assert_eq!(gave_up(&log).len(), 500);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_malformed_address_gives_up_without_panicking() {
+    let clock = Clock::new();
+    let mut a = bound(fast(), &clock).await;
+    a.add_peer(1);
+    let mut ids = MsgIds::new(1, 1);
+    for addr in ["not-an-address", "127.0.0.1:99999", ""] {
+        a.send(out(addr, &env(&mut ids, 1, 2)));
+    }
+    let logs = drive(&mut [&mut a], &clock, 1_300).await;
+    assert_eq!(gave_up(&logs[0]).len(), 3);
+    assert!(a.counters().connect_failed >= 3, "{:?}", a.counters());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn more_addresses_than_max_links_are_dropped_not_grown() {
+    let clock = Clock::new();
+    let mut a = bound(TcpConfig { max_links: 4, ..fast() }, &clock).await;
+    a.add_peer(1);
+    let mut ids = MsgIds::new(1, 1);
+    for _ in 0..10 {
+        let addr = dead_addr().await;
+        a.send(out(&addr, &env(&mut ids, 1, 2)));
+    }
+    let logs = drive(&mut [&mut a], &clock, 1_300).await;
+    assert_eq!(gave_up(&logs[0]).len(), 10);
+    assert!(a.counters().dropped_no_link >= 1, "{:?}", a.counters());
 }
