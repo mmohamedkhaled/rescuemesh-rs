@@ -27,7 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::link::{Arrival, LinkCore, LinkCounters, LinkTimers, Step};
+use super::link::{drop_events_of, Arrival, LinkCore, LinkCounters, LinkTimers, Step};
 use super::msg::{P2pFrame, PeerId};
 use super::{LinkEvent, Outgoing, PeerLink};
 use crate::util::SplitMix64;
@@ -165,11 +165,7 @@ impl SimLinks {
     /// Events waiting for the next poll that belong to `peer`'s stopped process: a `GaveUp` from a send
     /// that gave up at once. Its sends end with no event (promise 6), these included.
     fn drop_events_of(&mut self, peer: PeerId) {
-        self.events.retain(|ev| match ev {
-            LinkEvent::Received(e) => e.to != peer,
-            LinkEvent::Delivered { from, .. } => *from != peer,
-            LinkEvent::GaveUp(e) => e.from != peer,
-        });
+        drop_events_of(&mut self.events, peer);
     }
 
     pub fn set_online(&mut self, peer: PeerId, online: bool) {
