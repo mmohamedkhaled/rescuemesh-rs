@@ -385,8 +385,9 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
                     }
                 }
             }
-            // Claims go to resource clients' listeners, not to servers.
-            Frame::Reply(_) | Frame::Claim(_) => continue,
+            // Claims go to resource clients' listeners, not to servers. A server never takes
+            // peer-to-peer traffic either (D100): a peer that has its address by mistake is skipped.
+            Frame::Reply(_) | Frame::Claim(_) | Frame::P2p(_) => continue,
         };
         if let Event::Client { id, .. } = &ev {
             crate::trace::event(*id, "ipc.node_queued", || serde_json::json!({"endpoint":endpoint}));
@@ -469,5 +470,24 @@ mod tests {
         let wire = u32::MAX.to_be_bytes().to_vec();
         let mut r = &wire[..];
         assert_eq!(read_frame(&mut r).await.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// A peer that was given a server's address by mistake (design log D100): the server skips its frame
+    /// and goes on serving the same connection.
+    #[tokio::test]
+    async fn a_server_ignores_peer_traffic() {
+        use crate::peer::msg::{MsgId, P2pFrame};
+        use crate::types::AdminReq;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tokio::spawn(serve(listener, tx, Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default())));
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        let stray = Frame::P2p(P2pFrame::Ack { from: 9, to: 7, id: MsgId { origin: 7, incarnation: 1, seq: 1 } });
+        write_frame(&mut s, &encode(&stray)).await.unwrap();
+        write_frame(&mut s, &encode(&Frame::Client(ClientMsg::Admin(AdminReq::Status)))).await.unwrap();
+        s.flush().await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("an event within 5 s").expect("the server is running");
+        assert!(matches!(first, Event::Admin(AdminReq::Status, _)), "the P2P frame was skipped and the connection stayed open");
     }
 }

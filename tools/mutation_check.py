@@ -193,12 +193,45 @@ P2_CLAIMS = [
     ("src/node.rs", "                self.reply(*by, OpResult::Recorded);", "", "a_conflicting_claim_is_reconciling_on_every_server_until_the_loser_withdraws", ["--test", "claims"]),
 ]
 MUT += P2_CLAIMS
+# Student 1's work in Phase 2 (design log D100-D109): `python tools/mutation_check.py --group p2-peer`
+P2_PEER = [
+    # The peer contract (peer/msg.rs, net.rs, D100): a receiver's checks of an envelope; a server skips peer traffic.
+    ("src/peer/msg.rs", "if self.id.incarnation == 0 || self.id.seq == 0 {", "if self.id.seq == 0 {", "check_refuses_a_zero_incarnation", ["--lib"]),
+    ("src/peer/msg.rs", "if self.id.incarnation == 0 || self.id.seq == 0 {", "if self.id.incarnation == 0 {", "check_refuses_a_zero_seq", ["--lib"]),
+    ("src/peer/msg.rs", "if self.from == self.to {", "if false {", "check_refuses_a_send_to_itself", ["--lib"]),
+    ("src/peer/msg.rs", "if self.hops > MAX_HOPS {", "if false {", "check_refuses_too_many_hops", ["--lib"]),
+    ("src/peer/msg.rs", "if self.hops > MAX_HOPS {", "if self.hops >= MAX_HOPS {", "check_accepts_a_good_envelope", ["--lib"]),
+    ("src/net.rs", "Frame::Reply(_) | Frame::Claim(_) | Frame::P2p(_) => continue,", "Frame::Reply(_) | Frame::Claim(_) => continue,\n            Frame::P2p(_) => break,", "a_server_ignores_peer_traffic", ["--lib"]),
+    # The receipt protocol and SimLinks (peer/link.rs, peer/sim.rs, D101)
+    ("src/peer/link.rs", "self.seen.get(key).map_or(false, |&forget_at| now_ms < forget_at)", "false", "a_second_copy_is_acked_but_not_received_again", ["--lib"]),
+    ("src/peer/link.rs", "self.seen.get(key).map_or(false, |&forget_at| now_ms < forget_at)", "false", "delivery_invariant_holds_under_random_faults", ["--test", "peer_sim"]),
+    ("src/peer/link.rs", "let forget_at = now_ms + self.timers.remember_ms;", "let forget_at = now_ms + self.timers.give_up_ms;", "a_second_copy_is_acked_but_not_received_again", ["--lib"]),
+    ("src/peer/link.rs", "if env.check().is_err() {", "if false {", "a_bad_envelope_gets_no_ack_and_no_event", ["--lib"]),
+    ("src/peer/link.rs", "if !self.served.contains(&env.to) {", "if false {", "a_deliver_for_a_peer_not_served_gets_no_ack", ["--lib"]),
+    ("src/peer/link.rs", "let deadline = now_ms + self.timers.give_up_ms;", "let deadline = now_ms + self.timers.give_up_ms + self.timers.first_resend_ms;", "a_send_is_transmitted_at_once_then_resent_until_it_gives_up", ["--lib"]),
+    ("src/peer/link.rs", "p.gap = (p.gap * 2).min(self.timers.max_resend_ms);", "p.gap = p.gap.min(self.timers.max_resend_ms);", "a_send_is_transmitted_at_once_then_resent_until_it_gives_up", ["--lib"]),
+    ("src/peer/link.rs", "let key = (to, from, id);", "let key = (from, to, id);", "an_ack_ends_a_send_and_a_late_ack_is_a_stray", ["--lib"]),
+    ("src/peer/link.rs", "if !self.served.contains(&out.env.from) {", "if false {", "a_send_from_a_peer_not_served_gives_up_at_once", ["--lib"]),
+    ("src/peer/link.rs", "if deliver_len(&out.env) > MAX_P2P_FRAME {", "if false {", "an_envelope_over_the_frame_limit_gives_up_at_once", ["--lib"]),
+    ("src/peer/link.rs", "p.ends += 1;", "p.ends += 0;", "a_second_send_of_a_pending_key_ends_twice_together", ["--lib"]),
+    ("src/peer/sim.rs", "if self.blocked.contains(&(f.from, f.to)) {", "if false {", "lost_acks_give_one_received_and_gave_up", ["--test", "peer_sim"]),
+    ("src/peer/sim.rs", "P2pFrame::Deliver(_) => self.at.get(&f.to) == f.addr.as_ref(),", "P2pFrame::Deliver(_) => self.at.contains_key(&f.to),", "a_send_to_an_old_address_gives_up", ["--test", "peer_sim"]),
+    ("src/peer/sim.rs", "(Some(w), Some(t)) => w <= t,", "(Some(w), Some(t)) => w < t,", "an_ack_that_arrives_at_the_deadline_counts", ["--test", "peer_sim"]),
+    ("src/peer/sim.rs", "f.delay_ms.1 <= t.remember_ms - t.give_up_ms,", "true,", "a_delay_longer_than_the_memory_is_refused", ["--test", "peer_sim"]),
+    # Rule 5 (forget a stopped process), and memory forgotten on a healthy link (D101, review fixes).
+    ("src/peer/link.rs", "let sends: Vec<Key> = self.pending.keys().filter(|k| k.0 == peer).copied().collect();", "let sends: Vec<Key> = Vec::new();", "forgetting_a_peer_ends_its_sends_silently_and_clears_its_memory", ["--lib"]),
+    ("src/peer/link.rs", "let memory: Vec<(Key, u64)> = self.seen.iter().filter(|(k, _)| k.0 == peer).map(|(k, &at)| (*k, at)).collect();", "let memory: Vec<(Key, u64)> = Vec::new();", "forgetting_a_peer_ends_its_sends_silently_and_clears_its_memory", ["--lib"]),
+    ("src/peer/link.rs", "        self.prune(now_ms);\n        if !self.served.contains(&env.to) {", "        if !self.served.contains(&env.to) {", "memory_is_forgotten_as_new_copies_arrive", ["--lib"]),
+    ("src/peer/sim.rs", "self.wire.retain(|_, f| f.to != peer);", "", "a_restarted_receiver_receives_a_resend_again", ["--test", "peer_sim"]),
+    ("src/peer/sim.rs", "        self.core.forget(peer);\n        self.drop_events_of(peer);", "        self.core.forget(peer);", "a_restart_or_leave_drops_an_ending_not_yet_polled", ["--test", "peer_sim"]),
+]
+MUT += P2_PEER
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
 if sys.argv[1:2] == ["--group"]:
-    MUT = {"p2-directory": P2_DIRECTORY, "p2-claims": P2_CLAIMS}[sys.argv[2]]
+    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS}[sys.argv[2]]
 elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"

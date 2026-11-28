@@ -565,6 +565,8 @@ pub enum Frame {
     Reply(NodeReply),
     /// To and from a resource client's own listener: claims and their answers (design log D78).
     Claim(ClaimMsg),
+    /// Between peers (clients), never through a server (Phase 2, design log D100).
+    P2p(crate::peer::msg::P2pFrame),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

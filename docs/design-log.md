@@ -1961,6 +1961,102 @@ Phase 2 is divided among six students in `docs/phase2-work-distribution.md`, eac
 numbers: D100-D109 student 1, D110-D119 student 2, D120-D129 student 3, D130-D139 student 4,
 D140-D149 student 5 (the directory and the cloud side), D150-D159 student 6.
 
+### D100. The peer contract: one envelope, and cores that return what to send (2026-11-27)
+**Decision.** The types and the one interface that every P2P part builds on (`src/peer/`), so that each
+student can write and test their part on the fake network without waiting for the others. The design
+is in `docs/superpowers/specs/2026-11-27-peer-contract-design.md`.
+- **The interface (outbox).** A core never touches the network. It takes what arrived and the time,
+  and returns `Vec<Outgoing>`. A driver loop hands these to a `PeerLink` (`send`) and reads back
+  `LinkEvent`s (`poll`): `Received`, `Delivered` or `GaveUp`. The trait's documentation lists the seven
+  promises every link keeps. The main ones: at most once per `(from, to, id)` (the receiver is part of
+  the key, because one link serves many peers), delivery while both ends are reachable, and only
+  envelopes that passed `Envelope::check` reach a core (the link checks, and drops what fails).
+- **The envelope.** `Envelope { id, from, to, hops, created_ms, body }`. The `MsgId` (origin,
+  incarnation, seq) is made once by the origin and kept when the message is forwarded or held; `from`
+  and `to` are this hop's. IDs come from `MsgIds`, exactly one per peer, owned by the runtime and lent
+  to the cores, so two cores never reuse an ID.
+- **Two kinds of duplicate.** The link drops a resend from the same sender. A copy of the same `id`
+  from another sender reaches the application, where dissemination's seen set counts it.
+- **The body.** `Summary(IncidentChange)`, the same type `changes_since` returns, with `changed_at` as
+  the version (0: not confirmed by the cloud yet), and `IncidentAck`. The other roles add variants after
+  these.
+- **On the wire.** `Frame::P2p(P2pFrame)`, with `Deliver(Envelope)` and `Ack`, the link's receipt for
+  every copy. A server skips any P2P frame and goes on serving the connection.
+- **Shared by offline support and reconciliation.** `IncidentStatus::Reconciling`, and `OfflineClaim`
+  with a `ClaimTarget` (a resource or a response task) and the version the claimer saw, as a directory
+  `Key` `(incarnation, version)`: an owner's row version starts again at 1 when it restarts, so the
+  version alone could make an old claim look current. The commands that act on them belong to
+  student 4.
+- **Limits.** `Envelope::check` refuses an ID that starts at 0, a send to oneself, and more than
+  `MAX_HOPS` (32) hops; `MAX_P2P_FRAME` is 64 KiB.
+
+**Alternatives.**
+- **Callbacks:** a core holds the link and calls `send`, and the link calls a closure on arrival. In Rust
+  a callback into a core that is itself sending needs shared locks, and an arrival can interleave with
+  a send: harder to reason about and to test.
+- **Async channels:** cores as tokio tasks. A core would then do I/O, against the Phase 2 rules, and the
+  fake network could no longer control time.
+- **A new ID for every hop:** simpler for the link, but a forwarded message would no longer be
+  recognisable as the same message, and the seen set would need its own ID inside every body.
+
+**Why.** No I/O in a core, the same style as `paxos` (`handle(.., now, out)`) and `directory::watch`
+(`on_changes(..) -> Vec<SubEvent>`), so the cores are deterministic and testable on virtual time. The
+duplicate rate stays measurable.
+
+**Compatibility.** `Frame::P2p` and `IncidentStatus::Reconciling` are the last variants, so old
+frames, logs and snapshots still decode (`existing_frame_variants_keep_their_numbers`,
+`incident_status_keeps_its_numbers`).
+
+**Left to the team.**
+- **Student 4:** confirm `ClaimTarget` and `OfflineClaim`, and whether `Reconciling` belongs on
+  incidents only.
+- **Student 6:** confirm that `changed_at` is the incident version and that 0 means speculative.
+- **Student 2:** say whether a summary needs more than `IncidentChange`.
+
+### D101. SimLinks: the receipt protocol written once, on a fake wire (2026-11-28)
+**Decision.** The fake network that the other P2P parts build and test on, and the protocol that keeps
+the contract's promises (D100), written once for it and for the TCP link. The design is in
+`docs/superpowers/specs/2026-11-28-simlinks-design.md`.
+- **The receipt protocol (`peer::link::LinkCore`, no I/O, no clock).** It holds the state of every
+  peer one link serves and follows five rules:
+  1. a send is transmitted at once and resent until its `Ack` comes back or it is time to give up;
+  2. a second send of a pending `(from, to, id)` is folded into it, and both end together;
+  3. a receiver answers every good `Deliver` with an `Ack`, and passes it on only if it does not
+     remember `(from, to, id)`. It drops a `Deliver` that fails `Envelope::check` or is for a peer it
+     does not serve, with no `Ack`;
+  4. an `Ack` ends its send with `Delivered`;
+  5. a peer whose process stopped is forgotten, and its sends end with no event.
+
+  A send from a peer the link does not serve, or one whose frame is over `MAX_P2P_FRAME`, gives up at once.
+- **The timers.** The first resend after 200 ms, each gap twice the last, up to 1.6 s. A send gives up
+  after 6 s, the directory's `expiry_ms`: when the link gives up, the directory is about to call the
+  peer offline. A receiver remembers what it got for 12 s. Promise 1 needs that memory to outlast the
+  give-up time plus the longest time on the wire, so `SimLinks` refuses a delay over 6 s; the TCP link
+  will state its own bound.
+- **SimLinks (`peer::sim`).** One `LinkCore` for every peer of a fake world, an address per peer
+  (several can share one, as behind `PeerHost`), and a wire of frames, each due at a time. Each frame
+  can be lost, duplicated, delayed (which reorders) or dropped by a test's rule. A peer can be offline,
+  move, leave or restart, and a direction can be blocked. `poll(now)` handles everything due in time
+  order, an arrival before a timer in the same millisecond, so one poll far ahead equals many small
+  ones and the wall clock works too (`rm-load`). The same seed gives the same events.
+
+**Alternatives.**
+- **Dice per send:** each send is directly given a fate (arrives, is lost, or arrives with its receipt
+  lost), with no frames. Smaller, but the promises would hold by construction: nothing would test
+  resending or the receiver's memory, and the TCP link would write both from scratch.
+- **The fake network inside the TCP link:** sockets on localhost. No virtual time, no reproducible
+  seeds, and too slow for a storm of 1,000 peers.
+
+**Why.** Student 1's invariant ("at most once to the application, and delivered once both ends are
+reachable long enough") is tested on code that can break it: `delivery_invariant_holds_under_random_faults`
+runs 50 seeds of loss, duplication, delay, offline peers, blocks, restarts and moves, then a quiet
+period in which every send must arrive. `a_storm_of_1000_peers_ends_every_send` runs 100,000 sends in
+under a second. Each rule has a mutation-check entry (`--group p2-peer`).
+
+**Left to the team.**
+- **Students 2, 3, 4 and 6:** whether these controls cover the faults each part needs to test.
+- **Student 3:** the 6 s give-up, which decides when the pending store takes over an envelope.
+
 ### D130. Claims when someone is offline: the problem, the options, and a proposal (2026-11-24) - option B chosen by the user
 **The problem.** Today a claim is safe because one place decides it: the resource's owner (D78, D89,
 D93). That only works while the claimer can reach the owner. Phase 2 adds three cases that nothing
