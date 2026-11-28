@@ -521,6 +521,33 @@ mod tests {
         assert_eq!(w.view(2).unwrap().get(RequestId { client: 1, seq: 1 }).map(|s| s.version), Some(9));
     }
 
+    /// The store keeps the newest envelope per incident whatever the order the link gives them up in.
+    #[test]
+    fn the_store_keeps_the_newest_held_envelope_in_either_order() {
+        for newer_first in [true, false] {
+            let mut w = world(3, 1, SimFaults::default(), 5);
+            let env = |seq: u64, version: u64| Envelope {
+                id: MsgId { origin: 1, incarnation: 1, seq },
+                from: 1,
+                to: 2,
+                hops: 0,
+                created_ms: seq,
+                body: Body::Summary(change(1, 1, 0, version, None)),
+            };
+            let (new, old) = (env(2, 9), env(1, 3));
+            if newer_first {
+                w.hold(new);
+                w.hold(old);
+            } else {
+                w.hold(old);
+                w.hold(new);
+            }
+            let held: Vec<u64> = w.held[&2].values().filter_map(|e| if let Body::Summary(c) = &e.body { Some(c.changed_at) } else { None }).collect();
+            assert_eq!(held, vec![9], "newer first: {newer_first}");
+            assert_eq!(w.stats().held_obsolete, 1);
+        }
+    }
+
     #[test]
     fn a_peer_that_moves_hears_its_new_zone_and_no_longer_the_old() {
         let mut w = world(8, 2, SimFaults::default(), 4);

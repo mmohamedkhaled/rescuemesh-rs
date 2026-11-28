@@ -185,6 +185,11 @@ impl Entry {
         if outcome.is_some() && incident.status == IncidentStatus::Open {
             incident.status = IncidentStatus::Planned;
         }
+        // Nothing confirmed and no plan shown (the only plan was refused): not planned, whatever a copy
+        // of the report said.
+        if outcome.is_none() && self.confirmed.is_none() && incident.status == IncidentStatus::Planned {
+            incident.status = IncidentStatus::Open;
+        }
         IncidentState { incident, version, outcome, speculative, acks: self.acks.clone() }
     }
 
@@ -573,6 +578,24 @@ mod tests {
         assert_eq!((a.stats().conflicts, b.stats().conflicts), (1, 1));
     }
 
+    /// Two speculative reports of one incident that disagree (a copy changed on the way, or a bug) end in
+    /// the same view in either order; and an unconfirmed incident whose only plan was refused is open.
+    #[test]
+    fn speculative_reports_that_disagree_still_converge() {
+        let a = change(1, 0, None);
+        let mut b = change(1, 0, Some(plan(1, 2, 0)));
+        b.incident.spec.severity = 5;
+        let (mut x, mut y) = (IncidentView::new(), IncidentView::new());
+        x.apply(&a, Source::Local, NOW);
+        x.apply(&b, Source::Peer(4), NOW);
+        y.apply(&b, Source::Peer(4), NOW);
+        y.apply(&a, Source::Local, NOW);
+        assert_eq!(x.states(), y.states());
+        x.refuse(id(1), 2, 1);
+        let s = x.get(id(1)).unwrap();
+        assert!(s.outcome.is_none() && s.incident.status == IncidentStatus::Open);
+    }
+
     // ----- the randomized test: the same view whatever the order and source -----
 
     /// One delivery of the workload: an update from a source, an acknowledgement, or a refusal.
@@ -607,9 +630,10 @@ mod tests {
             let mut refused = BTreeSet::new();
             // The report, speculative.
             evs.push(Ev::Change(IncidentChange { incident: inc.clone(), changed_at: 0, outcome: None }, Source::Local));
-            // Confirmed versions, rising.
+            // Confirmed versions, rising; a sixth of the incidents are never confirmed (reported offline).
             let mut attempt = 1;
-            for _ in 0..(1 + rng.below(4)) {
+            let confirmed = if rng.below(6) == 0 { 0 } else { 1 + rng.below(4) };
+            for _ in 0..confirmed {
                 index += 1 + rng.below(5);
                 let worker = 1 + rng.below(3) as NodeId;
                 let kind = rng.below(4);

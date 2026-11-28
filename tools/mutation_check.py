@@ -237,9 +237,9 @@ P2_INTEGRATION = [
     ("src/peer/state.rs", "                entry.take_orphan(o);", "                let _ = o;", "acknowledgements_are_kept_per_peer_also_before_the_incident", ["--lib"]),
     ("src/peer/state.rs", "            Some(v) if *v >= ack.version => false,", "            Some(_) => false,", "the_view_is_the_same_whatever_the_order_and_source", ["--lib"]),
     ("src/peer/state.rs", "        if expires(&change.incident) <= now_ms {\n            return Applied::Expired;\n        }", "", "expired_incidents_are_dropped_and_not_taken_back", ["--lib"]),
-    ("src/peer/state.rs", "                    if key(&change.incident) > key(r) {", "                    if true {", "the_view_is_the_same_whatever_the_order_and_source", ["--lib"]),
+    ("src/peer/state.rs", "                    if key(&change.incident) > key(r) {", "                    if true {", "speculative_reports_that_disagree_still_converge", ["--lib"]),
     # The workload's stand-ins (peer/workload.rs, D152).
-    ("src/peer/workload.rs", "            if !newer_or_same(&env, old) {", "            if false {", "a_newer_version_held_for_a_receiver_makes_the_older_obsolete", ["--lib"]),
+    ("src/peer/workload.rs", "            if !newer_or_same(&env, old) {", "            if false {", "the_store_keeps_the_newest_held_envelope_in_either_order", ["--lib"]),
     ("src/peer/workload.rs", "        if back {\n            self.resend_held(Some(id));", "        if false {\n            self.resend_held(Some(id));", "an_offline_listener_gets_the_held_summary_when_it_returns", ["--lib"]),
     ("src/peer/workload.rs", "                    self.hold(env);", "                    let _ = env;", "every_zone_converges_under_loss_and_offline_periods", ["--lib"]),
 ]
