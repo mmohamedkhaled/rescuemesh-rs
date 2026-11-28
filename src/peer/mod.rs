@@ -13,6 +13,7 @@
 //!
 //! The same cores run on the fake network (`SimLinks`, virtual time) and on TCP.
 
+pub mod link;
 pub mod msg;
 
 use msg::{Envelope, MsgId, PeerId};
