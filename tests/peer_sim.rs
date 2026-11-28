@@ -1,12 +1,15 @@
 //! `SimLinks`, the fake network between peers (design log D101): each promise of the peer contract
 //! (D100) under the fault that tests it, and the faults themselves.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use rescuemesh::net::encode;
 use rescuemesh::peer::link::{deliver_len, LinkTimers};
-use rescuemesh::peer::msg::{Body, Envelope, IncidentAck, MsgIds, P2pFrame, PeerId};
-use rescuemesh::peer::sim::{DropRule, SimFaults, SimLinks};
+use rescuemesh::peer::msg::{Body, Envelope, IncidentAck, MsgId, MsgIds, P2pFrame, PeerId};
+use rescuemesh::peer::sim::{DropRule, SimCounters, SimFaults, SimLinks};
 use rescuemesh::peer::{LinkEvent, Outgoing, PeerLink};
 use rescuemesh::types::{Frame, RequestId};
+use rescuemesh::util::SplitMix64;
 
 fn env(ids: &mut MsgIds, from: PeerId, to: PeerId) -> Envelope {
     let ack = IncidentAck { incident: RequestId { client: from, seq: 1 }, by: from, version: 1 };
@@ -290,4 +293,247 @@ fn a_removed_peer_neither_sends_nor_receives() {
 fn simlinks_can_move_into_a_task() {
     fn is_send<T: Send>() {}
     is_send::<SimLinks>();
+}
+
+// ---------------------------------------------------------------------------
+// The randomized invariant test and the storm
+// ---------------------------------------------------------------------------
+
+const SEEDS: u64 = 50;
+const PEERS: u64 = 20;
+/// Random faults and actions until here, then a quiet period with good sends until `QUIET_END_MS`.
+const CHAOS_MS: u64 = 30_000;
+const QUIET_END_MS: u64 = 31_000;
+/// Every send has had time to end: the last one is made before 31 000 and gives up 6 s later.
+const RUN_END_MS: u64 = 40_000;
+
+struct Sent {
+    /// The sender's incarnation when it sent.
+    incarnation: u64,
+    quiet: bool,
+    endings: u32,
+    delivered: bool,
+}
+
+/// What the test saw, checked as each event arrives and at the end.
+#[derive(Default)]
+struct Book {
+    sends: BTreeMap<(PeerId, PeerId, MsgId), Sent>,
+    /// `(to, to's incarnation, from, id)` for each `Received`.
+    received: BTreeSet<(PeerId, u64, PeerId, MsgId)>,
+    /// `(from, to, id)` received by any incarnation of `to`.
+    got: BTreeSet<(PeerId, PeerId, MsgId)>,
+}
+
+impl Book {
+    fn ending(&mut self, seed: u64, key: (PeerId, PeerId, MsgId), delivered: bool, inc: &BTreeMap<PeerId, u64>) {
+        let sent = self.sends.get_mut(&key).unwrap_or_else(|| panic!("seed {seed}: an ending for a send never made: {key:?}"));
+        assert_eq!(sent.incarnation, inc[&key.0], "seed {seed}: an ending after its sender restarted (promise 6): {key:?}");
+        sent.endings += 1;
+        sent.delivered |= delivered;
+        assert_eq!(sent.endings, 1, "seed {seed}: two endings for one send (promise 3): {key:?}");
+    }
+
+    fn event(&mut self, seed: u64, ev: LinkEvent, inc: &BTreeMap<PeerId, u64>) {
+        match ev {
+            LinkEvent::Received(e) => {
+                assert_eq!(e.check(), Ok(()), "seed {seed}: a Received envelope failed check (promise 7)");
+                let first = self.received.insert((e.to, inc[&e.to], e.from, e.id));
+                assert!(first, "seed {seed}: {:?} received twice by one process (promise 1)", (e.from, e.to, e.id));
+                self.got.insert((e.from, e.to, e.id));
+            }
+            LinkEvent::Delivered { from, to, id } => {
+                assert!(self.got.contains(&(from, to, id)), "seed {seed}: Delivered but never received: {:?}", (from, to, id));
+                self.ending(seed, (from, to, id), true, inc);
+            }
+            LinkEvent::GaveUp(e) => self.ending(seed, (e.from, e.to, e.id), false, inc),
+        }
+    }
+}
+
+/// Polls at each due time up to `until`, handing each event to `f`.
+fn drive(link: &mut SimLinks, until: u64, mut f: impl FnMut(LinkEvent)) {
+    loop {
+        let t = match link.next_due() {
+            Some(t) if t <= until => t,
+            _ => until,
+        };
+        link.poll(t).into_iter().for_each(&mut f);
+        if t == until {
+            return;
+        }
+    }
+}
+
+/// One seed. Returns the link's counters and the number of restarts, so that the caller can check
+/// that every fault really happened somewhere.
+fn invariant_run(seed: u64) -> (SimCounters, u64) {
+    let mut rng = SplitMix64::new(seed ^ 0x5EED);
+    let faults = SimFaults { loss_permille: rng.below(301) as u32, dup_permille: rng.below(201) as u32, delay_ms: (1, 1 + rng.below(200)) };
+    let mut link = SimLinks::with(seed, faults, LinkTimers::default());
+    let peers: Vec<PeerId> = (1..=PEERS).collect();
+    let mut addr_of: BTreeMap<PeerId, String> = peers.iter().map(|&p| (p, format!("host-{}", p % 4))).collect();
+    for (&p, a) in &addr_of {
+        link.add_peer(p, a);
+    }
+    let mut inc: BTreeMap<PeerId, u64> = peers.iter().map(|&p| (p, 1)).collect();
+    let mut ids: BTreeMap<PeerId, MsgIds> = peers.iter().map(|&p| (p, MsgIds::new(p, 1))).collect();
+    let (mut offline, mut blocked) = (BTreeSet::new(), BTreeSet::new());
+    let mut book = Book::default();
+    let mut restarts = 0;
+    let pick = |rng: &mut SplitMix64| 1 + rng.below(PEERS);
+
+    let mut t = 0;
+    while t < QUIET_END_MS {
+        drive(&mut link, t, |ev| book.event(seed, ev, &inc));
+        if t == CHAOS_MS {
+            link.set_faults(SimFaults::default());
+            for p in std::mem::take(&mut offline) {
+                link.set_online(p, true);
+            }
+            for (a, b) in std::mem::take(&mut blocked) {
+                link.unblock(a, b);
+            }
+        }
+        let quiet = t >= CHAOS_MS;
+        let sends = if quiet { 1 } else { 1 + rng.below(3) };
+        for _ in 0..sends {
+            let from = pick(&mut rng);
+            let mut to = pick(&mut rng);
+            while to == from {
+                to = pick(&mut rng);
+            }
+            let mut e = env(ids.get_mut(&from).expect("a peer"), from, to);
+            if !quiet && rng.below(100) < 2 {
+                e.id.incarnation = 0; // a bad envelope: it must never be received
+            }
+            book.sends.insert((from, to, e.id), Sent { incarnation: inc[&from], quiet, endings: 0, delivered: false });
+            link.send(out(&addr_of[&to], &e));
+        }
+        if !quiet {
+            if rng.below(100) < 3 {
+                let p = pick(&mut rng);
+                let back = offline.remove(&p);
+                if !back {
+                    offline.insert(p);
+                }
+                link.set_online(p, back);
+            }
+            if rng.below(100) < 3 {
+                let (a, b) = (pick(&mut rng), pick(&mut rng));
+                if blocked.remove(&(a, b)) {
+                    link.unblock(a, b);
+                } else {
+                    blocked.insert((a, b));
+                    link.block(a, b);
+                }
+            }
+            if rng.below(100) < 1 {
+                let p = pick(&mut rng);
+                link.restart(p);
+                let next = inc[&p] + 1;
+                inc.insert(p, next);
+                ids.insert(p, MsgIds::new(p, next));
+                restarts += 1;
+            }
+            if rng.below(100) < 1 {
+                let p = pick(&mut rng);
+                let a = format!("host-{}", rng.below(4));
+                link.add_peer(p, &a);
+                addr_of.insert(p, a);
+            }
+        }
+        t += 100;
+    }
+    drive(&mut link, RUN_END_MS, |ev| book.event(seed, ev, &inc));
+
+    for (key, sent) in &book.sends {
+        if sent.incarnation == inc[&key.0] {
+            assert_eq!(sent.endings, 1, "seed {seed}: a send with no ending (promise 3): {key:?}");
+        }
+        if sent.quiet {
+            assert!(sent.delivered && book.got.contains(key), "seed {seed}: a quiet send was not delivered (promise 2): {key:?}");
+        }
+    }
+    (link.counters(), restarts)
+}
+
+/// Student 1's invariant (D101): every message reaches the application at most once, and it arrives
+/// once both ends are reachable long enough, under random loss, duplication, delay, offline peers,
+/// one-way blocks, restarts and moves. Each run is reproducible from its seed.
+#[test]
+fn delivery_invariant_holds_under_random_faults() {
+    let (mut total, mut restarts) = (SimCounters::default(), 0);
+    for seed in 0..SEEDS {
+        let (n, r) = invariant_run(seed);
+        restarts += r;
+        total.lost += n.lost;
+        total.duplicated += n.duplicated;
+        total.dropped_offline += n.dropped_offline;
+        total.dropped_blocked += n.dropped_blocked;
+        total.misrouted += n.misrouted;
+        total.link.refused += n.link.refused;
+        total.link.duplicates += n.link.duplicates;
+        total.link.gave_up += n.link.gave_up;
+        total.link.stray_acks += n.link.stray_acks;
+    }
+    // Every fault happened somewhere, so the test did not pass by never meeting one.
+    let n = total;
+    for (what, count) in [
+        ("lost", n.lost),
+        ("duplicated", n.duplicated),
+        ("dropped offline", n.dropped_offline),
+        ("dropped blocked", n.dropped_blocked),
+        ("misrouted", n.misrouted),
+        ("refused", n.link.refused),
+        ("duplicates", n.link.duplicates),
+        ("gave up", n.link.gave_up),
+        ("stray acks", n.link.stray_acks),
+        ("restarts", restarts),
+    ] {
+        assert!(count > 0, "no {what} in {SEEDS} seeds");
+    }
+}
+
+/// Student 2's storm at the size the plan names: 1 000 peers, 100 000 sends, 10% loss each way.
+#[test]
+fn a_storm_of_1000_peers_ends_every_send() {
+    let mut link = SimLinks::with(7, SimFaults { loss_permille: 100, dup_permille: 0, delay_ms: (1, 20) }, LinkTimers::default());
+    let mut rng = SplitMix64::new(77);
+    let host = |p: PeerId| format!("host-{}", p % 50);
+    for p in 1..=1_000 {
+        link.add_peer(p, &host(p));
+    }
+    link.poll(0);
+    let mut endings: BTreeMap<(PeerId, PeerId, MsgId), u32> = BTreeMap::new();
+    for from in 1..=1_000 {
+        let mut ids = MsgIds::new(from, 1);
+        for _ in 0..100 {
+            let mut to = 1 + rng.below(1_000);
+            while to == from {
+                to = 1 + rng.below(1_000);
+            }
+            let e = env(&mut ids, from, to);
+            endings.insert((from, to, e.id), 0);
+            link.send(out(&host(to), &e));
+        }
+    }
+    let (mut delivered, mut received) = (0, BTreeSet::new());
+    for (_, ev) in run_to(&mut link, 10_000) {
+        let key = match ev {
+            LinkEvent::Received(e) => {
+                assert!(received.insert((e.from, e.to, e.id)), "received twice");
+                continue;
+            }
+            LinkEvent::Delivered { from, to, id } => {
+                delivered += 1;
+                (from, to, id)
+            }
+            LinkEvent::GaveUp(e) => (e.from, e.to, e.id),
+        };
+        *endings.get_mut(&key).expect("a send of this test") += 1;
+    }
+    assert_eq!(endings.len(), 100_000);
+    assert!(endings.values().all(|&n| n == 1), "every send has exactly one ending");
+    assert!(delivered >= 99_900, "{delivered} delivered");
 }

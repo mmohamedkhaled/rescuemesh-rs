@@ -2013,6 +2013,50 @@ frames, logs and snapshots still decode (`existing_frame_variants_keep_their_num
 - **Student 6:** confirm that `changed_at` is the incident version and that 0 means speculative.
 - **Student 2:** say whether a summary needs more than `IncidentChange`.
 
+### D101. SimLinks: the receipt protocol written once, on a fake wire (2026-11-28)
+**Decision.** The fake network that the other P2P parts build and test on, and the protocol that keeps
+the contract's promises (D100), written once for it and for the TCP link. The design is in
+`docs/superpowers/specs/2026-11-28-simlinks-design.md`.
+- **The receipt protocol (`peer::link::LinkCore`, no I/O, no clock).** It holds the state of every
+  peer one link serves and follows five rules:
+  1. a send is transmitted at once and resent until its `Ack` comes back or it is time to give up;
+  2. a second send of a pending `(from, to, id)` is folded into it, and both end together;
+  3. a receiver answers every good `Deliver` with an `Ack`, and passes it on only if it does not
+     remember `(from, to, id)`. It drops a `Deliver` that fails `Envelope::check` or is for a peer it
+     does not serve, with no `Ack`;
+  4. an `Ack` ends its send with `Delivered`;
+  5. a peer whose process stopped is forgotten, and its sends end with no event.
+
+  A send from a peer the link does not serve, or one whose frame is over `MAX_P2P_FRAME`, gives up at once.
+- **The timers.** The first resend after 200 ms, each gap twice the last, up to 1.6 s. A send gives up
+  after 6 s, the directory's `expiry_ms`: when the link gives up, the directory is about to call the
+  peer offline. A receiver remembers what it got for 12 s. Promise 1 needs that memory to outlast the
+  give-up time plus the longest time on the wire, so `SimLinks` refuses a delay over 6 s; the TCP link
+  will state its own bound.
+- **SimLinks (`peer::sim`).** One `LinkCore` for every peer of a fake world, an address per peer
+  (several can share one, as behind `PeerHost`), and a wire of frames, each due at a time. Each frame
+  can be lost, duplicated, delayed (which reorders) or dropped by a test's rule. A peer can be offline,
+  move, leave or restart, and a direction can be blocked. `poll(now)` handles everything due in time
+  order, an arrival before a timer in the same millisecond, so one poll far ahead equals many small
+  ones and the wall clock works too (`rm-load`). The same seed gives the same events.
+
+**Alternatives.**
+- **Dice per send:** each send is directly given a fate (arrives, is lost, or arrives with its receipt
+  lost), with no frames. Smaller, but the promises would hold by construction: nothing would test
+  resending or the receiver's memory, and the TCP link would write both from scratch.
+- **The fake network inside the TCP link:** sockets on localhost. No virtual time, no reproducible
+  seeds, and too slow for a storm of 1,000 peers.
+
+**Why.** Student 1's invariant ("at most once to the application, and delivered once both ends are
+reachable long enough") is tested on code that can break it: `delivery_invariant_holds_under_random_faults`
+runs 50 seeds of loss, duplication, delay, offline peers, blocks, restarts and moves, then a quiet
+period in which every send must arrive. `a_storm_of_1000_peers_ends_every_send` runs 100,000 sends in
+under a second. Each rule has a mutation-check entry (`--group p2-peer`).
+
+**Left to the team.**
+- **Students 2, 3, 4 and 6:** whether these controls cover the faults each part needs to test.
+- **Student 3:** the 6 s give-up, which decides when the pending store takes over an envelope.
+
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)
 **Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server
 answers in the list-then-watch style:
