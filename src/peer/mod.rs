@@ -19,6 +19,7 @@ pub mod link;
 pub mod msg;
 pub mod sim;
 pub mod state;
+pub mod workload;
 
 use msg::{Envelope, MsgId, PeerId};
 
