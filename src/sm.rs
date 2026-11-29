@@ -33,6 +33,15 @@ pub struct RequestRecord {
     pub done: Option<Done>,
 }
 
+/// Directory mode, presumed abort (design log D150): the plans of a request that their workers gave up,
+/// as `(attempt, worker)`, and when the first was accepted (for `Gc`). A plan is named by its worker as
+/// well as its attempt, because two servers can plan one attempt (a late bid, D85).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Aborts {
+    pub plans: BTreeSet<(u32, NodeId)>,
+    pub at_ms: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmStats {
     pub assigned: BTreeMap<NodeId, u64>,
@@ -78,6 +87,9 @@ pub struct StateMachine {
     pub hazard: Vec<u16>,
     pub applied: Index,
     pub stats: SmStats,
+    /// Plans given up by presumed abort (design log D150). Last, so that a snapshot written before it
+    /// still restores (`restore`).
+    pub aborted: BTreeMap<RequestId, Aborts>,
     /// Items in `Reconciling`, and the highest contest closed on each item (design log D133).
     pub reconciling: BTreeMap<Contested, ReconcileRecord>,
     pub reconciled: BTreeMap<Contested, ContestId>,
@@ -86,6 +98,57 @@ pub struct StateMachine {
     pub tasks: BTreeMap<TaskRef, Party>,
     pub task_settled: BTreeSet<(TaskRef, Party)>,
 }
+
+/// The state machine as written before design log D150, without `aborted`: a snapshot from an older
+/// build still restores. Bincode is not self-describing, so the older layout is tried when the current
+/// one runs out of bytes.
+#[derive(Deserialize)]
+struct StateMachineV1 {
+    nodes: Vec<NodeId>,
+    config: SharedConfig,
+    eligible: BTreeSet<NodeId>,
+    pending_fault: Option<(u64, NodeId)>,
+    incidents: BTreeMap<RequestId, Incident>,
+    resources: BTreeMap<ResourceId, Resource>,
+    requests: BTreeMap<RequestId, RequestRecord>,
+    open: BTreeSet<RequestId>,
+    offers: BTreeMap<RequestId, (ResourceId, u64)>,
+    next_resource: ResourceId,
+    zone_load: Vec<u16>,
+    hazard: Vec<u16>,
+    applied: Index,
+    stats: SmStats,
+}
+
+impl From<StateMachineV1> for StateMachine {
+    fn from(v: StateMachineV1) -> Self {
+        StateMachine {
+            nodes: v.nodes,
+            config: v.config,
+            eligible: v.eligible,
+            pending_fault: v.pending_fault,
+            incidents: v.incidents,
+            resources: v.resources,
+            requests: v.requests,
+            open: v.open,
+            offers: v.offers,
+            next_resource: v.next_resource,
+            zone_load: v.zone_load,
+            hazard: v.hazard,
+            applied: v.applied,
+            stats: v.stats,
+            aborted: BTreeMap::new(),
+            reconciling: BTreeMap::new(),
+            reconciled: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            task_settled: BTreeSet::new(),
+        }
+    }
+}
+
+/// The state machine as written after design log D150 and before D133: the older layout followed by
+/// `aborted`, without the contests and task claims, which follow it now.
+type StateMachineV2 = (StateMachineV1, BTreeMap<RequestId, Aborts>);
 
 fn is_hazard(c: Category) -> bool {
     matches!(c, Category::BlockedRoad | Category::Flooding)
@@ -108,6 +171,7 @@ impl StateMachine {
             hazard: vec![0; ZONES as usize],
             applied: 0,
             stats: SmStats::default(),
+            aborted: BTreeMap::new(),
             reconciling: BTreeMap::new(),
             reconciled: BTreeMap::new(),
             tasks: BTreeMap::new(),
@@ -120,7 +184,34 @@ impl StateMachine {
     }
 
     pub fn restore(data: &[u8]) -> Self {
-        bincode::deserialize(data).expect("snapshot deserializes")
+        match bincode::deserialize(data) {
+            Ok(sm) => sm,
+            Err(_) => match bincode::deserialize::<StateMachineV2>(data) {
+                Ok((v1, aborted)) => StateMachine { aborted, ..v1.into() },
+                Err(_) => bincode::deserialize::<StateMachineV1>(data).expect("snapshot deserializes").into(),
+            },
+        }
+    }
+
+    /// Whether `(attempt, worker)`'s plan for `request` was given up (presumed abort, design log D150).
+    pub fn is_aborted(&self, request: RequestId, attempt: u32, worker: NodeId) -> bool {
+        self.aborted.get(&request).is_some_and(|a| a.plans.contains(&(attempt, worker)))
+    }
+
+    /// The highest attempt of `request` whose plan was given up, if any.
+    pub fn highest_aborted(&self, request: RequestId) -> Option<u32> {
+        self.aborted.get(&request).and_then(|a| a.plans.iter().map(|(at, _)| *at).max())
+    }
+
+    /// A request is open while no plan of it is taken and its newest plan was not given up. After an
+    /// accepted abort of its newest plan it waits, not open, for the client's retry (design log D150).
+    fn reopen(&mut self, request: RequestId) {
+        let live = self.requests.get(&request).is_some_and(|r| r.done.is_none() && !self.is_aborted(request, r.attempt, r.worker));
+        if live {
+            self.open.insert(request);
+        } else {
+            self.open.remove(&request);
+        }
     }
 
     /// Fingerprint used to check that replicas hold identical state.
@@ -214,6 +305,7 @@ impl StateMachine {
             CmdKind::ResolveReconciling { item, id, .. } => self.resolve_reconciling(*item, *id),
             CmdKind::ClaimTask { task, party, acted } => self.claim_task(*task, *party, *acted, ts),
             CmdKind::ReleaseTask { task, party, .. } => self.release_task(*task, *party),
+            CmdKind::Aborted { request, attempt, worker } => self.abort(*request, *attempt, *worker, ts),
         };
         if outcome == Outcome::Rejected {
             self.stats.rejected += 1;
@@ -335,7 +427,6 @@ impl StateMachine {
         match self.requests.get_mut(&request) {
             None => {
                 self.requests.insert(request, RequestRecord { attempt, worker, assigned_ms: ts, done: None });
-                self.open.insert(request);
             }
             Some(rec) if rec.done.is_none() && rec.attempt == attempt && rec.worker == worker => return Outcome::Duplicate,
             Some(rec) if rec.done.is_none() && attempt > rec.attempt => {
@@ -346,6 +437,8 @@ impl StateMachine {
             }
             Some(_) => {}
         }
+        // A plan given up before its `Started` reached the log (D150) does not make the request open.
+        self.reopen(request);
         *self.stats.assigned.entry(worker).or_default() += 1;
         Outcome::Ok
     }
@@ -354,6 +447,10 @@ impl StateMachine {
     /// is either a copy of the first (`Duplicate`) or a bug (`Conflict`, nothing changes; the node
     /// counts it). A `Taken` whose `Started` has not been applied yet is recorded all the same.
     fn taken(&mut self, request: RequestId, attempt: u32, worker: NodeId, plan: &Plan, ts: u64) -> Outcome {
+        if self.is_aborted(request, attempt, worker) {
+            // Its worker gave it up first, and has released (or is releasing) its claims (D150).
+            return Outcome::Stale;
+        }
         if let Some(rec) = self.requests.get(&request) {
             if let Some(done) = &rec.done {
                 let same = rec.attempt == attempt && rec.worker == worker && done.plan == *plan;
@@ -367,8 +464,32 @@ impl StateMachine {
         Outcome::Ok
     }
 
+    /// Directory mode, presumed abort (design log D150): AbortIfNotTaken. Accepted (`Ok`) if no plan of
+    /// the request has been taken: the plan is recorded as given up, and if it was the request's newest
+    /// the request waits for the client's retry. `Stale` if a plan was taken first (the `Take` won), and
+    /// `Duplicate` for a copy. Kept also for a request whose `Started` has not been applied yet.
+    fn abort(&mut self, request: RequestId, attempt: u32, worker: NodeId, ts: u64) -> Outcome {
+        if self.requests.get(&request).is_some_and(|r| r.done.is_some()) {
+            return Outcome::Stale;
+        }
+        let a = self.aborted.entry(request).or_insert_with(|| Aborts { plans: BTreeSet::new(), at_ms: ts });
+        if !a.plans.insert((attempt, worker)) {
+            return Outcome::Duplicate;
+        }
+        self.reopen(request);
+        Outcome::Ok
+    }
+
     fn gc(&mut self, before_ms: u64, now_ms: u64) {
-        self.requests.retain(|_, r| r.done.as_ref().map_or(true, |d| d.done_ms >= before_ms));
+        // A request left waiting by an abort (not taken, not open) goes once the abort is as old as a
+        // completed record would be kept (D150); it has no done time of its own.
+        let (open, aborted) = (&self.open, &self.aborted);
+        self.requests.retain(|id, r| match &r.done {
+            Some(d) => d.done_ms >= before_ms,
+            None => open.contains(id) || aborted.get(id).map_or(true, |a| a.at_ms >= before_ms),
+        });
+        let requests = &self.requests;
+        self.aborted.retain(|id, a| requests.contains_key(id) || a.at_ms >= before_ms);
         self.offers.retain(|_, (_, t)| *t >= before_ms);
         let (open, zone_load, hazard) = (&self.open, &mut self.zone_load, &mut self.hazard);
         self.incidents.retain(|id, inc| {
@@ -613,6 +734,7 @@ impl StateMachine {
         match self.requests.get(&id) {
             None => RequestState::Unknown,
             Some(r) if r.done.is_some() => RequestState::Completed { worker: r.worker, attempt: r.attempt },
+            Some(r) if self.is_aborted(id, r.attempt, r.worker) => RequestState::Aborted { worker: r.worker, attempt: r.attempt },
             Some(r) => RequestState::Assigned { worker: r.worker, attempt: r.attempt },
         }
     }
@@ -799,6 +921,121 @@ mod tests {
         assert!(!sm.requests.contains_key(&R1));
     }
 
+    fn aborted(attempt: u32, worker: NodeId) -> CmdKind {
+        CmdKind::Aborted { request: R1, attempt, worker }
+    }
+
+    /// Presumed abort (design log D150): of a `Taken` and an `Aborted` for one plan, whichever reaches
+    /// the log first wins, and the other changes nothing.
+    #[test]
+    fn of_a_take_and_an_abort_of_one_plan_the_first_in_the_log_wins() {
+        let plan = Plan { priority: 4, ..Plan::default() };
+        // The abort first: the request waits, and the late `Take`'s record is refused.
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, started(1, 2)));
+        assert_eq!(sm.apply(2, &cmd(2_100, aborted(1, 2))), Outcome::Ok);
+        assert!(!sm.open.contains(&R1) && sm.requests[&R1].done.is_none(), "not open, not taken: waiting for the retry");
+        assert_eq!(sm.incidents[&R1].status, IncidentStatus::Open);
+        assert!(matches!(sm.request_state(R1), RequestState::Aborted { worker: 2, attempt: 1 }));
+        assert_eq!(sm.apply(3, &cmd(2_200, taken(1, 2, &plan, vec![]))), Outcome::Stale);
+        assert!(sm.requests[&R1].done.is_none(), "a plan given up is never recorded as taken");
+        assert_eq!(sm.apply(4, &cmd(2_300, aborted(1, 2))), Outcome::Duplicate, "another copy");
+        // The `Take` first: the abort is refused and the plan stands.
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, started(1, 2)));
+        assert_eq!(sm.apply(2, &cmd(2_050, taken(1, 2, &plan, vec![]))), Outcome::Ok);
+        assert_eq!(sm.apply(3, &cmd(2_100, aborted(1, 2))), Outcome::Stale);
+        assert!(sm.requests[&R1].done.is_some() && sm.aborted.is_empty());
+    }
+
+    /// An abort names one plan, `(attempt, worker)`: the client may still take another plan of the same
+    /// request (a re-bid's, or an older attempt's after a wrong suspicion, D89).
+    #[test]
+    fn an_abort_refuses_only_the_plan_it_names() {
+        let plan = Plan { priority: 4, ..Plan::default() };
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, started(1, 1)));
+        sm.apply(2, &cmd(110, started(2, 3)));
+        assert_eq!(sm.apply(3, &cmd(2_110, aborted(2, 3))), Outcome::Ok);
+        assert!(!sm.open.contains(&R1), "the newest plan was given up");
+        assert_eq!(sm.apply(4, &cmd(2_120, taken(1, 1, &plan, vec![]))), Outcome::Ok, "attempt 1's plan can still be taken");
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, started(1, 1)));
+        sm.apply(2, &cmd(110, started(2, 3)));
+        assert_eq!(sm.apply(3, &cmd(2_100, aborted(1, 1))), Outcome::Ok);
+        assert!(sm.open.contains(&R1), "an older plan given up leaves the newest one open");
+        assert_eq!(sm.apply(4, &cmd(2_120, taken(1, 3, &plan, vec![]))), Outcome::Ok, "attempt 1 by another worker (a late bid) is not that plan");
+    }
+
+    /// After an accepted abort the request waits; the client's retry starts the next attempt, which opens
+    /// it again; and a `Gc` collects a request left waiting once the abort is old enough.
+    #[test]
+    fn a_retry_after_an_abort_reopens_the_request_and_gc_collects_one_left_waiting() {
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, started(1, 2)));
+        sm.apply(2, &cmd(2_100, aborted(1, 2)));
+        assert_eq!(sm.highest_aborted(R1), Some(1));
+        assert_eq!(sm.apply(3, &cmd(5_000, started(2, 3))), Outcome::Ok);
+        assert!(sm.open.contains(&R1) && sm.requests[&R1].attempt == 2);
+        assert_eq!(sm.apply(4, &cmd(5_100, taken(2, 3, &Plan::default(), vec![]))), Outcome::Ok);
+        // Left waiting: collected with the records older than `before_ms`, not before.
+        let mut sm = machine();
+        sm.apply(1, &cmd(100, started(1, 2)));
+        sm.apply(2, &cmd(2_100, aborted(1, 2)));
+        sm.apply(3, &cmd(3_000, CmdKind::Gc { before_ms: 2_000 }));
+        assert!(sm.requests.contains_key(&R1) && sm.aborted.contains_key(&R1), "the abort is newer than before_ms");
+        sm.apply(4, &cmd(70_000, CmdKind::Gc { before_ms: 10_000 }));
+        assert!(!sm.requests.contains_key(&R1) && sm.aborted.is_empty(), "collected");
+        // An abort that reaches the log before its `Started` keeps the request from opening.
+        let mut sm = machine();
+        assert_eq!(sm.apply(1, &cmd(2_100, aborted(1, 2))), Outcome::Ok);
+        sm.apply(2, &cmd(100, started(1, 2)));
+        assert!(sm.incidents.contains_key(&R1) && !sm.open.contains(&R1));
+    }
+
+    /// A snapshot written by the build before design log D150 (no `aborted`) still restores.
+    #[test]
+    fn a_snapshot_from_before_presumed_abort_restores() {
+        #[derive(Serialize)]
+        struct Old<'a> {
+            nodes: &'a Vec<NodeId>,
+            config: &'a SharedConfig,
+            eligible: &'a BTreeSet<NodeId>,
+            pending_fault: &'a Option<(u64, NodeId)>,
+            incidents: &'a BTreeMap<RequestId, Incident>,
+            resources: &'a BTreeMap<ResourceId, Resource>,
+            requests: &'a BTreeMap<RequestId, RequestRecord>,
+            open: &'a BTreeSet<RequestId>,
+            offers: &'a BTreeMap<RequestId, (ResourceId, u64)>,
+            next_resource: ResourceId,
+            zone_load: &'a Vec<u16>,
+            hazard: &'a Vec<u16>,
+            applied: Index,
+            stats: &'a SmStats,
+        }
+        let mut sm = machine();
+        offer(&mut sm, 1, ResourceKind::Pump);
+        sm.apply(2, &cmd(100, started(1, 2)));
+        let old = Old {
+            nodes: &sm.nodes,
+            config: &sm.config,
+            eligible: &sm.eligible,
+            pending_fault: &sm.pending_fault,
+            incidents: &sm.incidents,
+            resources: &sm.resources,
+            requests: &sm.requests,
+            open: &sm.open,
+            offers: &sm.offers,
+            next_resource: sm.next_resource,
+            zone_load: &sm.zone_load,
+            hazard: &sm.hazard,
+            applied: sm.applied,
+            stats: &sm.stats,
+        };
+        let back = StateMachine::restore(&bincode::serialize(&old).unwrap());
+        assert_eq!(back.hash(), sm.hash());
+    }
+
     #[test]
     fn conflicting_claims_on_one_resource() {
         let mut sm = machine();
@@ -868,6 +1105,22 @@ mod tests {
         offer(&mut sm, 1, ResourceKind::Pump);
         sm.apply(2, &cmd(100, assign(3, R1)));
         let copy = StateMachine::restore(&sm.snapshot());
+        assert_eq!(copy.hash(), sm.hash());
+    }
+
+    /// A snapshot written after presumed abort (D150) and before contests (D133) restores with its
+    /// aborted plans: it is today's layout without the four empty collections at the end.
+    #[test]
+    fn a_snapshot_from_before_contests_keeps_its_aborted_plans() {
+        let mut sm = machine();
+        offer(&mut sm, 1, ResourceKind::Pump);
+        sm.apply(2, &cmd(100, assign(3, R1)));
+        sm.aborted.insert(R1, Aborts { plans: [(1, 2), (2, 3)].into_iter().collect(), at_ms: 77 });
+        let now = sm.snapshot();
+        let (old, tail) = now.split_at(now.len() - 32);
+        assert_eq!(tail, [0u8; 32], "four empty collections, one length each");
+        let copy = StateMachine::restore(old);
+        assert_eq!(copy.aborted, sm.aborted);
         assert_eq!(copy.hash(), sm.hash());
     }
 
@@ -1070,7 +1323,12 @@ mod tests {
                 let actions = vec![Action::Dispatch; rng.below(3) as usize];
                 CmdKind::Taken { request, attempt, worker: node, plan: Plan { priority: rng.below(2) as u32, actions, ..Plan::default() }, claimed: vec![] }
             }
-            94..=95 => CmdKind::FaultInject { fault_id: ts, victim: node, duration_ms: 1_000 },
+            // Presumed abort (D150): of the current plan mostly, sometimes of another.
+            94 => {
+                let (attempt, worker) = sm.requests.get(&request).map_or((1, node), |r| (r.attempt, r.worker));
+                CmdKind::Aborted { request, attempt: attempt + rng.below(3) as u32 / 2, worker: if rng.below(4) == 0 { node } else { worker } }
+            }
+            95 => CmdKind::FaultInject { fault_id: ts, victim: node, duration_ms: 1_000 },
             96..=97 => CmdKind::SetConfig(SharedConfig {
                 version: sm.config.version + rng.below(2) as u32,
                 lease_ms: 100 + rng.below(3) * 400,
@@ -1123,7 +1381,7 @@ mod tests {
             sm.requests.clone(),
             sm.open.clone(),
             (sm.offers.clone(), sm.next_resource, sm.zone_load.clone(), sm.hazard.clone()),
-            (sm.reconciling.clone(), sm.reconciled.clone(), sm.tasks.clone(), sm.task_settled.clone()),
+            (sm.aborted.clone(), sm.reconciling.clone(), sm.reconciled.clone(), sm.tasks.clone(), sm.task_settled.clone()),
         )
     }
 

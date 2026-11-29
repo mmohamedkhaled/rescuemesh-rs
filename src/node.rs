@@ -45,6 +45,7 @@ use crate::util::{now_ms, now_us, Clock, FirstSeen, SplitMix64};
 
 mod changes;
 mod direct;
+mod trace;
 
 use changes::ChangeIndex;
 
@@ -177,6 +178,12 @@ pub struct NodeConfig {
     pub claim_margin_ms: u64,
     /// Directory mode: record `Started` and `Taken` in the shared log, or not (D84-).
     pub record: RecordMode,
+    /// Keep a trace of every N-th request for the live view; 0: no trace (`node/trace.rs`).
+    pub trace_every: u64,
+    /// Directory mode, presumed abort (design log D150): a plan sent to the client and not taken this
+    /// long after it was sent is given up, and its claims are released once the log accepts that. 0 never
+    /// gives one up (the build before D150: it is forgotten with its request after 120 s).
+    pub take_timeout_ms: u64,
 }
 
 impl NodeConfig {
@@ -199,6 +206,8 @@ impl NodeConfig {
             dir_expiry_ms: 6_000,
             claim_margin_ms: 500,
             record: RecordMode::Background,
+            trace_every: 0,
+            take_timeout_ms: 2_000,
         }
     }
 }
@@ -316,6 +325,15 @@ struct MyJob {
     /// Directory mode: the plan as sent to the client, once it has been sent, with the resources it holds
     /// (`claimed[i]` is `plan.items[i]`).
     sent: Option<(Plan, Vec<ResourceRef>)>,
+    /// When the plan was sent, on this node's clock (design log D150).
+    sent_at: u64,
+    /// Presumed abort (D150): no `Take` came in time and `Aborted` has been proposed; the claims are kept
+    /// until the log accepts it. `Take`s that arrive meanwhile wait here for the log's answer.
+    aborting: bool,
+    late_takes: Vec<ReplyTx>,
+    /// While aborting: a report that the client took this plan came, and `Taken` was proposed so that
+    /// the log decides between it and the abort.
+    take_proposed: bool,
 }
 
 /// Directory mode: one plan's claims, from the first claim until the log decides.
@@ -377,6 +395,14 @@ struct Counters {
     accept_conflicts: u64,
     takes: u64,
     not_taken_in: u64,
+    // Presumed abort (design log D150); see `NodeStatus`.
+    presumed_aborts: u64,
+    aborts_released: u64,
+    aborts_overruled: u64,
+    takes_refused: u64,
+    retries_after_abort: u64,
+    abort_release_ms: u64,
+    aborts_deferred: u64,
 }
 
 /// JSON-lines event log. Lines are handed to a writer thread: a file write can
@@ -426,6 +452,7 @@ pub struct Node {
     job_tx: std::sync::mpsc::Sender<Job>,
     slow: Slowdown,
 
+    trace: Option<trace::Trace>,
     next_seq: u64,
     pending: HashMap<u64, PendingCmd>,
     rounds: HashMap<RequestId, Round>,
@@ -500,6 +527,12 @@ pub struct Node {
     /// on its own clock), and which peers have said they are ready.
     dreqs: HashMap<RequestId, DReq>,
     confirmed: HashMap<RequestId, Confirmed>,
+    /// Plans given up by presumed abort that this server knows of without the log: its own with
+    /// `--record off` (design log D150), with when they were given up.
+    aborted_here: HashMap<RequestId, (BTreeSet<(u32, NodeId)>, u64)>,
+    /// Requests with a `Take`, `NotTaken` or `AlreadyTaken` waiting in the event queue, gathered when an
+    /// abort is due (design log D157): their plans are not given up while their answer waits.
+    answers_waiting: BTreeSet<RequestId>,
     suspected: HashMap<NodeId, u64>,
     peer_ready: HashMap<NodeId, bool>,
     /// Peer messages sent by the directory-mode code, kept for the tests to read.
@@ -659,6 +692,7 @@ impl Node {
         let answers = events_tx.clone();
         let claim_net = ClaimNet::new(Arc::new(move |m| drop(answers.send(Event::Claim(m)))), silent.clone(), stats.clone());
         let dir = Directory::new(DirConfig { heartbeat_ms: cfg.dir_heartbeat_ms, expiry_ms: cfg.dir_expiry_ms, ..DirConfig::default() }, now);
+        let trace = (cfg.trace_every > 0).then(|| trace::Trace::new(cfg.trace_every));
         let node = Node {
             mon: LoadMon::new(cfg.workers as u32, cfg.system_cpu),
             rng: SplitMix64::from_time(cfg.id as u64),
@@ -674,6 +708,7 @@ impl Node {
             net,
             silent,
             chaos,
+            trace,
             stats,
             job_tx,
             slow,
@@ -719,6 +754,8 @@ impl Node {
             claim_counters: ClaimCounters::default(),
             dreqs: HashMap::new(),
             confirmed: HashMap::new(),
+            aborted_here: HashMap::new(),
+            answers_waiting: BTreeSet::new(),
             suspected: HashMap::new(),
             peer_ready: HashMap::new(),
             #[cfg(test)]
@@ -820,8 +857,18 @@ impl Node {
             // same client requests. Queueing them here only delays its own recovery.
             if !self.ready && !low.is_empty() {
                 let before = low.len();
-                low.retain(|ev| !sheddable(ev));
+                let mut dropped = Vec::new();
+                low.retain(|ev| {
+                    let shed = sheddable(ev);
+                    if let (true, Event::Client { id, .. }) = (shed, ev) {
+                        dropped.push(*id);
+                    }
+                    !shed
+                });
                 self.counters.shed += (before - low.len()) as u64;
+                for id in dropped {
+                    self.trace(id, TraceKind::Shed);
+                }
             }
             let started = Instant::now();
             let mut n = high.len();
@@ -845,8 +892,16 @@ impl Node {
                 last_backlog_log = self.clock.ms();
                 self.log.write("backlog", serde_json::json!({ "waiting": low.len() }));
             }
+            // Presumed abort (design log D150, D157): a plan is given up only if no `Take` for it has
+            // arrived, not merely if none has been handled. Under overload a `Take` waits in `low`
+            // behind the load while the timer runs here, so when an abort is due the waiting answers
+            // are looked at first (only then: it costs a pass over the backlog).
+            if direct && !low.is_empty() && self.d_abort_due(self.clock.ms()) {
+                self.answers_waiting = low.iter().filter_map(direct::answer_for).collect();
+            }
             let started = Instant::now();
             self.on_tick();
+            self.answers_waiting.clear();
             let ticked = started.elapsed();
             self.pump();
             // A slow iteration delays the shared log and can look like a failure, so it is worth recording.
@@ -867,6 +922,7 @@ impl Node {
                 break;
             }
             for (to, m) in out.msgs {
+                self.trace_paxos(true, to, &m);
                 self.net.send(to, PeerMsg::Paxos(m));
             }
             for ev in out.events {
@@ -943,18 +999,28 @@ impl Node {
             Event::Dir { msg, reply, conn } => self.on_dir(msg, &reply, &conn, now),
             Event::Claim(msg) => self.on_claim_answer(msg),
             Event::Take { request, worker, attempt, plan, reply } => {
-                // Every mode acknowledges; in cloud mode the log has decided already, so nothing changes.
                 self.counters.takes += 1;
-                self.stats.add(MsgClass::ClientOut, 0);
-                let _ = reply.send(NodeReply::TakeAck { request });
+                self.trace(request, TraceKind::TakeIn { worker, attempt });
                 if self.direct() {
-                    self.d_confirm(request, worker, attempt, plan, direct::Source::Client);
+                    // Acknowledged, refused, or (a plan being given up) answered once the log decides (D150).
+                    self.d_take(request, worker, attempt, plan, reply);
+                } else {
+                    // In cloud mode the log has decided already, so nothing changes.
+                    self.stats.add(MsgClass::ClientOut, 0);
+                    let _ = reply.send(NodeReply::TakeAck { request });
                 }
             }
             Event::NotTaken { request, worker, attempt, plan } => {
                 self.counters.not_taken_in += 1;
+                self.trace(request, TraceKind::NotTakenIn { worker, attempt });
                 if self.direct() {
-                    self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
+                    if self.d_is_aborted(request, attempt, worker) {
+                        // The client took a plan that was given up: this server's plan is not taken
+                        // either, and the request waits for the client's retry (D150).
+                        self.d_stop(request, "not_taken");
+                    } else {
+                        self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
+                    }
                 }
             }
         }
@@ -963,6 +1029,7 @@ impl Node {
     fn on_peer(&mut self, from: NodeId, msg: PeerMsg, now: u64) {
         match msg {
             PeerMsg::Paxos(m) => {
+                self.trace_paxos(false, from, &m);
                 if let PaxosMsg::Alive { ready, .. } = &m {
                     self.peer_ready.insert(from, *ready);
                 }
@@ -995,6 +1062,9 @@ impl Node {
     /// Send a command to the shared log and keep retrying until this node sees it applied.
     /// Every command is conditional, so a duplicate caused by a retry is harmless.
     fn submit(&mut self, kind: CmdKind) -> u64 {
+        if let Some((request, what)) = trace::about(&kind) {
+            self.trace(request, TraceKind::LogProposed { what: what.to_string() });
+        }
         self.next_seq += 1;
         let seq = self.next_seq;
         let cmd = Command { origin: self.id(), seq, ts_ms: now_ms(), kind };
@@ -1079,8 +1149,9 @@ impl Node {
         for r in named {
             self.changes.on_apply(e.index, Some(r), outcome == Outcome::Ok || outcome == Outcome::Conflict, false, &self.sm);
         }
+        self.trace_applied(e.index, e.cmd.origin, &e.cmd.kind);
         let traced_request = match &e.cmd.kind {
-            CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } => Some(*request),
+            CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } | CmdKind::Aborted { request, .. } => Some(*request),
             _ => None,
         };
         // A new command about a request (D143's release, for one) must be listed above to reach
@@ -1259,6 +1330,11 @@ impl Node {
                 // A server that missed the client's `Take` learns the outcome here (a returning one, too).
                 if self.direct() && outcome == Outcome::Ok && !self.confirmed.contains_key(request) {
                     self.d_confirm(*request, *worker, *attempt, plan.clone(), direct::Source::Log);
+                }
+            }
+            CmdKind::Aborted { request, attempt, worker } => {
+                if self.direct() {
+                    self.d_on_aborted(*request, *attempt, *worker, outcome);
                 }
             }
         }
@@ -1442,6 +1518,8 @@ impl Node {
                 // chosen before the read arrived.
                 // Another server's copy of the record was applied first: nothing to do.
                 Delayed::Taken { .. } if self.sm.requests.get(&id).is_some_and(|r| r.done.is_some()) => {}
+                // The plan was given up and the log accepted that first (D150): it can no longer be taken.
+                Delayed::Taken { worker, attempt, .. } if self.sm.is_aborted(id, attempt, worker) => {}
                 Delayed::Taken { worker, attempt, plan } => {
                     self.submit(CmdKind::Taken { request: id, attempt, worker, plan, claimed: Vec::new() });
                 }
@@ -1682,7 +1760,7 @@ impl Node {
         let conflicts = prev.as_ref().map_or(0, |j| j.conflicts);
         let (plans, skip) = prev.map_or((0, BTreeSet::new()), |j| (j.plans, j.skip));
         let cancel = Arc::new(AtomicBool::new(false));
-        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None });
+        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None, sent_at: 0, aborting: false, late_takes: Vec::new(), take_proposed: false });
         crate::trace::event(request, "ipc.planner_queued", || serde_json::json!({"node":self.id(),"attempt":attempt,"queue_before":self.mon.queue.load(Ordering::Relaxed)}));
         self.mon.queue.fetch_add(1, Ordering::Relaxed);
         let _ = self.job_tx.send(Job { request, attempt, cancel });
@@ -1978,6 +2056,14 @@ impl Node {
             ClaimMsg::Granted { request, attempt, plan, .. } | ClaimMsg::Refused { request, attempt, plan, .. } => (*request, *attempt, *plan),
             ClaimMsg::Claim { .. } | ClaimMsg::Release { .. } | ClaimMsg::Speculative { .. } | ClaimMsg::Withdraw { .. } => return,
         };
+        if self.tracing(request) {
+            let (granted, reason) = match &msg {
+                ClaimMsg::Refused { reason, .. } => (false, Some(format!("{reason:?}"))),
+                _ => (true, None),
+            };
+            let item = msg.item();
+            self.trace(request, TraceKind::ClaimAnswer { attempt, owner: item.owner, item: item.item, granted, reason });
+        }
         let of = |r: &ClaimRound| (r.request, r.attempt, r.plan) == (request, attempt, plan);
         let releases = if let Some(c) = self.claiming.get_mut(&request).filter(|c| of(&c.round)) {
             c.round.on_answer(&msg)
@@ -2387,6 +2473,13 @@ impl Node {
             }
             AdminReq::Confirmed => AdminResp::Confirmed(self.confirmed_rows()),
             AdminReq::Reconciling => AdminResp::Reconciling(self.sm.reconcile_view()),
+            AdminReq::Trace { after } => match &mut self.trace {
+                Some(t) => {
+                    let (next, events) = t.read(after);
+                    AdminResp::Trace { enabled: true, next, events, now_ms: now_ms(), newest: t.newest() }
+                }
+                None => AdminResp::Trace { enabled: false, next: after, events: Vec::new(), now_ms: now_ms(), newest: 0 },
+            },
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {
@@ -2490,6 +2583,13 @@ impl Node {
             changes_answered: self.counters.changes_answered,
             reconciling_open: self.sm.reconciling.len() as u64,
             reconciling_incidents: self.sm.incidents.values().filter(|i| i.status == IncidentStatus::Reconciling).count() as u64,
+            presumed_aborts: self.counters.presumed_aborts,
+            aborts_released: self.counters.aborts_released,
+            aborts_overruled: self.counters.aborts_overruled,
+            takes_refused: self.counters.takes_refused,
+            retries_after_abort: self.counters.retries_after_abort,
+            abort_release_ms: self.counters.abort_release_ms,
+            aborts_deferred: self.counters.aborts_deferred,
         }
     }
 }

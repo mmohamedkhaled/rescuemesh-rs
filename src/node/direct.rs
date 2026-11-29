@@ -16,6 +16,11 @@
 //!   that server out (D88). A wrong suspicion costs duplicate work only, because the client takes one
 //!   plan.
 //! - The shared log only records what happened (`Started`, `Taken`), for a returning server (D90).
+//! - A plan the client never takes is given up (presumed abort, D143, D150): its worker proposes
+//!   `Aborted` after `take_timeout_ms`, and releases its claims only once the log accepts it. The first
+//!   of `Taken` and `Aborted` for one plan wins in the log, so a late `Take` either still finds the
+//!   claims held or is refused (`TakeRefused`). The request then waits for the client's retry, which
+//!   starts the next attempt.
 //!
 //! Cloud mode keeps the path through the log in `node.rs`, unchanged.
 
@@ -66,6 +71,9 @@ pub(super) struct Confirmed {
     pub(super) attempt: u32,
     pub(super) plan: Plan,
     pub(super) at_ms: u64,
+    /// The connection of the client's `Take`, if it came from the client: refused on it if the log
+    /// later accepts this plan's abort (design log D150).
+    pub(super) take_reply: Option<ReplyTx>,
 }
 
 /// How this server learned the outcome of a request.
@@ -174,23 +182,43 @@ impl Node {
     /// a retry of one whose plan this server has sent gets that plan again; otherwise this server waits
     /// with the client and takes part in the bidding.
     pub(super) fn d_submit(&mut self, id: RequestId, spec: IncidentSpec, reply: ReplyTx) {
+        if self.tracing(id) {
+            let retry = self.dreqs.get(&id).is_some_and(|d| d.spec.is_some());
+            self.trace(id, TraceKind::RequestIn { retry, incident: spec.clone() });
+        }
         if let Some((worker, attempt, plan)) = self.d_outcome(id) {
             self.send_reply(&reply, id, OpResult::Plan { plan, worker, attempt });
             return;
         }
-        if let Some((plan, attempt)) = self.my_jobs.get(&id).and_then(|j| j.sent.as_ref().map(|(p, _)| (p.clone(), j.attempt))) {
+        // A plan being given up is not sent again (D150): the retry waits for the next attempt.
+        if let Some((plan, attempt)) = self.my_jobs.get(&id).filter(|j| !j.aborting).and_then(|j| j.sent.as_ref().map(|(p, _)| (p.clone(), j.attempt))) {
             self.send_reply(&reply, id, OpResult::Plan { plan, worker: self.id(), attempt });
         }
         self.add_waiter(id, reply, Some(spec.clone()));
         let now = self.clock.ms();
+        // After an accepted abort the retry starts above every attempt that was given up (D150).
+        let floor = self.d_highest_aborted(id).map_or(1, |a| a + 1);
+        let newest = self.dreqs.get(&id).and_then(|d| d.attempts.iter().next_back().map(|(a, r)| (*a, r.winner, r.exclude)));
+        let newest_dead = newest.is_some_and(|(a, w, _)| a < floor || w.is_some_and(|w| self.d_is_aborted(id, a, w)));
         let d = self.dreqs.entry(id).or_insert_with(|| DReq::new(now));
         if d.spec.is_some() {
-            // A retry: the bidding is under way already.
+            // A retry. Normally the bidding is under way already; but if the newest plan was given up,
+            // this retry is what the request was waiting for: the next attempt starts.
+            if let Some((a, _, _)) = newest.filter(|_| newest_dead) {
+                self.counters.retries_after_abort += 1;
+                self.d_open(id, (a + 1).max(floor), None);
+            }
             return;
         }
         d.spec = Some(spec);
         // Bids that arrived before the request were kept: take part in the newest attempt they name.
-        let (attempt, exclude) = d.attempts.iter().next_back().map_or((1, None), |(a, r)| (*a, r.exclude));
+        let (attempt, exclude) = newest.map_or((1, None), |(a, _, x)| (a, x));
+        let (attempt, exclude) = if attempt < floor {
+            self.counters.retries_after_abort += 1;
+            (floor, None)
+        } else {
+            (attempt, exclude)
+        };
         self.d_open(id, attempt, exclude);
     }
 
@@ -210,6 +238,10 @@ impl Node {
         }
         let policy = self.sm.config.policy;
         let bid = (policy == Policy::Metric && self.can_bid(exclude)).then(|| self.make_bid());
+        if let Some(entry) = bid.as_ref().filter(|_| self.tracing(request)) {
+            let (cost, components) = (entry.cost, self.mon.components(&self.sm.config, 0));
+            self.trace(request, TraceKind::BidOut { attempt, cost, components });
+        }
         let (now, me, window) = (self.clock.ms(), self.id(), self.cfg.bid_window_ms);
         let d = self.dreqs.get_mut(&request).unwrap();
         let r = d.attempts.entry(attempt).or_insert_with(|| DRound::new(exclude));
@@ -244,6 +276,7 @@ impl Node {
         }
         let now = self.clock.ms();
         let (request, attempt) = (bid.request, bid.attempt);
+        self.trace(request, TraceKind::BidIn { attempt, from, cost: bid.entry.cost });
         let d = self.dreqs.entry(request).or_insert_with(|| DReq::new(now));
         let newest = d.attempts.keys().next_back().map_or(true, |a| attempt >= *a);
         let has_spec = d.spec.is_some();
@@ -299,6 +332,11 @@ impl Node {
         r.decided_at = Some(now);
         r.winner = winner;
         let bid_at = r.bid_at;
+        let bids = counted.iter().map(|(n, b)| (*n, b.cost)).collect();
+        // The tie rule compares (cost / bucket, nonce, node): record the nonces too (as text: they are 64-bit).
+        let nonces = counted.iter().map(|(n, b)| (*n, format!("{:016x}", b.nonce))).collect();
+        let exclude = r.exclude;
+        self.trace(request, TraceKind::Decided { attempt, winner, bids, late: false, nonces, bucket, exclude });
         if winner == Some(me) && self.can_serve() {
             self.d_start(request, attempt, bid_at);
         }
@@ -321,6 +359,10 @@ impl Node {
         r.winner = new;
         // The new winner has only just started: its time for overdue work counts from now.
         r.decided_at = Some(now);
+        let bids = counted.iter().map(|(n, b)| (*n, b.cost)).collect();
+        let nonces = counted.iter().map(|(n, b)| (*n, format!("{:016x}", b.nonce))).collect();
+        let exclude = r.exclude;
+        self.trace(request, TraceKind::Decided { attempt, winner: new, bids, late: true, nonces, bucket, exclude });
         if old == Some(me) && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_none()) {
             self.counters.late_bid_stops += 1;
             self.log.write("late_bid_stop", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "winner": new }));
@@ -331,12 +373,18 @@ impl Node {
     /// This server won `attempt`: plan it now. One job per request: an unsent plan of another attempt is
     /// replaced; a plan already sent stays (the client decides), and this attempt is not started.
     pub(super) fn d_start(&mut self, request: RequestId, attempt: u32, bid_at: Option<Instant>) {
+        if self.d_highest_aborted(request).is_some_and(|a| attempt <= a) {
+            // A plan of this attempt or a later one was given up: the client has gone or will retry,
+            // and its retry starts above it (D150). Nothing to plan.
+            return;
+        }
         if let Some(job) = self.my_jobs.get(&request) {
             if job.attempt == attempt || job.sent.is_some() {
                 return;
             }
             self.d_stop(request, "replaced");
         }
+        self.trace(request, TraceKind::PlanStart { attempt });
         self.enqueue(request, attempt, bid_at);
         if self.cfg.record == RecordMode::Background {
             if let Some(incident) = self.incident_spec(request) {
@@ -376,9 +424,11 @@ impl Node {
     /// connections. Only the planning server sends a plan; every server keeps its waiters until the
     /// request is confirmed.
     pub(super) fn d_send_plan(&mut self, request: RequestId, attempt: u32, plan: Plan, claimed: Vec<ResourceRef>) {
-        let me = self.id();
+        let (me, now) = (self.id(), self.clock.ms());
         let Some(job) = self.my_jobs.get_mut(&request).filter(|j| j.attempt == attempt) else { return };
         job.sent = Some((plan.clone(), claimed));
+        job.sent_at = now;
+        self.trace(request, TraceKind::PlanSent { attempt, plan: plan.clone() });
         let result = OpResult::Plan { plan, worker: me, attempt };
         if let Some(w) = self.waiters.get(&request) {
             for r in &w.replies {
@@ -392,6 +442,13 @@ impl Node {
     /// the request and releases its claims (D86). The outcome goes into the log in the background (D90).
     pub(super) fn d_confirm(&mut self, request: RequestId, worker: NodeId, attempt: u32, plan: Plan, source: Source) {
         let now = self.clock.ms();
+        if source != Source::Log {
+            // A plan given up is never confirmed (the log refuses its `Taken` too), and a report that the
+            // client took a plan this server is giving up goes to the log to decide (D150).
+            if self.d_is_aborted(request, attempt, worker) || self.d_aborting_take(request, worker, attempt, &plan) {
+                return;
+            }
+        }
         if let Some(c) = self.confirmed.get(&request) {
             if (c.worker, c.attempt) != (worker, attempt) || c.plan != plan {
                 // The client is the only decider, so this would be a bug.
@@ -402,13 +459,20 @@ impl Node {
             }
             return;
         }
-        self.confirmed.insert(request, Confirmed { worker, attempt, plan: plan.clone(), at_ms: now });
+        self.confirmed.insert(request, Confirmed { worker, attempt, plan: plan.clone(), at_ms: now, take_reply: None });
         self.waiters.remove(&request);
         self.dreqs.remove(&request);
         let me = self.id();
         let taken_here = worker == me && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt && j.sent.is_some());
         if taken_here {
             let job = self.my_jobs.remove(&request).unwrap();
+            // `Take`s that waited while this plan was being given up: the log chose the `Take` (D150).
+            for r in &job.late_takes {
+                let _ = r.send(NodeReply::TakeAck { request });
+            }
+            if job.aborting {
+                self.log.write("abort_overruled", serde_json::json!({ "request": request.to_string(), "attempt": attempt }));
+            }
             let claimed = job.sent.map(|(_, c)| c).unwrap_or_default();
             self.d_keep_claims(request, attempt, now);
             if self.cfg.record == RecordMode::Background && source != Source::Log {
@@ -475,6 +539,146 @@ impl Node {
         }
         let retain = self.sm.config.retain_ms;
         self.confirmed.retain(|_, c| now.saturating_sub(c.at_ms) < retain);
+        self.aborted_here.retain(|_, (_, at)| now.saturating_sub(*at) < retain);
+        // Presumed abort (D150): a plan sent and not taken within the timeout is given up, unless an
+        // answer about it has arrived and waits in the queue (D157).
+        let timeout = self.cfg.take_timeout_ms;
+        if timeout > 0 {
+            let due: Vec<RequestId> =
+                self.my_jobs.iter().filter(|(_, j)| j.sent.is_some() && !j.aborting && now.saturating_sub(j.sent_at) >= timeout).map(|(id, _)| *id).collect();
+            for request in due {
+                if self.answers_waiting.contains(&request) {
+                    self.counters.aborts_deferred += 1;
+                    continue;
+                }
+                self.d_abort(request, now);
+            }
+        }
+    }
+
+    /// Whether a plan of this server's is due to be given up (the event loop then looks at its queue).
+    pub(super) fn d_abort_due(&self, now: u64) -> bool {
+        let timeout = self.cfg.take_timeout_ms;
+        timeout > 0 && self.my_jobs.values().any(|j| j.sent.is_some() && !j.aborting && now.saturating_sub(j.sent_at) >= timeout)
+    }
+
+    // -----------------------------------------------------------------------
+    // A plan that is never taken: presumed abort (D143, D150)
+    // -----------------------------------------------------------------------
+
+    /// Whether `(attempt, worker)`'s plan for `request` was given up: accepted in the log, or given up
+    /// here without the log (`--record off`).
+    pub(super) fn d_is_aborted(&self, request: RequestId, attempt: u32, worker: NodeId) -> bool {
+        self.sm.is_aborted(request, attempt, worker) || self.aborted_here.get(&request).is_some_and(|(p, _)| p.contains(&(attempt, worker)))
+    }
+
+    /// The highest attempt of `request` with a plan given up, as far as this server knows.
+    pub(super) fn d_highest_aborted(&self, request: RequestId) -> Option<u32> {
+        let here = self.aborted_here.get(&request).and_then(|(p, _)| p.iter().map(|(a, _)| *a).max());
+        self.sm.highest_aborted(request).max(here)
+    }
+
+    /// No `Take` came for this server's plan in time: give it up. With the log on, `Aborted` is proposed
+    /// and the claims stay held until the log accepts it (`d_on_aborted`), so that a `Take` that wins the
+    /// race in the log still finds them held. With `--record off` there is nobody to decide the race, and
+    /// the claims are released at once.
+    pub(super) fn d_abort(&mut self, request: RequestId, now: u64) {
+        let me = self.id();
+        let Some(job) = self.my_jobs.get_mut(&request) else { return };
+        job.aborting = true;
+        let (attempt, waited) = (job.attempt, now.saturating_sub(job.sent_at));
+        self.counters.presumed_aborts += 1;
+        self.log.write("presumed_abort", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "waited_ms": waited }));
+        if self.cfg.record == RecordMode::Background {
+            self.submit(CmdKind::Aborted { request, attempt, worker: me });
+        } else {
+            self.aborted_here.entry(request).or_insert_with(|| (BTreeSet::new(), now)).0.insert((attempt, me));
+            self.d_release_aborted(request, now);
+        }
+    }
+
+    /// Release a given-up plan: its claims go back to their owners, and every `Take` that waited for the
+    /// log's decision is refused.
+    fn d_release_aborted(&mut self, request: RequestId, now: u64) {
+        let Some(job) = self.my_jobs.get_mut(&request) else { return };
+        let (late, sent_at) = (std::mem::take(&mut job.late_takes), job.sent_at);
+        let (attempt, worker) = (job.attempt, self.id());
+        for r in &late {
+            let _ = r.send(NodeReply::TakeRefused { request, worker, attempt });
+        }
+        self.counters.takes_refused += late.len() as u64;
+        self.counters.aborts_released += 1;
+        self.counters.abort_release_ms += now.saturating_sub(sent_at);
+        self.d_stop(request, "presumed_abort");
+    }
+
+    /// A report that the client took `(worker, attempt)`'s plan, for a plan this server is giving up:
+    /// `Taken` is proposed (once) and the log decides between it and the abort. Returns whether the
+    /// report was such a one.
+    fn d_aborting_take(&mut self, request: RequestId, worker: NodeId, attempt: u32, plan: &Plan) -> bool {
+        if worker != self.id() {
+            return false;
+        }
+        let Some(job) = self.my_jobs.get_mut(&request).filter(|j| j.attempt == attempt && j.aborting) else { return false };
+        if !job.take_proposed {
+            job.take_proposed = true;
+            let claimed = job.sent.as_ref().map(|(_, c)| c.clone()).unwrap_or_default();
+            self.log.write("late_take_races_abort", serde_json::json!({ "request": request.to_string(), "attempt": attempt }));
+            self.submit(CmdKind::Taken { request, attempt, worker, plan: plan.clone(), claimed });
+        }
+        true
+    }
+
+    /// The client's `Take` (directory mode). A plan given up is refused; a plan this server is giving up
+    /// waits for the log's decision; anything else is acknowledged and confirmed (D86).
+    pub(super) fn d_take(&mut self, request: RequestId, worker: NodeId, attempt: u32, plan: Plan, reply: ReplyTx) {
+        if self.d_is_aborted(request, attempt, worker) {
+            self.counters.takes_refused += 1;
+            self.log.write("late_take_refused", serde_json::json!({ "request": request.to_string(), "worker": worker, "attempt": attempt }));
+            let _ = reply.send(NodeReply::TakeRefused { request, worker, attempt });
+            return;
+        }
+        if self.d_aborting_take(request, worker, attempt, &plan) {
+            if let Some(job) = self.my_jobs.get_mut(&request) {
+                job.late_takes.push(reply);
+            }
+            return;
+        }
+        self.stats.add(MsgClass::ClientOut, 0);
+        let _ = reply.send(NodeReply::TakeAck { request });
+        self.d_confirm(request, worker, attempt, plan, Source::Client);
+        if let Some(c) = self.confirmed.get_mut(&request).filter(|c| (c.worker, c.attempt) == (worker, attempt)) {
+            c.take_reply = Some(reply);
+        }
+    }
+
+    /// An `Aborted` record was applied. Accepted: the worker releases its claims and refuses the `Take`s
+    /// that waited; a server that had confirmed the plan from an early `Take` (it had not heard of the
+    /// abort) forgets that and refuses the `Take` on the client's connection; nobody re-bids the request,
+    /// which waits for the client's retry. Not accepted (`Stale`): a plan was taken first, and its `Taken`
+    /// has done the rest.
+    pub(super) fn d_on_aborted(&mut self, request: RequestId, attempt: u32, worker: NodeId, outcome: Outcome) {
+        let me = self.id();
+        if outcome != Outcome::Ok {
+            if worker == me && outcome == Outcome::Stale {
+                self.counters.aborts_overruled += 1;
+            }
+            return;
+        }
+        let now = self.clock.ms();
+        if worker == me && self.my_jobs.get(&request).is_some_and(|j| j.attempt == attempt) {
+            self.d_release_aborted(request, now);
+        }
+        if self.confirmed.get(&request).is_some_and(|c| (c.worker, c.attempt) == (worker, attempt)) {
+            let c = self.confirmed.remove(&request).unwrap();
+            if let Some(r) = c.take_reply {
+                self.counters.takes_refused += 1;
+                let _ = r.send(NodeReply::TakeRefused { request, worker, attempt });
+            }
+            self.log.write("confirm_undone", serde_json::json!({ "request": request.to_string(), "worker": worker, "attempt": attempt }));
+        }
+        self.delayed.retain(|d| !(d.1 == request && matches!(&d.2, Delayed::Taken { worker: w, attempt: a, .. } if (*w, *a) == (worker, attempt))));
+        self.log.write("abort_applied", serde_json::json!({ "request": request.to_string(), "worker": worker, "attempt": attempt }));
     }
 
     /// Suspect `peer`: it is no longer a candidate, the requests it is believed to be working on are bid
@@ -488,28 +692,33 @@ impl Node {
         if self.sm.is_eligible(peer) {
             self.submit(CmdKind::MarkIneligible { node: peer });
         }
-        self.d_rebid_worker(peer);
+        let rebid = self.d_rebid_worker(peer);
+        self.trace_system(TraceKind::Suspect { peer, quiet_ms: quiet, rebid: rebid as u32 });
     }
 
     /// Bid again, as attempt + 1 leaving `x` out, every unconfirmed request whose newest attempt this
     /// server believes `x` won.
-    pub(super) fn d_rebid_worker(&mut self, x: NodeId) {
+    pub(super) fn d_rebid_worker(&mut self, x: NodeId) -> usize {
         let targets: Vec<(RequestId, u32)> = self
             .dreqs
             .iter()
             .filter(|(_, d)| d.spec.is_some())
             .filter_map(|(id, d)| {
                 let (a, r) = d.attempts.iter().next_back()?;
-                (r.decided_at.is_some() && r.winner == Some(x)).then_some((*id, *a))
+                // A plan given up is not bid again: the request waits for the client's retry (D150).
+                (r.decided_at.is_some() && r.winner == Some(x) && !self.d_is_aborted(*id, *a, x)).then_some((*id, *a))
             })
             .collect();
+        let mut rebid = 0;
         for (request, attempt) in targets {
             if self.d_outcome(request).is_some() {
                 continue;
             }
             self.counters.rebids_after_suspicion += 1;
             self.d_open(request, attempt + 1, Some(x));
+            rebid += 1;
         }
+        rebid
     }
 
     /// A message from `peer`: if it was suspected, the suspicion ends (wrong if it was recent).
@@ -521,6 +730,7 @@ impl Node {
             self.counters.wrong_suspicions += 1;
         }
         self.log.write("unsuspect", serde_json::json!({ "peer": peer, "after_ms": after, "wrong": wrong }));
+        self.trace_system(TraceKind::Heard { peer, after_ms: after, wrong });
     }
 
     /// Work that another server won and that is not confirmed after `work_timeout_ms` (on this server's
@@ -535,6 +745,10 @@ impl Node {
             .filter_map(|(id, d)| {
                 let (a, r) = d.attempts.iter().next_back()?;
                 let age = now.saturating_sub(r.decided_at?);
+                if r.winner.is_some_and(|w| self.d_is_aborted(*id, *a, w)) {
+                    // Given up, not overdue: the request waits for the client's retry (D150).
+                    return None;
+                }
                 match r.winner {
                     Some(w) if w != me && age >= timeout => Some((*id, *a, Some(w))),
                     None if age >= nobody => Some((*id, *a, r.exclude)),
@@ -547,6 +761,15 @@ impl Node {
                 self.d_open(request, attempt + 1, exclude);
             }
         }
+    }
+}
+
+/// The request a queued answer about a plan is for: the client's `Take` or `NotTaken`, or a peer's
+/// `AlreadyTaken` (design log D157).
+pub(super) fn answer_for(ev: &Event) -> Option<RequestId> {
+    match ev {
+        Event::Take { request, .. } | Event::NotTaken { request, .. } | Event::Peer(_, PeerMsg::AlreadyTaken { request, .. }) => Some(*request),
+        _ => None,
     }
 }
 
@@ -1203,6 +1426,209 @@ mod tests {
         assert_eq!(node.confirmed_rows().len(), 2, "unlogged confirmations must remain visible too");
         node.d_confirm(R, 2, 2, plan, Source::Client);
         assert_eq!(node.confirmed_rows().len(), 2, "cache and log copies are one record");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // ----- D92, D150: a plan that is never taken (presumed abort) -----
+
+    /// Applies a log record as if it had just been chosen. `origin` 9 is not a node, so the record is
+    /// nobody's own proposal.
+    fn apply(node: &mut Node, index: u64, kind: CmdKind) {
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index, cmd: Command { origin: 9, seq: index, ts_ms: 1, kind } }));
+    }
+
+    fn aborted(worker: NodeId) -> CmdKind {
+        CmdKind::Aborted { request: R, attempt: 1, worker }
+    }
+
+    fn refused(rx: &mut UnboundedReceiver<NodeReply>) -> bool {
+        matches!(rx.try_recv(), Ok(NodeReply::TakeRefused { request, worker: 3, attempt: 1 }) if request == R)
+    }
+
+    fn acked(rx: &mut UnboundedReceiver<NodeReply>) -> bool {
+        matches!(rx.try_recv(), Ok(NodeReply::TakeAck { request }) if request == R)
+    }
+
+    /// Node 3 wins R, holds the pump, sends its plan and gives it up when no `Take` comes within 50 ms.
+    /// Returns the plan and the client's reply channel.
+    fn sent_and_given_up(node: &mut Node, jobs: &std::sync::mpsc::Receiver<Job>) -> Plan {
+        node.cfg.take_timeout_ms = 50;
+        let mut rx = win_and_claim(node, jobs);
+        node.on_event(granted(1, 1_000));
+        let (_, _, plan) = plan_reply(&mut rx).expect("the plan goes to the client");
+        node.d_duties(node.clock.ms());
+        assert_eq!(logged(node, |k| matches!(k, CmdKind::Aborted { .. })), 0, "not before the timeout");
+        node.d_duties(node.clock.ms() + 60);
+        plan
+    }
+
+    #[tokio::test]
+    async fn a_plan_never_taken_is_given_up_and_released_once_the_log_accepts_it() {
+        let (mut node, jobs, dir) = direct_node("abort", 3);
+        let _plan = sent_and_given_up(&mut node, &jobs);
+        assert_eq!(logged(&node, |k| matches!(k, CmdKind::Aborted { request, attempt: 1, worker: 3 } if *request == R)), 1);
+        assert!(node.claiming.contains_key(&R) && node.claim_counters.releases == 0, "the claims are kept until the log decides");
+        node.d_duties(node.clock.ms() + 120);
+        assert_eq!(node.counters.presumed_aborts, 1, "proposed once");
+        apply(&mut node, 1, aborted(3));
+        assert_eq!(node.claim_counters.releases, 1, "the pump is given back");
+        assert!(node.my_jobs.is_empty() && node.claiming.is_empty() && !node.confirmed.contains_key(&R));
+        assert_eq!((node.counters.aborts_released, node.counters.aborts_overruled), (1, 0));
+        assert!(matches!(node.sm.request_state(R), RequestState::Aborted { .. } | RequestState::Unknown));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A `Take` that comes while the plan is being given up is answered only once the log has decided:
+    /// if `Taken` is first the claims were still held and stay; if `Aborted` is first they are released
+    /// and the `Take` is refused. Either way the late record changes nothing.
+    #[tokio::test]
+    async fn a_take_that_races_the_abort_is_decided_by_the_log() {
+        for take_first in [true, false] {
+            let (mut node, jobs, dir) = direct_node("abort-race", 3);
+            let plan = sent_and_given_up(&mut node, &jobs);
+            let (ev, mut ack) = take(R, 3, 1, plan.clone());
+            node.on_event(ev);
+            let (ev, mut ack2) = take(R, 3, 1, plan.clone());
+            node.on_event(ev);
+            assert!(ack.try_recv().is_err() && ack2.try_recv().is_err(), "no answer before the log decides");
+            assert_eq!(logged(&node, |k| matches!(k, CmdKind::Taken { worker: 3, claimed, .. } if claimed == &vec![PUMP])), 1, "proposed once");
+            let taken = CmdKind::Taken { request: R, attempt: 1, worker: 3, plan: plan.clone(), claimed: vec![PUMP] };
+            if take_first {
+                apply(&mut node, 1, taken);
+                apply(&mut node, 2, aborted(3));
+                assert!(acked(&mut ack) && acked(&mut ack2), "both copies acknowledged");
+                assert_eq!((node.claim_counters.releases, node.counters.aborts_overruled), (0, 1));
+                assert!(node.confirmed.contains_key(&R));
+                assert!(node.closed_rounds.iter().any(|(_, r)| r.request == R && r.holds(PUMP, node.clock.ms())), "the lease is kept");
+            } else {
+                apply(&mut node, 1, aborted(3));
+                apply(&mut node, 2, taken);
+                assert!(refused(&mut ack) && refused(&mut ack2), "both copies refused");
+                assert_eq!((node.claim_counters.releases, node.counters.takes_refused), (1, 2));
+                assert!(!node.confirmed.contains_key(&R) && node.sm.requests.get(&R).map_or(true, |r| r.done.is_none()));
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_take_after_the_abort_is_refused_and_confirms_nothing() {
+        let (mut node, jobs, dir) = direct_node("abort-late", 3);
+        let plan = sent_and_given_up(&mut node, &jobs);
+        apply(&mut node, 1, aborted(3));
+        let (ev, mut ack) = take(R, 3, 1, plan.clone());
+        node.on_event(ev);
+        assert!(refused(&mut ack));
+        assert!(!node.confirmed.contains_key(&R) && logged(&node, |k| matches!(k, CmdKind::Taken { .. })) == 0);
+        // A peer's `AlreadyTaken` and the client's `NotTaken` naming it confirm nothing either.
+        node.on_event(Event::Peer(1, PeerMsg::AlreadyTaken { request: R, worker: 3, attempt: 1, plan: plan.clone() }));
+        node.on_event(Event::NotTaken { request: R, worker: 3, attempt: 1, plan });
+        assert!(!node.confirmed.contains_key(&R));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Another server got the client's `Take` before it heard of the abort: it acknowledged and confirmed.
+    /// When the abort is applied it forgets the plan, refuses the `Take` on the client's connection, and
+    /// does not record the plan as taken.
+    #[tokio::test]
+    async fn an_early_confirmation_is_undone_when_the_abort_is_applied() {
+        let (mut node, _jobs, dir) = direct_node("abort-undo", 1);
+        let (ev, mut ack) = take(R, 3, 1, Plan::default());
+        node.on_event(ev);
+        assert!(acked(&mut ack) && node.confirmed.contains_key(&R));
+        assert!(node.delayed.iter().any(|d| d.1 == R), "its turn to record the plan is scheduled");
+        apply(&mut node, 1, aborted(3));
+        assert!(refused(&mut ack), "the client hears that the plan is void");
+        assert!(!node.confirmed.contains_key(&R) && !node.delayed.iter().any(|d| d.1 == R));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A request whose plan was given up is neither overdue nor re-bid when its worker is suspected: it
+    /// waits for the client's retry, which starts attempt 2 at once.
+    #[tokio::test]
+    async fn a_given_up_request_waits_for_the_retry_which_starts_the_next_attempt() {
+        let (mut node, _jobs, dir) = direct_node("abort-retry", 1);
+        let _rx = submit(&mut node, R);
+        node.on_event(bid(2, 1, COST_ONE, None));
+        node.on_event(bid(3, 1, 0, None));
+        assert_eq!(round(&node, 1).winner, Some(3));
+        apply(&mut node, 1, aborted(3));
+        node.sm.config.work_timeout_ms = 100;
+        node.d_duties(node.clock.ms() + 200);
+        let now = node.clock.ms();
+        node.d_suspect(3, now, 500);
+        assert!(bids_sent(&node, 2).is_empty(), "not overdue, not re-bid");
+        let _retry = submit(&mut node, R);
+        assert_eq!(bids_sent(&node, 2), vec![(2, None), (3, None)], "the retry opens attempt 2, leaving nobody out");
+        assert_eq!(node.counters.retries_after_abort, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The worker itself: after the release, a retry starts attempt 2; while the plan is being given up a
+    /// retry does not get it again.
+    #[tokio::test]
+    async fn the_worker_does_not_send_a_plan_it_is_giving_up_and_retries_above_it() {
+        let (mut node, jobs, dir) = direct_node("abort-retry-worker", 3);
+        let _plan = sent_and_given_up(&mut node, &jobs);
+        let mut again = submit(&mut node, R);
+        assert!(plan_reply(&mut again).is_none(), "a plan being given up is not sent again");
+        apply(&mut node, 1, aborted(3));
+        let _retry = submit(&mut node, R);
+        assert_eq!(bids_sent(&node, 2), vec![(1, None), (2, None)]);
+        // A late round of attempt 1 does not start a plan.
+        node.d_start(R, 1, None);
+        assert!(!node.my_jobs.contains_key(&R));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// With `--record off` nothing decides between a late `Take` and the abort, so the claims are released
+    /// at the timeout and a later `Take` is refused by this server.
+    #[tokio::test]
+    async fn with_record_off_the_plan_is_released_at_the_timeout() {
+        let (mut node, jobs, dir) = direct_node("abort-off", 3);
+        node.cfg.record = RecordMode::Off;
+        let plan = sent_and_given_up(&mut node, &jobs);
+        assert_eq!(logged(&node, |k| matches!(k, CmdKind::Aborted { .. })), 0);
+        assert_eq!((node.claim_counters.releases, node.counters.aborts_released), (1, 1));
+        let (ev, mut ack) = take(R, 3, 1, plan);
+        node.on_event(ev);
+        assert!(refused(&mut ack));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_take_in_time_is_not_given_up() {
+        let (mut node, jobs, dir) = direct_node("abort-none", 3);
+        node.cfg.take_timeout_ms = 50;
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        let (_, _, plan) = plan_reply(&mut rx).unwrap();
+        let (ev, mut ack) = take(R, 3, 1, plan);
+        node.on_event(ev);
+        assert!(acked(&mut ack));
+        node.d_duties(node.clock.ms() + 1_000);
+        assert_eq!((node.counters.presumed_aborts, logged(&node, |k| matches!(k, CmdKind::Aborted { .. }))), (0, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// D157, found by the campaign: under overload a `Take` waits in the event queue behind the load
+    /// while the abort's timer runs on the tick. A plan whose `Take` has arrived is not given up.
+    #[tokio::test]
+    async fn a_take_waiting_in_the_queue_defers_the_abort() {
+        let (mut node, jobs, dir) = direct_node("abort-queued", 3);
+        node.cfg.take_timeout_ms = 50;
+        let mut rx = win_and_claim(&mut node, &jobs);
+        node.on_event(granted(1, 1_000));
+        let (_, _, plan) = plan_reply(&mut rx).unwrap();
+        let later = node.clock.ms() + 60;
+        assert!(node.d_abort_due(later));
+        let (queued, _ack) = take(R, 3, 1, plan);
+        node.answers_waiting = [queued].iter().filter_map(answer_for).collect();
+        node.d_duties(later);
+        assert_eq!((node.counters.presumed_aborts, node.counters.aborts_deferred), (0, 1), "the Take that waits is handled first");
+        node.answers_waiting.clear();
+        node.d_duties(later);
+        assert_eq!(node.counters.presumed_aborts, 1, "without it, the plan is given up");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

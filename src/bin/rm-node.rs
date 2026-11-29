@@ -24,10 +24,13 @@ rm-node --id N --cluster 1=host:port,2=host:port,3=host:port [options]
   --events FILE          JSON-lines event log (default <data>/events.jsonl)
   --resources SOURCE     where workers find resources: cloud (offered through the log, the
                          default) or directory (published by resource clients, claimed from them)
+  --trace-every N        keep a trace of every N-th request for the live view (default 0: none)
   --dir-heartbeat-ms MS  how often clients re-send their directory row (default 2000)
   --dir-expiry-ms MS     a row is deleted after this long without a word (default 6000)
   --claim-margin-ms MS   directory mode: propose a plan only with this much of its leases left
                          (default 500; at most half the lease)
+  --take-timeout-ms MS   directory mode: give up a plan the client has not taken this long after it
+                         was sent (presumed abort, design log D150; default 2000, 0: never)
   --record MODE          directory mode: background (the default) records Started and Taken in the
                          shared log, which nobody waits for; off records neither (for measurement)
 ";
@@ -81,9 +84,11 @@ async fn main() {
         eprintln!("{e}");
         std::process::exit(2)
     });
+    cfg.trace_every = args.num("trace-every", cfg.trace_every);
     cfg.dir_heartbeat_ms = args.num("dir-heartbeat-ms", cfg.dir_heartbeat_ms);
     cfg.dir_expiry_ms = args.num("dir-expiry-ms", cfg.dir_expiry_ms);
     cfg.claim_margin_ms = args.num("claim-margin-ms", cfg.claim_margin_ms);
+    cfg.take_timeout_ms = args.num("take-timeout-ms", cfg.take_timeout_ms);
     cfg.record = args.string("record", "background").parse::<RecordMode>().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2)

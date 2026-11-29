@@ -26,6 +26,8 @@ pub mod reconcile;
 #[cfg(test)]
 mod reconcile_sim;
 pub mod sim;
+pub mod state;
+pub mod workload;
 
 use msg::{Envelope, MsgId, PeerId};
 

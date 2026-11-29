@@ -504,6 +504,16 @@ pub enum CmdKind {
         plan: Plan,
         claimed: Vec<ResourceRef>,
     },
+    /// Directory mode, presumed abort (design log D143, D150): `worker` gives up its plan for `attempt`
+    /// because the client's `Take` did not arrive in time. AbortIfNotTaken: accepted only if no plan of
+    /// the request has been taken. The first of `Taken` and `Aborted` for one plan wins; the worker
+    /// releases its claims only once its `Aborted` is accepted, so a `Take` that wins the race still
+    /// finds them held. An accepted abort leaves the request waiting for the client's retry.
+    Aborted {
+        request: RequestId,
+        attempt: u32,
+        worker: NodeId,
+    },
     // Claims, conflicts and the Reconciling state (design log D131-D134). Added last.
     /// Open a contest on `item`, or add losers to the one with this `id`. Reported by the item's owner,
     /// or opened by the log itself for a task. `by` is the request that carried the report (its answer).
@@ -695,6 +705,15 @@ pub enum NodeReply {
     TakeAck {
         request: RequestId,
     },
+    /// The plan the client took for this request was given up by the cloud (presumed abort, design log
+    /// D150): its resources were released, and nothing records it as taken. The client asks again with
+    /// the same request ID for a new plan. Can come after a `TakeAck` from a server that had not yet
+    /// learnt of the abort.
+    TakeRefused {
+        request: RequestId,
+        worker: NodeId,
+        attempt: u32,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -702,6 +721,9 @@ pub enum RequestState {
     Unknown,
     Assigned { worker: NodeId, attempt: u32 },
     Completed { worker: NodeId, attempt: u32 },
+    /// Directory mode: the newest plan was given up (presumed abort, design log D150); the request waits
+    /// for the client's retry.
+    Aborted { worker: NodeId, attempt: u32 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -757,6 +779,10 @@ pub enum AdminReq {
     },
     /// Directory mode: this server's own records of confirmed requests, for `rm-ctl check`.
     Confirmed,
+    /// Trace events after this position (`--trace-every`).
+    Trace {
+        after: u64,
+    },
     /// The open contests and the incidents in `Reconciling`, from this server's state (D133).
     Reconciling,
 }
@@ -767,7 +793,60 @@ pub enum AdminResp {
     Ok,
     Err(String),
     Confirmed(Vec<ConfirmedRow>),
+    /// `enabled` is false if this node was started without `--trace-every`.
+    Trace {
+        enabled: bool,
+        next: u64,
+        events: Vec<TraceEvent>,
+        /// This server's clock when it answered, in ms, so that a viewer can place `t_ms` in its own time.
+        now_ms: u64,
+        /// The newest position this trace has given out. Below the reader's position: the server restarted.
+        newest: u64,
+    },
     Reconciling(ReconcileView),
+}
+
+/// One step of one request on one server, for the live view (`node/trace.rs`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TraceEvent {
+    pub seq: u64,
+    pub t_ms: u64,
+    pub request: RequestId,
+    pub kind: TraceKind,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum TraceKind {
+    /// The client's request reached this server. `retry`: this server had it already.
+    RequestIn { retry: bool, incident: IncidentSpec },
+    /// This server's own bid, and the six normalized measurements behind it.
+    BidOut { attempt: u32, cost: u32, components: [u32; 6] },
+    BidIn { attempt: u32, from: NodeId, cost: u32 },
+    /// This server's decision from the bids it holds. `late`: a bid after the decision changed it.
+    Decided { attempt: u32, winner: Option<NodeId>, bids: Vec<(NodeId, u32)>, late: bool, nonces: Vec<(NodeId, String)>, bucket: u32, exclude: Option<NodeId> },
+    PlanStart { attempt: u32 },
+    /// A resource's owner answered this server's claim.
+    ClaimAnswer { attempt: u32, owner: u64, item: u32, granted: bool, reason: Option<String> },
+    PlanSent { attempt: u32, plan: Plan },
+    TakeIn { worker: NodeId, attempt: u32 },
+    NotTakenIn { worker: NodeId, attempt: u32 },
+    /// This server asked for a record in the shared log.
+    LogProposed { what: String },
+    /// A traced request's record reached this server's copy of the log, at this position.
+    LogApplied { position: Index, origin: NodeId, what: String },
+    /// How many records of each kind one slot of the log has held on this server, since the last
+    /// such event for that slot. Not about one request.
+    LogSlot { position: Index, started: u32, taken: u32, other: u32, kinds: Vec<(String, u32)> },
+    /// This server began to suspect `peer` after `quiet_ms` without a message, and bid again, without
+    /// it, `rebid` unfinished requests it believed `peer` had won.
+    Suspect { peer: NodeId, quiet_ms: u64, rebid: u32 },
+    /// This server dropped the request unread because it is still catching up; the other servers have it.
+    Shed,
+    /// This server heard from `peer` again, `after_ms` after it began to suspect it.
+    Heard { peer: NodeId, after_ms: u64, wrong: bool },
+    /// A shared-log (Paxos) message about one sampled slot, sent (`out`) to or received from `peer`.
+    /// `round` and `by` are the ballot; `value` counts the records it carries, by kind.
+    Paxos { out: bool, peer: NodeId, phase: String, slot: Index, round: u64, by: NodeId, value: Option<Vec<(String, u32)>> },
 }
 
 /// One request a server knows the outcome of: which plan the client took. `plan_hash` stands for the
@@ -948,6 +1027,19 @@ pub struct NodeStatus {
     /// Contests open in this server's state, and incidents in `Reconciling` (design log D133).
     pub reconciling_open: u64,
     pub reconciling_incidents: u64,
+    /// Presumed abort (design log D150): plans this server gave up because no `Take` came within
+    /// `take_timeout_ms`; those the log accepted (claims released) and those a `Take` won in the log;
+    /// `Take`s answered with `TakeRefused`; client retries that started a new attempt after an abort;
+    /// and the time from sending a plan to releasing it, summed over the released ones.
+    pub presumed_aborts: u64,
+    pub aborts_released: u64,
+    pub aborts_overruled: u64,
+    pub takes_refused: u64,
+    pub retries_after_abort: u64,
+    pub abort_release_ms: u64,
+    /// Aborts that were due but waited, because the plan's `Take` (or another answer) had arrived and
+    /// was still queued behind the load (design log D157).
+    pub aborts_deferred: u64,
 }
 
 #[cfg(test)]

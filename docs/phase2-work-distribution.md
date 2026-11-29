@@ -1,6 +1,6 @@
 # Phase 2: the work, for six students
 
-Revised 2026-11-17 (second version); the state of student 5's part updated on 2026-11-20 (D145). Phase 2
+Revised 2026-11-17 (second version); the state of student 5's part updated on 2026-11-20 (D145), and student 6's on 2026-11-28 (D150-D158). Phase 2
 is due **Saturday, December 5, 8 PM**. The project text's Phase 2 list is in `docs/HANDOVER.md`,
 section 7.
 
@@ -26,8 +26,9 @@ and the directory with publish-subscribe (D77-D83). All of Phase 2 uses director
 | Dissemination with duplicate suppression and bounded forwarding | Not built |
 | Offline clients: pending updates, local log, reconnection | Not built |
 | Visible reconciliation state; a deliberate conflict | Not built |
-| A plan that is never taken (D92) | Decided: presumed abort (D143). Not built. |
-| Phase 2 demo scenarios and measurements | Only the discovery measurements (D83) |
+| A plan that is never taken (D92) | **Built** (D150, 2026-11-28): presumed abort, decided by the log; branch `p2-integration`. |
+| Phase 2 demo scenarios and measurements | Workload `rm-load --peers`, campaign and checks (D152, D153), demo frame `scripts/demo-phase2.sh` (D154); first local campaign (D155). Lab PCs to do. |
+| The peer's incident view | **Built** (D151): `peer::state::IncidentView`, the same in any order. |
 
 ## How the work stays independent
 

@@ -1,0 +1,708 @@
+//! `rm-load --peers N`: the Phase 2 workload (design log D152). N peers, each a directory client with its
+//! own incident view, run alongside the Phase 1 users against the real cloud. Each peer, in a loop with
+//! a think time, picks one operation by weight (`--peer-mix`):
+//!
+//! - **report** an incident in its zone through the cloud and tell its zone the plan over P2P; a share
+//!   (`--crash-before-take`) crash between the plan and `Take`, and retry after `--crash-retry-ms`
+//!   (design log D150);
+//! - **claim** a free resource of its zone straight from its owner (`DirectClaim`), and release it;
+//! - **move** to another zone (its row and its subscribed zone change);
+//! - go **offline** for `--peer-offline-ms` and come back: its row stops and returns, the P2P link
+//!   holds what it gave up on, and on return the peer reads `changes_since` from where it left off.
+//!
+//! Registering and subscribing happen at the start: every peer's row lists its zone as subscribed,
+//! and the workload keeps one directory subscription per zone (`Filter::listening`), which gives the
+//! P2P layer each zone's listeners. P2P runs on `SimLinks` on the wall clock until the TCP link
+//! exists; `peer::workload` has the stand-ins for dissemination and the pending store.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rescuemesh::client::{Client, ClientConfig, Subscription};
+use rescuemesh::directory::claim::{RoundConfig, RoundState};
+use rescuemesh::directory::msg::{Caps, Query, ResourceRef, Role, Row};
+use rescuemesh::directory::net::{ClientHost, DirectClaim};
+use rescuemesh::directory::Filter;
+use rescuemesh::peer::link::LinkTimers;
+use rescuemesh::peer::sim::{SimFaults, SimLinks};
+use rescuemesh::peer::workload::{PeerWorld, WorldConfig};
+use rescuemesh::peer::PeerLink;
+use rescuemesh::stats::{summarize, Summary};
+use rescuemesh::types::*;
+use rescuemesh::util::{mix, now_ms, SplitMix64};
+
+/// The operations, in `--peer-mix` order.
+const OPS: [&str; 4] = ["report", "claim", "move", "offline"];
+
+#[derive(Clone, Debug)]
+pub struct PeerLoad {
+    pub peers: usize,
+    /// Peers are spread over the first `zones` zones, so that each zone has several.
+    pub zones: u16,
+    pub think_ms: f64,
+    /// Weights of report, claim, move, offline.
+    pub mix: [u64; 4],
+    pub offline_ms: u64,
+    pub crash_share: f64,
+    pub crash_retry_ms: u64,
+    pub fanout: usize,
+    /// P2P frames lost on SimLinks, per mille.
+    pub loss_permille: u32,
+}
+
+impl PeerLoad {
+    pub fn usage() -> &'static str {
+        "\
+the Phase 2 workload (design log D152; directory mode, --resource-clients N):
+  --peers N            run N peers next to the users: each registers, subscribes to its zone, reports
+                       incidents, claims, moves zones and goes offline and back
+  --peer-zones K       peers live in the first K zones (default 16)
+  --peer-think-ms MS   mean think time between a peer's operations (default 500)
+  --peer-mix R,C,M,O   weights of report, claim, move, offline (default 70,10,10,10)
+  --peer-offline-ms MS how long a peer stays offline (default 3000)
+  --crash-before-take F  share of reports whose client crashes before Take and retries (default 0)
+  --crash-retry-ms MS  when that client retries (default 4000: after the servers' 2 s take timeout)
+  --fanout N           most listeners one summary goes to (default 8)
+  --p2p-loss PCT       P2P frames lost on the fake network (default 0)
+"
+    }
+
+    pub fn from_args(args: &rescuemesh::util::Args) -> Option<PeerLoad> {
+        let peers: usize = args.num("peers", 0);
+        if peers == 0 {
+            return None;
+        }
+        let mix: Vec<u64> = args.list("peer-mix").iter().filter_map(|x| x.parse().ok()).collect();
+        let mix = if mix.len() == 4 { [mix[0], mix[1], mix[2], mix[3]] } else { [70, 10, 10, 10] };
+        Some(PeerLoad {
+            peers,
+            zones: args.num::<u16>("peer-zones", 16).clamp(1, rescuemesh::planner::ZONES),
+            think_ms: args.num("peer-think-ms", 500.0),
+            mix,
+            offline_ms: args.num("peer-offline-ms", 3_000),
+            crash_share: args.num("crash-before-take", 0.0),
+            crash_retry_ms: args.num("crash-retry-ms", 4_000),
+            fanout: args.num("fanout", 8),
+            loss_permille: (args.num::<f64>("p2p-loss", 0.0) * 10.0) as u32,
+        })
+    }
+}
+
+/// One peer operation, for `peers.csv`.
+#[derive(Clone)]
+struct Rec {
+    /// Milliseconds from the end of the warm-up.
+    t_ms: f64,
+    peer: u64,
+    op: &'static str,
+    ok: bool,
+    latency_ms: f64,
+    /// For a report: the attempt of the plan taken; for a crash: the retry's attempt.
+    attempt: u32,
+}
+
+/// What the peers did in one run, in `summary.json` (`peers`) and at the end of `runs.csv`.
+#[derive(serde::Serialize, Default, Clone, Debug)]
+pub struct PeerSummary {
+    pub peers: usize,
+    pub zones: u16,
+    pub ops: BTreeMap<String, u64>,
+    pub reports: u64,
+    pub reports_failed: u64,
+    /// Reports answered inside the measured window, per second: the cloud load the peers add.
+    pub report_rps: f64,
+    /// Time from a report to its plan, through the cloud.
+    pub report_ms: Summary,
+    /// Time from a summary's creation to its receipt by a peer, P2P: straight from its sender, and
+    /// through the pending store (the receiver was offline).
+    pub p2p_ms: Summary,
+    pub p2p_held_ms: Summary,
+    /// Clients that crashed before `Take` (D150), and the time from the plan they never took to the
+    /// plan their retry got; the highest attempt a retry got.
+    pub crashes: u64,
+    pub crash_retry_ms: Summary,
+    pub crash_retry_attempt_max: u32,
+    pub crash_retries_failed: u64,
+    /// Plans refused by the cloud after they were taken (TakeRefused), and those asked again.
+    pub takes_refused: u64,
+    pub refused_retried: u64,
+    pub claims: u64,
+    pub claims_granted: u64,
+    pub claims_refused: u64,
+    pub claims_no_resource: u64,
+    pub moves: u64,
+    pub offline: u64,
+    /// The `changes_since` read on return, and the incidents it brought.
+    pub reconnect_ms: Summary,
+    pub changes_received: u64,
+    // The P2P layer (`peer::workload::WorldStats`, `SimCounters`).
+    pub summaries_sent: u64,
+    pub acks_sent: u64,
+    pub received: u64,
+    pub news: u64,
+    pub duplicates: u64,
+    /// Summaries received that were not news, per summary received.
+    pub duplicate_rate: f64,
+    /// P2P frames on the wire (each copy, acks of the link included) per summary that was news.
+    pub frames_per_news: f64,
+    pub delivered: u64,
+    pub gave_up: u64,
+    pub held: u64,
+    pub held_obsolete: u64,
+    pub held_dropped: u64,
+    pub held_resent: u64,
+    pub held_received: u64,
+    pub held_left: u64,
+    pub p2p_frames: u64,
+    pub p2p_bytes: u64,
+    pub p2p_lost: u64,
+    /// After a quiet period at the end: of every (incident, peer its summary was sent to) pair, how many
+    /// peers hold it at the version sent or later (the delivery ratio); and of every (incident, peer of
+    /// its zone) pair, how many show the zone's newest version and plan (with one hop and a fanout
+    /// smaller than the zone, this is low by design: forwarding is student 2's).
+    pub delivered_to: u64,
+    pub sent_to: u64,
+    pub delivery_ratio: f64,
+    pub agree: u64,
+    pub pairs: u64,
+    pub agreement: f64,
+    pub speculative_at_end: u64,
+    pub view_conflicts: u64,
+}
+
+/// The column names this adds to `runs.csv`.
+pub const RUN_COLUMNS: &str = "peers,peer_report_rps,peer_reports,peer_report_p99_ms,p2p_p50_ms,p2p_p99_ms,p2p_delivery_ratio,p2p_duplicate_rate,p2p_frames_per_news,held,held_dropped,crashes,crash_retry_p99_ms,peer_takes_refused,reconnect_p99_ms,claims_granted,claims_refused";
+
+pub fn run_columns(p: Option<&PeerSummary>) -> String {
+    let Some(p) = p else { return ",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0".into() };
+    format!(
+        ",{},{:.2},{},{:.3},{:.3},{:.3},{:.4},{:.4},{:.2},{},{},{},{:.1},{},{:.1},{},{}",
+        p.peers,
+        p.report_rps,
+        p.reports,
+        p.report_ms.p99,
+        p.p2p_ms.p50,
+        p.p2p_ms.p99,
+        p.delivery_ratio,
+        p.duplicate_rate,
+        p.frames_per_news,
+        p.held,
+        p.held_dropped,
+        p.crashes,
+        p.crash_retry_ms.p99,
+        p.takes_refused,
+        p.reconnect_ms.p99,
+        p.claims_granted,
+        p.claims_refused
+    )
+}
+
+/// What the peers' tasks ask of the P2P world. The world runs on a thread of its own and takes these
+/// from a channel (design log D157): an async task never waits for it, so a busy P2P layer cannot stall
+/// the runtime that also serves the users and the resource owners. (The first build shared the world
+/// behind a mutex; a task waiting for it blocked a runtime thread, and with enough of them the resource
+/// owners answered claims 47 times slower.)
+enum Cmd {
+    Cloud(u64, IncidentChange),
+    Refuse(u64, RequestId, NodeId, u32),
+    Zone(u64, ZoneId),
+    Online(u64, bool),
+    Listeners(ZoneId, Vec<(u64, String)>),
+    Finish(std::sync::mpsc::Sender<Finished>),
+}
+
+/// The world's results, sent back by `Cmd::Finish`.
+struct Finished {
+    stats: rescuemesh::peer::workload::WorldStats,
+    sim: rescuemesh::peer::sim::SimCounters,
+    direct: Vec<u64>,
+    held: Vec<u64>,
+    agree: (u64, u64),
+    delivery: (u64, u64),
+    speculative: u64,
+    conflicts: u64,
+    held_left: u64,
+}
+
+/// A handle on the P2P world's thread.
+#[derive(Clone)]
+struct World(std::sync::mpsc::Sender<Cmd>);
+
+impl World {
+    fn send(&self, c: Cmd) {
+        let _ = self.0.send(c);
+    }
+}
+
+/// The P2P world's thread: commands as they come, a poll at least every 5 ms on the wall clock, and
+/// expiry every second; on `Finish`, a last poll and the results.
+fn world_thread(mut w: PeerWorld<SimLinks>, rx: std::sync::mpsc::Receiver<Cmd>) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut last_expire = 0;
+    loop {
+        let first = match rx.recv_timeout(Duration::from_millis(5)) {
+            Ok(c) => Some(c),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        for c in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+            match c {
+                Cmd::Cloud(peer, change) => {
+                    w.cloud(peer, &change, now_ms());
+                }
+                Cmd::Refuse(peer, request, worker, attempt) => w.refuse(peer, request, worker, attempt),
+                Cmd::Zone(peer, zone) => w.set_zone(peer, zone),
+                Cmd::Online(peer, on) => {
+                    w.link_mut().set_online(peer, on);
+                    w.set_online(peer, on);
+                }
+                Cmd::Listeners(zone, who) => w.set_listeners(zone, who),
+                Cmd::Finish(reply) => {
+                    let now = now_ms();
+                    w.poll(now);
+                    w.expire(now);
+                    let (direct, held) = w.take_latencies();
+                    let ids = w.peer_ids();
+                    let views: Vec<_> = ids.iter().filter_map(|id| w.view(*id)).collect();
+                    let speculative = views.iter().map(|v| v.speculative() as u64).sum();
+                    let conflicts = views.iter().map(|v| v.stats().conflicts).sum();
+                    let _ = reply.send(Finished {
+                        stats: w.stats(),
+                        sim: w.link().counters(),
+                        direct,
+                        held,
+                        agree: w.agreement(),
+                        delivery: w.delivery(now),
+                        speculative,
+                        conflicts,
+                        held_left: w.held_now() as u64,
+                    });
+                    return;
+                }
+            }
+        }
+        let now = now_ms();
+        w.poll(now);
+        if now >= last_expire + 1_000 {
+            w.expire(now);
+            last_expire = now;
+        }
+    }
+}
+
+/// The peers, registered and subscribed, before the measured window starts.
+pub struct Prepared {
+    world: PeerWorld<SimLinks>,
+    subs: Vec<(ZoneId, Subscription)>,
+    zone_of: Vec<ZoneId>,
+    watcher: Client,
+}
+
+/// What runs during the measured window, and what `finish` collects.
+pub struct PeerRun {
+    world: World,
+    thread: std::thread::JoinHandle<()>,
+    tasks: Vec<tokio::task::JoinHandle<Vec<Rec>>>,
+    helpers: Vec<tokio::task::JoinHandle<()>>,
+    stop: Arc<AtomicBool>,
+    helpers_stop: Arc<AtomicBool>,
+    refused: Arc<AtomicU64>,
+    refused_retried: Arc<AtomicU64>,
+    load: PeerLoad,
+}
+
+/// The ID of the `i`-th peer of a run.
+fn peer_id(run_nonce: u64, i: usize) -> u64 {
+    run_nonce | 0x4000_0000 | i as u64
+}
+
+/// Register the peers (their rows, each subscribed to its zone) and subscribe to every zone; returns
+/// once every zone's subscription lists its peers, or after 10 s.
+pub async fn register(p: &PeerLoad, nodes: &[String], host: &ClientHost, run_nonce: u64, seed: u64) -> Prepared {
+    let faults = SimFaults { loss_permille: p.loss_permille, ..SimFaults::default() };
+    let mut links = SimLinks::with(seed ^ 0x9EE2, faults, LinkTimers::default());
+    // A link on the wall clock polls once before its first send.
+    links.poll(now_ms());
+    let mut world = PeerWorld::new(links, WorldConfig { fanout: p.fanout, ..WorldConfig::default() });
+    let mut rng = SplitMix64::new(seed ^ 0x9EE3);
+    let mut zone_of = Vec::new();
+    for i in 0..p.peers {
+        let id = peer_id(run_nonce, i);
+        let zone = rng.below(p.zones as u64) as ZoneId;
+        zone_of.push(zone);
+        let row = Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new(), subscribed: vec![zone] };
+        host.add(row);
+        let incarnation = host.row(id).map_or(1, |r| r.incarnation);
+        world.link_mut().add_peer(id, host.addr());
+        world.add_peer(id, incarnation, zone, host.addr());
+    }
+    // One subscription per zone: its view is the zone's listeners.
+    let watcher = Client::connect(nodes, ClientConfig::default());
+    let subs: Vec<(ZoneId, Subscription)> = (0..p.zones).map(|z| (z, watcher.dir_subscribe(Filter { listening: Some(z), ..Filter::default() }))).collect();
+    let want: BTreeMap<ZoneId, usize> = zone_of.iter().fold(BTreeMap::new(), |mut m, z| {
+        *m.entry(*z).or_default() += 1;
+        m
+    });
+    for _ in 0..200 {
+        if subs.iter().all(|(z, s)| s.rows().len() >= *want.get(z).unwrap_or(&0)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let listed: usize = subs.iter().map(|(_, s)| s.rows().len()).sum();
+    if listed < p.peers {
+        eprintln!("warning: the zone subscriptions list {listed} of {} peers", p.peers);
+    }
+    Prepared { world, subs, zone_of, watcher }
+}
+
+/// Start the peers' loops and their helpers: the P2P clock, the listeners' refresh, and refusals.
+#[allow(clippy::too_many_arguments)]
+pub fn launch(prep: Prepared, p: &PeerLoad, host: Arc<ClientHost>, clients: &[Client], run_nonce: u64, seed: u64, t0: Instant, warmup: Duration, stop: Arc<AtomicBool>) -> PeerRun {
+    let Prepared { world: w, subs, zone_of, watcher } = prep;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let thread = std::thread::Builder::new().name("p2p-world".into()).spawn(move || world_thread(w, rx)).expect("start the P2P world's thread");
+    let world = World(tx);
+    let helpers_stop = Arc::new(AtomicBool::new(false));
+    let mut helpers = Vec::new();
+    // The listeners of each zone, from the subscriptions, every 250 ms (peers move). The events are
+    // drained so that the subscriptions' channels stay small.
+    {
+        let (world, halt) = (world.clone(), helpers_stop.clone());
+        helpers.push(tokio::spawn(async move {
+            let mut subs = subs;
+            let _watcher = watcher;
+            while !halt.load(Ordering::Relaxed) {
+                for (z, s) in subs.iter_mut() {
+                    while s.try_recv().is_some() {}
+                    world.send(Cmd::Listeners(*z, s.rows().into_iter().map(|r| (r.id, r.addr)).collect()));
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }));
+    }
+    // Refusals (TakeRefused, D150): the peer's view forgets the plan, and the peer asks again.
+    let refused = Arc::new(AtomicU64::new(0));
+    let refused_retried = Arc::new(AtomicU64::new(0));
+    let specs: Arc<Mutex<HashMap<RequestId, IncidentSpec>>> = Arc::new(Mutex::new(HashMap::new()));
+    {
+        let (world, halt, clients, specs, refused, retried) = (world.clone(), helpers_stop.clone(), clients.to_vec(), specs.clone(), refused.clone(), refused_retried.clone());
+        helpers.push(tokio::spawn(async move {
+            while !halt.load(Ordering::Relaxed) {
+                for c in &clients {
+                    for (request, worker, attempt) in c.take_refusals() {
+                        refused.fetch_add(1, Ordering::Relaxed);
+                        world.send(Cmd::Refuse(request.client, request, worker, attempt));
+                        let Some(spec) = specs.lock().unwrap().get(&request).cloned() else { continue };
+                        let (c, world, retried) = (c.clone(), world.clone(), retried.clone());
+                        tokio::spawn(async move {
+                            if let Ok(r) = c.request(request, ClientOp::SubmitIncident(spec.clone())).await {
+                                if let OpResult::Plan { plan, worker, attempt } = r.result {
+                                    retried.fetch_add(1, Ordering::Relaxed);
+                                    world.send(Cmd::Cloud(request.client, planned(request, spec, worker, attempt, plan)));
+                                }
+                            }
+                        });
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }));
+    }
+    let mut tasks = Vec::new();
+    for (i, zone) in zone_of.into_iter().enumerate() {
+        let id = peer_id(run_nonce, i);
+        let client = clients[i % clients.len()].clone();
+        let (world, stop, host, specs, p) = (world.clone(), stop.clone(), host.clone(), specs.clone(), p.clone());
+        tasks.push(tokio::spawn(async move { peer_loop(id, zone, client, world, host, specs, stop, p, seed, t0, warmup).await }));
+    }
+    PeerRun { world, thread, tasks, helpers, stop, helpers_stop, refused, refused_retried, load: p.clone() }
+}
+
+/// The incident with the plan the cloud answered, as the cloud reports it before the log has it
+/// (version 0: speculative).
+fn planned(id: RequestId, spec: IncidentSpec, worker: NodeId, attempt: u32, plan: Plan) -> IncidentChange {
+    IncidentChange { incident: Incident { id, spec, status: IncidentStatus::Planned }, changed_at: 0, outcome: Some(IncidentOutcome { worker, attempt, plan }) }
+}
+
+fn incident(rng: &mut SplitMix64, reporter: u64, zone: ZoneId) -> IncidentSpec {
+    IncidentSpec { reporter, category: Category::ALL[rng.below(Category::ALL.len() as u64) as usize], zone, severity: 1 + rng.below(3) as u8, created_ms: now_ms(), ttl_ms: 30_000 }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn peer_loop(
+    id: u64,
+    mut zone: ZoneId,
+    client: Client,
+    world: World,
+    host: Arc<ClientHost>,
+    specs: Arc<Mutex<HashMap<RequestId, IncidentSpec>>>,
+    stop: Arc<AtomicBool>,
+    p: PeerLoad,
+    seed: u64,
+    t0: Instant,
+    warmup: Duration,
+) -> Vec<Rec> {
+    let mut rng = SplitMix64::new(seed ^ mix(id));
+    let mut out = Vec::new();
+    let mut seq = 0u64;
+    // `changes_since` uses a client ID of its own (docs/directory-design.md, section 9).
+    let changes_id = id ^ 0x2000_0000;
+    let changes_seq = AtomicU64::new(1);
+    let mut upto: Index = 0;
+    let total: u64 = p.mix.iter().sum::<u64>().max(1);
+    let t = |t0: Instant| t0.elapsed().as_secs_f64() * 1e3 - warmup.as_secs_f64() * 1e3;
+    while !stop.load(Ordering::Relaxed) {
+        if p.think_ms > 0.0 {
+            // In slices, so that a peer stops soon after the window ends: with a 5 s mean, the longest of
+            // 1,000 think times is about 35 s, and the incidents would expire before the end of the run
+            // is measured (design log D157). An operation under way (a crash's retry, an offline
+            // period) is always finished, so that it is recorded whole.
+            let until = Instant::now() + Duration::from_secs_f64(rng.exp(p.think_ms) / 1e3);
+            while !stop.load(Ordering::Relaxed) && Instant::now() < until {
+                tokio::time::sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_millis(100))).await;
+            }
+        }
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let mut pick = rng.below(total);
+        let mut op = 0;
+        while op < 3 && pick >= p.mix[op] {
+            pick -= p.mix[op];
+            op += 1;
+        }
+        let at = t(t0);
+        let started = Instant::now();
+        match OPS[op] {
+            "report" => {
+                seq += 1;
+                let request = RequestId { client: id, seq };
+                let spec = incident(&mut rng, id, zone);
+                specs.lock().unwrap().insert(request, spec.clone());
+                let crash = rng.next_f64() < p.crash_share;
+                if crash {
+                    // The client crashes between the plan and `Take`, restarts, and asks again (D150).
+                    let first = client.request_without_take(request, ClientOp::SubmitIncident(spec.clone())).await;
+                    let got_at = Instant::now();
+                    out.push(Rec { t_ms: at, peer: id, op: "crash", ok: first.is_ok(), latency_ms: started.elapsed().as_secs_f64() * 1e3, attempt: 0 });
+                    tokio::time::sleep(Duration::from_millis(p.crash_retry_ms)).await;
+                    let retry = client.request(request, ClientOp::SubmitIncident(spec.clone())).await;
+                    let (ok, attempt) = match retry {
+                        Ok(r) => match r.result {
+                            OpResult::Plan { plan, worker, attempt } => {
+                                world.send(Cmd::Cloud(id, planned(request, spec, worker, attempt, plan)));
+                                (true, attempt)
+                            }
+                            _ => (false, 0),
+                        },
+                        Err(_) => (false, 0),
+                    };
+                    let since_plan = got_at.elapsed().as_secs_f64() * 1e3;
+                    out.push(Rec { t_ms: at, peer: id, op: "crash_retry", ok, latency_ms: since_plan, attempt });
+                } else {
+                    let r = client.request(request, ClientOp::SubmitIncident(spec.clone())).await;
+                    let (ok, attempt) = match r {
+                        Ok(r) => match r.result {
+                            OpResult::Plan { plan, worker, attempt } => {
+                                world.send(Cmd::Cloud(id, planned(request, spec, worker, attempt, plan)));
+                                (true, attempt)
+                            }
+                            _ => (false, 0),
+                        },
+                        Err(_) => (false, 0),
+                    };
+                    out.push(Rec { t_ms: at, peer: id, op: "report", ok, latency_ms: started.elapsed().as_secs_f64() * 1e3, attempt });
+                }
+            }
+            "claim" => {
+                // A free item of this zone, straight from its owner.
+                let rows = client.dir_query(Query::InZone(zone)).await.map(|a| a.rows).unwrap_or_default();
+                let free: Vec<(ResourceRef, String)> = rows
+                    .iter()
+                    .filter(|r| r.role == Role::Resource)
+                    .flat_map(|r| r.resources.iter().filter(|it| it.available).map(move |it| (ResourceRef { owner: r.id, item: it.item }, r.addr.clone())))
+                    .collect();
+                if free.is_empty() {
+                    out.push(Rec { t_ms: at, peer: id, op: "claim_none", ok: true, latency_ms: started.elapsed().as_secs_f64() * 1e3, attempt: 0 });
+                } else {
+                    seq += 1;
+                    let item = free[rng.below(free.len() as u64) as usize].clone();
+                    let mut c = DirectClaim::run(id, RequestId { client: id, seq }, 1, &[item], RoundConfig::default()).await;
+                    let granted = c.round.state() == RoundState::Held;
+                    out.push(Rec {
+                        t_ms: at,
+                        peer: id,
+                        op: if granted { "claim" } else { "claim_refused" },
+                        ok: granted,
+                        latency_ms: started.elapsed().as_secs_f64() * 1e3,
+                        attempt: 1,
+                    });
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    c.release().await;
+                }
+            }
+            "move" => {
+                let to = ((zone as u64 + 1 + rng.below(p.zones.max(2) as u64 - 1)) % p.zones.max(1) as u64) as ZoneId;
+                zone = to;
+                host.change(id, |r| {
+                    r.zone = to;
+                    r.subscribed = vec![to];
+                });
+                world.send(Cmd::Zone(id, to));
+                out.push(Rec { t_ms: at, peer: id, op: "move", ok: true, latency_ms: 0.0, attempt: 0 });
+            }
+            _ => {
+                // Offline and back: the row stops, the P2P link drops everything; on return the row comes
+                // back, the held updates are sent again, and the peer reads what changed meanwhile.
+                host.disconnect(id);
+                world.send(Cmd::Online(id, false));
+                tokio::time::sleep(Duration::from_millis(p.offline_ms)).await;
+                host.reconnect(id);
+                world.send(Cmd::Online(id, true));
+                let read = Instant::now();
+                match client.changes_since(changes_id, &changes_seq, upto, &[zone]).await {
+                    Ok(a) => {
+                        let n = a.changes.len();
+                        for ch in a.changes {
+                            world.send(Cmd::Cloud(id, ch));
+                        }
+                        upto = a.upto;
+                        out.push(Rec { t_ms: at, peer: id, op: "offline", ok: true, latency_ms: read.elapsed().as_secs_f64() * 1e3, attempt: n as u32 });
+                    }
+                    Err(_) => out.push(Rec { t_ms: at, peer: id, op: "offline", ok: false, latency_ms: read.elapsed().as_secs_f64() * 1e3, attempt: 0 }),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Stop the peers, let the P2P layer settle for a second, and collect what they did. Writes `peers.csv`.
+pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummary {
+    run.stop.store(true, Ordering::Relaxed);
+    let mut recs = Vec::new();
+    for t in run.tasks {
+        if let Ok(v) = t.await {
+            recs.extend(v);
+        }
+    }
+    // A quiet second (more with loss): what is in flight arrives, held envelopes are tried again.
+    let quiet = if run.load.loss_permille > 0 { 8_000 } else { 2_500 };
+    tokio::time::sleep(Duration::from_millis(quiet)).await;
+    run.helpers_stop.store(true, Ordering::Relaxed);
+    for h in run.helpers {
+        let _ = h.await;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    run.world.send(Cmd::Finish(tx));
+    let Finished { stats: st, sim, direct, held, agree: (agree, pairs), delivery: (delivered_to, sent_to), speculative, conflicts, held_left } =
+        tokio::task::spawn_blocking(move || rx.recv().expect("the P2P world's results")).await.expect("join");
+    let _ = tokio::task::spawn_blocking(move || run.thread.join()).await;
+    let p2p: Vec<f64> = direct.into_iter().map(|x| x as f64).collect();
+    let p2p_held: Vec<f64> = held.into_iter().map(|x| x as f64).collect();
+    let lat = |op: &str| -> Vec<f64> { recs.iter().filter(|r| r.op == op && r.ok).map(|r| r.latency_ms).collect() };
+    let count = |op: &str| recs.iter().filter(|r| r.op == op).count() as u64;
+    let mut ops = BTreeMap::new();
+    for r in &recs {
+        *ops.entry(r.op.to_string()).or_default() += 1;
+    }
+    let frames = sim.delivers_sent + sim.acks_sent;
+    let s = PeerSummary {
+        peers: run.load.peers,
+        zones: run.load.zones,
+        ops,
+        reports: count("report"),
+        reports_failed: recs.iter().filter(|r| r.op == "report" && !r.ok).count() as u64,
+        report_rps: recs.iter().filter(|r| r.op == "report" && r.ok && r.t_ms >= 0.0 && r.t_ms + r.latency_ms <= measured_s * 1e3 + 1.0).count() as f64 / measured_s.max(1e-9),
+        report_ms: summarize(&lat("report")),
+        p2p_ms: summarize(&p2p),
+        p2p_held_ms: summarize(&p2p_held),
+        crashes: count("crash"),
+        crash_retry_ms: summarize(&lat("crash_retry")),
+        crash_retry_attempt_max: recs.iter().filter(|r| r.op == "crash_retry").map(|r| r.attempt).max().unwrap_or(0),
+        crash_retries_failed: recs.iter().filter(|r| r.op == "crash_retry" && !r.ok).count() as u64,
+        takes_refused: run.refused.load(Ordering::Relaxed),
+        refused_retried: run.refused_retried.load(Ordering::Relaxed),
+        claims: count("claim") + count("claim_refused") + count("claim_none"),
+        claims_granted: count("claim"),
+        claims_refused: count("claim_refused"),
+        claims_no_resource: count("claim_none"),
+        moves: count("move"),
+        offline: count("offline"),
+        reconnect_ms: summarize(&lat("offline")),
+        changes_received: recs.iter().filter(|r| r.op == "offline").map(|r| r.attempt as u64).sum(),
+        summaries_sent: st.summaries_sent,
+        acks_sent: st.acks_sent,
+        received: st.received,
+        news: st.news,
+        duplicates: st.duplicates,
+        duplicate_rate: st.duplicates as f64 / (st.news + st.duplicates).max(1) as f64,
+        frames_per_news: frames as f64 / st.news.max(1) as f64,
+        delivered: st.delivered,
+        gave_up: st.gave_up,
+        held: st.held,
+        held_obsolete: st.held_obsolete,
+        held_dropped: st.held_dropped,
+        held_resent: st.held_resent,
+        held_received: st.held_received,
+        held_left,
+        p2p_frames: frames,
+        p2p_bytes: sim.bytes_sent,
+        p2p_lost: sim.lost + sim.dropped_offline + sim.misrouted,
+        delivered_to,
+        sent_to,
+        delivery_ratio: delivered_to as f64 / sent_to.max(1) as f64,
+        agree,
+        pairs,
+        agreement: agree as f64 / pairs.max(1) as f64,
+        speculative_at_end: speculative,
+        view_conflicts: conflicts,
+    };
+    let mut f = std::io::BufWriter::new(std::fs::File::create(out_dir.join("peers.csv")).expect("create peers.csv"));
+    use std::io::Write;
+    writeln!(f, "t_ms,peer,op,ok,latency_ms,attempt").unwrap();
+    for r in &recs {
+        writeln!(f, "{:.3},{},{},{},{:.3},{}", r.t_ms, r.peer, r.op, r.ok as u8, r.latency_ms, r.attempt).unwrap();
+    }
+    s
+}
+
+pub fn print(s: &PeerSummary) {
+    println!(
+        "peers: {} in {} zones; {} reports (p99 {:.1} ms through the cloud), P2P p50 {:.1} / p99 {:.1} ms (held p50 {:.0} ms); delivered to {}/{} ({:.4}); zone agreement {:.3}; duplicates {:.3} of received, {:.2} frames per news; held {} (obsolete {}, dropped {}, received {}); {} offline (changes_since p99 {:.1} ms, {} incidents); {} moves; claims {} granted / {} refused / {} none free",
+        s.peers,
+        s.zones,
+        s.reports,
+        s.report_ms.p99,
+        s.p2p_ms.p50,
+        s.p2p_ms.p99,
+        s.p2p_held_ms.p50,
+        s.delivered_to,
+        s.sent_to,
+        s.delivery_ratio,
+        s.agreement,
+        s.duplicate_rate,
+        s.frames_per_news,
+        s.held,
+        s.held_obsolete,
+        s.held_dropped,
+        s.held_received,
+        s.offline,
+        s.reconnect_ms.p99,
+        s.changes_received,
+        s.moves,
+        s.claims_granted,
+        s.claims_refused,
+        s.claims_no_resource
+    );
+    if s.crashes > 0 || s.takes_refused > 0 {
+        println!(
+            "presumed abort (D150): {} clients crashed before Take; their retries got a plan after p50 {:.0} / p99 {:.0} ms (highest attempt {}, {} failed); {} taken plans refused, {} asked again",
+            s.crashes, s.crash_retry_ms.p50, s.crash_retry_ms.p99, s.crash_retry_attempt_max, s.crash_retries_failed, s.takes_refused, s.refused_retried
+        );
+    }
+}
