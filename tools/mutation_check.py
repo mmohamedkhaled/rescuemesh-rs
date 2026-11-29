@@ -168,6 +168,31 @@ P2_DIRECTORY = [
     ("src/node/changes.rs", "            for id in &collected {\n                self.remove(id);\n            }", "            let _ = &collected;", "a_collected_incident_leaves_the_index", ["--lib"]),
 ]
 MUT += P2_DIRECTORY
+# Student 4's work in Phase 2 (design log D130-D139): `python tools/mutation_check.py --group p2-claims`.
+SIM = "an_item_is_held_by_one_party_or_is_reconciling_never_silently_by_two"
+P2_CLAIMS = [
+    # The owner's rule for claims made offline (directory/claim.rs, D131).
+    ("src/directory/claim.rs", "                if !acted {\n                    self.contests.stats.spec_stale += 1;", "                if true {\n                    self.contests.stats.spec_stale += 1;", SIM, ["--lib"]),
+    ("src/directory/claim.rs", "c.losers.retain(|_, until| *until > now_ms);", "c.losers.retain(|_, until| *until > now_ms + 100);", "a_contest_ends_when_the_losers_lease_runs_out", ["--lib"]),
+    ("src/directory/claim.rs", "self.grant(owner, item.item, request, 0, party.claimer, 0, left_ms.max(1), now_ms);", "self.grant(owner, item.item, request, 0, party.claimer, 0, (left_ms / 2).max(1), now_ms);", SIM, ["--lib"]),
+    ("src/directory/claim.rs", "        let contested: Vec<u32> = self.contests.open.keys().copied().collect();", "        self.contests.open.clear();\n        let contested: Vec<u32> = self.contests.open.keys().copied().collect();", SIM, ["--lib"]),
+    ("src/directory/claim.rs", "let changed = self.contests.changed.get(&item.item).is_some_and(|k| *k > seen);", "let changed = false;", "a_past_overlap_is_counted_and_granted", ["--lib"]),
+    ("src/directory/claim.rs", "        if let Some(c) = self.contests.open.get(&item.item) {\n            self.contests.stats.refused_contested += 1;", "        if let Some(c) = self.contests.open.get(&item.item).filter(|_| false) {\n            self.contests.stats.refused_contested += 1;", "two_peers_that_both_acted_make_the_item_reconciling_until_the_loser_withdraws", ["--lib"]),
+    # The peer's side (peer/reconcile.rs, D131, D136).
+    ("src/peer/reconcile.rs", "            SpecState::Offline | SpecState::Sent { .. } | SpecState::Held | SpecState::Contested => now_ms < e.claim.ends_ms(),\n            _ => false,", "            SpecState::Offline | SpecState::Sent { .. } | SpecState::Held | SpecState::Contested | SpecState::Withdrawing { .. } => now_ms < e.claim.ends_ms(),\n            _ => false,", SIM, ["--lib"]),
+    ("src/peer/reconcile.rs", "ClaimMsg::Refused { reason: RefuseReason::Contested, .. } if e.claim.acted => {", "ClaimMsg::Refused { reason: RefuseReason::Contested, .. } if false => {", SIM, ["--lib"]),
+    ("src/peer/reconcile.rs", "Some(e) if e.state == SpecState::Offline && !e.sent => {", "Some(e) if e.state == SpecState::Offline => {", "a_late_answer_counts_and_a_sent_claim_is_never_acted_on", ["--lib"]),
+    ("src/peer/reconcile.rs", "let waiting = matches!(e.state, SpecState::Sent { .. }) || (e.state == SpecState::Offline && e.sent);", "let waiting = matches!(e.state, SpecState::Sent { .. });", "a_late_answer_counts_and_a_sent_claim_is_never_acted_on", ["--lib"]),
+    # The log's record of contests and tasks (sm.rs, D133, D134).
+    ("src/sm.rs", "            None => {\n                self.reconciled.insert(item, id);\n                Outcome::Ok\n            }", "            None => Outcome::Ok,", "contest_reports_in_any_order", ["--lib"]),
+    ("src/sm.rs", "|| matches!(item, Contested::Task(t) if t.incident == request)", "|| false", "task_claims_and_their_contests", ["--lib"]),
+    ("src/sm.rs", "let next = ContestId { epoch: 0, n: self.reconciled.get(&item).map_or(1, |c| c.n + 1) };", "let next = ContestId { epoch: 0, n: self.applied };", "applying_any_command_twice_changes_nothing_more", ["--lib"]),
+    ("src/sm.rs", "        if self.task_settled.contains(&(task, party)) {\n            return Outcome::Stale;\n        }", "", "task_claims_and_their_contests", ["--lib"]),
+    # The owner's reports and the servers (directory/net.rs, node.rs, D132).
+    ("src/directory/net.rs", "                        h.table.reported(n);", "", "a_conflicting_claim_is_reconciling_on_every_server_until_the_loser_withdraws", ["--test", "claims"]),
+    ("src/node.rs", "                self.reply(*by, OpResult::Recorded);", "", "a_conflicting_claim_is_reconciling_on_every_server_until_the_loser_withdraws", ["--test", "claims"]),
+]
+MUT += P2_CLAIMS
 # Student 1's work in Phase 2 (design log D100-D109): `python tools/mutation_check.py --group p2-peer`
 P2_PEER = [
     # The peer contract (peer/msg.rs, net.rs, D100): a receiver's checks of an envelope; a server skips peer traffic.
@@ -265,7 +290,7 @@ MUT += P2_INTEGRATION
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
 if sys.argv[1:2] == ["--group"]:
-    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-integration": P2_INTEGRATION}[sys.argv[2]]
+    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-integration": P2_INTEGRATION}[sys.argv[2]]
 elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"

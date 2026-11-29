@@ -89,6 +89,10 @@ pub(super) fn name(kind: &CmdKind) -> &'static str {
         CmdKind::CompleteClaimed { .. } => "CompleteClaimed",
         CmdKind::Started { .. } => "Started",
         CmdKind::Taken { .. } => "Taken",
+        CmdKind::MarkReconciling { .. } => "MarkReconciling",
+        CmdKind::ResolveReconciling { .. } => "ResolveReconciling",
+        CmdKind::ClaimTask { .. } => "ClaimTask",
+        CmdKind::ReleaseTask { .. } => "ReleaseTask",
         CmdKind::Aborted { .. } => "Aborted",
     }
 }

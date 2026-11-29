@@ -362,6 +362,9 @@ enum Delayed {
         attempt: u32,
         plan: Plan,
     },
+    /// A contest report or a task claim to put in the log (design log D132, D134), unless another
+    /// server's copy is applied first.
+    Record(CmdKind),
 }
 
 #[derive(Default)]
@@ -1125,8 +1128,28 @@ impl Node {
             }
             Apply::Entry(e) => e,
         };
+        // Contests and task claims change the incidents they name (design log D133): each goes to
+        // `changes_since` as changed at this index. A close names the parties of the contest it closes,
+        // so they are read before it is applied.
+        let named: Vec<RequestId> = match &e.cmd.kind {
+            CmdKind::MarkReconciling { holder, losers, .. } => std::iter::once(holder.request).chain(losers.iter().map(|l| l.request)).collect(),
+            CmdKind::ResolveReconciling { item, .. } => {
+                self.sm.reconciling.get(item).map(|r| std::iter::once(r.holder.request).chain(r.losers.iter().map(|l| l.request)).collect()).unwrap_or_default()
+            }
+            CmdKind::ClaimTask { task, party, .. } | CmdKind::ReleaseTask { task, party, .. } => {
+                let mut v = vec![task.incident, party.request];
+                if let Some(r) = self.sm.reconciling.get(&Contested::Task(*task)) {
+                    v.extend(std::iter::once(r.holder.request).chain(r.losers.iter().map(|l| l.request)));
+                }
+                v
+            }
+            _ => Vec::new(),
+        };
         let outcome = self.sm.apply(e.index, &e.cmd);
         self.trace_applied(e.index, e.cmd.origin, &e.cmd.kind);
+        for r in named {
+            self.changes.on_apply(e.index, Some(r), outcome == Outcome::Ok || outcome == Outcome::Conflict, false, &self.sm);
+        }
         let traced_request = match &e.cmd.kind {
             CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } | CmdKind::Aborted { request, .. } => Some(*request),
             _ => None,
@@ -1280,6 +1303,24 @@ impl Node {
                 self.next_gc = self.clock.ms() + GC_MS + self.id() as u64 * 1_000;
             }
             CmdKind::Noop | CmdKind::ExpireLeases { .. } => {}
+            CmdKind::MarkReconciling { item, id, by, .. } | CmdKind::ResolveReconciling { item, id, by, .. } => {
+                if outcome == Outcome::Ok {
+                    let open = matches!(e.cmd.kind, CmdKind::MarkReconciling { .. });
+                    self.log.write(if open { "reconciling" } else { "reconciled" }, serde_json::json!({ "item": format!("{item:?}"), "id": [id.epoch, id.n] }));
+                }
+                self.reply(*by, OpResult::Recorded);
+            }
+            CmdKind::ClaimTask { task, party, .. } => {
+                if outcome == Outcome::Conflict {
+                    self.log.write("reconciling", serde_json::json!({ "item": format!("{:?}", Contested::Task(*task)), "loser": party.request.to_string() }));
+                }
+                let answer = self.task_result(*task, *party, outcome);
+                self.reply(party.request, answer);
+            }
+            CmdKind::ReleaseTask { task, party, by } => {
+                let answer = self.task_result(*task, *party, outcome);
+                self.reply(*by, answer);
+            }
             CmdKind::Started { .. } => {}
             CmdKind::Taken { request, attempt, worker, plan, .. } => {
                 if outcome == Outcome::Conflict {
@@ -1364,7 +1405,87 @@ impl Node {
                 self.counters.changes_answered += 1;
                 self.send_reply(&reply, id, OpResult::Changes { changes, upto, more });
             }
+            // Claims, conflicts and the Reconciling state (design log D132, D134): a light write, so the
+            // servers take turns by rank like an offer. Answered once the log holds it.
+            ClientOp::Reconcile(report) => {
+                if self.reported(&report) {
+                    self.send_reply(&reply, id, OpResult::Recorded);
+                    return;
+                }
+                let kind = match report {
+                    ContestReport::Open { item, id: cid, holder, losers } => CmdKind::MarkReconciling { item, id: cid, holder, losers, by: id },
+                    ContestReport::Close { item, id: cid, how } => CmdKind::ResolveReconciling { item, id: cid, how, by: id },
+                };
+                self.add_waiter(id, reply, None);
+                self.schedule(id, Delayed::Record(kind));
+            }
+            ClientOp::ClaimTask { task, claimer, acted } => {
+                let party = Party { request: id, claimer: Claimer::Client(claimer) };
+                if let Some(answer) = self.task_answer(task, party, true) {
+                    self.send_reply(&reply, id, answer);
+                    return;
+                }
+                self.add_waiter(id, reply, None);
+                self.schedule(id, Delayed::Record(CmdKind::ClaimTask { task, party, acted }));
+            }
+            ClientOp::ReleaseTask { task, claimer, claim } => {
+                let party = Party { request: claim, claimer: Claimer::Client(claimer) };
+                if let Some(answer) = self.task_answer(task, party, false) {
+                    self.send_reply(&reply, id, answer);
+                    return;
+                }
+                self.add_waiter(id, reply, None);
+                self.schedule(id, Delayed::Record(CmdKind::ReleaseTask { task, party, by: id }));
+            }
         }
+    }
+
+    /// Whether the log already holds this report, so that a retry is answered at once.
+    fn reported(&self, report: &ContestReport) -> bool {
+        match report {
+            ContestReport::Open { item, id, losers, .. } => {
+                self.sm.reconciled.get(item).is_some_and(|c| c >= id)
+                    || self.sm.reconciling.get(item).is_some_and(|r| r.id == *id && losers.iter().all(|l| r.losers.contains(l)))
+            }
+            ContestReport::Close { item, id, .. } => self.sm.reconciled.get(item).is_some_and(|c| c >= id),
+        }
+    }
+
+    /// The answer about a task from this server's state, if it is already settled for `party`: for a
+    /// claim (`claiming`), the party holds it or is a loser of its contest; for a release, the party
+    /// neither holds it nor is a loser. `None`: the command must go through the log.
+    fn task_answer(&self, task: TaskRef, party: Party, claiming: bool) -> Option<OpResult> {
+        let holder = self.sm.tasks.get(&task).copied();
+        let loser = self.sm.reconciling.get(&Contested::Task(task)).is_some_and(|r| r.losers.contains(&party));
+        let outcome = match (claiming, holder == Some(party), loser) {
+            (true, true, _) => TaskOutcome::Granted,
+            (true, _, true) => TaskOutcome::Contested,
+            (false, false, false) if self.sm.task_settled.contains(&(task, party)) || holder.is_some() => TaskOutcome::Released,
+            _ => return None,
+        };
+        Some(OpResult::Task { outcome, holder })
+    }
+
+    /// The answer to a task command just applied, from the state it left.
+    fn task_result(&self, task: TaskRef, party: Party, outcome: Outcome) -> OpResult {
+        let holder = self.sm.tasks.get(&task).copied();
+        let loser = self.sm.reconciling.get(&Contested::Task(task)).is_some_and(|r| r.losers.contains(&party));
+        let outcome = if holder == Some(party) {
+            TaskOutcome::Granted
+        } else if loser {
+            TaskOutcome::Contested
+        } else if !self.task_exists(task) {
+            TaskOutcome::NoSuchTask
+        } else if matches!(outcome, Outcome::Rejected | Outcome::Stale) {
+            TaskOutcome::Refused
+        } else {
+            TaskOutcome::Released
+        };
+        OpResult::Task { outcome, holder }
+    }
+
+    fn task_exists(&self, task: TaskRef) -> bool {
+        self.sm.requests.get(&task.incident).and_then(|r| r.done.as_ref()).is_some_and(|d| (task.index as usize) < d.plan.actions.len())
     }
 
     /// Queue a client operation for this node's turn (`rank`), and run it at once if that is now.
@@ -1405,6 +1526,11 @@ impl Node {
                 Delayed::Read(target, reply) => {
                     let seq = self.submit(CmdKind::Noop);
                     self.reads.insert(seq, (id, target, reply));
+                }
+                // Another server's copy was applied first, and this node has answered from it.
+                Delayed::Record(_) if !self.waiters.contains_key(&id) => {}
+                Delayed::Record(kind) => {
+                    self.submit(kind);
                 }
             }
         }
@@ -1928,7 +2054,7 @@ impl Node {
     fn on_claim_answer(&mut self, msg: ClaimMsg) {
         let (request, attempt, plan) = match &msg {
             ClaimMsg::Granted { request, attempt, plan, .. } | ClaimMsg::Refused { request, attempt, plan, .. } => (*request, *attempt, *plan),
-            ClaimMsg::Claim { .. } | ClaimMsg::Release { .. } => return,
+            ClaimMsg::Claim { .. } | ClaimMsg::Release { .. } | ClaimMsg::Speculative { .. } | ClaimMsg::Withdraw { .. } => return,
         };
         if self.tracing(request) {
             let (granted, reason) = match &msg {
@@ -2017,6 +2143,8 @@ impl Node {
                         }
                         RefuseReason::Superseded => self.claim_counters.refused_superseded += 1,
                         RefuseReason::NoSuchItem => self.claim_counters.refused_unknown += 1,
+                        // A server's claims are never speculative; a contest refuses everyone else.
+                        RefuseReason::Stale | RefuseReason::Contested => self.claim_counters.refused_reconciling += 1,
                     }
                 }
                 if let Some(job) = self.my_jobs.get_mut(&request) {
@@ -2351,6 +2479,7 @@ impl Node {
                 }
                 None => AdminResp::Trace { enabled: false, next: after, events: Vec::new(), now_ms: now_ms(), newest: 0 },
             },
+            AdminReq::Reconciling => AdminResp::Reconciling(self.sm.reconcile_view()),
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {
@@ -2452,6 +2581,8 @@ impl Node {
             dir_lists_sent: self.counters.dir_lists_sent,
             dir_notifies_sent: self.counters.dir_notifies_sent,
             changes_answered: self.counters.changes_answered,
+            reconciling_open: self.sm.reconciling.len() as u64,
+            reconciling_incidents: self.sm.incidents.values().filter(|i| i.status == IncidentStatus::Reconciling).count() as u64,
             presumed_aborts: self.counters.presumed_aborts,
             aborts_released: self.counters.aborts_released,
             aborts_overruled: self.counters.aborts_overruled,

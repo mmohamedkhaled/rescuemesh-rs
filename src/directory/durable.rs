@@ -7,18 +7,41 @@ use std::path::{Path, PathBuf};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-use super::claim::ClaimTable;
+use super::claim::{ClaimTable, ContestBook};
 use super::msg::Row;
 use crate::util::fnv64;
 
-/// Version 2 added `Row::subscribed` (design log D141). Version 1 checkpoints are still read.
-const MAGIC: &[u8; 8] = b"RMOWNR02";
+/// Version 2 added `Row::subscribed` (design log D141); version 3 the owner's contests (D131). Versions 1
+/// and 2 are still read.
+const MAGIC: &[u8; 8] = b"RMOWNR03";
+const MAGIC_V2: &[u8; 8] = b"RMOWNR02";
 const MAGIC_V1: &[u8; 8] = b"RMOWNR01";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct SavedOwner {
     pub row: Row,
     pub table: ClaimTable,
+    /// Saved apart from the table, whose encoding versions 1 and 2 share.
+    pub contests: ContestBook,
+}
+
+impl SavedOwner {
+    pub fn new(row: Row, table: &ClaimTable) -> Self {
+        SavedOwner { row, table: table.clone(), contests: table.contests.clone() }
+    }
+
+    /// The claim table with its contests in it.
+    pub fn table(self) -> (Row, ClaimTable) {
+        let mut table = self.table;
+        table.contests = self.contests;
+        (self.row, table)
+    }
+}
+
+#[derive(Deserialize)]
+struct SavedOwnerV2 {
+    row: Row,
+    table: ClaimTable,
 }
 
 /// A row as version 1 wrote it: without `subscribed`.
@@ -44,8 +67,14 @@ impl From<SavedOwnerV1> for SavedOwner {
     fn from(o: SavedOwnerV1) -> Self {
         let r = o.row;
         let row = Row { id: r.id, incarnation: r.incarnation, version: r.version, role: r.role, zone: r.zone, caps: r.caps, addr: r.addr, resources: r.resources, subscribed: Vec::new() };
-        SavedOwner { row, table: o.table }
+        SavedOwner { row, table: o.table, contests: ContestBook::default() }
     }
+}
+
+fn checksum_v3(payload: &[u8]) -> u64 {
+    let mut all = MAGIC.to_vec();
+    all.extend_from_slice(payload);
+    fnv64(&all)
 }
 
 pub(crate) struct DurableStore {
@@ -88,17 +117,23 @@ impl DurableStore {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "resource-owner checkpoint is corrupt; refusing to forget grants");
-        if bytes.len() < 24 || (&bytes[..8] != MAGIC && &bytes[..8] != MAGIC_V1) {
+        if bytes.len() < 24 || (&bytes[..8] != MAGIC && &bytes[..8] != MAGIC_V2 && &bytes[..8] != MAGIC_V1) {
             return Err(invalid());
         }
         let len = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
         let checksum = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
-        if len != (bytes.len() - 24) as u64 || checksum != fnv64(&bytes[24..]) {
+        // From version 3 the checksum covers the version too, so that a damaged version byte cannot make
+        // a checkpoint read as an older version and lose what that version does not hold.
+        let expected = if &bytes[..8] == MAGIC { checksum_v3(&bytes[24..]) } else { fnv64(&bytes[24..]) };
+        if len != (bytes.len() - 24) as u64 || checksum != expected {
             return Err(invalid());
         }
         let owners: Vec<SavedOwner> = if &bytes[..8] == MAGIC_V1 {
             let old: Vec<SavedOwnerV1> = bincode::deserialize(&bytes[24..]).map_err(|_| invalid())?;
             old.into_iter().map(SavedOwner::from).collect()
+        } else if &bytes[..8] == MAGIC_V2 {
+            let old: Vec<SavedOwnerV2> = bincode::deserialize(&bytes[24..]).map_err(|_| invalid())?;
+            old.into_iter().map(|o| SavedOwner { row: o.row, table: o.table, contests: ContestBook::default() }).collect()
         } else {
             bincode::deserialize(&bytes[24..]).map_err(|_| invalid())?
         };
@@ -116,7 +151,7 @@ impl DurableStore {
         let mut file = File::create(self.dir.join("owners.next"))?;
         file.write_all(MAGIC)?;
         file.write_all(&(payload.len() as u64).to_le_bytes())?;
-        file.write_all(&fnv64(&payload).to_le_bytes())?;
+        file.write_all(&checksum_v3(&payload).to_le_bytes())?;
         file.write_all(&payload)?;
         file.sync_all()?;
         fs::rename(self.dir.join("owners.next"), self.dir.join("owners.bin"))?;
@@ -143,6 +178,7 @@ mod tests {
         SavedOwner {
             row: Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: 0, caps: Caps::default(), addr: String::new(), resources: vec![], subscribed: vec![] },
             table: ClaimTable::new(1000, 60000),
+            contests: ContestBook::default(),
         }
     }
     #[test]

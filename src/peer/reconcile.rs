@@ -1,0 +1,664 @@
+//! Claims made offline, and what happens to them on reconnect (design log D130-D135).
+//!
+//! A peer that cannot reach a resource's owner may still claim the resource, as a *speculative* claim:
+//! it records the claim locally with the owner's row key it last saw (`seen`), and says whether it has
+//! already acted on it (`acted`: it sent a responder, say, which it cannot simply take back). A claim
+//! that has not been acted on may not be acted on until the owner confirms it.
+//!
+//! On reconnect (student 3 calls `on_reconnect` with the claims from its local log), each claim goes to
+//! its owner as `ClaimMsg::Speculative`, with what is left of its own lease. The owner decides
+//! (`directory::claim`): granted, refused `Stale` (lost; it had not acted), or `Contested` (lost after
+//! acting). A contested claim must undo its action (`Effect::Undo`); once the application has done so it
+//! calls `undone`, which sends `Withdraw`, and the owner closes the contest when every loser has.
+//!
+//! A claim counts on its item (`believes`) from the moment it is made until it is lost, withdrawn, or
+//! its lease runs out, and while it is speculative the application must label it so (`is_speculative`).
+//!
+//! No I/O; time is an argument. `OwnerLinks` sends the messages to the owners over TCP.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+use tokio::io::AsyncWriteExt;
+use tokio::io::BufWriter;
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+
+use crate::directory::msg::{ClaimMsg, Claimer, Key, RefuseReason, ResourceRef};
+use crate::net::{encode, read_frame, write_frame};
+use crate::types::{Frame, RequestId};
+
+/// One claim made while the owner could not be reached, as the local log keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfflineClaim {
+    pub item: ResourceRef,
+    /// A request ID of the claimer's own, so that a retry is recognized.
+    pub request: RequestId,
+    /// The owner's row key `(incarnation, version)` the claimer last saw showing the item free.
+    pub seen: Key,
+    /// When the claim was made, on the claimer's clock, and for how long it may count on the item.
+    pub made_ms: u64,
+    pub lease_ms: u64,
+    /// The claimer already acted on it.
+    pub acted: bool,
+}
+
+impl OfflineClaim {
+    /// A claim in the contract's form (`peer::msg::OfflineClaim`, D100), as student 3's local log hands
+    /// it over. The contract does not carry yet whether the peer acted on the claim or how long it may
+    /// count on the item (asked of student 1 on 2026-11-28), so the caller gives them, and the request ID
+    /// the claim is made under. A task claim is `None`: tasks go to the log (`ClientOp::ClaimTask`, D134).
+    pub fn from_contract(c: &crate::peer::msg::OfflineClaim, request: RequestId, lease_ms: u64, acted: bool) -> Option<OfflineClaim> {
+        match c.target {
+            crate::peer::msg::ClaimTarget::Resource(item) => Some(OfflineClaim { item, request, seen: c.seen, made_ms: c.made_ms, lease_ms, acted }),
+            crate::peer::msg::ClaimTarget::Task(_) => None,
+        }
+    }
+
+    fn ends_ms(&self) -> u64 {
+        self.made_ms.saturating_add(self.lease_ms)
+    }
+}
+
+/// Where a claim stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpecState {
+    /// Made offline, not sent yet.
+    Offline,
+    /// Sent to the owner, no answer yet.
+    Sent { sends: u32, last_ms: u64 },
+    /// The owner granted it: no longer speculative.
+    Held,
+    /// Lost before the claimer acted on it.
+    Lost,
+    /// Lost after acting: the claimer must undo, then withdraw.
+    Contested,
+    /// Undone; `Withdraw` is on its way to the owner.
+    Withdrawing { sends: u32, last_ms: u64 },
+    /// Over: its lease ran out, or its withdrawal was sent enough times.
+    Ended,
+}
+
+/// What the application must know or do about a claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// The owner granted it: it is no longer speculative.
+    Confirmed(ResourceRef),
+    /// It lost before being acted on: drop it.
+    Lost(ResourceRef),
+    /// It lost after being acted on: undo what was done, then call `undone`.
+    Undo(ResourceRef),
+    /// Its lease ran out (it was never confirmed, or the grant is over).
+    Expired(ResourceRef),
+}
+
+#[derive(Clone, Debug)]
+pub struct ReconcileConfig {
+    /// Re-send a claim or a withdrawal that has no answer after this long.
+    pub retry_ms: u64,
+    /// Sends of one message before giving up for now (a claim waits for the next reconnect).
+    pub tries: u32,
+}
+
+impl Default for ReconcileConfig {
+    fn default() -> Self {
+        ReconcileConfig { retry_ms: 200, tries: 5 }
+    }
+}
+
+/// Counts for the measurements of design log D135.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReconcileStats {
+    pub made: u64,
+    pub sent: u64,
+    pub confirmed: u64,
+    pub lost: u64,
+    pub contested: u64,
+    pub withdrawn: u64,
+    pub expired: u64,
+    /// From reconnect to the owner's answer, summed over answered claims (ms), and how many.
+    pub answer_ms: u64,
+    pub answered: u64,
+}
+
+struct Entry {
+    claim: OfflineClaim,
+    state: SpecState,
+    /// Sent at least once: the owner may have it as it was then, so it may no longer be acted on, and an
+    /// answer is taken even after the claimer stopped waiting for one (design log D136).
+    sent: bool,
+    /// When the first send of the current reconnect went out.
+    first_send_ms: u64,
+}
+
+/// One claimer's claims made offline.
+pub struct Reconciler {
+    claimer: Claimer,
+    cfg: ReconcileConfig,
+    claims: BTreeMap<ResourceRef, Entry>,
+    effects: Vec<Effect>,
+    pub stats: ReconcileStats,
+}
+
+impl Reconciler {
+    pub fn new(claimer: Claimer, cfg: ReconcileConfig) -> Self {
+        Reconciler { claimer, cfg, claims: BTreeMap::new(), effects: Vec::new(), stats: ReconcileStats::default() }
+    }
+
+    pub fn claimer(&self) -> Claimer {
+        self.claimer
+    }
+
+    /// Record a claim made offline. Refused (false) if this claimer already counts on the item.
+    pub fn claim_offline(&mut self, claim: OfflineClaim, now_ms: u64) -> bool {
+        if self.believes(claim.item, now_ms) {
+            return false;
+        }
+        self.stats.made += 1;
+        self.claims.insert(claim.item, Entry { claim, state: SpecState::Offline, sent: false, first_send_ms: 0 });
+        true
+    }
+
+    /// The claimer acts on a claim it made offline. Only before the claim is ever sent: once the owner may
+    /// have it as not acted on, the claimer waits for the answer, even if it stopped waiting and is offline
+    /// again (design log D136).
+    pub fn act(&mut self, item: ResourceRef) -> bool {
+        match self.claims.get_mut(&item) {
+            Some(e) if e.state == SpecState::Offline && !e.sent => {
+                e.claim.acted = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Student 3's hand-off on reconnect (design log D120-D129): the claims from the local log are added,
+    /// and every claim made offline goes to its owner. Claims whose lease already ran out are not sent.
+    pub fn on_reconnect(&mut self, claims: Vec<OfflineClaim>, now_ms: u64) -> Vec<ClaimMsg> {
+        for c in claims {
+            if !self.claims.contains_key(&c.item) {
+                self.claim_offline(c, now_ms);
+            }
+        }
+        self.expire(now_ms);
+        let mut out = Vec::new();
+        let claimer = self.claimer;
+        for e in self.claims.values_mut() {
+            // A claim whose sends ran out while the owner was unreachable goes again too.
+            if matches!(e.state, SpecState::Offline | SpecState::Sent { .. }) {
+                e.state = SpecState::Sent { sends: 1, last_ms: now_ms };
+                e.sent = true;
+                e.first_send_ms = now_ms;
+                self.stats.sent += 1;
+                out.push(speculative(claimer, &e.claim, now_ms));
+            }
+        }
+        out
+    }
+
+    /// Take in an answer from an owner. Returns nothing to send; effects are read with `take_effects`.
+    pub fn on_answer(&mut self, msg: &ClaimMsg, now_ms: u64) {
+        let (item, request) = match msg {
+            ClaimMsg::Granted { item, request, attempt: 0, .. } | ClaimMsg::Refused { item, request, attempt: 0, .. } => (*item, *request),
+            _ => return,
+        };
+        let Some(e) = self.claims.get_mut(&item) else { return };
+        // An answer to a claim that was sent counts even if the claimer had stopped waiting for it.
+        let waiting = matches!(e.state, SpecState::Sent { .. }) || (e.state == SpecState::Offline && e.sent);
+        if e.claim.request != request || !waiting {
+            return;
+        }
+        self.stats.answered += 1;
+        self.stats.answer_ms += now_ms.saturating_sub(e.first_send_ms);
+        match msg {
+            ClaimMsg::Granted { .. } => {
+                e.state = SpecState::Held;
+                self.stats.confirmed += 1;
+                self.effects.push(Effect::Confirmed(item));
+            }
+            ClaimMsg::Refused { reason: RefuseReason::Contested, .. } if e.claim.acted => {
+                e.state = SpecState::Contested;
+                self.stats.contested += 1;
+                self.effects.push(Effect::Undo(item));
+            }
+            _ => {
+                e.state = SpecState::Lost;
+                self.stats.lost += 1;
+                self.effects.push(Effect::Lost(item));
+            }
+        }
+    }
+
+    /// The application has undone what it did on a contested claim: it no longer counts on the item.
+    /// Returns the `Withdraw` to send.
+    pub fn undone(&mut self, item: ResourceRef, now_ms: u64) -> Option<ClaimMsg> {
+        let e = self.claims.get_mut(&item)?;
+        if e.state != SpecState::Contested {
+            return None;
+        }
+        e.state = SpecState::Withdrawing { sends: 1, last_ms: now_ms };
+        self.stats.withdrawn += 1;
+        Some(ClaimMsg::Withdraw { item, request: e.claim.request, claimer: self.claimer })
+    }
+
+    /// Re-send claims and withdrawals with no answer; end claims whose lease ran out.
+    pub fn tick(&mut self, now_ms: u64) -> Vec<ClaimMsg> {
+        self.expire(now_ms);
+        let (claimer, cfg) = (self.claimer, self.cfg.clone());
+        let mut out = Vec::new();
+        for e in self.claims.values_mut() {
+            match e.state {
+                SpecState::Sent { sends, last_ms } if now_ms.saturating_sub(last_ms) >= cfg.retry_ms => {
+                    if sends >= cfg.tries {
+                        // The owner is unreachable again: wait for the next reconnect.
+                        e.state = SpecState::Offline;
+                    } else {
+                        e.state = SpecState::Sent { sends: sends + 1, last_ms: now_ms };
+                        out.push(speculative(claimer, &e.claim, now_ms));
+                    }
+                }
+                SpecState::Withdrawing { sends, last_ms } if now_ms.saturating_sub(last_ms) >= cfg.retry_ms => {
+                    // Nothing answers a withdrawal: send it a few times; the owner's count of the loser's
+                    // lease closes the contest anyway.
+                    if sends >= cfg.tries {
+                        e.state = SpecState::Ended;
+                    } else {
+                        e.state = SpecState::Withdrawing { sends: sends + 1, last_ms: now_ms };
+                        out.push(ClaimMsg::Withdraw { item: e.claim.item, request: e.claim.request, claimer });
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Finished claims are forgotten.
+        self.claims.retain(|_, e| !matches!(e.state, SpecState::Lost | SpecState::Ended));
+        out
+    }
+
+    fn expire(&mut self, now_ms: u64) {
+        for e in self.claims.values_mut() {
+            let over = now_ms >= e.claim.ends_ms();
+            // A contested claim ends with the undo, or at the latest with its lease: the claimer may not
+            // count on the item past it, undone or not (the owner closes the contest no earlier).
+            if over && matches!(e.state, SpecState::Offline | SpecState::Sent { .. } | SpecState::Held | SpecState::Contested) {
+                e.state = SpecState::Ended;
+                self.stats.expired += 1;
+                self.effects.push(Effect::Expired(e.claim.item));
+            }
+        }
+    }
+
+    /// Whether this claimer counts on `item` now: made and not lost, withdrawn or over.
+    pub fn believes(&self, item: ResourceRef, now_ms: u64) -> bool {
+        self.claims.get(&item).is_some_and(|e| match e.state {
+            SpecState::Offline | SpecState::Sent { .. } | SpecState::Held | SpecState::Contested => now_ms < e.claim.ends_ms(),
+            _ => false,
+        })
+    }
+
+    /// Whether the claimer acts on `item` now: it believes it holds it, and either acted on it offline
+    /// or the owner confirmed it.
+    pub fn acting(&self, item: ResourceRef, now_ms: u64) -> bool {
+        self.believes(item, now_ms) && self.claims.get(&item).is_some_and(|e| e.claim.acted || e.state == SpecState::Held)
+    }
+
+    /// Whether `item`'s claim is still speculative (made offline, not confirmed): the application must
+    /// show it as such.
+    pub fn is_speculative(&self, item: ResourceRef) -> bool {
+        self.claims.get(&item).is_some_and(|e| matches!(e.state, SpecState::Offline | SpecState::Sent { .. } | SpecState::Contested))
+    }
+
+    pub fn state(&self, item: ResourceRef) -> Option<SpecState> {
+        self.claims.get(&item).map(|e| e.state)
+    }
+
+    pub fn claim(&self, item: ResourceRef) -> Option<&OfflineClaim> {
+        self.claims.get(&item).map(|e| &e.claim)
+    }
+
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = &ResourceRef> {
+        self.claims.keys()
+    }
+}
+
+fn speculative(claimer: Claimer, c: &OfflineClaim, now_ms: u64) -> ClaimMsg {
+    ClaimMsg::Speculative { item: c.item, request: c.request, claimer, seen: c.seen, acted: c.acted, left_ms: c.ends_ms().saturating_sub(now_ms) }
+}
+
+// ---------------------------------------------------------------------------
+// Sending to the owners over TCP
+// ---------------------------------------------------------------------------
+
+/// A peer's connections to resource owners, by address: what `Reconciler` returns goes out here, and
+/// every answer comes back on `answers`. Lossy like every link (design log D20): a message that cannot
+/// be sent is dropped, and the reconciler's timer sends it again.
+pub struct OwnerLinks {
+    conns: HashMap<String, BufWriter<OwnedWriteHalf>>,
+    answers_tx: mpsc::UnboundedSender<ClaimMsg>,
+    pub answers: mpsc::UnboundedReceiver<ClaimMsg>,
+}
+
+impl Default for OwnerLinks {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OwnerLinks {
+    pub fn new() -> Self {
+        let (answers_tx, answers) = mpsc::unbounded_channel();
+        OwnerLinks { conns: HashMap::new(), answers_tx, answers }
+    }
+
+    /// Send each message to its item's owner; `addr` gives the owner's address (from the directory).
+    pub async fn send_all(&mut self, msgs: Vec<ClaimMsg>, addr: impl Fn(ResourceRef) -> Option<String>) {
+        for m in msgs {
+            let Some(to) = addr(m.item()) else { continue };
+            if !self.conns.contains_key(&to) {
+                let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(&to)).await else { continue };
+                let _ = stream.set_nodelay(true);
+                let (mut rd, wr) = stream.into_split();
+                let tx = self.answers_tx.clone();
+                tokio::spawn(async move {
+                    while let Ok(bytes) = read_frame(&mut rd).await {
+                        if let Ok(Frame::Claim(m)) = bincode::deserialize::<Frame>(&bytes) {
+                            let _ = tx.send(m);
+                        }
+                    }
+                });
+                self.conns.insert(to.clone(), BufWriter::new(wr));
+            }
+            let w = self.conns.get_mut(&to).unwrap();
+            if write_frame(w, &encode(&Frame::Claim(m))).await.is_err() || w.flush().await.is_err() {
+                self.conns.remove(&to);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::directory::claim::ClaimTable;
+    use crate::directory::msg::{Caps, ResourceItem, Role, Row};
+    use crate::directory::owner::Owner;
+    use crate::types::{ContestReport, Contested, Party, ResourceKind, Resolution};
+
+    const PUMP: ResourceRef = ResourceRef { owner: 40, item: 0 };
+    const LEASE: u64 = 1_000;
+
+    fn owner() -> (Owner, ClaimTable) {
+        let row = Row {
+            id: 40,
+            incarnation: 1,
+            version: 1,
+            role: Role::Resource,
+            zone: 3,
+            caps: Caps::kind(ResourceKind::Pump),
+            addr: String::new(),
+            resources: vec![ResourceItem { item: 0, kind: ResourceKind::Pump, quantity: 1, available: true }],
+            subscribed: vec![],
+        };
+        (Owner::new(row, 1, 2_000), ClaimTable::new(LEASE, 60_000))
+    }
+
+    fn req(client: u64) -> RequestId {
+        RequestId { client, seq: 1 }
+    }
+
+    fn peer(id: u64) -> Reconciler {
+        Reconciler::new(Claimer::Client(id), ReconcileConfig::default())
+    }
+
+    fn offline(client: u64, seen: Key, made_ms: u64, acted: bool) -> OfflineClaim {
+        OfflineClaim { item: PUMP, request: req(client), seen, made_ms, lease_ms: 30_000, acted }
+    }
+
+    fn party(client: u64) -> Party {
+        Party { request: req(client), claimer: Claimer::Client(client) }
+    }
+
+    /// Deliver every message to the owner and every answer back; returns the answers.
+    fn exchange(p: &mut Reconciler, o: &mut Owner, t: &mut ClaimTable, msgs: Vec<ClaimMsg>, now: u64) -> Vec<ClaimMsg> {
+        let mut answers = Vec::new();
+        for m in msgs {
+            if let Some(a) = t.handle(o, &m, now) {
+                p.on_answer(&a, now);
+                answers.push(a);
+            }
+        }
+        answers
+    }
+
+    /// Nobody touched the pump while the peer was away: the claim is simply granted, and stops being
+    /// speculative.
+    #[test]
+    fn a_claim_on_an_untouched_item_is_granted() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let mut p = peer(7);
+        let out = p.on_reconnect(vec![offline(7, seen, 100, true)], 500);
+        assert!(p.is_speculative(PUMP));
+        exchange(&mut p, &mut o, &mut t, out, 510);
+        assert_eq!(p.take_effects(), vec![Effect::Confirmed(PUMP)]);
+        assert!(!p.is_speculative(PUMP) && p.acting(PUMP, 600));
+        assert_eq!(t.holder_of(0), Some((req(7), 0, Claimer::Client(7))));
+        assert!(!o.row().resources[0].available, "the row shows it taken");
+        assert_eq!(t.contests.stats.spec_granted, 1);
+    }
+
+    /// The scenario of the project text: two peers claim the pump while disconnected. Peer 7 reaches the
+    /// owner first and gets it. Peer 9 had not acted: it is refused `Stale` and drops its claim.
+    #[test]
+    fn the_second_claim_that_was_not_acted_on_is_simply_refused() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let (mut p7, mut p9) = (peer(7), peer(9));
+        let a = p7.on_reconnect(vec![offline(7, seen, 100, false)], 500);
+        let b = p9.on_reconnect(vec![offline(9, seen, 100, false)], 500);
+        exchange(&mut p7, &mut o, &mut t, a, 510);
+        let ans = exchange(&mut p9, &mut o, &mut t, b, 520);
+        assert!(matches!(ans[0], ClaimMsg::Refused { reason: RefuseReason::Stale, .. }));
+        assert_eq!(p9.take_effects(), vec![Effect::Lost(PUMP)]);
+        assert!(!p9.believes(PUMP, 530));
+        assert!(t.contest(0).is_none(), "nothing to reconcile: peer 9 never used the pump");
+        assert!(t.contests.reports.is_empty());
+    }
+
+    /// Both peers had already acted when they reconnect: two parties count on the pump. The owner opens a
+    /// contest, tells the log, refuses everyone else, and closes it when the loser has undone its action.
+    #[test]
+    fn two_peers_that_both_acted_make_the_item_reconciling_until_the_loser_withdraws() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let (mut p7, mut p9) = (peer(7), peer(9));
+        let a = p7.on_reconnect(vec![offline(7, seen, 100, true)], 500);
+        let b = p9.on_reconnect(vec![offline(9, seen, 100, true)], 500);
+        exchange(&mut p7, &mut o, &mut t, a, 510);
+        let ans = exchange(&mut p9, &mut o, &mut t, b, 520);
+        assert!(matches!(ans[0], ClaimMsg::Refused { reason: RefuseReason::Contested, .. }));
+        assert_eq!(p9.take_effects(), vec![Effect::Undo(PUMP)]);
+        assert!(p9.acting(PUMP, 530) && p7.acting(PUMP, 530), "both count on it until peer 9 has undone");
+        let c = t.contest(0).unwrap().clone();
+        assert_eq!(c.holder, party(7));
+        assert_eq!(c.losers.keys().copied().collect::<Vec<_>>(), vec![party(9)]);
+        // The log is told, once.
+        let reports: Vec<ContestReport> = t.contests.reports.values().cloned().collect();
+        assert_eq!(reports, vec![ContestReport::Open { item: Contested::Resource(PUMP), id: c.id, holder: party(7), losers: vec![party(9)] }]);
+        // Anyone else is refused while it lasts, even after the holder lets the pump go.
+        t.handle(&mut o, &ClaimMsg::Release { item: PUMP, request: req(7), attempt: 0, plan: 0, claimer: Claimer::Client(7) }, 530);
+        let other = ClaimMsg::Claim { item: PUMP, request: req(3), attempt: 1, plan: 1, claimer: Claimer::Client(3) };
+        assert!(matches!(t.handle(&mut o, &other, 540), Some(ClaimMsg::Refused { reason: RefuseReason::Contested, .. })));
+        assert!(!o.row().resources[0].available, "still shown taken during the contest");
+        // Peer 9 undoes and withdraws: the contest closes, the pump is free, the log is told.
+        let w = p9.undone(PUMP, 600).unwrap();
+        assert!(!p9.believes(PUMP, 600));
+        t.handle(&mut o, &w, 610);
+        assert!(t.contest(0).is_none());
+        assert!(o.row().resources[0].available);
+        let last = t.contests.reports.values().last().cloned().unwrap();
+        assert_eq!(last, ContestReport::Close { item: Contested::Resource(PUMP), id: c.id, how: Resolution::Withdrawn });
+        assert_eq!((t.contests.stats.contests_opened, t.contests.stats.closed_withdrawn, t.contests.stats.reconciling_ms), (1, 1, 610 - 520));
+        assert!(matches!(t.handle(&mut o, &other, 620), Some(ClaimMsg::Granted { .. })));
+    }
+
+    /// A retried claim gets the same answer; a late copy of a withdrawal changes nothing.
+    #[test]
+    fn retries_and_late_copies_are_harmless() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let (mut p7, mut p9) = (peer(7), peer(9));
+        let a = p7.on_reconnect(vec![offline(7, seen, 100, true)], 500);
+        exchange(&mut p7, &mut o, &mut t, a.clone(), 510);
+        assert!(matches!(t.handle(&mut o, &a[0], 515), Some(ClaimMsg::Granted { .. })));
+        assert_eq!(t.contests.stats.spec_repeated, 1);
+        let b = p9.on_reconnect(vec![offline(9, seen, 100, true)], 500);
+        exchange(&mut p9, &mut o, &mut t, b.clone(), 520);
+        let id = t.contest(0).unwrap().id;
+        assert!(matches!(t.handle(&mut o, &b[0], 525), Some(ClaimMsg::Refused { reason: RefuseReason::Contested, .. })));
+        assert_eq!(t.contests.stats.contests_opened, 1, "a retry does not open a second contest");
+        let w = p9.undone(PUMP, 530).unwrap();
+        t.handle(&mut o, &w, 531);
+        t.handle(&mut o, &w, 532);
+        assert_eq!(t.contests.stats.ignored_withdrawals, 1);
+        // A late copy of peer 9's claim after the contest: a new contest, with a newer id.
+        assert!(matches!(t.handle(&mut o, &b[0], 540), Some(ClaimMsg::Refused { reason: RefuseReason::Contested, .. })));
+        assert!(t.contest(0).unwrap().id > id, "ids only go up");
+    }
+
+    /// The loser never withdraws (it crashed): the contest ends when its own lease runs out, counted on the
+    /// owner's clock from when the claim arrived, so never before the loser stops counting on the item.
+    #[test]
+    fn a_contest_ends_when_the_losers_lease_runs_out() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let (mut p7, mut p9) = (peer(7), peer(9));
+        let a = p7.on_reconnect(vec![offline(7, seen, 100, true)], 500);
+        exchange(&mut p7, &mut o, &mut t, a, 510);
+        let mut c = offline(9, seen, 100, true);
+        c.lease_ms = 2_000;
+        let b = p9.on_reconnect(vec![c], 500);
+        exchange(&mut p9, &mut o, &mut t, b, 520);
+        // Peer 9 counts on it until 2_100 on its own clock; the owner got the claim at 520 with 1_600 left.
+        assert!(t.next_expiry_ms().unwrap() <= 2_120);
+        t.expire(&mut o, 2_119);
+        assert!(t.contest(0).is_some());
+        t.expire(&mut o, 2_120);
+        assert!(t.contest(0).is_none());
+        assert_eq!(t.contests.stats.closed_lease, 1);
+        assert!(p9.believes(PUMP, 2_099) && !p9.believes(PUMP, 2_100), "the loser stops at its own lease end, before the owner closes");
+    }
+
+    /// The pump was used and given back while the peer was away, and the peer had acted on its claim: both
+    /// used it, but nobody counts on it now, so the claim is granted and the overlap is counted.
+    #[test]
+    fn a_past_overlap_is_counted_and_granted() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let use_it = ClaimMsg::Claim { item: PUMP, request: req(3), attempt: 1, plan: 1, claimer: Claimer::Client(3) };
+        assert!(matches!(t.handle(&mut o, &use_it, 200), Some(ClaimMsg::Granted { .. })));
+        t.expire(&mut o, 200 + LEASE);
+        let mut p = peer(7);
+        let out = p.on_reconnect(vec![offline(7, seen, 100, true)], 1_500);
+        exchange(&mut p, &mut o, &mut t, out, 1_510);
+        assert_eq!(p.take_effects(), vec![Effect::Confirmed(PUMP)]);
+        assert_eq!(t.contests.stats.spec_past_overlap, 1);
+    }
+
+    /// A claim made against an earlier incarnation of the owner is checked as changed: the restarted
+    /// owner cannot tell what happened before, so a claimer who acted joins a contest if someone holds it.
+    #[test]
+    fn a_restarted_owner_treats_older_keys_as_changed() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let first = ClaimMsg::Claim { item: PUMP, request: req(3), attempt: 1, plan: 1, claimer: Claimer::Client(3) };
+        t.handle(&mut o, &first, 200);
+        // The owner restarts with its table (a persistent owner): a new incarnation.
+        let mut row = o.row().clone();
+        row.incarnation = 2;
+        let mut o2 = Owner::new(row, 2, 2_000);
+        t.recover(&mut o2, 0);
+        let mut p = peer(7);
+        let out = p.on_reconnect(vec![offline(7, seen, 100, false)], 300);
+        let ans = exchange(&mut p, &mut o2, &mut t, out, 10);
+        assert!(matches!(ans[0], ClaimMsg::Refused { reason: RefuseReason::Stale, .. }), "{ans:?}");
+    }
+
+    /// A claim whose lease ran out offline is not sent; one that was not acted on cannot be acted on after
+    /// it was sent.
+    #[test]
+    fn expired_claims_are_not_sent_and_sent_claims_cannot_be_acted_on() {
+        let (o, _) = owner();
+        let mut p = peer(7);
+        let mut c = offline(7, o.row().key(), 100, false);
+        c.lease_ms = 100;
+        assert!(p.on_reconnect(vec![c], 300).is_empty());
+        assert_eq!(p.take_effects(), vec![Effect::Expired(PUMP)]);
+        let mut p = peer(8);
+        let out = p.on_reconnect(vec![offline(8, o.row().key(), 100, false)], 300);
+        assert_eq!(out.len(), 1);
+        assert!(!p.act(PUMP), "the owner already has the claim as not acted on");
+    }
+
+    /// Found by the measurement run of design log D136: a claim sent four times with no answer in time goes
+    /// back to waiting for the next reconnect. The owner's answer (refused, not acted on) arrives just after,
+    /// and the claimer, offline again, may not act on it then: the owner has it as not acted on. The late
+    /// answer is taken, and acting is refused.
+    #[test]
+    fn a_late_answer_counts_and_a_sent_claim_is_never_acted_on() {
+        let (mut o, mut t) = owner();
+        let seen = o.row().key();
+        let other = ClaimMsg::Claim { item: PUMP, request: req(3), attempt: 1, plan: 1, claimer: Claimer::Client(3) };
+        t.handle(&mut o, &other, 0);
+        let mut p = peer(7);
+        let out = p.on_reconnect(vec![offline(7, seen, 100, false)], 1_000);
+        let mut now = 1_000;
+        let mut last = out;
+        while p.state(PUMP) != Some(SpecState::Offline) {
+            now += 200;
+            let more = p.tick(now);
+            if !more.is_empty() {
+                last = more;
+            }
+        }
+        assert!(!p.act(PUMP), "sent once: the owner may have it as not acted on");
+        let answer = t.handle(&mut o, &last[0], 10).unwrap();
+        p.on_answer(&answer, now + 5);
+        assert_eq!(p.take_effects(), vec![Effect::Lost(PUMP)], "the late answer counts");
+        assert!(!p.believes(PUMP, now + 6));
+    }
+
+    /// Student 3 hands claims in the contract's form; a resource claim keeps its item, seen key and time.
+    #[test]
+    fn a_contract_claim_converts() {
+        use crate::peer::msg::{ClaimTarget, OfflineClaim as Contract};
+        let c = Contract { target: ClaimTarget::Resource(PUMP), claimer: 7, seen: (1, 5), made_ms: 100 };
+        let mine = OfflineClaim::from_contract(&c, req(7), 30_000, true).unwrap();
+        assert_eq!(mine, OfflineClaim { item: PUMP, request: req(7), seen: (1, 5), made_ms: 100, lease_ms: 30_000, acted: true });
+        let task = Contract { target: ClaimTarget::Task(req(5)), claimer: 7, seen: (0, 9), made_ms: 100 };
+        assert!(OfflineClaim::from_contract(&task, req(7), 30_000, true).is_none());
+    }
+
+    /// The owner does not answer: the claim is sent `tries` times, then waits for the next reconnect.
+    #[test]
+    fn an_unanswered_claim_waits_for_the_next_reconnect() {
+        let (o, _) = owner();
+        let mut p = peer(7);
+        let out = p.on_reconnect(vec![offline(7, o.row().key(), 100, true)], 1_000);
+        assert_eq!(out.len(), 1);
+        let mut sends = 1;
+        let mut now = 1_000;
+        while p.state(PUMP) != Some(SpecState::Offline) {
+            now += 200;
+            sends += p.tick(now).len();
+        }
+        assert_eq!(sends, 5);
+        assert!(p.believes(PUMP, now), "still counting on it, still speculative");
+        assert_eq!(p.on_reconnect(vec![], now + 1).len(), 1);
+    }
+}

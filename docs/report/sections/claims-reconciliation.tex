@@ -1,0 +1,258 @@
+% Part: Claims, conflicts and reconciliation (Phase 2, student 4).
+% Uses the shared macros of the report's main file: \RM, \code, \msg, \todo, and the tikz styles.
+\section{Claims, Conflicts and Reconciliation}
+\label{sec:claims}
+
+% \owner{...}  The author's name goes here in the final report (names stay out of tracked files).
+
+A resource is used by claiming it. In Phase~1 a claim only worked while the claimer could reach the
+resource's owner. Phase~2 adds three cases: a peer claims a resource or a response task directly; a peer
+or an owner is offline and the peer still wants to claim; and two parties end up believing they hold the
+same item. The project asks that such a conflict is detected, and that an item that cannot be settled
+safely goes into a reconciliation state that everyone can see, instead of being held silently by two.
+This part describes who decides each claim, how a claim made offline is settled when its peer comes back,
+how the three servers show a conflict, and what was tested and measured.
+
+% ------------------------------------------------------------------------------------------
+\subsection{Consistency model for resources, leases and claims}
+\label{sec:claims-model}
+
+Each kind of state has exactly one authority (\cref{tab:claims-authority}). No two places can decide
+the same thing, so no agreement is needed between them.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Who decides each kind of claim state, and how the others learn it.}
+\label{tab:claims-authority}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}
+  >{\raggedright\arraybackslash}p{3.1cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+State & Decided by & How the others learn it \\
+\midrule
+Who holds a resource item & The resource's owner & The owner's directory row (\code{available}), within one heartbeat \\
+How long a hold lasts (the lease) & The owner's own clock & The \msg{Granted} answer carries the time left \\
+Who holds a response task & The shared log, in log order & Every server applies the same log \\
+An open conflict (a contest) & The item's owner (resource) or the log (task) & A record in the shared log, so all three servers show it \\
+A claim made offline & Nobody until its peer reconnects; then the owner & The owner's answer \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Leases.} A lease is a duration, not a time of day. The owner counts it on its own clock from
+when the claim arrived; the claimer counts it from when it sent the claim, which is earlier. So the owner
+never frees an item while the claimer still counts on it, as long as both clocks run at the same speed.
+They do not need to show the same time.
+
+\paragraph{Versions.} Every change to an owner's row adds 1 to its version, and a restarted owner starts a
+new incarnation, so the row key \code{(incarnation, version)} only goes up. The owner also remembers, for
+each item, the row key at which that item last changed holder. A claim made offline carries the row key
+its peer last saw; if the item changed after that key, someone used it meanwhile. Because one owner orders
+every change to its items, one number per item is enough. Vector clocks would also order changes the owner
+never sees, at the cost of a vector per item.
+
+\paragraph{What ``consistent'' means here.} At its owner, an item has at most one holder, or it is in a
+contest that names everyone else who counts on it. The three servers hold identical records of contests
+and tasks, because these are conditional commands in the shared log. The directory's view of availability
+can lag the owner by one heartbeat; that only costs a refused claim, never a double hold.
+
+% ------------------------------------------------------------------------------------------
+\subsection{Claiming while offline}
+\label{sec:claims-offline}
+
+A peer that cannot reach an owner may still claim. The claim is \emph{speculative}: the application must
+show it as such until the owner confirms it. The peer keeps the claim locally with the row key it last
+saw, how long it may count on the item, and whether it has already acted on it, for example by sending a
+responder. A claim that was not acted on may not be acted on until the owner confirms it. When the peer
+reconnects, each claim goes to its owner as \msg{Speculative}, with the time it has left
+(\code{src/peer/reconcile.rs}, \code{Reconciler::on_reconnect}). The owner decides as in
+\cref{tab:claims-rule} (\code{src/directory/claim.rs}).
+
+\begin{table}[H]
+\centering
+\small
+\caption{The owner's answer to a claim made offline.}
+\label{tab:claims-rule}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X
+  >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+The item at the owner & The peer had not acted & The peer had acted \\
+\midrule
+Free, unchanged since the peer saw it & Granted & Granted \\
+Free, but used meanwhile & Granted & Granted, and counted as a past overlap \\
+Held by someone else, or in a contest & Refused (\code{Stale}): the peer drops the claim & A contest: refused (\code{Contested}); the peer must undo and withdraw \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The example the project describes: users 7 and 9 both lose their connection, both claim the same pump,
+and both send a responder.
+
+\begin{Verbatim}[fontsize=\small]
+ user 7 (offline): claims the pump, saw version 1, sends a responder  (speculative)
+ user 9 (offline): claims the pump, saw version 1, sends a responder  (speculative)
+ user 7 reconnects first -> pump free, unchanged    -> Granted, no longer speculative
+ user 9 reconnects       -> held by user 7, 9 acted -> Contested: pump Reconciling
+ user 9 recalls its responder, sends Withdraw       -> contest closed, user 7 keeps it
+\end{Verbatim}
+
+If user 9 had not sent a responder yet, it would simply be refused and drop its claim: nobody used the
+pump twice, so there is nothing to reconcile.
+
+% ------------------------------------------------------------------------------------------
+\subsection{The Reconciling state}
+\label{sec:claims-reconciling}
+
+A contest is open while anyone besides the holder counts on the item. While it lasts, the owner refuses
+every other claim on the item and shows the item taken, even if the holder lets it go. The contest
+closes when every loser has undone its action and sent \msg{Withdraw}, or when the losers' own leases have
+run out. Each loser's end is counted on the owner's clock from when its claim arrived, so the owner never
+closes a contest while a loser may still count on the item.
+
+\paragraph{Shown on all three servers.} The owner reports every contest it opens or closes to the cloud
+as a \msg{Reconcile} request, and sends it again every second until a server answers that the shared log
+holds it. The servers put it in the log as \msg{MarkReconciling} or \msg{ResolveReconciling}. Both are
+conditional, so reports may arrive in any order and more than once: contest numbers only go up for each
+item, a close that arrives before its open is remembered and makes the late open stale, and a repeated
+report changes nothing. Every incident a contest names shows the status \code{Reconciling} on all three
+servers until it closes, then goes back to \code{Planned} or \code{Open}. A client that was offline sees
+the change through the ``changes since'' read. The command \code{rm-ctl reconciling} prints every
+server's view and checks that they agree. Output from a run on three nodes:
+
+\begin{Verbatim}[fontsize=\footnotesize]
+node 1 applied 6: 1 Reconciling, 1 opened, 0 closed, 0 tasks held
+  resource 566067/0  contest 1795519562067.1
+    held by 8aeeb:1 (client 569067)  lost by 8b6bb:1 (client 571067)
+  incidents Reconciling: 8aeeb:1, 8b6bb:1
+node 2 applied 6: ... (the same)
+node 3 applied 6: ... (the same)
+AGREE
+\end{Verbatim}
+
+\paragraph{Response tasks.} A response task is one action of the plan taken for an incident. It belongs
+to the incident, which already lives in the shared log, so the log decides who holds it, in log order
+(\msg{ClaimTask}, \msg{ReleaseTask}). A claim for a task someone else holds is refused, unless it was made
+offline and acted on; then the task and its incident are \code{Reconciling} until the loser withdraws. A
+loser that withdrew is remembered, so a late copy of its claim cannot reopen the contest.
+
+% ------------------------------------------------------------------------------------------
+\subsection{Conflict policy and its limits}
+\label{sec:claims-policy}
+
+\paragraph{The policy.} The owner is the only authority for its items, and the first claim to reach it
+wins. A conflict that nobody acted on is settled automatically: the later claim is refused. A conflict
+where both sides acted cannot be settled automatically, because refusing a claim does not recall a
+responder. It is moved into the \code{Reconciling} state, recorded in the shared log, and kept there until
+the losers have undone what they did or their leases have ended.
+
+\paragraph{Alternatives considered.}
+\begin{itemize}
+  \item \emph{No claims while offline.} No conflict can happen, but an offline peer can do nothing.
+  \item \emph{Vector clocks per item.} They detect concurrent claims without a single authority, but every
+    item already has one; one counter per item gives the same answer.
+  \item \emph{Claims decided by the servers through the log.} This works when an owner is offline, but not
+    for a peer that is cut off, and it puts the log back in the path of every claim, which the Phase~1
+    design removed.
+\end{itemize}
+
+\paragraph{Limits.}
+\begin{itemize}
+  \item A double use while both peers are offline is only found when one of the claims reaches the owner.
+  \item An owner that does not save its state to disk forgets its contests when it restarts. Only an owner
+    that saves its claim table (with its contests) keeps the rule across restarts.
+  \item The rule assumes that clocks run at the same speed. A clock that jumps is not covered.
+  \item Undoing an action is the application's job. The protocol tells the loser to undo and waits for its
+    withdrawal or for its lease to end; it cannot recall a responder by itself.
+\end{itemize}
+
+% ------------------------------------------------------------------------------------------
+\subsection{Testing}
+\label{sec:claims-tests}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Tests of the claim rules.}
+\label{tab:claims-tests}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+Test & What it checks \\
+\midrule
+Unit tests (owner and peer) & Each row of \cref{tab:claims-rule}, retries and late copies, a contest
+  ending by withdrawal and by lease, a restarted owner, a claim that is never answered \\
+Unit tests (shared log) & Contest records in any order, incident status, task claims and their
+  contests, snapshots; and the existing property tests, with the new commands added: replicas that
+  apply the same log agree, and a command applied twice changes nothing more \\
+Randomized test & The main rule, after every simulated millisecond, for every item (below) \\
+End to end, three real nodes over TCP & A resource conflict shown on all three servers until the loser
+  withdraws; a task conflict; a report made while one server is silent, shown on it after its return \\
+Mutation check & Sixteen rules broken on purpose, one at a time; a test fails for each \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The randomized test} (\code{src/peer/reconcile_sim.rs}) runs 6 peers and 3 owners of 2 items
+each, on a network that loses 8\% and duplicates 6\% of messages, with delays of 1--25~ms and any order.
+Peers go offline and come back, claim online and offline, act on their claims or not, and undo late or
+never. Owners go down, and half the time restart from their saved state. Contest reports reach a
+simulated shared log late, out of order and twice. After every simulated millisecond it checks, for
+every item: everyone who acts on the item and whose claim its owner has seen is the owner's holder or a
+party of its contest, and two or more of them are only allowed while the contest is open. At the end, with
+every fault healed, every contest must be closed at its owner and in the log, and the log's replicas must
+hold the same state. In 65 runs it made about three million checks, about \num{45000} of them at a moment
+when two parties acted on the same item.
+
+\paragraph{A bug it found.} With long offline leases (1--2~s) the check failed. A peer sent a claim it had
+not acted on, got no answer in time, and stopped waiting. The owner's refusal arrived just after and was
+ignored, and the peer, offline again, then acted on the claim: two parties used the item and nobody knew.
+Now a claim that was sent once may never be acted on before its answer, and an answer counts even if the
+peer had stopped waiting. Either change alone prevents the failure; both are kept, a unit test replays the
+exact sequence, and the randomized test now also runs the long leases that found it.
+
+% ------------------------------------------------------------------------------------------
+\subsection{Measurements}
+\label{sec:claims-measure}
+
+\Cref{tab:claims-measure} counts the outcomes of claims made offline and how long items stayed
+\code{Reconciling}, for offline leases of different lengths (30 runs of 20~s per row, on the randomized
+test's network). One loser in five never undoes; the others undo within 200~ms. The workload is
+deliberately hostile (about half of the offline claims end in a contest), so the counts show the mix of
+outcomes, not how often they happen in practice.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Claims made offline: outcomes, and time \code{Reconciling} (simulation).}
+\label{tab:claims-measure}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Offline lease & Granted & Past & Stale & Contests & \multicolumn{2}{c}{Closed by} & \multicolumn{2}{c}{Mean time Reconciling (ms)} \\
+\cmidrule(lr){6-7}\cmidrule(l){8-9}
+(ms) & & overlap & & & withdrawal & lease & withdrawn & lease end \\
+\midrule
+250--500     & 598 & 734 & 738 & \num{1277} & 654    & 623 & 123 & 157 \\
+500--1000    & 465 & 663 & 860 & \num{1485} & \num{1047} & 438 & 134 & 468 \\
+1000--2000   & 372 & 496 & 637 & \num{1197} & 897    & 300 & 137 & \num{1251} \\
+2000--4000   & 225 & 334 & 473 & 788    & 594    & 194 & 137 & \num{2829} \\
+4000--8000   & 142 & 210 & 276 & 450    & 331    & 119 & 138 & \num{5729} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A contest that its loser resolves lasts about 130~ms, whatever the lease: the time to undo and send
+\msg{Withdraw}. A contest whose loser never undoes lasts until the loser's lease ends, so it grows with the
+lease. The lease therefore bounds how long a crashed or careless peer can keep an item \code{Reconciling}:
+a longer offline lease lets a peer stay offline longer, at the price of a longer worst case.
+
+\todo{Lab PCs: the same scenario with real owners and peers on the client machines (rm-conflict), and the
+time Reconciling measured there.}
+
+% ------------------------------------------------------------------------------------------
+\subsection{Demonstration}
+\label{sec:claims-demo}
+
+The scenario ``conflicting claim'' is run by \code{rm-conflict} against the running cluster: two peers
+claim one pump while offline and both act on it, then reconnect; the pump and both incidents are
+\code{Reconciling} on all three servers (shown with \code{rm-ctl reconciling}) until the loser withdraws.
+With \code{--task}, three volunteers claim one response task: one is granted, one is refused, and the one
+that had acted offline makes the task \code{Reconciling} until it withdraws.

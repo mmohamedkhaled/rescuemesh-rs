@@ -37,6 +37,8 @@ rm-ctl [--nodes a:p,b:p,c:p] <command>
                                  subscribe on every node and print each change once, as it arrives
   changes [--since N] [--zone Z,...] [--client C]
                                  incidents changed in the shared log after index N, with their plans
+  reconciling                    each node's open contests (items Reconciling), the incidents they name,
+                                 and whether the nodes agree (design log D133)
 ";
 
 fn nodes(args: &Args) -> Vec<String> {
@@ -192,6 +194,7 @@ async fn main() {
         }
         Some("dir") => directory(&args, &addrs).await,
         Some("changes") => changes(&args, &addrs).await,
+        Some("reconciling") => reconciling(&addrs).await,
         Some("direct") => print_direct(&addrs).await,
         Some("transfer") => {
             eprintln!("transfer belongs to the Raft build (tag raft-final): the shared log has no coordinator to hand over");
@@ -389,6 +392,49 @@ async fn watch_dir(args: &Args, addrs: &[String]) {
 }
 
 /// The incidents changed in the shared log after an index (design log D142).
+fn item_name(item: &Contested) -> String {
+    match item {
+        Contested::Resource(r) => format!("resource {}/{}", r.owner, r.item),
+        Contested::Task(t) => format!("task {}#{}", t.incident, t.index),
+    }
+}
+
+fn party_name(p: &Party) -> String {
+    match p.claimer {
+        rescuemesh::directory::msg::Claimer::Client(c) => format!("{} (client {c})", p.request),
+        rescuemesh::directory::msg::Claimer::Server(n) => format!("{} (server {n})", p.request),
+    }
+}
+
+/// Every node's open contests, and whether the nodes at the same applied index agree (design log D133).
+async fn reconciling(addrs: &[String]) {
+    let mut views = Vec::new();
+    for (i, a) in addrs.iter().enumerate() {
+        let Ok(AdminResp::Reconciling(v)) = admin(a, AdminReq::Reconciling).await else {
+            println!("node {} unreachable ({a})", i + 1);
+            continue;
+        };
+        println!("node {} applied {}: {} Reconciling, {} opened, {} closed, {} tasks held", i + 1, v.applied, v.open.len(), v.opened, v.closed, v.tasks_held);
+        for r in &v.open {
+            let losers: Vec<String> = r.losers.iter().map(party_name).collect();
+            println!("  {:<22} contest {}.{}  held by {}  lost by {}", item_name(&r.item), r.id.epoch, r.id.n, party_name(&r.holder), losers.join(", "));
+        }
+        if !v.incidents.is_empty() {
+            let ids: Vec<String> = v.incidents.iter().map(|id| id.to_string()).collect();
+            println!("  incidents Reconciling: {}", ids.join(", "));
+        }
+        views.push(v);
+    }
+    let same_index = views.len() > 1 && views.iter().all(|v| v.applied == views[0].applied);
+    if same_index {
+        let agree = views.iter().all(|v| v.open == views[0].open && v.incidents == views[0].incidents);
+        println!("{}", if agree { "AGREE" } else { "DIFFERENT" });
+        std::process::exit(if agree { 0 } else { 1 });
+    } else if views.len() > 1 {
+        println!("nodes are at different applied indexes; run again to compare");
+    }
+}
+
 async fn changes(args: &Args, addrs: &[String]) {
     let since: Index = args.num("since", 0);
     let zones: Vec<ZoneId> = args.list("zone").iter().map(|z| z.parse().expect("zone")).collect();

@@ -303,7 +303,7 @@ pub struct ResourceRef {
     pub item: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Claimer {
     /// A cloud server claiming for the plan of a request it was assigned.
     Server(NodeId),
@@ -319,6 +319,13 @@ pub enum RefuseReason {
     Superseded,
     /// The owner has no such item.
     NoSuchItem,
+    /// A claim made offline (`ClaimMsg::Speculative`) that lost: another party holds the item, and the
+    /// claimer had not acted on its claim, so it simply drops it (design log D130, D131).
+    Stale,
+    /// The item is in a contest (`Reconciling`, D131): a claim made offline that the claimer had already
+    /// acted on, while another party held the item. The claimer must undo what it did and `Withdraw`.
+    /// A new claim on a contested item gets the same answer until the contest is closed.
+    Contested,
 }
 
 /// `plan` numbers the claimer's plans within one attempt (a refused claim means a new plan). It does
@@ -364,12 +371,37 @@ pub enum ClaimMsg {
         version: u64,
         held_for_ms: u64,
     },
+    /// A claim made while the claimer could not reach the owner (design log D131), sent on reconnect.
+    /// `seen` is the owner's row key `(incarnation, version)` the claimer last saw showing the item free.
+    /// `acted` says the claimer already did something it cannot simply take back (sent a responder);
+    /// `left_ms` is how much of its own offline lease is left, on its own clock, when this is sent. The
+    /// answer is `Granted` or `Refused` (`Stale`, `Contested`), with attempt and plan 0. Added last, so
+    /// older encodings still read.
+    Speculative {
+        item: ResourceRef,
+        request: RequestId,
+        claimer: Claimer,
+        seen: Key,
+        acted: bool,
+        left_ms: u64,
+    },
+    /// The loser of a contest has undone what it did on its claim: it no longer counts on the item (D131).
+    Withdraw {
+        item: ResourceRef,
+        request: RequestId,
+        claimer: Claimer,
+    },
 }
 
 impl ClaimMsg {
     pub fn item(&self) -> ResourceRef {
         match self {
-            ClaimMsg::Claim { item, .. } | ClaimMsg::Release { item, .. } | ClaimMsg::Granted { item, .. } | ClaimMsg::Refused { item, .. } => *item,
+            ClaimMsg::Claim { item, .. }
+            | ClaimMsg::Release { item, .. }
+            | ClaimMsg::Granted { item, .. }
+            | ClaimMsg::Refused { item, .. }
+            | ClaimMsg::Speculative { item, .. }
+            | ClaimMsg::Withdraw { item, .. } => *item,
         }
     }
 }

@@ -966,12 +966,13 @@ fn durable_owner_churn(seed: u64, forget_saved_grants: bool) {
             let (owner, table) = &sim.owners[&id];
             // Round-trip exactly the checkpoint payload, preserving delayed and
             // duplicated messages already in flight to the previous process.
-            let saved = super::durable::SavedOwner { row: owner.row().clone(), table: table.clone() };
+            let saved = super::durable::SavedOwner::new(owner.row().clone(), &table);
             let bytes = bincode::serialize(&saved).unwrap();
             let saved: super::durable::SavedOwner = bincode::deserialize(&bytes).unwrap();
             let incarnation = saved.row.incarnation + 1;
-            let mut owner = Owner::new(saved.row, incarnation, 2_000);
-            let mut table = if forget_saved_grants { ClaimTable::new(LEASE_MS, 60_000) } else { saved.table };
+            let (saved_row, saved_table) = saved.table();
+            let mut owner = Owner::new(saved_row, incarnation, 2_000);
+            let mut table = if forget_saved_grants { ClaimTable::new(LEASE_MS, 60_000) } else { saved_table };
             // Every restarted owner really uses a new monotonic clock at zero.
             table.recover(&mut owner, 0);
             sim.owner_origin.insert(id, sim.now);
