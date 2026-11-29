@@ -1,7 +1,7 @@
 # Phase 2 integration: what is connected, and what still needs a decision
 
 Kept by role 6 (integration, design log D159). State on 2026-11-29, branch `p2-integration`: students
-1's, 3's and 4's branches are merged, and everything builds and passes (340 unit tests, 13 end-to-end
+1's, 3's and 4's branches are merged, and everything builds and passes (340 unit tests, 12 end-to-end
 suites; GitHub CI green). The whole tree also type-checks for Windows (`cargo check --target
 x86_64-pc-windows-gnu --all-targets`); the Windows test run itself is still to do.
 

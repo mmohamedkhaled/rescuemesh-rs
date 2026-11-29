@@ -50,10 +50,10 @@ state machine, nothing revealed before it is on disk, and every replicated comma
 |---|---|---|
 | contract: envelope, body, frames | `peer::msg`, `peer::PeerLink` | role 1 |
 | receipt protocol: resend, `Ack`, at most once | `peer::link::LinkCore` | role 1 |
-| transport: fake network / TCP | `peer::sim::SimLinks` / the TCP link and `PeerHost` (to come) | role 1 |
+| transport: fake network / TCP | `peer::sim::SimLinks` / `peer::net::TcpLinks` (D102; `PeerHost` to come) | role 1 |
 | dissemination: seen set, hops, fanout, zone | `peer::gossip` (to come; a one-hop stand-in in `peer::workload`) | role 2 |
-| pending store, local log, reconnection | `peer::pending`, `peer::offline` (to come; a stand-in store in `peer::workload`) | role 3 |
-| claims and reconciliation | `peer::reconcile`, claim commands in `sm.rs` (to come) | role 4 |
+| pending store, local log, reconnection | `peer::pending`, `peer::offline` (the workload keeps its own stand-in store) | role 3 |
+| claims and reconciliation | `peer::reconcile`, claim commands in `sm.rs` | role 4 |
 | discovery: subscriptions, listening, changes since | `directory::watch`, `node::changes`, `client` | role 5 |
 | incident view; presumed abort; workload | `peer::state`, `node::direct`, `peer::workload`, `rm-load --peers` | role 6 |
 
@@ -118,10 +118,14 @@ Phase 2 columns are at the end (`docs/p2-campaign.md`). The campaign's `log.txt`
 `report.md` and `figures/` sit beside them.
 
 **Threats to validity.**
-- **P2P runs on the fake network.** Its latencies are those of the in-process wire plus the link's
-  resends, not a real network's.
-- **Dissemination and the pending store are stand-ins** until roles 2 and 3 merge.
-- **One machine.** In a local campaign the three nodes and every client share one host, and in this
-  one other jobs were running on it too (the load average is in `log.txt`).
+- **P2P on one machine.** Campaigns 1 and 2 ran it on the fake network, whose latencies are those of
+  the in-process wire plus the link's resends. Campaign 3 ran it over role 1's TCP link, but on
+  loopback.
+- **One process carries every peer.** Its world thread falls behind at 2,000 peers and under stress
+  (campaign 3, D155), so those P2P numbers measure the harness as much as the system.
+- **Dissemination is a stand-in** until role 2 merges. The workload also keeps its own simple pending
+  store; role 3's is tested on its own (D159).
+- **One machine.** In a local campaign the three nodes and every client share one host, and in these
+  campaigns other jobs were running on it too (the load average is in `log.txt`).
 
-The lab PCs remove the third threat but not the first two.
+The lab PCs remove the first and last threats; peers spread over several processes remove the second.

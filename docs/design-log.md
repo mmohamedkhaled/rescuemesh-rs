@@ -3213,7 +3213,29 @@ checked against its raw data. Scenarios 1-5 run what exists today and are marked
 - P2P on the fake network, with stand-ins for dissemination and the pending store.
 - Under stress the fake network's single thread falls behind, and 4 of 5 stress runs could not measure
   their delivery ratio (marked NOTE by the check, which now flags such a run instead of passing 0/0).
-- The lab PCs and role 1's TCP link are still to do.
+- The lab PCs are still to do. Role 1's TCP link: campaign 3, below.
+
+**Campaign 3: the same campaign over role 1's TCP link (added 2026-11-29).** Only the transport
+changed (`P2P=tcp`, D159). The machine was as busy as for campaign 2 (`machine-load.txt`). All 50 runs
+agree with their raw data.
+- **Phase 1 with Phase 2 traffic: the same verdicts as campaign 2,** with numbers within a few percent.
+  For example, the full Phase 2 p99 is 61.7 ± 4.9 ms (63.5 ± 5.6 there), and control traffic only
+  gives 20.8 ± 2.0 ms against 22.9 ± 5.0 alone.
+- **P2P over real sockets:** delivery 1.0000 at every scale. Up to 1,000 peers, the P2P p50 is
+  1.6-3.6 ms, under half the reporter's own round trip to the cloud (6.7-8.1 ms).
+- **Found: one `rm-load` process, one world thread, falls behind** at 2,000 peers and under stress.
+  - The TCP link's bounded inbox then drops, by design (D102).
+  - A diagnosis run with each drop's reason (`p2p_drops`, new in the summary and in the check's
+    finding) puts most of them at a full inbox: 93% under stress, 84% at 2,000 peers.
+  - At 2,000 peers, every summary still arrives through the stand-in store's resends, but the P2P p50
+    rises to 22 ms.
+  - Under stress, 48% of the pairs measured at the end had arrived. On `SimLinks` the same backlog
+    had no bound, and delivery could not be measured.
+  - It is the harness's limit (about 1,000 peers at 5 s per process on this machine), not the link's.
+    A P2P stress figure needs the peers in several processes.
+- **Presumed abort over TCP:** no `Take` refused in any run, and every crashed client's retry got a
+  plan.
+- `docs/p2-measurements.md`, "Campaign 3", and `docs/p2-measurements/campaign3-tcp/`.
 
 ### D156. `ipc-rpc-tests` merged, and `main` brought under the Phase 2 branch (student 6, 2026-11-28)
 `ipc-rpc-tests` was already merged into `main` (`b91048c`). `p2-directory` (with student 1's contract
@@ -3289,7 +3311,7 @@ and one line. Not yet done: role 1's PR review.
 **What was merged into `p2-integration`.** Student 1's TCP peer link (`p2-peer-tcp`, D102, PR #4, no
 conflicts); student 4's claims, conflicts and `Reconciling` (`p2-claims`, D130-D137); student 3's held
 updates, offline log and reconnection (`p2-offline`, D120-D126). Student 2 had no branch yet. The full
-suite passes after each merge (339 unit tests and 13 end-to-end suites at the end).
+suite passes after each merge (340 unit tests and 12 end-to-end suites at the end).
 - **One order for the new variants.** Both students 4 and 6 appended to `CmdKind`, `NodeStatus` and
   the state machine. Student 4's go first (built 2026-11-24), then presumed abort's (D150), so every
   build from now on encodes them alike; `main`'s `Trace` comes before `Reconciling` in the admin

@@ -46,7 +46,8 @@ D157). Run every test with `cargo test --release`, on Linux and on Windows.
 `every_link_keeps_its_promises_under_the_workload` runs the Phase 2 workload over a `PeerLink`, with 200
 peers behind four addresses, 5% loss, 3% duplicates, delays and peers going offline and back. It checks
 the link's promises from outside: at most once, one ending per send, and delivery once both ends are
-reachable. It runs on `SimLinks` today; role 1's TCP link is added with one line when it is merged.
+reachable. It runs on `SimLinks`, and `the_tcp_link_keeps_its_promises_under_the_workload` runs it on
+role 1's TCP link (200 peers behind four listeners on loopback; D158, D159).
 
 ## In every measured run (`tools/p2_check.py`)
 

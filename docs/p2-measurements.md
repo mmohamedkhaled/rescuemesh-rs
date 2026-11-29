@@ -171,10 +171,122 @@ overlap, or it is better. Mean ± 95% half-width over 5 runs.
 - **For a P2P stress figure,** use role 1's TCP link (peers in several processes), or a faster
   simulator.
 
+## Campaign 3: the same workload over student 1's TCP link (2026-11-29, commit `aa681cb`)
+
+Evidence: `docs/p2-measurements/campaign3-tcp/` (`report.md`, every `runs.csv`, `checks.txt`,
+`log.txt`, `figures/`, `machine-load.txt`, and `diagnosis-drops/` for the stress finding).
+
+**What changed from campaign 2: only the P2P transport.**
+- **The link.** With `P2P=tcp`, the peers' summaries and acknowledgements go over student 1's TCP link
+  (D102) on loopback, not over `SimLinks`.
+- **Everything else is the same:** the build, the workload and the settings (5 runs of 20 s; 16 users
+  with a 50 ms think time; 1,000 peers acting every 5 s).
+- **The peers' process.** All the peers of a run live in one `rm-load` process, behind one listener
+  whose address is their directory rows' address (D159).
+- **The machine** was as busy as during campaign 2: load average 32-43, and other users' jobs used about
+  25 of the 32 cores throughout (`machine-load.txt`).
+
+**Two differences of the link matter for reading the numbers.**
+- **No injected loss over TCP.** `--p2p-loss` acts on `SimLinks` only, so the stress runs lose no
+  P2P frames on purpose.
+- **An offline peer is no longer served** (D159). Frames to it go unacknowledged, and the link sends
+  them again until the peer is back or the link gives up. That is what `SimLinks` does with a peer set
+  offline.
+
+**Check.** All 50 runs agree with their raw data, and no invariant broke. The 5 stress runs carry a
+FINDING: their delivery ratio is below 1 (see "Stress over TCP" below).
+
+### Does Phase 2 traffic make Phase 1 worse? (over TCP)
+
+Same rule as campaign 2. Mean ± 95% half-width over 5 runs.
+
+| Case | Phase 1 alone | with Phase 2 traffic | verdict |
+|---|---|---|---|
+| **control traffic only** (no reports): throughput | 272.7 ± 3.9 req/s | 271.6 ± 3.0 | not worse |
+| control traffic only: p50 | 6.86 ± 0.20 ms | 7.09 ± 0.32 | not worse |
+| control traffic only: p99 | 22.9 ± 5.0 ms | 20.8 ± 2.0 | not worse |
+| **full Phase 2** (+126 req/s of cloud load): throughput | 272.7 ± 3.9 | 263.0 ± 2.6 | not worse |
+| full Phase 2: p50 | 6.86 ± 0.20 | 8.04 ± 0.54 | worse |
+| full Phase 2: p99 | 22.9 ± 5.0 | 61.7 ± 4.9 | worse |
+| **a worker silenced for 5 s**: longest gap | 34.6 ± 6.0 ms | 33.5 ± 2.7 | not worse |
+| worker silenced: recovery | 30 ± 21 ms | 22 ± 9 | not worse |
+| worker silenced: p99 during the fault | 32.9 ± 3.0 ms | 64.6 ± 6.5 | worse |
+| worker silenced: p99 over the run | 35.2 ± 5.2 ms | 63.4 ± 4.4 | worse |
+
+**Same verdicts as campaign 2, with numbers within a few percent.**
+- **Each verdict is the same.** For example, the full Phase 2 p99 is 61.7 ± 4.9 ms here and was
+  63.5 ± 5.6 ms there.
+- **Phase 2's control traffic still costs Phase 1 nothing visible.**
+- **The rise with full Phase 2 is the peers' reports.** The cloud's load is the same as in campaign 2,
+  so its equal-load comparison applies. Phase 1 alone at 370 req/s had p99 55.2 ± 3.2 ms, and that
+  interval overlaps this one. It was not run again.
+
+### P2P over TCP, against the fake network and against the cloud
+
+P2P p50: from a peer's send to the receiving peer's view. Mean over 5 runs.
+
+| Peers | P2P p50, TCP | P2P p50, `SimLinks` (campaign 2) | delivery, TCP | the peer's report to the cloud, p50 / p99 | duplicates, TCP / `SimLinks` | frames per news, TCP / `SimLinks` | held by the stand-in store, TCP / `SimLinks` |
+|---|---|---|---|---|---|---|---|
+| 100 | 1.6 ms | 5.0 ms | 1.0000 | 6.7 / 26 ms | 0.26 / 0.22 | 4.2 / 4.0 | 33 / 5 |
+| 500 | 2.0 | 3.0 | 1.0000 | 7.1 / 66 | 0.73 / 0.73 | 9.8 / 9.7 | 762 / 78 |
+| 1,000 | 3.6 | 2.0 | 1.0000 | 8.1 / 79 | 0.86 / 0.85 | 17.0 / 16.5 | 2,143 / 397 |
+| 2,000 | 22.2 | 10.6 | 1.0000 | 15.3 / 168 | 0.84 / 0.93 | 26.1 / 31.0 | 953,205 / 1,578 |
+
+**What this shows.**
+- **Over real sockets, every peer a summary was sent to held it, at every scale.** That covers 3,500
+  to 70,700 summaries per run.
+- **Up to 1,000 peers, a peer hears of a neighbour's incident directly in 1.6-3.6 ms (p50).** That
+  is less than half the reporter's own round trip to the cloud (6.7-8.1 ms p50). The real link is in
+  the same range as the fake one at these sizes.
+- **The P2P p99 is about 3 s at every scale, on both links.** It is the resend to a peer that comes
+  back from a 3 s offline period, not the link's speed.
+- **Up to 1,000 peers, duplicates and frames per news are the same on both links.** They come from the
+  one-hop stand-in (D152), not from the transport.
+- **The TCP runs hold more** (2,143 against 397 at 1,000 peers). Over TCP, an offline peer's own
+  unfinished sends are kept too (D159's fix); on `SimLinks` they were never lost.
+- **At 2,000 peers in one process, the world thread falls behind.** The receiving side's inbox fills,
+  and the TCP link drops what arrives while it is full: 857,000 of 1,019,000 dropped frames in the
+  diagnosis run. The senders give up, the stand-in store holds and resends (953,000 held), and every
+  summary still arrives, but the P2P p50 rises to 22 ms (p95 1.3 s). See the stress section for why.
+
+### Stress over TCP (32 users, no think time; 1,000 peers every 300 ms; 10% crashes)
+
+| users' req/s | users' p99 | peers' req/s | peers' report p99 | crashes → aborts | refused `Take`s | delivery | P2P p50 of what arrived |
+|---|---|---|---|---|---|---|---|
+| 171 ± 16 | 696 ± 74 ms | 291 | 1,075 ms | 785 → 670 | 0 | 0.48 ± 0.05 (5 FINDINGs) | 1.6 ms |
+
+- **The cloud side is campaign 2's.**
+  - The users' throughput and p99 overlap campaign 2's intervals (162 ± 11 req/s, 705 ± 37 ms).
+  - About 670 plans are given up per run and released.
+  - No `Take` is refused.
+  - Every client that crashed before `Take` got a plan on its retry.
+- **About half the summaries sent near the end had not arrived** when the run ended (delivered to
+  32-271 of 72-510 pairs).
+- **Diagnosis.** One more run of `stress` and of `peers2000` was made with the summary recording
+  each dropped frame's reason (`p2p_drops`, added for this; `diagnosis-drops/`).
+  - In the stress run, 3.21 million frames were dropped.
+  - 3.00 million of them arrived while the receiver's inbox (65,536 frames) was full.
+  - 108,000 found the sender's queue full, 66,000 waited too long in the inbox, and 37,000 were
+    dropped with a connection that failed.
+- **The cause is the harness, not the link.**
+  - One thread runs every peer of the process (D157), and it empties the link's inbox at each poll.
+  - At the stress rate, on a machine whose other jobs take 25 of its 32 cores, that thread does not
+    keep up.
+  - On `SimLinks` the same backlog grew without bound: P2P p50 4 s, and 4 of 5 runs could not measure
+    delivery (campaign 2).
+  - The TCP link's inbox is bounded and drops instead, by design: readers never stop reading (D102).
+  - The senders give up, and the stand-in store holds and resends what they gave up (3.2 million per
+    run), which adds to the load.
+  - What does arrive arrives in 1.6 ms (p50).
+- **For a P2P stress figure,** put the peers in several `rm-load` processes (for example one per lab
+  PC, with `P2P_LISTEN` and `P2P_ADVERTISE`), or spread the world over threads. One process and one
+  thread carry about 1,000 peers at a 5 s think time on this machine.
+
 ## What is still to do
 
 - **The lab PCs.** Run `tools/p2_campaign.sh` with `NODES` and `CLAIMS_ADVERTISE` set. Separate
   machines remove the shared CPU, which is the largest threat to these numbers.
-- **The real P2P link.** Once role 1's TCP link and `PeerHost` are in, P2P latency, duplicates and
-  delivery should be measured on it rather than on `SimLinks`.
+- **The real P2P link across machines.** Campaign 3 measured it on one machine. On the lab PCs, set
+  `P2P_LISTEN` and `P2P_ADVERTISE` on each machine. `PeerHost` (one listener for claims and P2P) is
+  still to come from role 1.
 - **The stand-ins** for dissemination and the pending store are to be replaced by roles 2 and 3.

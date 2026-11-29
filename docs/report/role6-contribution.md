@@ -20,17 +20,18 @@ commits are its history after `bdeda12`. The work was done with an AI coding ass
 
 ## What this role ran
 
-- `cargo test --release` on Linux after every change and every merge. The suite passes (339 unit tests
-  and 13 end-to-end suites after the merges of D159). The Windows run is still to do (`docs/phase2-work-distribution.md`, "Tests on both
-  sides").
+- `cargo test --release` on Linux after every change and every merge. The suite passes (340 unit tests
+  and 12 end-to-end suites after the merges of D159). The Windows run is still to do
+  (`docs/phase2-work-distribution.md`, "Tests on both sides").
 - The mutation check of this role's group. 30 of 32 were caught at first; two gaps were closed with new
-  tests, and all 32 are now caught (D157).
-- Two local campaigns of 50 runs each, a Phase 1 run at equal load (5 runs) and diagnosis runs, all on
-  a shared Linux machine (32 cores). Every run was checked against its raw data. Campaign 1's
-  findings led to three fixes (D157), and campaign 2 measured the fixed build (D155,
-  `docs/p2-measurements.md`).
-- The cross-test of role 1's TCP link (D158) and the workload over it (three runs, D159); the whole
-  demo frame on a local cluster.
+  tests, and all 32 are now caught (D157). Two more for D159 make 34, all caught. After the merges,
+  student 3's group still catches all 22 of its entries and student 4's all 16.
+- Three local campaigns of 50 runs each, a Phase 1 run at equal load (5 runs) and diagnosis runs, all
+  on a shared Linux machine (32 cores). Every run was checked against its raw data. Campaign 1's
+  findings led to three fixes (D157), campaign 2 measured the fixed build, and campaign 3 repeated it
+  over role 1's TCP link (D155, `docs/p2-measurements.md`).
+- The cross-test of role 1's TCP link (D158) and the workload over it (three runs, D159, then
+  campaign 3); the whole demo frame on a local cluster.
 - Not run:
   - the campaign on the lab PCs (planned for Dec 1-3);
   - the Windows test run.
