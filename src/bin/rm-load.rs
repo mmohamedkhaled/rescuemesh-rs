@@ -469,8 +469,8 @@ async fn run_once(p: &Params) -> RunSummary {
     let clients: Vec<Client> = (0..p.transports.max(1)).map(|_| Client::connect(&p.nodes, ccfg.clone())).collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
     // The peers register and subscribe before the measured window (design log D152).
-    let prepared = match (&p.peers, &host) {
-        (Some(pl), Some(h)) => Some(peers::register(pl, &p.nodes, h, run_nonce, p.seed).await),
+    let prepared = match (&p.peers, &host, &p.dir) {
+        (Some(pl), Some(h), Some(d)) => Some(peers::register(pl, &p.nodes, h.clone(), d.heartbeat_ms, run_nonce, p.seed).await),
         _ => None,
     };
 
@@ -498,8 +498,8 @@ async fn run_once(p: &Params) -> RunSummary {
     )
     .expect("write load start marker");
 
-    let peer_run = match (prepared, &p.peers, &host) {
-        (Some(prep), Some(pl), Some(h)) => Some(peers::launch(prep, pl, h.clone(), &clients, run_nonce, p.seed, t0, warmup, stop.clone())),
+    let peer_run = match (prepared, &p.peers) {
+        (Some(prep), Some(pl)) => Some(peers::launch(prep, pl, &clients, run_nonce, p.seed, t0, warmup, stop.clone())),
         _ => None,
     };
     let mut tasks = Vec::new();

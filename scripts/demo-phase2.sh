@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The Phase 2 demonstration (design log D154): one scenario per student, in directory mode. Each
-# scenario prints what to look for. This is the frame: scenario 6 is complete; each of the other
-# students replaces the body of their own function (keep its name, its number and the `say` line) and
-# says "what to look for" in the same way. Until then each runs what exists today, labelled as such.
+# scenario prints what to look for. Scenarios 3, 4 and 6 run their owners' own demonstrations; 1 runs
+# the workload over student 1's TCP link; 2 waits for dissemination (student 2) and runs the workload's
+# one-hop stand-in. Each student may replace the body of their own function (keep its name, its
+# number and the `say` line) and says "what to look for" in the same way.
 #
 #   scripts/demo-phase2.sh            all six scenarios on a fresh local three-node cluster
 #   scripts/demo-phase2.sh 6          only scenario 6 (the cluster must already be up)
@@ -56,9 +57,11 @@ mkdir -p "$OUT"
 #    two peers exchange envelopes directly, the servers' counters show no P2P payload.
 # ---------------------------------------------------------------------------------------------------
 scenario1() {
-  say "1. Direct P2P exchange (student 1) - for now on the fake network, SimLinks"
-  cargo test --release --test peer_sim delivery_invariant_holds_under_random_faults -- --nocapture 2>&1 | tail -3
-  look "every message reaches its receiver at most once, and arrives once both ends are reachable (D101)."
+  say "1. Direct P2P exchange (student 1): peers over the TCP link, the cloud only for discovery"
+  load --users 0 --peers 60 --peer-zones 4 --peer-mix 100,0,0,0 --peer-think-ms 300 --p2p tcp --duration 8 \
+    --label p2p-tcp --out "$OUT/p2p-tcp" | tail -2
+  look "'over tcp': the summaries went peer to peer on real sockets; 'P2P p50' a few ms; 'delivered to X/X'."
+  look "The peers found each other through the directory (their rows' address is their P2P listener, D141)."
 }
 
 # ---------------------------------------------------------------------------------------------------
@@ -76,9 +79,10 @@ scenario2() {
 #    order (re-register, held updates, changes_since, logged updates, claims to reconciliation).
 # ---------------------------------------------------------------------------------------------------
 scenario3() {
-  say "3. An offline peer (student 3) - for now the workload's held updates and changes_since"
-  load --users 4 --peers 100 --peer-mix 50,0,0,50 --peer-offline-ms 4000 --duration 12 --label offline --out "$OUT/offline" | tail -2
-  look "'held N ... received M': updates kept while a peer was away and delivered on its return; 'changes_since p99'."
+  say "3. An offline peer (student 3): held updates, the local log and the five-step reconnection"
+  cargo run --release --quiet --example offline_peer 2>&1 | tail -40
+  look "the peer acts while offline (each action on disk first, labelled speculative), then reconnects in five"
+  look "steps: register, collect held updates, changes_since, send its log, hand its claims to reconciliation."
 }
 
 # ---------------------------------------------------------------------------------------------------
@@ -86,9 +90,10 @@ scenario3() {
 #    state on all three servers (rm-ctl), and its resolution.
 # ---------------------------------------------------------------------------------------------------
 scenario4() {
-  say "4. A conflicting claim (student 4) - for now the Phase 1 example of two claimers"
-  cargo run --release --quiet --example conflicting_claims 2>&1 | tail -12
-  look "one item, two claimers: the owner grants one and refuses the other (D78)."
+  say "4. A conflicting claim (student 4): two parties act on one pump; Reconciling on every server"
+  "$BIN/rm-conflict" --nodes "$NODES" --pause-ms "$((PAUSE * 1000 + 2000))" ${CLAIMS[@]+"${CLAIMS[@]/--claims-/--}"} || true
+  ctl reconciling || true
+  look "the contest is in the shared log and shown on all three servers until the loser withdraws (D131-D133)."
 }
 
 # ---------------------------------------------------------------------------------------------------

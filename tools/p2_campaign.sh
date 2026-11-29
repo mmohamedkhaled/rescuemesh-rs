@@ -21,7 +21,9 @@
 # time, so that Phase 1 offers a fixed load below saturation, about 240 req/s on one machine; 0 makes
 # them a saturating closed loop), PEERS (1000), PEER_THINK_MS (5000: a peer acts every 5 s on average,
 # so 1000 peers report about 140 incidents/s), SCALE (100,500,1000,2000), RESOURCE_CLIENTS (2000),
-# CRASH (0.02, in phase2/scale), SEED (1). The stress experiment ignores THINK_MS and PEER_THINK_MS: it
+# CRASH (0.02, in phase2/scale), SEED (1), P2P (tcp: student 1's TCP link, D102; sim: the fake network,
+# as in the first two local campaigns), P2P_LISTEN and P2P_ADVERTISE (with tcp on the lab PCs: where this
+# machine's peers listen, e.g. 0.0.0.0:7500, and the address the other PCs reach it at). The stress experiment ignores THINK_MS and PEER_THINK_MS: it
 # overloads the cloud on purpose (twice the users with no think time, peers every 300 ms).
 # Without NODES the script starts a fresh local cluster (scripts/cluster.sh, RM_BASE_PORT, default 7401)
 # for every run, in directory mode with fsync on. With NODES (the lab PCs, started by
@@ -39,6 +41,10 @@ SCALE=${SCALE:-100,500,1000,2000}
 RC=${RESOURCE_CLIENTS:-2000}
 CRASH=${CRASH:-0.02}
 THINK_MS=${THINK_MS:-50}
+P2P=${P2P:-tcp}
+P2P_OPTS=(--p2p "$P2P")
+[[ -n "${P2P_LISTEN:-}" ]] && P2P_OPTS+=(--p2p-listen "$P2P_LISTEN")
+[[ -n "${P2P_ADVERTISE:-}" ]] && P2P_OPTS+=(--p2p-advertise "$P2P_ADVERTISE")
 PEER_THINK_MS=${PEER_THINK_MS:-5000}
 SEED=${SEED:-1}
 EXPERIMENTS=${EXPERIMENTS:-baseline,phase2,failover,scale,stress}
@@ -63,7 +69,7 @@ cleanup() { [[ $LOCAL == 1 ]] && scripts/cluster.sh clean >/dev/null 2>&1 || tru
 trap cleanup EXIT
 
 [[ -n "${RM_BIN_READY:-}" ]] || cargo build --release --bins 2>&1 | tail -1
-log "campaign in $OUT: runs $RUNS x ${DURATION}s (warm-up ${WARMUP}s), users $USERS (think $THINK_MS ms), peers $PEERS (think $PEER_THINK_MS ms), scale $SCALE, resource clients $RC"
+log "campaign in $OUT: runs $RUNS x ${DURATION}s (warm-up ${WARMUP}s), users $USERS (think $THINK_MS ms), peers $PEERS (think $PEER_THINK_MS ms) over $P2P, scale $SCALE, resource clients $RC"
 log "nodes: $NODES ($([[ $LOCAL == 1 ]] && echo "local, a fresh cluster per run" || echo "an existing cluster"))"
 log "load average: $(cat /proc/loadavg 2>/dev/null || echo n/a); cpus: $(nproc 2>/dev/null || echo ?)"
 # The commit, and a fingerprint of uncommitted source changes (an uncommitted tree is not its commit).
@@ -83,7 +89,7 @@ fresh() {
 # run EXPERIMENT LABEL REPETITION [rm-load options...]: one run, then its check. Later options win.
 run() {
   local exp=$1 label=$2 r=$3; shift 3
-  set -- --think-ms "$THINK_MS" --peer-think-ms "$PEER_THINK_MS" "$@"
+  set -- --think-ms "$THINK_MS" --peer-think-ms "$PEER_THINK_MS" "${P2P_OPTS[@]}" "$@"
   local dir="$OUT/$exp/${label}_r$r"
   mkdir -p "$OUT/$exp"
   fresh

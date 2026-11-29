@@ -12,8 +12,11 @@
 //!
 //! Registering and subscribing happen at the start: every peer's row lists its zone as subscribed,
 //! and the workload keeps one directory subscription per zone (`Filter::listening`), which gives the
-//! P2P layer each zone's listeners. P2P runs on `SimLinks` on the wall clock until the TCP link
-//! exists; `peer::workload` has the stand-ins for dissemination and the pending store.
+//! P2P layer each zone's listeners. P2P runs on the fake network (`SimLinks`, on the wall clock; the
+//! default) or on student 1's TCP link (`--p2p tcp`, D102). Over TCP the peers' rows live in a host of
+//! their own that advertises the link's listener, so peers in different `rm-load` processes (the lab's
+//! client PCs) reach each other: a peer's row address is its P2P endpoint (D141). `peer::workload` has
+//! the stand-ins for dissemination and the pending store.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -24,9 +27,10 @@ use std::time::{Duration, Instant};
 use rescuemesh::client::{Client, ClientConfig, Subscription};
 use rescuemesh::directory::claim::{RoundConfig, RoundState};
 use rescuemesh::directory::msg::{Caps, Query, ResourceRef, Role, Row};
-use rescuemesh::directory::net::{ClientHost, DirectClaim};
+use rescuemesh::directory::net::{ClientHost, DirectClaim, HostConfig};
 use rescuemesh::directory::Filter;
 use rescuemesh::peer::link::LinkTimers;
+use rescuemesh::peer::net::{TcpConfig, TcpLinks};
 use rescuemesh::peer::sim::{SimFaults, SimLinks};
 use rescuemesh::peer::workload::{PeerWorld, WorldConfig};
 use rescuemesh::peer::PeerLink;
@@ -51,6 +55,26 @@ pub struct PeerLoad {
     pub fanout: usize,
     /// P2P frames lost on SimLinks, per mille.
     pub loss_permille: u32,
+    pub transport: Transport,
+}
+
+/// Which P2P link the peers use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Transport {
+    /// The fake network in this process (D101).
+    Sim,
+    /// Student 1's TCP link (D102): one listener for every peer of this process, at `listen`,
+    /// advertised in the peers' rows as `advertise` (default: the bound address).
+    Tcp { listen: String, advertise: Option<String> },
+}
+
+impl Transport {
+    fn name(&self) -> &'static str {
+        match self {
+            Transport::Sim => "sim",
+            Transport::Tcp { .. } => "tcp",
+        }
+    }
 }
 
 impl PeerLoad {
@@ -67,6 +91,9 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
   --crash-retry-ms MS  when that client retries (default 4000: after the servers' 2 s take timeout)
   --fanout N           most listeners one summary goes to (default 8)
   --p2p-loss PCT       P2P frames lost on the fake network (default 0)
+  --p2p sim|tcp        the P2P link: the fake network in this process (default), or the TCP link (D102)
+  --p2p-listen ADDR    with tcp: where the peers' listener binds (default 127.0.0.1:0)
+  --p2p-advertise ADDR with tcp: the address other machines reach it at (default: the bound address)
 "
     }
 
@@ -87,6 +114,14 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
             crash_retry_ms: args.num("crash-retry-ms", 4_000),
             fanout: args.num("fanout", 8),
             loss_permille: (args.num::<f64>("p2p-loss", 0.0) * 10.0) as u32,
+            transport: match args.string("p2p", "sim").as_str() {
+                "tcp" => Transport::Tcp { listen: args.string("p2p-listen", "127.0.0.1:0"), advertise: args.get("p2p-advertise").map(|a| a.to_string()) },
+                "sim" => Transport::Sim,
+                other => {
+                    eprintln!("--p2p is sim or tcp, not {other}");
+                    std::process::exit(2);
+                }
+            },
         })
     }
 }
@@ -107,6 +142,8 @@ struct Rec {
 /// What the peers did in one run, in `summary.json` (`peers`) and at the end of `runs.csv`.
 #[derive(serde::Serialize, Default, Clone, Debug)]
 pub struct PeerSummary {
+    /// "sim" or "tcp".
+    pub transport: String,
     pub peers: usize,
     pub zones: u16,
     pub ops: BTreeMap<String, u64>,
@@ -217,7 +254,8 @@ enum Cmd {
 /// The world's results, sent back by `Cmd::Finish`.
 struct Finished {
     stats: rescuemesh::peer::workload::WorldStats,
-    sim: rescuemesh::peer::sim::SimCounters,
+    /// Frames and bytes on the wire, and frames lost or dropped (`Net::wire`).
+    wire: (u64, u64, u64),
     direct: Vec<u64>,
     held: Vec<u64>,
     agree: (u64, u64),
@@ -237,13 +275,79 @@ impl World {
     }
 }
 
-/// The P2P world's thread: commands as they come, a poll at least every 5 ms on the wall clock, and
+/// What the workload needs of a P2P link beyond the contract.
+trait Net: PeerLink + Send + 'static {
+    /// The peer is served by this link, at `addr`.
+    fn serve(&mut self, peer: u64, addr: &str);
+    /// The peer goes offline (`false`) or comes back.
+    fn online(&mut self, peer: u64, on: bool);
+    /// Frames and bytes put on the wire, and frames lost or dropped.
+    fn wire(&self) -> (u64, u64, u64);
+    /// The longest wait between two polls of the world's thread.
+    fn poll_ms(&self) -> u64;
+    /// Whether going offline stops the peer's process on this link (its sends end with no event).
+    fn offline_stops(&self) -> bool {
+        false
+    }
+}
+
+impl Net for SimLinks {
+    fn serve(&mut self, peer: u64, addr: &str) {
+        self.add_peer(peer, addr);
+    }
+    fn online(&mut self, peer: u64, on: bool) {
+        self.set_online(peer, on);
+    }
+    fn wire(&self) -> (u64, u64, u64) {
+        let c = self.counters();
+        (c.delivers_sent + c.acks_sent, c.bytes_sent, c.lost + c.dropped_offline + c.misrouted)
+    }
+    fn poll_ms(&self) -> u64 {
+        5
+    }
+}
+
+/// Over TCP a peer that goes offline stops being served: frames for it get no `Ack`, their senders give
+/// up and the stand-in store holds them; its own sends end with no event, as a process that stopped.
+impl Net for TcpLinks {
+    fn serve(&mut self, peer: u64, _addr: &str) {
+        self.add_peer(peer);
+    }
+    fn online(&mut self, peer: u64, on: bool) {
+        if on {
+            self.add_peer(peer);
+        } else {
+            self.remove_peer(peer);
+        }
+    }
+    fn wire(&self) -> (u64, u64, u64) {
+        let c = self.counters();
+        let dropped = c.dropped_queue_full + c.dropped_down + c.dropped_no_link + c.dropped_stale_queue + c.dropped_stale_inbox + c.dropped_inbox_full + c.dropped_reply;
+        (c.delivers_out + c.acks_out, c.bytes_out, dropped)
+    }
+    /// `Ack`s go out when the receiver polls (D102), so it polls often.
+    fn poll_ms(&self) -> u64 {
+        2
+    }
+    fn offline_stops(&self) -> bool {
+        true
+    }
+}
+
+/// The world on either link.
+enum AnyWorld {
+    Sim(PeerWorld<SimLinks>),
+    Tcp(PeerWorld<TcpLinks>),
+}
+
+/// The P2P world's thread: commands as they come, a poll at least every few ms on the wall clock, and
 /// expiry every second; on `Finish`, a last poll and the results.
-fn world_thread(mut w: PeerWorld<SimLinks>, rx: std::sync::mpsc::Receiver<Cmd>) {
+fn world_thread<L: Net>(mut w: PeerWorld<L>, rx: std::sync::mpsc::Receiver<Cmd>) {
     use std::sync::mpsc::RecvTimeoutError;
     let mut last_expire = 0;
+    let wait = Duration::from_millis(w.link().poll_ms());
     loop {
-        let first = match rx.recv_timeout(Duration::from_millis(5)) {
+        let first = match rx.recv_timeout(wait) {
             Ok(c) => Some(c),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
@@ -256,7 +360,10 @@ fn world_thread(mut w: PeerWorld<SimLinks>, rx: std::sync::mpsc::Receiver<Cmd>) 
                 Cmd::Refuse(peer, request, worker, attempt) => w.refuse(peer, request, worker, attempt),
                 Cmd::Zone(peer, zone) => w.set_zone(peer, zone),
                 Cmd::Online(peer, on) => {
-                    w.link_mut().set_online(peer, on);
+                    if !on && w.link().offline_stops() {
+                        w.stop_peer(peer);
+                    }
+                    w.link_mut().online(peer, on);
                     w.set_online(peer, on);
                 }
                 Cmd::Listeners(zone, who) => w.set_listeners(zone, who),
@@ -271,7 +378,7 @@ fn world_thread(mut w: PeerWorld<SimLinks>, rx: std::sync::mpsc::Receiver<Cmd>) 
                     let conflicts = views.iter().map(|v| v.stats().conflicts).sum();
                     let _ = reply.send(Finished {
                         stats: w.stats(),
-                        sim: w.link().counters(),
+                        wire: w.link().wire(),
                         direct,
                         held,
                         agree: w.agreement(),
@@ -295,16 +402,21 @@ fn world_thread(mut w: PeerWorld<SimLinks>, rx: std::sync::mpsc::Receiver<Cmd>) 
 
 /// The peers, registered and subscribed, before the measured window starts.
 pub struct Prepared {
-    world: PeerWorld<SimLinks>,
+    world: AnyWorld,
     subs: Vec<(ZoneId, Subscription)>,
     zone_of: Vec<ZoneId>,
     watcher: Client,
+    /// Where the peers' rows live: the resource clients' host on the fake network, a host of their own
+    /// over TCP (`own` true), which `finish` shuts down.
+    host: Arc<ClientHost>,
+    own: bool,
 }
 
 /// What runs during the measured window, and what `finish` collects.
 pub struct PeerRun {
     world: World,
     thread: std::thread::JoinHandle<()>,
+    host: Option<Arc<ClientHost>>,
     tasks: Vec<tokio::task::JoinHandle<Vec<Rec>>>,
     helpers: Vec<tokio::task::JoinHandle<()>>,
     stop: Arc<AtomicBool>,
@@ -319,15 +431,8 @@ fn peer_id(run_nonce: u64, i: usize) -> u64 {
     run_nonce | 0x4000_0000 | i as u64
 }
 
-/// Register the peers (their rows, each subscribed to its zone) and subscribe to every zone; returns
-/// once every zone's subscription lists its peers, or after 10 s.
-pub async fn register(p: &PeerLoad, nodes: &[String], host: &ClientHost, run_nonce: u64, seed: u64) -> Prepared {
-    let faults = SimFaults { loss_permille: p.loss_permille, ..SimFaults::default() };
-    let mut links = SimLinks::with(seed ^ 0x9EE2, faults, LinkTimers::default());
-    // A link on the wall clock polls once before its first send.
-    links.poll(now_ms());
-    let mut world = PeerWorld::new(links, WorldConfig { fanout: p.fanout, ..WorldConfig::default() });
-    let mut rng = SplitMix64::new(seed ^ 0x9EE3);
+/// Add the peers to `world` and their rows to `host`, whose address is their P2P endpoint.
+fn add_peers<L: Net>(world: &mut PeerWorld<L>, host: &ClientHost, p: &PeerLoad, run_nonce: u64, rng: &mut SplitMix64) -> Vec<ZoneId> {
     let mut zone_of = Vec::new();
     for i in 0..p.peers {
         let id = peer_id(run_nonce, i);
@@ -336,9 +441,44 @@ pub async fn register(p: &PeerLoad, nodes: &[String], host: &ClientHost, run_non
         let row = Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new(), subscribed: vec![zone] };
         host.add(row);
         let incarnation = host.row(id).map_or(1, |r| r.incarnation);
-        world.link_mut().add_peer(id, host.addr());
+        world.link_mut().serve(id, host.addr());
         world.add_peer(id, incarnation, zone, host.addr());
     }
+    zone_of
+}
+
+/// Register the peers (their rows, each subscribed to its zone) and subscribe to every zone; returns
+/// once every zone's subscription lists its peers, or after 10 s. `host` is the resource clients'
+/// host; over TCP the peers get a host of their own, advertising the TCP listener.
+pub async fn register(p: &PeerLoad, nodes: &[String], host: Arc<ClientHost>, heartbeat_ms: u64, run_nonce: u64, seed: u64) -> Prepared {
+    let mut rng = SplitMix64::new(seed ^ 0x9EE3);
+    let cfg = WorldConfig { fanout: p.fanout, ..WorldConfig::default() };
+    let (world, zone_of, host, own) = match &p.transport {
+        Transport::Sim => {
+            let faults = SimFaults { loss_permille: p.loss_permille, ..SimFaults::default() };
+            let mut links = SimLinks::with(seed ^ 0x9EE2, faults, LinkTimers::default());
+            // A link on the wall clock polls once before its first send.
+            links.poll(now_ms());
+            let mut world = PeerWorld::new(links, cfg);
+            let zone_of = add_peers(&mut world, &host, p, run_nonce, &mut rng);
+            (AnyWorld::Sim(world), zone_of, host, false)
+        }
+        Transport::Tcp { listen, advertise } => {
+            let mut links = TcpLinks::start(Some(listen), TcpConfig::default()).await.unwrap_or_else(|e| {
+                eprintln!("cannot listen for peers on {listen}: {e}");
+                std::process::exit(1)
+            });
+            links.poll(now_ms());
+            let endpoint = advertise.clone().unwrap_or_else(|| links.addr().expect("the link listens").to_string());
+            // Peers own no resources, so nobody claims from this host: its address is only the peers'
+            // P2P endpoint.
+            let hc = HostConfig { heartbeat_ms, lease_ms: SharedConfig::default().lease_ms, retain_ms: 60_000, record_grants: false };
+            let peers_host = Arc::new(ClientHost::start("127.0.0.1:0", Some(&endpoint), Client::connect(nodes, ClientConfig::default()), hc).await.expect("start the peers' host"));
+            let mut world = PeerWorld::new(links, cfg);
+            let zone_of = add_peers(&mut world, &peers_host, p, run_nonce, &mut rng);
+            (AnyWorld::Tcp(world), zone_of, peers_host, true)
+        }
+    };
     // One subscription per zone: its view is the zone's listeners.
     let watcher = Client::connect(nodes, ClientConfig::default());
     let subs: Vec<(ZoneId, Subscription)> = (0..p.zones).map(|z| (z, watcher.dir_subscribe(Filter { listening: Some(z), ..Filter::default() }))).collect();
@@ -356,15 +496,20 @@ pub async fn register(p: &PeerLoad, nodes: &[String], host: &ClientHost, run_non
     if listed < p.peers {
         eprintln!("warning: the zone subscriptions list {listed} of {} peers", p.peers);
     }
-    Prepared { world, subs, zone_of, watcher }
+    Prepared { world, subs, zone_of, watcher, host, own }
 }
 
 /// Start the peers' loops and their helpers: the P2P clock, the listeners' refresh, and refusals.
 #[allow(clippy::too_many_arguments)]
-pub fn launch(prep: Prepared, p: &PeerLoad, host: Arc<ClientHost>, clients: &[Client], run_nonce: u64, seed: u64, t0: Instant, warmup: Duration, stop: Arc<AtomicBool>) -> PeerRun {
-    let Prepared { world: w, subs, zone_of, watcher } = prep;
+pub fn launch(prep: Prepared, p: &PeerLoad, clients: &[Client], run_nonce: u64, seed: u64, t0: Instant, warmup: Duration, stop: Arc<AtomicBool>) -> PeerRun {
+    let Prepared { world: w, subs, zone_of, watcher, host, own } = prep;
     let (tx, rx) = std::sync::mpsc::channel();
-    let thread = std::thread::Builder::new().name("p2p-world".into()).spawn(move || world_thread(w, rx)).expect("start the P2P world's thread");
+    let named = std::thread::Builder::new().name("p2p-world".into());
+    let thread = match w {
+        AnyWorld::Sim(w) => named.spawn(move || world_thread(w, rx)),
+        AnyWorld::Tcp(w) => named.spawn(move || world_thread(w, rx)),
+    }
+    .expect("start the P2P world's thread");
     let world = World(tx);
     let helpers_stop = Arc::new(AtomicBool::new(false));
     let mut helpers = Vec::new();
@@ -419,7 +564,7 @@ pub fn launch(prep: Prepared, p: &PeerLoad, host: Arc<ClientHost>, clients: &[Cl
         let (world, stop, host, specs, p) = (world.clone(), stop.clone(), host.clone(), specs.clone(), p.clone());
         tasks.push(tokio::spawn(async move { peer_loop(id, zone, client, world, host, specs, stop, p, seed, t0, warmup).await }));
     }
-    PeerRun { world, thread, tasks, helpers, stop, helpers_stop, refused, refused_retried, load: p.clone() }
+    PeerRun { world, thread, host: own.then_some(host), tasks, helpers, stop, helpers_stop, refused, refused_retried, load: p.clone() }
 }
 
 /// The incident with the plan the cloud answered, as the cloud reports it before the log has it
@@ -599,9 +744,13 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
     }
     let (tx, rx) = std::sync::mpsc::channel();
     run.world.send(Cmd::Finish(tx));
-    let Finished { stats: st, sim, direct, held, agree: (agree, pairs), delivery: (delivered_to, sent_to), speculative, conflicts, held_left } =
+    let Finished { stats: st, wire: (frames, bytes, lost), direct, held, agree: (agree, pairs), delivery: (delivered_to, sent_to), speculative, conflicts, held_left } =
         tokio::task::spawn_blocking(move || rx.recv().expect("the P2P world's results")).await.expect("join");
     let _ = tokio::task::spawn_blocking(move || run.thread.join()).await;
+    // The peers' own host (over TCP): its peers' tasks have ended, so this is the last handle.
+    if let Some(Ok(h)) = run.host.map(Arc::try_unwrap) {
+        h.shutdown();
+    }
     let p2p: Vec<f64> = direct.into_iter().map(|x| x as f64).collect();
     let p2p_held: Vec<f64> = held.into_iter().map(|x| x as f64).collect();
     let lat = |op: &str| -> Vec<f64> { recs.iter().filter(|r| r.op == op && r.ok).map(|r| r.latency_ms).collect() };
@@ -610,8 +759,8 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
     for r in &recs {
         *ops.entry(r.op.to_string()).or_default() += 1;
     }
-    let frames = sim.delivers_sent + sim.acks_sent;
     let s = PeerSummary {
+        transport: run.load.transport.name().to_string(),
         peers: run.load.peers,
         zones: run.load.zones,
         ops,
@@ -651,8 +800,8 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
         held_received: st.held_received,
         held_left,
         p2p_frames: frames,
-        p2p_bytes: sim.bytes_sent,
-        p2p_lost: sim.lost + sim.dropped_offline + sim.misrouted,
+        p2p_bytes: bytes,
+        p2p_lost: lost,
         delivered_to,
         sent_to,
         delivery_ratio: delivered_to as f64 / sent_to.max(1) as f64,
@@ -673,9 +822,10 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
 
 pub fn print(s: &PeerSummary) {
     println!(
-        "peers: {} in {} zones; {} reports (p99 {:.1} ms through the cloud), P2P p50 {:.1} / p99 {:.1} ms (held p50 {:.0} ms); delivered to {}/{} ({:.4}); zone agreement {:.3}; duplicates {:.3} of received, {:.2} frames per news; held {} (obsolete {}, dropped {}, received {}); {} offline (changes_since p99 {:.1} ms, {} incidents); {} moves; claims {} granted / {} refused / {} none free",
+        "peers: {} in {} zones over {}; {} reports (p99 {:.1} ms through the cloud), P2P p50 {:.1} / p99 {:.1} ms (held p50 {:.0} ms); delivered to {}/{} ({:.4}); zone agreement {:.3}; duplicates {:.3} of received, {:.2} frames per news; held {} (obsolete {}, dropped {}, received {}); {} offline (changes_since p99 {:.1} ms, {} incidents); {} moves; claims {} granted / {} refused / {} none free",
         s.peers,
         s.zones,
+        s.transport,
         s.reports,
         s.report_ms.p99,
         s.p2p_ms.p50,
