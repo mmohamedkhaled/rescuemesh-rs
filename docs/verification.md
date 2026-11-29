@@ -202,7 +202,9 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 |---|---|
 | The incident view is the same whatever the order and source of its updates, with copies and expiry; it shows the newest version, never a refused plan, no expired incident, every peer's highest acknowledgement | `peer::state::tests::the_view_is_the_same_whatever_the_order_and_source` (1,000 seeds × 4 orders) and eight directed tests |
 | Under loss, duplicates, delay and offline peers every zone converges and every peer a summary was sent to holds it | `peer::workload::tests::every_zone_converges_under_loss_and_offline_periods` (30 seeds) |
-| A link keeps at most once, one ending per send and delivery under the Phase 2 workload | `tests/p2_link_cross.rs::every_link_keeps_its_promises_under_the_workload` (on `SimLinks`; the TCP link to be added) |
+| A link keeps at most once, one ending per send and delivery under the Phase 2 workload | `tests/p2_link_cross.rs`: `every_link_keeps_its_promises_under_the_workload` (`SimLinks`, offline peers) and `the_tcp_link_keeps_its_promises_under_the_workload` (four TCP listeners, real sockets) |
+| An offline client's reconnection fills its incident view: every update it missed at the cloud's version, held updates labelled held, the same view in any order | `peer::state::tests::an_offline_clients_returning_updates_go_into_the_view`; on three real nodes `tests/p2_integration.rs` (D159) |
+| A peer that stops keeps its unfinished sends for later | `peer::workload::tests::a_peer_that_stops_keeps_its_unfinished_sends_for_later` |
 | Each measured run's numbers follow from its raw data, and no invariant broke during it | `tools/p2_check.py`, run by `tools/p2_campaign.sh` after every run (D153) |
 
 ### Phase 2: subscriptions, subscribed zones, "changes since" (D140-D145)

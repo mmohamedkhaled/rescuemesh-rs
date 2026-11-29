@@ -16,18 +16,18 @@ The goals of this version:
 The final Phase 1 build is on `main`: the leaderless shared log (D73-D76), direct bidding (D84-D95),
 and the directory with publish-subscribe (D77-D83). All of Phase 2 uses directory mode.
 
-| Phase 2 requirement | State on 2026-11-17 |
+| Phase 2 requirement | State (2026-11-17; updated 2026-11-29 after the merges into `p2-integration`, D159) |
 |---|---|
 | Replicated Discovery/Presence service | Built (D77-D83). Heartbeat and expiry are not tuned (D80). |
 | Clients subscribe to zones; find a zone's subscribers | **Built** (D140, D141; reviewed and fixed in D145). Branch `p2-directory`. |
 | A returning client reads what changed | **Built** (D142; fixed in D145). Branch `p2-directory`. |
 | Leases on resources; two online claimers | Built (D78, D89, D93). |
-| Direct P2P after discovery | Not built |
-| Dissemination with duplicate suppression and bounded forwarding | Not built |
-| Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. |
-| Visible reconciliation state; a deliberate conflict | Not built |
+| Direct P2P after discovery | **Built** (D100-D102): the contract, `SimLinks` and the TCP link (PR #4); the workload runs over TCP (`--p2p tcp`, D159). `PeerHost` and the no-P2P-payload counters still to do. |
+| Dissemination with duplicate suppression and bounded forwarding | **Not built** (student 2, no branch on 2026-11-29). The workload has a one-hop stand-in (D152). |
+| Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. Feeds the incident view (D159); its claims still go to the stub, not to `reconcile` (the two `OfflineClaim` types differ). |
+| Visible reconciliation state; a deliberate conflict | **Built** (D130-D137, branch `p2-claims`): `Reconciling` in the log on all three servers, `rm-conflict`, `rm-ctl reconciling`. |
 | A plan that is never taken (D92) | **Built** (D150, 2026-11-28): presumed abort, decided by the log; branch `p2-integration`. |
-| Phase 2 demo scenarios and measurements | Workload `rm-load --peers`, campaign and checks (D152, D153), demo frame `scripts/demo-phase2.sh` (D154); first local campaign (D155). Lab PCs to do. |
+| Phase 2 demo scenarios and measurements | `scripts/demo-phase2.sh` runs scenarios 1, 3, 4, 5 and 6 with their owners' tools (2 waits for dissemination); workload, campaign and checks (D152, D153), two local campaigns (D155). Lab PCs to do. |
 | The peer's incident view | **Built** (D151): `peer::state::IncidentView`, the same in any order. |
 
 ## How the work stays independent

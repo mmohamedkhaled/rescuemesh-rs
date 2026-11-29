@@ -3284,3 +3284,44 @@ going offline and back. It checks the promises from outside the link (at most on
 reachable), and that every peer a summary was sent to holds it. It passes on `SimLinks` over 10 seeds.
 When the TCP link is merged it needs one implementation of `TestNet` (add a peer, take one offline)
 and one line. Not yet done: role 1's PR review.
+
+### D159. Integration: the Phase 2 branches merged, and the hand-offs connected (student 6, 2026-11-29)
+**What was merged into `p2-integration`.** Student 1's TCP peer link (`p2-peer-tcp`, D102, PR #4, no
+conflicts); student 4's claims, conflicts and `Reconciling` (`p2-claims`, D130-D137); student 3's held
+updates, offline log and reconnection (`p2-offline`, D120-D126). Student 2 had no branch yet. The full
+suite passes after each merge (339 unit tests and 13 end-to-end suites at the end).
+- **One order for the new variants.** Both students 4 and 6 appended to `CmdKind`, `NodeStatus` and
+  the state machine. Student 4's go first (built 2026-11-24), then presumed abort's (D150), so every
+  build from now on encodes them alike; `main`'s `Trace` comes before `Reconciling` in the admin
+  request and reply.
+- **Old snapshots.** Student 4 added counters inside `SmStats`, so the snapshot fallback
+  (`StateMachineV1`) now spells out the Phase 1 layout field by field, old `SmStats` included. A
+  snapshot written by the `p2-claims` branch alone (its tables, no `aborted`) does not restore; none
+  exists outside its tests.
+- **Mutation groups.** `p2-claims` and `p2-offline` join `p2-directory`, `p2-peer` and
+  `p2-integration`; every entry still finds its text after the merges.
+
+**What was connected.**
+- **Student 3 → student 6.** `impl offline::IncidentSink for IncidentView`, the hand-off the work plan
+  named, in place of the `AllNew` stub: a `changes_since` update (`from` 0) is `Source::Cloud`, a held
+  one `Source::Held`, an acknowledgement the peer's acknowledgement. Test on three real nodes:
+  `tests/p2_integration.rs`.
+- **Student 1 → the workload.** `rm-load --peers --p2p tcp`. Peers' rows live in a host of their own
+  that advertises the link's listener, so a row's address is the peer's P2P endpoint (D141) across
+  processes, until the claims listener hands P2P connections over (`P2pAcceptor`, `PeerHost`).
+- **Found by the first TCP run.** A TCP link has no "unreachable but running" switch, so a peer that goes
+  offline is no longer served, which stops its process; the link then drops its unfinished sends with
+  no event (promise 6). 9 of 21,832 summaries never arrived. `PeerWorld::stop_peer` now keeps them in the
+  store, as an offline client's local log would, and they go out once it is back: three runs of 200
+  peers then delivered every summary (about 21,000 each), P2P p50 2 ms.
+- **The demo.** Scenario 1 runs the workload over TCP, 3 student 3's `offline_peer`, 4 student 4's
+  `rm-conflict` and `rm-ctl reconciling`. The whole demo ran end to end on a local cluster.
+- **The cross-test of role 1** now also runs on the TCP link (D158).
+
+**Not connected yet, for the owners to decide.**
+- Student 3's offline claims and student 4's reconciliation use two different `OfflineClaim` types;
+  student 3's lacks the owner's incarnation, which the contract's has (D100 review). Until one is
+  chosen, offline claims still go to the `AcceptAll` stub.
+- Student 3's held-update store uses its own small TCP protocol, not the contract's envelopes.
+- Dissemination (student 2): the workload's one-hop stand-in stays until it exists.
+
