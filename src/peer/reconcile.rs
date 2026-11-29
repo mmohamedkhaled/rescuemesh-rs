@@ -5,7 +5,7 @@
 //! already acted on it (`acted`: it sent a responder, say, which it cannot simply take back). A claim
 //! that has not been acted on may not be acted on until the owner confirms it.
 //!
-//! On reconnect (student 3 calls `on_reconnect` with the claims from its local log), each claim goes to
+//! On reconnect (student 3 calls `on_reconnect_contract` with the claims from its local log, D138), each claim goes to
 //! its owner as `ClaimMsg::Speculative`, with what is left of its own lease. The owner decides
 //! (`directory::claim`): granted, refused `Stale` (lost; it had not acted), or `Contested` (lost after
 //! acting). A contested claim must undo its action (`Effect::Undo`); once the application has done so it
@@ -45,14 +45,27 @@ pub struct OfflineClaim {
 }
 
 impl OfflineClaim {
-    /// A claim in the contract's form (`peer::msg::OfflineClaim`, D100), as student 3's local log hands
-    /// it over. The contract does not carry yet whether the peer acted on the claim or how long it may
-    /// count on the item (asked of student 1 on 2026-11-28), so the caller gives them, and the request ID
-    /// the claim is made under. A task claim is `None`: tasks go to the log (`ClientOp::ClaimTask`, D134).
-    pub fn from_contract(c: &crate::peer::msg::OfflineClaim, request: RequestId, lease_ms: u64, acted: bool) -> Option<OfflineClaim> {
+    /// A claim in the contract's form (`peer::msg::OfflineClaim`, D100, D138), as student 3's local log
+    /// hands it over. A task claim is `None`: tasks go to the log (`ClientOp::ClaimTask`, D134).
+    pub fn from_contract(c: &crate::peer::msg::OfflineClaim) -> Option<OfflineClaim> {
         match c.target {
-            crate::peer::msg::ClaimTarget::Resource(item) => Some(OfflineClaim { item, request, seen: c.seen, made_ms: c.made_ms, lease_ms, acted }),
+            crate::peer::msg::ClaimTarget::Resource(item) => {
+                Some(OfflineClaim { item, request: c.request, seen: c.seen, made_ms: c.made_ms, lease_ms: c.lease_ms, acted: c.acted })
+            }
             crate::peer::msg::ClaimTarget::Task(_) => None,
+        }
+    }
+
+    /// The claim in the contract's form, for the local log: what `from_contract` reads back.
+    pub fn to_contract(&self, claimer: crate::peer::msg::PeerId) -> crate::peer::msg::OfflineClaim {
+        crate::peer::msg::OfflineClaim {
+            target: crate::peer::msg::ClaimTarget::Resource(self.item),
+            claimer,
+            seen: self.seen,
+            made_ms: self.made_ms,
+            request: self.request,
+            lease_ms: self.lease_ms,
+            acted: self.acted,
         }
     }
 
@@ -195,6 +208,18 @@ impl Reconciler {
             }
         }
         out
+    }
+
+    /// `on_reconnect` with the claims in the contract's form, as student 3's local log keeps them. Only
+    /// this claimer's resource claims are taken: a task claim goes to the log (D134), and a claim by
+    /// another peer is not this claimer's to send.
+    pub fn on_reconnect_contract(&mut self, claims: &[crate::peer::msg::OfflineClaim], now_ms: u64) -> Vec<ClaimMsg> {
+        let me = match self.claimer {
+            Claimer::Client(id) => Some(id),
+            Claimer::Server(_) => None,
+        };
+        let mine = claims.iter().filter(|c| Some(c.claimer) == me).filter_map(OfflineClaim::from_contract).collect();
+        self.on_reconnect(mine, now_ms)
     }
 
     /// Take in an answer from an owner. Returns nothing to send; effects are read with `take_effects`.
@@ -637,11 +662,40 @@ mod tests {
     #[test]
     fn a_contract_claim_converts() {
         use crate::peer::msg::{ClaimTarget, OfflineClaim as Contract};
-        let c = Contract { target: ClaimTarget::Resource(PUMP), claimer: 7, seen: (1, 5), made_ms: 100 };
-        let mine = OfflineClaim::from_contract(&c, req(7), 30_000, true).unwrap();
+        let c = Contract { target: ClaimTarget::Resource(PUMP), claimer: 7, seen: (1, 5), made_ms: 100, request: req(7), lease_ms: 30_000, acted: true };
+        let mine = OfflineClaim::from_contract(&c).unwrap();
         assert_eq!(mine, OfflineClaim { item: PUMP, request: req(7), seen: (1, 5), made_ms: 100, lease_ms: 30_000, acted: true });
-        let task = Contract { target: ClaimTarget::Task(req(5)), claimer: 7, seen: (0, 9), made_ms: 100 };
-        assert!(OfflineClaim::from_contract(&task, req(7), 30_000, true).is_none());
+        assert_eq!(mine.to_contract(7), c, "what the local log writes is what it reads back");
+        let task = Contract { target: ClaimTarget::Task(req(5)), ..c.clone() };
+        assert!(OfflineClaim::from_contract(&task).is_none());
+
+        // On reconnect only this peer's resource claims are sent.
+        let other = Contract { claimer: 8, request: req(8), ..c.clone() };
+        let mut p = peer(7);
+        let out = p.on_reconnect_contract(&[task, other, c], 1_000);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(out[0], ClaimMsg::Speculative { request, acted: true, .. } if request == req(7)));
+    }
+
+    /// The request ID is in the local log: after the claimer restarts, its claim is the same claim to the
+    /// owner, which grants it again, rather than a second claimer that acted (a contest with itself).
+    #[test]
+    fn a_claim_sent_again_after_a_restart_is_the_same_claim() {
+        let (mut o, mut t) = owner();
+        let mut p = peer(7);
+        let log = vec![offline(7, o.row().key(), 100, true).to_contract(7)];
+        let out = p.on_reconnect_contract(&log, 1_000);
+        let answer = t.handle(&mut o, &out[0], 1_000).unwrap();
+        assert!(matches!(answer, ClaimMsg::Granted { .. }));
+
+        // The answer is lost and the phone restarts: a new Reconciler, the same local log.
+        let mut again = peer(7);
+        let out = again.on_reconnect_contract(&log, 2_000);
+        let answer = t.handle(&mut o, &out[0], 2_000).unwrap();
+        assert!(matches!(answer, ClaimMsg::Granted { .. }), "the same claim, granted again: {answer:?}");
+        assert!(t.contest(PUMP.item).is_none(), "no contest with itself");
+        again.on_answer(&answer, 2_001);
+        assert_eq!(again.take_effects(), vec![Effect::Confirmed(PUMP)]);
     }
 
     /// The owner does not answer: the claim is sent `tries` times, then waits for the next reconnect.

@@ -2325,6 +2325,32 @@ D131-D136 on purpose and checks that a test fails.
 - **Undoing an action is the application's job.** The claim protocol tells a loser to undo (`Effect::Undo`)
   and waits for its `Withdraw`, or for its lease to end. It cannot recall a responder by itself.
 
+### D138. The contract's offline claim carries its request, lease and `acted` (2026-11-29)
+D100 asked student 4 to confirm `ClaimTarget` and `OfflineClaim`. Reconciliation needs three more fields in
+`peer::msg::OfflineClaim`, added at the end so that every other field keeps its place:
+- **`acted`.** The owner's rule (D131) turns on it: a claim not acted on is refused quietly (`Stale`), one
+  acted on makes the item `Reconciling`. It is written to the local log before the action is shown; a
+  claim that forgot it after a restart would hide a double use.
+- **`lease_ms`.** A contest whose loser never comes back ends when the loser's lease does (D131, D135).
+  Without it the owner would have no bound.
+- **`request`.** The request the claim is made under. Before, the caller of `from_contract` gave one. A
+  claimer that made up a new one after a restart would be a second party to the owner: a claim it had
+  acted on and that the owner had already granted would then lose to itself and open a contest. Test:
+  `a_claim_sent_again_after_a_restart_is_the_same_claim`.
+
+`OfflineClaim::from_contract` now reads all three, `to_contract` writes them for the local log, and
+`Reconciler::on_reconnect_contract` takes the local log's claims as they are, keeping this peer's resource
+claims (a task claim goes to the log, D134). Two mutation-check entries (`--group p2-claims`).
+
+**Left to the team.**
+- **Student 1:** the fields are in student 1's file; the change is made on `p2-claims` so that both sides
+  build together, for student 1 to review.
+- **Student 3:** store the contract's claim as it is, set `acted` with `Reconciler::act` (it refuses once
+  the claim was sent, D136), and call `on_reconnect_contract` last on reconnect.
+- **Open:** `ClaimTarget::Task` names only the incident; a task here is one action of its plan
+  (`TaskRef { incident, index }`, D134). Task claims go to the log through `ClientOp::ClaimTask`, not
+  through this hand-off, so nothing breaks, but the two names should agree.
+
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)
 **Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server
 answers in the list-then-watch style:

@@ -183,6 +183,9 @@ P2_CLAIMS = [
     ("src/peer/reconcile.rs", "ClaimMsg::Refused { reason: RefuseReason::Contested, .. } if e.claim.acted => {", "ClaimMsg::Refused { reason: RefuseReason::Contested, .. } if false => {", SIM, ["--lib"]),
     ("src/peer/reconcile.rs", "Some(e) if e.state == SpecState::Offline && !e.sent => {", "Some(e) if e.state == SpecState::Offline => {", "a_late_answer_counts_and_a_sent_claim_is_never_acted_on", ["--lib"]),
     ("src/peer/reconcile.rs", "let waiting = matches!(e.state, SpecState::Sent { .. }) || (e.state == SpecState::Offline && e.sent);", "let waiting = matches!(e.state, SpecState::Sent { .. });", "a_late_answer_counts_and_a_sent_claim_is_never_acted_on", ["--lib"]),
+    # The contract's claim keeps its request, lease and acted flag (peer/reconcile.rs, D138).
+    ("src/peer/reconcile.rs", ".filter_map(OfflineClaim::from_contract).collect();", ".filter_map(|c| OfflineClaim::from_contract(c).map(|o| OfflineClaim { request: RequestId { client: o.request.client, seq: now_ms }, ..o })).collect();", "a_claim_sent_again_after_a_restart_is_the_same_claim", ["--lib"]),
+    ("src/peer/reconcile.rs", "lease_ms: c.lease_ms, acted: c.acted })", "lease_ms: c.lease_ms, acted: false })", "a_contract_claim_converts", ["--lib"]),
     # The log's record of contests and tasks (sm.rs, D133, D134).
     ("src/sm.rs", "            None => {\n                self.reconciled.insert(item, id);\n                Outcome::Ok\n            }", "            None => Outcome::Ok,", "contest_reports_in_any_order", ["--lib"]),
     ("src/sm.rs", "|| matches!(item, Contested::Task(t) if t.incident == request)", "|| false", "task_claims_and_their_contests", ["--lib"]),
