@@ -30,8 +30,9 @@ D157). Run every test with `cargo test --release`, on Linux and on Windows.
 | A refused plan is never shown | `peer::state` | `a_refused_plan_is_never_shown_even_when_a_peer_repeats_it` |
 | Acknowledgements per peer, also before the incident | `peer::state` | `acknowledgements_are_kept_per_peer_also_before_the_incident` |
 | Expired incidents are dropped and not taken back | `peer::state` | `expired_incidents_are_dropped_and_not_taken_back` |
+| Speculative reports that disagree converge; an unconfirmed incident whose plan was refused is open | `peer::state` | `speculative_reports_that_disagree_still_converge` |
 | Every zone converges under loss and offline periods (randomized, 30 seeds) | `peer::workload` | `every_zone_converges_under_loss_and_offline_periods` |
-| The store holds for an offline peer, keeps the newest, delivers on return | `peer::workload` | `an_offline_listener_gets_the_held_summary_when_it_returns`, `a_newer_version_held_for_a_receiver_makes_the_older_obsolete` |
+| The store holds for an offline peer, keeps the newest (in either order), delivers on return | `peer::workload` | `an_offline_listener_gets_the_held_summary_when_it_returns`, `a_newer_version_held_for_a_receiver_makes_the_older_obsolete`, `the_store_keeps_the_newest_held_envelope_in_either_order` |
 
 ## End to end (three real nodes on loopback, `tests/direct.rs`)
 
@@ -51,4 +52,5 @@ reachable. It runs on `SimLinks` today; role 1's TCP link is added with one line
 
 Each run's numbers are recomputed from its raw data. The run is flagged if: the replicas diverged, a
 request has two taken plans, an incident view saw two contents at one version, a summary was not
-delivered to a peer it was sent to, or a crashed client's retry got no plan.
+delivered to a peer it was sent to, or a crashed client's retry got no plan. A delivery ratio that
+could not be measured (no incident left in any view at the end) is marked NOTE rather than passed.

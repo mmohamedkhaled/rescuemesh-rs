@@ -70,7 +70,10 @@ def main():
             mc = [S.ci(S.col(scale[l], metric)) for l in labels]
             ax[0].errorbar(n, [m for m, _ in mc], yerr=[0 if c != c else c for _, c in mc], marker="o", color=colour, label=name, capsize=3)
         ax[0].set_xlabel("peers", color=INK)
-        ax[0].set_ylabel("ms", color=INK)
+        # The P2P p99 (seconds: resends to peers coming back from offline) and the cloud's p99 (tens of
+        # ms) on one axis: log scale.
+        ax[0].set_yscale("log")
+        ax[0].set_ylabel("ms (log scale)", color=INK)
         ax[0].legend(frameon=False, fontsize=8)
         mc = [S.ci(S.col(scale[l], "cpu_cores")) for l in labels]
         ax[1].errorbar(n, [m for m, _ in mc], yerr=[0 if c != c else c for _, c in mc], marker="o", color=A, capsize=3)

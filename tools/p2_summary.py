@@ -158,13 +158,14 @@ def main():
     checks = os.path.join(out, "checks.txt")
     if os.path.exists(checks):
         text = open(checks).read()
-        ok = sum(1 for l in text.splitlines() if l.startswith("  OK"))
+        ok = sum(1 for l in text.splitlines() if l.startswith("  OK") and "+NOTE" not in l)
         diff = sum(1 for l in text.splitlines() if l.startswith("  DIFF"))
         found = text.count("finding:")
+        noted = text.count("note:")
         print(f"## Checks against the raw data\n\n{ok} runs OK, {diff} with a number the raw data does not give, "
-              f"{found} findings (see checks.txt).\n")
+              f"{found} findings, {noted} numbers not measured (see checks.txt).\n")
         for l in text.splitlines():
-            if "finding:" in l or "diff:" in l:
+            if "finding:" in l or "diff:" in l or "note:" in l:
                 print(f"- {l.strip()}")
 
 

@@ -17,7 +17,9 @@ For each run:
      sent to holds it (delivery_ratio 1), every crashed client's retry got a plan.
 
 A DIFF means rm-load reported a number its raw data does not give; a FINDING means the system broke
-a rule during the run. Both are kept in the output; neither is retried away.
+a rule during the run; a NOTE means a number could not be measured (the delivery ratio of a run whose
+peers reported, but whose views were empty when the run ended: the fake network's thread fell behind
+and every incident expired first, design log D155). All are kept in the output; none is retried away.
 """
 import csv
 import glob
@@ -90,13 +92,16 @@ def check_peers(run_dir, s):
     if not close(p["duplicate_rate"], p["duplicates"] / max(p["news"] + p["duplicates"], 1)):
         diffs.append("duplicate_rate does not follow from duplicates/news")
     findings = []
+    notes = []
+    if mine["reports"] and "sent_to" in p and p["sent_to"] == 0:
+        notes.append("delivery not measured: no incident left in any view when the run ended")
     if p["view_conflicts"]:
         findings.append(f"{p['view_conflicts']} incident-view conflicts")
     if p.get("sent_to") and p["delivered_to"] < p["sent_to"]:
         findings.append(f"delivered to {p['delivered_to']} of {p['sent_to']}")
     if mine["crash_retries_failed"]:
         findings.append(f"{mine['crash_retries_failed']} crashed clients' retries got no plan")
-    return diffs, findings, mine
+    return diffs, findings, mine, notes
 
 
 def check(run_dir):
@@ -110,9 +115,10 @@ def check(run_dir):
         findings.append(f"{s['accept_conflicts']} requests with two taken plans")
     peers = check_peers(run_dir, s)
     diffs = []
+    notes = []
     detail = "no peers"
     if peers is not None:
-        d, f, mine = peers
+        d, f, mine, notes = peers
         diffs += d
         findings += f
         p = s["peers"]
@@ -123,8 +129,11 @@ def check(run_dir):
     verdict = "OK  " if phase1_ok and not diffs else "DIFF"
     if findings:
         verdict = verdict.strip() + "+FINDING"
-    print(f"  {verdict} {run_dir}: {detail}" + ("".join(f"\n      diff: {x}" for x in diffs)) + ("".join(f"\n      finding: {x}" for x in findings)))
-    return phase1_ok and not diffs, findings
+    if notes:
+        verdict = verdict.strip() + "+NOTE"
+    print(f"  {verdict} {run_dir}: {detail}" + ("".join(f"\n      diff: {x}" for x in diffs)) + ("".join(f"\n      finding: {x}" for x in findings))
+          + ("".join(f"\n      note: {x}" for x in notes)))
+    return phase1_ok and not diffs, findings, notes
 
 
 def main():
@@ -139,7 +148,8 @@ def main():
     results = [check(d) for d in dirs]
     wrong = sum(1 for r in results if not r[0])
     found = sum(1 for r in results if r[1])
-    print(f"\n{len(results)} runs checked: {wrong} with a number its raw data does not give, {found} with a finding")
+    noted = sum(1 for r in results if r[2])
+    print(f"\n{len(results)} runs checked: {wrong} with a number its raw data does not give, {found} with a finding, {noted} with a number not measured")
     sys.exit(1 if wrong else 0)
 
 

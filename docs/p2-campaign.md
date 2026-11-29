@@ -23,8 +23,10 @@ NODES=pc28:7001,pc29:7001,pc30:7001 CLAIMS_ADVERTISE=<this PC>:7400 CLAIMS_LISTE
 |---|---|---|
 | `RUNS` | 5 | repetitions of every experiment, alternated run by run |
 | `DURATION`, `WARMUP` | 20, 3 | measured seconds, and seconds left out before them |
-| `USERS` | 16 | Phase 1 users (closed loop, no think time) |
+| `USERS` | 16 | Phase 1 users |
+| `THINK_MS` | 50 | the users' think time: a fixed Phase 1 load below saturation (about 270 req/s on one machine); 0 makes them a saturating closed loop (campaign 1) |
 | `PEERS` | 1000 | peers in `phase2`, `failover-p2` and `stress` |
+| `PEER_THINK_MS` | 5000 | a peer's mean time between operations (1,000 peers report about 130 incidents/s); `stress` uses 300 |
 | `SCALE` | 100,500,1000,2000 | peers in the `scale` experiment |
 | `RESOURCE_CLIENTS` | 2000 | resource clients behind one listener |
 | `CRASH` | 0.02 | share of the peers' reports whose client crashes before `Take` (phase2, scale) |
@@ -37,7 +39,7 @@ What it writes, in `OUT`:
 - `<experiment>/<label>_r<n>/`: one run (`requests.csv`, `peers.csv`, `summary.json`, `timeline.csv`,
   `injections.csv`, `nodes_after.json`), and `<experiment>/runs.csv`, one line per run;
 - `checks.txt`: `tools/p2_check.py` on each run as it ends: `OK`, `DIFF` (a number its raw data does not
-  give) or `+FINDING` (a rule broken during the run);
+  give), `+FINDING` (a rule broken during the run) or `+NOTE` (a number that could not be measured);
 - `report.md` (`tools/p2_summary.py`) and `figures/` (`tools/p2_figures.py`).
 
 ## The experiments
@@ -49,7 +51,7 @@ What it writes, in `OUT`:
 | phase2 | `phase2-noreport` | the users, and `PEERS` peers without reports (claims, moves, offline periods) | Phase 1 with only the Phase 2 control traffic: subscriptions, row changes, `changes_since`, direct claims |
 | failover | `failover-p1`, `failover-p2` | a worker silenced for 5 s a third into the window, without and with peers | failover and recovery with Phase 2 traffic |
 | scale | `peers<N>` | the users and N peers | how Phase 1, the peers' reports and P2P change with N |
-| stress | `stress` | twice the users, `PEERS` peers, 10% crashes before `Take`, 5% P2P loss, 30% of peers' operations offline periods | everything at once |
+| stress | `stress` | twice the users with no think time, `PEERS` peers every 300 ms, 10% crashes before `Take`, 5% P2P loss, 30% of peers' operations offline periods | everything at once, past saturation |
 
 The comparison is decided before the runs: with Phase 2 traffic, Phase 1 is "not worse" for a metric
 if its mean is within 10% of the mean without, or the two 95% intervals overlap, or it is better.

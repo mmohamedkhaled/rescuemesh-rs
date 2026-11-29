@@ -2717,6 +2717,37 @@ client crashing before `Take`, the abort accepted and the items released, the la
 every server, and the retry's new plan; then a stress run with crashes, P2P loss and a silenced worker,
 checked against its raw data. Scenarios 1-5 run what exists today and are marked for their owners.
 
+### D155. The Phase 2 measurements on one machine (student 6, 2026-11-29)
+**What was run.**
+- **Two local campaigns** (`tools/p2_campaign.sh`), each 50 runs of 20 s, each run checked against its
+  raw data, plus a Phase 1 run at equal load. Everything ran on one shared Linux machine (32 cores, load
+  average 30-40 from other jobs). Tables, method and evidence: `docs/p2-measurements.md`.
+- **Campaign 1** saturated the cloud: 16 users with no think time, and peers acting every 0.5 s. It led
+  to D157.
+- **Campaign 2** keeps Phase 1 below saturation (16 users with a 50 ms think time, about 270 req/s)
+  and gives the peers a realistic rate (5 s).
+
+**Results (campaign 2, mean ± 95% half-width over 5 runs).**
+- **Phase 2's control traffic does not make Phase 1 worse.** 1,000 peers subscribing, moving, going
+  offline and back with `changes_since`, and claiming: throughput 272 → 271 req/s, p50 6.9 → 7.2 ms,
+  p99 22 → 24 ms. All within the rule set beforehand.
+- **The peers' reports are cloud load like any other.** At +127 req/s the users' p99 rises to 64 ms,
+  and Phase 1 alone at the same total load has 55 ± 3 ms: the intervals overlap.
+- **Failover is not worse.** With a worker silenced for 5 s, the longest gap stays 32 ms and recovery
+  tens of milliseconds.
+- **Scale, 100 to 2,000 peers:** every peer a summary was sent to held it (delivery 1.0000), and the
+  users' p99 and the servers' CPU grew with the peers' reports.
+- **Presumed abort:** every client that crashed before `Take` got a new plan on its retry, about 4 s
+  later (its own retry wait), and no `Take` was refused in any run, stress included. Campaign 1, before
+  D157's fix, had up to 178 refused per stress run.
+
+**Limits.**
+- One shared machine.
+- P2P on the fake network, with stand-ins for dissemination and the pending store.
+- Under stress the fake network's single thread falls behind, and 4 of 5 stress runs could not measure
+  their delivery ratio (marked NOTE by the check, which now flags such a run instead of passing 0/0).
+- The lab PCs and role 1's TCP link are still to do.
+
 ### D156. `ipc-rpc-tests` merged, and `main` brought under the Phase 2 branch (student 6, 2026-11-28)
 `ipc-rpc-tests` was already merged into `main` (`b91048c`). `p2-directory` (with student 1's contract
 and `SimLinks`) was 16 commits behind it; `main` was merged into `p2-integration`. One conflict, in

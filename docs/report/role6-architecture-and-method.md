@@ -59,10 +59,11 @@ state machine, nothing revealed before it is on disk, and every replicated comma
 
 ## 3. The experimental method
 
-**The workload.** The Phase 1 users are a closed loop with no think time: each user sends a request,
-waits for the answer and sends the next, so the offered load rises until the cloud saturates. In
-directory mode, 2,000 resource clients each own one resource, spread over the 256 zones. The Phase 2
-peers (D152) each pick an operation by weight, with an exponential think time (500 ms mean):
+**The workload.** The Phase 1 users send a request, wait for the answer, think 50 ms (exponential)
+and send the next, so Phase 1 offers a fixed load below saturation (about 270 req/s on one machine;
+the first campaign used no think time, which saturates the cloud, D155, D157). In directory mode,
+2,000 resource clients each own one resource, spread over the 256 zones. The Phase 2 peers (D152) each
+pick an operation by weight, with an exponential think time (5 s mean; 300 ms in `stress`):
 
 - **report** an incident through the cloud, and tell the zone over P2P; 2% of reports crash before
   `Take` and retry 4 s later;
