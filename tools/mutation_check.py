@@ -313,6 +313,9 @@ P2_INTEGRATION = [
     ("src/peer/workload.rs", "            if !newer_or_same(&env, old) {", "            if false {", "the_store_keeps_the_newest_held_envelope_in_either_order", ["--lib"]),
     ("src/peer/workload.rs", "        if back {\n            self.resend_held(Some(id));", "        if false {\n            self.resend_held(Some(id));", "an_offline_listener_gets_the_held_summary_when_it_returns", ["--lib"]),
     ("src/peer/workload.rs", "                    self.hold(env);", "                    let _ = env;", "every_zone_converges_under_loss_and_offline_periods", ["--lib"]),
+    # Integration (D159): a stopped peer's unfinished sends are kept; held updates reach the view as held.
+    ("src/peer/workload.rs", "                self.held_out.remove(&(env.to, env.id));\n                self.hold(env);", "                self.held_out.remove(&(env.to, env.id));\n                let _ = env;", "a_peer_that_stops_keeps_its_unfinished_sends_for_later", ["--lib"]),
+    ("src/peer/state.rs", "let source = if update.from == 0 { Source::Cloud } else { Source::Held };", "let source = Source::Cloud;", "an_offline_clients_returning_updates_go_into_the_view", ["--lib"]),
 ]
 MUT += P2_INTEGRATION
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
