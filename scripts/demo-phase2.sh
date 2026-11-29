@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Phase 2 demonstration (design log D154): one scenario per student, in directory mode. Each
-# scenario prints what to look for. This is the frame: scenario 6 is complete; each of the other
+# scenario prints what to look for. This is the frame: scenarios 4 and 6 are complete; each of the other
 # students replaces the body of their own function (keep its name, its number and the `say` line) and
 # says "what to look for" in the same way. Until then each runs what exists today, labelled as such.
 #
@@ -82,13 +82,28 @@ scenario3() {
 }
 
 # ---------------------------------------------------------------------------------------------------
-# 4. A conflicting claim (student 4). Replace with two peers claiming one item offline, the Reconciling
-#    state on all three servers (rm-ctl), and its resolution.
+# 4. A conflicting claim (student 4, D130-D139): two peers claim one pump while offline and both act on
+#    it; the pump and both incidents are Reconciling on all three servers until the loser withdraws.
+#    Then the same for a response task, which the shared log decides. CONFLICT_PAUSE_MS (default PAUSE
+#    seconds) holds the Reconciling state on screen; run `rm-ctl reconciling` elsewhere meanwhile.
 # ---------------------------------------------------------------------------------------------------
 scenario4() {
-  say "4. A conflicting claim (student 4) - for now the Phase 1 example of two claimers"
-  cargo run --release --quiet --example conflicting_claims 2>&1 | tail -12
-  look "one item, two claimers: the owner grants one and refuses the other (D78)."
+  local net=() hold=${CONFLICT_PAUSE_MS:-$((PAUSE * 1000))}
+  [[ -n "${CLAIMS_LISTEN:-}" ]] && net+=(--listen "$CLAIMS_LISTEN")
+  [[ -n "${CLAIMS_ADVERTISE:-}" ]] && net+=(--advertise "$CLAIMS_ADVERTISE")
+  say "4a. A conflicting claim on a resource (student 4): two peers claim one pump offline, both act"
+  "$BIN/rm-conflict" --nodes "$NODES" --pause-ms "$hold" "${net[@]+"${net[@]}"}"
+  look "step 3: both claims labelled speculative; step 4: the first to reach the owner is Confirmed;"
+  look "step 5: the second lost after acting (Undo), and the pump and both incidents are Reconciling on all three"
+  look "servers; step 6: after its withdrawal nothing is Reconciling, and the owner counts one contest closed."
+  ctl reconciling || true
+  look "each server's view of the Reconciling state, and whether they AGREE."
+  pause
+  say "4b. A conflicting claim on a response task (student 4): decided by the shared log"
+  "$BIN/rm-conflict" --nodes "$NODES" --task --pause-ms "$hold"
+  look "an online claim Granted; a second, not acted on, Refused; a third, acted on offline, Contested: the task"
+  look "and its incident Reconciling on all three servers until that volunteer withdraws (Released)."
+  ctl reconciling || true
 }
 
 # ---------------------------------------------------------------------------------------------------

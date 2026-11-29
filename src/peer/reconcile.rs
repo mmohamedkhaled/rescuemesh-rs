@@ -186,6 +186,23 @@ impl Reconciler {
         }
     }
 
+    /// Whether `act` would accept `item` now, without acting: so that the local log can write the action
+    /// to disk first, and act only once it is there (`claim_log::OfflineClaims::act`).
+    pub fn may_act(&self, item: ResourceRef) -> bool {
+        self.claims.get(&item).is_some_and(|e| e.state == SpecState::Offline && !e.sent)
+    }
+
+    /// Take back a claim from the local log after the claimer restarted (design log D139). It may have
+    /// been sent before the restart, so it counts as sent: it is not acted on from now on unless it was
+    /// already, and it goes to its owner on the next reconnect like any other.
+    pub fn restore(&mut self, claim: OfflineClaim, now_ms: u64) -> bool {
+        if self.claims.contains_key(&claim.item) || now_ms >= claim.ends_ms() {
+            return false;
+        }
+        self.claims.insert(claim.item, Entry { claim, state: SpecState::Offline, sent: true, first_send_ms: 0 });
+        true
+    }
+
     /// Student 3's hand-off on reconnect (design log D120-D129): the claims from the local log are added,
     /// and every claim made offline goes to its owner. Claims whose lease already ran out are not sent.
     pub fn on_reconnect(&mut self, claims: Vec<OfflineClaim>, now_ms: u64) -> Vec<ClaimMsg> {
@@ -666,7 +683,7 @@ mod tests {
         let mine = OfflineClaim::from_contract(&c).unwrap();
         assert_eq!(mine, OfflineClaim { item: PUMP, request: req(7), seen: (1, 5), made_ms: 100, lease_ms: 30_000, acted: true });
         assert_eq!(mine.to_contract(7), c, "what the local log writes is what it reads back");
-        let task = Contract { target: ClaimTarget::Task(req(5)), ..c.clone() };
+        let task = Contract { target: ClaimTarget::Task(crate::types::TaskRef { incident: req(5), index: 0 }), ..c.clone() };
         assert!(OfflineClaim::from_contract(&task).is_none());
 
         // On reconnect only this peer's resource claims are sent.
