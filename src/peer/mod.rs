@@ -17,12 +17,16 @@
 //! `Ack`s are written when the receiver polls, so its driver waits on `wake()` or until `next_due()`
 //! rather than sleeping a fixed time.
 //!
+//! `pending`, `offline`: updates held for an offline peer, and an offline client's local log and
+//! reconnection (student 3, D120-D129).
 //! `reconcile`: claims made offline, conflicts and their resolution (student 4, D130-D139).
 //! `state`, `workload`: the peer's incident view and the Phase 2 workload's peers (student 6, D151-D152).
 
 pub mod link;
 pub mod msg;
 pub mod net;
+pub mod offline;
+pub mod pending;
 pub mod reconcile;
 #[cfg(test)]
 mod reconcile_sim;

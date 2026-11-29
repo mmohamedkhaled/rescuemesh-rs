@@ -2143,6 +2143,224 @@ the real network, with the promises tested on it.
   12 s on `SimLinks`.
 - **Student 2:** byte counts include the 4-byte length prefix on TCP, but not on `SimLinks`.
 
+### D120. Offline clients: the problem, the options, and what was built on (2026-11-27)
+**Problem.** The project text asks for three things about clients that go offline: a peer may keep a
+best-effort pending update for an offline peer, with retention limits and a rule for obsolete updates;
+an offline client logs selected updates locally and reconciles on reconnection under a documented
+policy; speculative actions are labelled. The work plan adds the rule this role is tested on: *after
+reconnection the client holds every non-obsolete update meant for it, and nothing is shown that is
+not on disk.*
+
+**Options considered.**
+- **Where pending updates live.** (a) In the cloud: the cloud would carry peer payload, which the
+  project text forbids while peers are reachable. (b) With the sender only. (c) With any peer that
+  could not deliver, handed over when the recipient asks. (c) is chosen; (b) is its common case.
+- **Who starts the hand-over.** (a) Holders push when the recipient's row comes back in their
+  subscription. (b) The recipient collects. (b) is chosen: the recipient knows when it is ready (its
+  log is open, it is registered), and it can measure when collection ended.
+- **How a returning client learns what the cloud changed.** Only `changes_since` (D142, built by
+  student 5) gives "everything after index N"; reading the whole incident table grows with the table.
+- **How the log is written.** A sync per action is simple and makes the rule "nothing shown before it
+  is on disk" true by construction; where many records arrive at once (a holder's answer, a
+  `changes_since` answer) they are written with one sync per batch.
+
+**What was missing on 2026-11-27, and the stand-ins.** The work plan's contract (`peer::msg`,
+`PeerLink`, due Nov 19) and `SimLinks` (due Nov 20) were not on any branch, and neither were student
+4's `reconcile` and student 6's incident view. So that this role does not wait:
+- `pending::Held` is a trait: the store works for any update that has a key, a version, an expiry,
+  a size and a priority. `offline::PeerUpdate` implements it until the contract's types do.
+- `pending::net` is a three-message TCP service (hold, collect, ack) on the existing frame format. It
+  goes when `PeerLink` is merged; the store does not change.
+- The reconnection is a state machine without I/O (`OfflineClient`). Its unit and randomized tests
+  drive it on a fake network written in the test itself; `SimLinks` can replace that later.
+- Student 4's `on_reconnect` is the `Reconciler` trait (stub `AcceptAll`); student 6's
+  `IncidentView::apply` is `IncidentSink` (stub `AllNew`); student 2's dissemination of a logged
+  acknowledgement is `Outbox` (stub `KeepOutbox`).
+- `changes_since` and `ClientHost::disconnect/reconnect` exist only on `p2-directory`, which the
+  milestones had merged on Nov 18 but was not. `p2-offline` merged `p2-directory` (one conflict in
+  `src/node.rs`: both sides had added a module line).
+
+### D121. Held updates: retention limits and the obsolete rule (2026-11-27)
+**Decision.** `peer::pending::PendingStore` keeps, per recipient, at most one update per key (an
+incident's summary, or one peer's acknowledgement of an incident):
+- **Obsolete.** A newer version replaces the held one (*superseded*). An equal version is a
+  duplicate and an older one is stale; both are refused. An update whose incident's TTL has ended
+  is refused when offered and dropped when held (*ttl ended*); none is ever handed out after its TTL.
+- **Retention.** At most 256 updates and 64 KiB per recipient, 4 MiB in all, two minutes each.
+  Past a count or byte limit the lowest-priority update goes first (a summary has its incident's
+  severity, 1-5; an acknowledgement 0), and among equals the oldest (*evicted*). Past two minutes an
+  update is dropped (*aged*).
+- **Hand-over in two steps.** `collect` returns the held updates with sequence numbers and keeps
+  them; `ack(epoch, upto)` removes them after the recipient has them on disk. A lost answer is
+  collected again; the recipient drops the duplicate by version. Sequence numbers only grow and a
+  replacement gets a new one, so an ack never removes an update that arrived after its collect. The
+  epoch changes when a holder restarts, so an old ack cannot remove a new store's updates.
+- **Counted.** Every kept update ends in exactly one of delivered, superseded, ttl ended, aged,
+  evicted, or still held; the tests check the sum.
+
+**Why these numbers.** The store is best effort and the cloud is the backstop for everything it
+knows (D124), so the limits only need to cover a typical absence cheaply. Two minutes is twenty
+directory expiries (6 s): after that the client is better served by `changes_since`, which returns
+the newest version in one read. 256 per peer covers two minutes of a zone at more than two new
+incidents a second. An encoded summary is 72 bytes, 209 with a plan of three resources, and an
+acknowledgement 80 (`an_update_fits_the_default_retention`), so 64 KiB holds the 256 even when every
+one carries its plan. 4 MiB bounds a holder that keeps updates for many peers. All are fields of `Retention`, and
+`rm-offbench --per-peer --max-age-ms` measures other values (D126).
+
+**Limit.** A holder keeps its store in memory: a holder that restarts loses what it held. Peer-only
+updates (never sent to the cloud) are then lost; cloud-known ones come back through `changes_since`.
+
+### D122. The local log: written before shown (2026-11-27)
+**Decision.** `peer::offline::OfflineLog` is an append-only file (`offline.log`) of records, in the
+same framing as the Paxos log (length, checksum, bincode body), after an 8-byte magic. Its records:
+an action and its settlement, an update received, the `upto` of `changes_since`, going offline and
+coming back, and a `Base` written by compaction.
+- **Sync, then show.** A write appends and syncs (`fsync`), and only then changes the in-memory
+  state. That state *is* what the client shows, so nothing can be shown that is not on disk.
+- **A failed sync fences the log.** After a failed sync nobody knows what reached the disk, so the
+  log takes no more writes (as the resource owner's store does, D82). A restart reads what is there.
+- **A torn tail** (a crash during a write) is cut on open; any other damage refuses to open.
+- **Compaction** rewrites the file atomically once it holds 4,096 records and four times what still
+  matters: unsettled actions, the newest update per key, and a `Base` with the sequence counter, the
+  `upto` and the offline time. The counter makes the request IDs of reports, so it never goes back.
+- **One process per log.** `offline.lock` is locked exclusively on open.
+
+**Alternatives.** A sync per record without batching costs one fsync per update during catch-up;
+batching per answer keeps it to a handful per reconnection. A database (sled, SQLite) would hide the
+write-before-show rule inside a library; the project text asks that such mechanisms be the team's own.
+
+### D123. The consistency model for changes made offline (2026-11-27)
+**What an offline client may do**, and nothing else:
+- **Report an incident.** The report gets its request ID when it is logged, from a client ID used
+  only for this client's reports and the log's counter. Sending it again on reconnection, or twice
+  after a crash, is the same request: the cloud's duplicate detection keeps one incident.
+- **Acknowledge an incident** it knows, at the version it saw.
+- **Claim a resource**, carrying the owner's row version it saw. The claim is not decided here: on
+  reconnection it goes to student 4's reconciliation, which grants it, refuses it, or puts the item in
+  the visible `Reconciling` state.
+
+**Labels.** Each such action is *speculative* until it is settled (`Confirmed`, `Delivered`, a claim
+outcome, or `Obsolete`), and the client lists it as such. An update with version 0 is a peer's
+speculative summary that the cloud has not confirmed, and is labelled the same way.
+
+**Versions.** An update's version is the shared-log index where its incident last changed
+(`changed_at`, D142, D145), so the cloud's copy and peers' copies compare directly: the higher one
+wins, an equal one is a duplicate. A speculative summary (0) never replaces a confirmed one.
+
+**What it guarantees.** After reconnection the client holds, for every incident in its zones that
+changed up to the `upto` it read, a version at least as new as the cloud's; and every update a
+reachable holder still kept, unless it became obsolete. It does *not* guarantee peer-only updates
+that a holder dropped (a limit, a restart) or that only an unreachable holder kept: those are best
+effort, as the project text allows.
+
+**What it does not do.** An offline client never changes state another party owns: it cannot change
+another reporter's incident, grant a resource, or decide a conflict. That keeps the model simple to
+state, and makes every offline action either idempotent (reports, acknowledgements) or explicitly
+reconciled (claims).
+
+### D124. Reconnection: the order, the timeouts, and the cloud as the backstop (2026-11-27)
+**Decision.** `OfflineClient` reconnects in the order the work plan gives, as a state machine that
+takes time and events and returns what to do (`Out`):
+1. **Register** again (`Registrar`; for a hosted client, `ClientHost::reconnect`, then wait until a
+   majority of servers list the row). Asked again every 500 ms until it succeeds.
+2. **Collect** from every holder at once. A holder with no answer after 3 s is given up for this
+   reconnection; a late answer is still written, shown and acknowledged.
+3. **`changes_since`** from the saved `upto`. The updates and the new `upto` are written in one sync
+   (`upto` last, so a torn write only makes the next read start earlier). Only the answer to the read
+   from the saved `upto` counts. Asked again every 500 ms until answered.
+4. **Send** the logged reports (to the cloud, the same request ID every time) and acknowledgements (to
+   dissemination). Resent every 500 ms; what is not settled after 15 s stays logged for next time.
+   Actions whose incident's TTL has ended are not sent (`Obsolete`).
+5. **Hand the claims** to reconciliation, once.
+
+**Why this order.** Steps 2 and 3 put everything the client missed on disk before its own
+speculative actions go out, so a claim is decided with the newest state the client can know, and an
+acknowledgement refers to a version the client has. Collecting before reading the cloud lets a
+holder's newer peer copy and the cloud's copy meet in one place, where the higher version wins.
+
+**Delivery.** Holders hand over at least once (until acknowledged); the client applies at most once
+(by version). A client that crashes during reconnection opens its log and starts again from step 1;
+the tests check that nothing shown before the crash is lost and nothing is shown twice.
+
+**The backstop.** A held update can be dropped (limits, age, a restart, an unreachable holder). For
+anything the cloud knows, `changes_since` brings the newest version anyway. What the client can miss
+is only what never reached the cloud.
+
+**Limit.** `changes_since` takes the first server's answer, which is complete up to that server's
+log (D142); in directory mode outcomes reach the log in the background, up to a second or two late
+(D90). A reconnection therefore holds every change up to the `upto` it read, not necessarily the last
+second's; the next read from that `upto` brings the rest.
+
+### D125. Offline clients: the tests (2026-11-27)
+- `peer::pending::tests`, nine tests: versions and duplicates, TTL, age, the per-peer and total limits
+  and the eviction order, collect and ack, the epoch, a randomized test (60 seeds of 800 random
+  operations under tight limits: the limits always hold, every kept update is counted once, the held
+  version is the newest kept), and the TCP stand-in with a cut holder.
+- `peer::offline::tests`, fourteen tests: a restart, a torn tail at every byte, a failed sync
+  (nothing shown, the log fenced), compaction and the request-ID counter, versions and expiry, the
+  file lock and a compaction on a real file, the encoded sizes behind the retention limits; the five steps in order with every timing in the report,
+  a holder given up and its late answer, obsolete actions, a stale `changes_since` answer, actions
+  not settled in time, a crash during reconnection.
+- **The randomized test of the rule** (`after_reconnecting_under_loss_and_crashes_...`): 150 seeds.
+  Each has 1-3 holders with random tight limits (one sometimes cut off for the whole reconnection), up
+  to 60 s offline while the cloud changes and peers leave summaries, speculative summaries and
+  acknowledgements, and the client logs reports, acknowledgements and claims (some becoming
+  obsolete); then a reconnection over a network with up to 30% loss, 15% duplicates and 400 ms delay,
+  with up to three client crashes. Checked: every alive cloud incident is held at least at the
+  cloud's version; every update a reachable holder kept and did not drop is held; every `Show` is on
+  disk at that moment and survives every crash; nothing is shown twice in one life; every ack a holder
+  gets names updates already on disk; every report is in the cloud once or obsolete; every claim
+  reached reconciliation; the holders' counters add up.
+- `tests/offline.rs`, two tests on three real nodes in directory mode: the offline-peer demo
+  scenario (expired from the directory, twenty incidents reported meanwhile, a holder with a
+  superseded copy, an ack, a speculative peer-only summary and an obsolete one, a report, an ack and a
+  claim logged offline; then every step checked, and a restart reads back exactly what is shown); and
+  the faults (an unreachable holder whose update still arrives through `changes_since`, a server
+  silent during the absence, a crash after the report reached the cloud: one incident, not two).
+- 22 mutation-check entries, `python tools/mutation_check.py --group p2-offline`.
+
+### D126. Offline clients: the measurements (2026-11-27)
+`rm-offbench` (run by `tools/p2_offline_measure.sh`) measures reconciliation delay (the start of a
+reconnection to the end of step 5) against time offline, and what the holder kept, delivered and
+dropped. In each run 20 peers in 4 zones go offline together; the cloud gets 10 incidents a second in
+their zones (one in ten with a TTL of half the time away); a holder keeps a summary of each incident
+for each offline peer of its zone, and the newer version when the incident changes; each peer logs a
+report, an acknowledgement and a claim; then all 20 reconnect at once. Five runs per point; one run
+is one sample (the 20 peers share a holder and a cloud).
+
+**First results, one machine** (2026-11-27, WSL2 Ubuntu 22.04, 8 logical CPUs, 7 GB; the three
+nodes, the holder and the 20 peers in one process, every log with `fsync` on one virtual disk; the
+code of `a676bdb`-`2329e10` plus the benchmark). Raw data: `docs/offline-measurements/`.
+
+| Offline | Reconcile, mean of run means (95% CI) | p50 | p95 | Held per peer | Delivered | Superseded / TTL ended / aged / evicted | Missed |
+|---|---|---|---|---|---|---|---|
+| 1 s | 130 ms (±31) | 128 ms | 194 ms | 1.2 | 120 | 0 / 0 / 0 / 0 | 0 |
+| 5 s | 136 ms (±15) | 134 ms | 182 ms | 11.2 | 1,040 | 0 / 85 / 0 / 0 | 0 |
+| 10 s | 510 ms (±1,026) | 158 ms | 2,024 ms | 42.0 | 4,065 | 5 / 135 / 0 / 0 | 0 |
+| 20 s | 185 ms (±55) | 186 ms | 266 ms | 95.3 | 9,245 | 5 / 280 / 0 / 0 | 0 |
+| 40 s | 347 ms (±346) | 216 ms | 858 ms | 192.0 | 18,425 | 285 / 490 / 0 / 0 | 0 |
+
+Mean time per step (ms): register 2-11, collect 5-98, `changes_since` 17-244, send 86-163, claims
+12-22. The send step is the largest at short absences: it is a full incident request, planned by the
+cloud, for the peer's logged report.
+
+**Reading.**
+- **No update was missed** in 500 reconnections: every incident a peer should hold (changed at or
+  before the `upto` it read, still alive) was on its disk. Every TTL-ended update was dropped at the
+  holder, none delivered.
+- **The median grows slowly with time offline** (128 ms at 1 s, 216 ms at 40 s) as the held updates
+  per peer grow from 1 to 192; the work per reconnection is bounded by the retention limits, not by
+  the time away. No update was aged or evicted at these rates: the limits were not reached.
+- **The 10 s and 40 s intervals are wide because of single runs.** In run 4 of the 10 s point every
+  one of the 20 peers lost about 1 s at the same moment, in its collect or its `changes_since` step
+  (one 1.9 s). A pause that hits every peer at once, at whichever step it was in, points to the
+  machine rather than the policy: here everything shares one process and one virtual disk. Run 0 of
+  the 40 s point is slower throughout (812 ms mean), most likely for the same kind of reason; neither
+  was investigated further. These runs are kept, not removed.
+- **Still to do:** the same sweep on the lab PCs (`NODES=... tools/p2_offline_measure.sh`), where the
+  nodes, the holder and the peers are on different machines and disks, before the numbers go into the
+  report as the system's.
+
 ### D130. Claims when someone is offline: the problem, the options, and a proposal (2026-11-24) - option B chosen by the user
 **The problem.** Today a claim is safe because one place decides it: the resource's owner (D78, D89,
 D93). That only works while the claimer can reach the owner. Phase 2 adds three cases that nothing

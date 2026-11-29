@@ -242,6 +242,36 @@ P2_PEER = [
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER
+# Student 3's work in Phase 2 (design log D120-D126): `python tools/mutation_check.py --group p2-offline`
+P2_OFFLINE = [
+    # Held updates (peer/pending.rs, D121).
+    ("src/peer/pending.rs", "            if update.version() < have {", "            if false {", "a_newer_version_replaces_the_held_one", ["--lib"]),
+    ("src/peer/pending.rs", "        if update.expires_ms() <= now_ms {\n            self.stats.refused_obsolete += 1;", "        if false {\n            self.stats.refused_obsolete += 1;", "an_update_whose_ttl_ended", ["--lib"]),
+    ("src/peer/pending.rs", "        self.expire(now_ms);\n        match self.peers.get(&peer) {", "        match self.peers.get(&peer) {", "an_update_whose_ttl_ended", ["--lib"]),
+    ("src/peer/pending.rs", "min_by_key(|it| (it.update.priority(), it.seq))", "max_by_key(|it| (it.update.priority(), it.seq))", "the_per_peer_limits_evict", ["--lib"]),
+    ("src/peer/pending.rs", "        if epoch != self.epoch {\n            return 0;\n        }", "", "an_ack_for_another_epoch", ["--lib"]),
+    ("src/peer/pending.rs", "p.by_seq.range(..=upto)", "p.by_seq.range(..)", "collect_keeps_and_ack_removes", ["--lib"]),
+    ("src/peer/pending.rs", "held.saturating_add(self.cfg.max_age_ms) > now_ms", "held.saturating_add(self.cfg.max_age_ms * 10) > now_ms", "updates_held_too_long", ["--lib"]),
+    # The log on disk (peer/offline.rs, D122).
+    ("src/peer/offline.rs", "            return Err(e);\n        }\n        for r in recs {\n            self.apply(r);\n        }", "            for r in recs {\n                self.apply(r);\n            }\n            return Err(e);\n        }\n        for r in recs {\n            self.apply(r);\n        }", "nothing_is_shown_when_a_write_fails", ["--lib"]),
+    ("src/peer/offline.rs", "        if let Some(e) = &self.failed {\n            return Err(io::Error::other(e.clone()));\n        }\n        let mut buf", "        let mut buf", "nothing_is_shown_when_a_write_fails", ["--lib"]),
+    ("src/peer/offline.rs", "            log.store.truncate((MAGIC.len() + valid) as u64)?;", "", "a_torn_tail_at_any_byte", ["--lib"]),
+    ("src/peer/offline.rs", "if self.updates.get(&k).is_some_and(|have| u.version <= have.version) {", "if self.updates.get(&k).is_some_and(|have| u.version < have.version) {", "a_newer_version_wins", ["--lib"]),
+    ("src/peer/offline.rs", "if self.updates.get(&k).is_some_and(|have| u.version <= have.version) {", "if self.updates.get(&k).is_some_and(|have| u.version < have.version) {", "after_reconnecting_under_loss", ["--lib"]),
+    ("src/peer/offline.rs", "            if u.expires_ms() <= now_ms {\n                continue;\n            }", "", "a_newer_version_wins", ["--lib"]),
+    ("src/peer/offline.rs", "Record::Base { next_seq: self.next_seq,", "Record::Base { next_seq: 1,", "compaction_keeps_what_is_shown", ["--lib"]),
+    # Reconnection (peer/offline.rs, D124).
+    ("src/peer/offline.rs", "let new = self.log.receive(updates, Some(upto.max(since)), now_ms)?;", "let new = self.log.receive(updates, None, now_ms)?;", "the_reconnection_runs_its_five_steps_in_order", ["--lib"]),
+    ("src/peer/offline.rs", "|| since != self.log.upto() {", "{", "only_the_answer_to_the_read_from_the_saved_upto", ["--lib"]),
+    ("src/peer/offline.rs", "                        *h = HolderState::GaveUp;", "", "a_holder_that_never_answers", ["--lib"]),
+    ("src/peer/offline.rs", "            if ends <= now_ms {\n                obsolete.push", "            if false {\n                obsolete.push", "speculative_actions_whose_incident_expired", ["--lib"]),
+    ("src/peer/offline.rs", "Some(Out::Submit { seq, id: *id, spec: spec.clone() })", "Some(Out::Submit { seq, id: RequestId { client: id.client, seq: id.seq + seq }, spec: spec.clone() })", "a_crash_during_reconnection", ["--lib"]),
+    ("src/peer/offline.rs", "        if fresh {\n            self.log.settle(&[(seq, how)])?;\n        }", "", "reports_and_acks_not_settled_in_time", ["--lib"]),
+    # The driver on three real nodes (D125).
+    ("src/peer/offline.rs", "                Out::Show(update) => {\n                    sink.apply(&update);\n                }", "                Out::Show(_) => {}", "an_offline_peer_comes_back", ["--test", "offline"]),
+    ("src/peer/offline.rs", "let _ = hold_call::<PeerUpdate>(&addr, &HoldMsg::Ack { me, epoch, upto }, ms).await;", "let _ = (&addr, ms, epoch, upto);", "an_offline_peer_comes_back", ["--test", "offline"]),
+]
+MUT += P2_OFFLINE
 # Student 6's work in Phase 2 (design log D150-D159): `python tools/mutation_check.py --group p2-integration`
 P2_INTEGRATION = [
     # Presumed abort in the state machine (sm.rs, D150): the first of Taken and Aborted wins; an abort names
@@ -290,7 +320,7 @@ MUT += P2_INTEGRATION
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
 if sys.argv[1:2] == ["--group"]:
-    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-integration": P2_INTEGRATION}[sys.argv[2]]
+    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE, "p2-integration": P2_INTEGRATION}[sys.argv[2]]
 elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"
