@@ -196,6 +196,8 @@ pub struct PeerSummary {
     pub p2p_frames: u64,
     pub p2p_bytes: u64,
     pub p2p_lost: u64,
+    /// `p2p_lost` by reason, on links that tell them apart (TCP: a full queue, a connection down, ...).
+    pub p2p_drops: BTreeMap<String, u64>,
     /// After a quiet period at the end: of every (incident, peer its summary was sent to) pair, how many
     /// peers hold it at the version sent or later (the delivery ratio); and of every (incident, peer of
     /// its zone) pair, how many show the zone's newest version and plan (with one hop and a fanout
@@ -256,6 +258,7 @@ struct Finished {
     stats: rescuemesh::peer::workload::WorldStats,
     /// Frames and bytes on the wire, and frames lost or dropped (`Net::wire`).
     wire: (u64, u64, u64),
+    drops: BTreeMap<String, u64>,
     direct: Vec<u64>,
     held: Vec<u64>,
     agree: (u64, u64),
@@ -283,6 +286,10 @@ trait Net: PeerLink + Send + 'static {
     fn online(&mut self, peer: u64, on: bool);
     /// Frames and bytes put on the wire, and frames lost or dropped.
     fn wire(&self) -> (u64, u64, u64);
+    /// The frames lost or dropped, by reason (empty if the link does not tell them apart).
+    fn drops(&self) -> BTreeMap<String, u64> {
+        BTreeMap::new()
+    }
     /// The longest wait between two polls of the world's thread.
     fn poll_ms(&self) -> u64;
     /// Whether going offline stops the peer's process on this link (its sends end with no event).
@@ -324,6 +331,19 @@ impl Net for TcpLinks {
         let c = self.counters();
         let dropped = c.dropped_queue_full + c.dropped_down + c.dropped_no_link + c.dropped_stale_queue + c.dropped_stale_inbox + c.dropped_inbox_full + c.dropped_reply;
         (c.delivers_out + c.acks_out, c.bytes_out, dropped)
+    }
+    fn drops(&self) -> BTreeMap<String, u64> {
+        let c = self.counters();
+        let all = [
+            ("queue_full", c.dropped_queue_full),
+            ("down", c.dropped_down),
+            ("no_link", c.dropped_no_link),
+            ("stale_queue", c.dropped_stale_queue),
+            ("stale_inbox", c.dropped_stale_inbox),
+            ("inbox_full", c.dropped_inbox_full),
+            ("reply", c.dropped_reply),
+        ];
+        all.into_iter().filter(|(_, n)| *n > 0).map(|(k, n)| (k.to_string(), n)).collect()
     }
     /// `Ack`s go out when the receiver polls (D102), so it polls often.
     fn poll_ms(&self) -> u64 {
@@ -379,6 +399,7 @@ fn world_thread<L: Net>(mut w: PeerWorld<L>, rx: std::sync::mpsc::Receiver<Cmd>)
                     let _ = reply.send(Finished {
                         stats: w.stats(),
                         wire: w.link().wire(),
+                        drops: w.link().drops(),
                         direct,
                         held,
                         agree: w.agreement(),
@@ -744,7 +765,7 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
     }
     let (tx, rx) = std::sync::mpsc::channel();
     run.world.send(Cmd::Finish(tx));
-    let Finished { stats: st, wire: (frames, bytes, lost), direct, held, agree: (agree, pairs), delivery: (delivered_to, sent_to), speculative, conflicts, held_left } =
+    let Finished { stats: st, wire: (frames, bytes, lost), drops, direct, held, agree: (agree, pairs), delivery: (delivered_to, sent_to), speculative, conflicts, held_left } =
         tokio::task::spawn_blocking(move || rx.recv().expect("the P2P world's results")).await.expect("join");
     let _ = tokio::task::spawn_blocking(move || run.thread.join()).await;
     // The peers' own host (over TCP): its peers' tasks have ended, so this is the last handle.
@@ -802,6 +823,7 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
         p2p_frames: frames,
         p2p_bytes: bytes,
         p2p_lost: lost,
+        p2p_drops: drops,
         delivered_to,
         sent_to,
         delivery_ratio: delivered_to as f64 / sent_to.max(1) as f64,

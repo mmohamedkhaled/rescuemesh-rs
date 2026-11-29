@@ -87,8 +87,9 @@ only; the peers' reports are in the Phase 2 columns. After them:
 | `claims_granted`, `claims_refused` | the peers' direct claims |
 
 `summary.json` has everything above and more under `"peers"`: the operation counts, P2P latency
-through the store, zone agreement, frames and bytes on the fake network, the speculative entries and
-conflicts left in the views. `peers.csv` has one line per peer operation: `t_ms` (from the end of the
+through the store, zone agreement, frames and bytes on the link (`transport`: `sim` or `tcp`), the
+frames lost or dropped (`p2p_lost`) and, over TCP, why (`p2p_drops`: `inbox_full`, `queue_full`,
+`down`, `stale_inbox`, ...), the speculative entries and conflicts left in the views. `peers.csv` has one line per peer operation: `t_ms` (from the end of the
 warm-up), `peer`, `op` (`report`, `crash`, `crash_retry`, `claim`, `claim_refused`, `claim_none`,
 `move`, `offline`), `ok`, `latency_ms` and `attempt` (for `offline`, the incidents its `changes_since`
 read brought).
