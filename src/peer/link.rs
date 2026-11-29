@@ -1,6 +1,6 @@
 //! The receipt protocol between peers (design log D101), written once with no I/O and no clock. The
-//! fake network (`sim::SimLinks`) runs it now and the TCP link will run it later, so tests on the fake
-//! network exercise the code that runs on the real one. Every call takes `now_ms` and returns what to
+//! fake network (`sim::SimLinks`) and the TCP link (`net::TcpLinks`, D102) both run it, so tests on the
+//! fake network exercise the code that runs on the real one. Every call takes `now_ms` and returns what to
 //! put on the wire and what to report. The rules, for every peer one link serves:
 //!
 //! 1. **Send.** A send is pending under `(from, to, id)` and its `Deliver` is transmitted at once, then
@@ -86,6 +86,17 @@ pub struct Arrival {
 /// The variant tags in front of the envelope in an encoded `Frame::P2p(P2pFrame::Deliver(..))`, a
 /// `u32` each.
 const DELIVER_TAGS: usize = 8;
+
+/// Drop the events waiting for a poll that belong to `peer`'s stopped process (rule 5): a `GaveUp`
+/// from a send that gave up at once, or anything an arrival produced before the restart. Its sends end
+/// with no event (promise 6), these included. Shared by `SimLinks` and the TCP link.
+pub fn drop_events_of(events: &mut Vec<LinkEvent>, peer: PeerId) {
+    events.retain(|ev| match ev {
+        LinkEvent::Received(e) => e.to != peer,
+        LinkEvent::Delivered { from, .. } => *from != peer,
+        LinkEvent::GaveUp(e) => e.from != peer,
+    });
+}
 
 /// The length of `net::encode(&Frame::P2p(P2pFrame::Deliver(env)))`, without copying the envelope.
 pub fn deliver_len(env: &Envelope) -> usize {
