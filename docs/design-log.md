@@ -2076,6 +2076,73 @@ under a second. Each rule has a mutation-check entry (`--group p2-peer`).
 - **Students 2, 3, 4 and 6:** whether these controls cover the faults each part needs to test.
 - **Student 3:** the 6 s give-up, which decides when the pending store takes over an envelope.
 
+### D102. The TCP peer link: LinkCore over real sockets, and a wire budget for promise 1 (2026-11-28)
+**Decision.** `peer::net::TcpLinks`, the `PeerLink` between processes. It runs the receipt protocol of
+D101 unchanged and adds the sockets. The design is in
+`docs/superpowers/specs/2026-11-28-tcp-peerlink-design.md`.
+- **One listener, shared.** A peer has one address, `Row::addr`, which also takes claims (D141). The
+  link listens on a port of its own, or takes connections another listener hands it
+  (`P2pAcceptor::adopt`, `adopt_after` for one whose first frame was already read). `ClientHost`
+  will hand over any connection whose first frame is `Frame::P2p`.
+- **Connections.**
+  - The first frame for an address opens a connection to it, and later frames for that address go on
+    it.
+  - A connection with no frame either way for 30 s is closed.
+  - A failed one backs off for 200 ms, doubling up to 1.6 s, and what comes meanwhile is dropped (the
+    protocol resends it).
+  - An `Ack` comes back on the connection its `Deliver` came in on: an envelope names peers, not
+    addresses, so the receiver cannot open one back. Two processes that both send use one connection
+    each way.
+- **Never waiting.** `send` and `poll` only offer frames to bounded queues; tasks spawned through the
+  runtime handle taken at `start` do the I/O. So the link works from any thread, and a full queue
+  drops a frame instead of blocking the driver. A reader checks a frame's announced length against
+  `MAX_P2P_FRAME` before allocating, and closes a connection that sends anything but `Frame::P2p`.
+- **The wire budget.** Promise 1 needs every copy to reach the receiver's protocol within
+  `remember_ms - give_up_ms` of being sent. TCP can hold a frame on a stalled connection and deliver
+  it long after, so each place a frame can wait has a limit:
+  1. 1 s in the sender's queue;
+  2. 5 s on a connection for a `Deliver`'s `Ack`, after which the connection is aborted. Every close of
+     an outgoing connection is a reset (zero linger, and no FIN first), so the kernel throws away what
+     it holds rather than delivering it late;
+  3. 5 s in the receiver's inbox, waiting for a poll;
+  4. none in the receiver's kernel. A reset throws away only what the sender's kernel holds; the
+     receiver can still read what reached its own. So a reader never waits for room in the inbox: a
+     full inbox drops the frame (`dropped_inbox_full`). The review found a reader that waited, which
+     let a copy be `Received` twice, and `a_copy_held_back_by_a_full_inbox_is_not_received_twice`
+     now pins it.
+
+  The memory is raised from 12 s to 30 s on TCP so that the 11 s fit inside 24 s. `start` refuses
+  settings where they do not fit. One case stays outside the budget: a receiving process that is
+  frozen (suspended or stopped) with frames in its kernel buffer reads them as new when it resumes.
+  Catching it would need a sender timestamp on the wire.
+- **Time.** `poll(now_ms)` drives the protocol, as on `SimLinks`. `Ack`s are written when the receiver
+  polls, so a driver waits on `wake()` (a frame arrived) or until `next_due()`, not a fixed sleep.
+
+**Alternatives.**
+- **A second address in each row, for P2P only.** `ClientHost` would stay unchanged, but the row
+  format, its size checks and the saved-snapshot test would change for every role.
+- **Receipts at the TCP level** (a write that succeeds counts as delivered). It is wrong when a
+  connection breaks after the kernel accepts the bytes. It would also leave the TCP link with a
+  protocol different from the one tested on `SimLinks`.
+- **No wire budget, a longer memory only.** Any fixed memory is outlasted by a long enough partition
+  that holds bytes in a kernel buffer.
+
+**Why.** The demo, the latency and server-bytes measurements, and the cross-test under `rm-load` need
+the real network, with the promises tested on it.
+- The 25 tests in `tests/peer_tcp.rs` run on real sockets. They cover each promise, garbage and
+  oversized frames, a handed-over connection, restarts on the same port, a receiver that never
+  reads, and a proxy that holds bytes past the stall limit (they never arrive).
+- `delivery_invariant_holds_over_tcp_with_breaks_and_restarts` runs 5 seeds of cuts, stalls,
+  refusals and restarts, then a quiet period in which every send must arrive.
+- Each rule has a mutation-check entry (`--group p2-peer`).
+
+**Left to the team.**
+- **Student 5:** the hookup in `ClientHost`'s `serve_claims`: decode the first frame, and hand a
+  `Frame::P2p` connection to a `P2pAcceptor` given to the host. It comes with `PeerHost`.
+- **Student 6:** `rm-load` drives the link with `wake` and `next_due`. The memory is 30 s on TCP and
+  12 s on `SimLinks`.
+- **Student 2:** byte counts include the 4-byte length prefix on TCP, but not on `SimLinks`.
+
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)
 **Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server
 answers in the list-then-watch style:

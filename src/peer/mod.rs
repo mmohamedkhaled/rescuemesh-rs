@@ -11,12 +11,15 @@
 //! for ev in link.poll(now) { /* route ev to the core of ev's peer */ }
 //! ```
 //!
-//! The same cores run on the fake network (`sim::SimLinks`, virtual time) and on TCP. Both run one
-//! receipt protocol, `link::LinkCore` (D101). A link's time starts at 0 and a send counts from the last
-//! poll, so a caller on the wall clock polls once before its first send.
+//! The same cores run on the fake network (`sim::SimLinks`, virtual time) and on TCP (`net::TcpLinks`,
+//! D102). Both run one receipt protocol, `link::LinkCore` (D101). A link's time starts at 0 and a send
+//! counts from the last poll, so a caller on the wall clock polls once before its first send. On TCP,
+//! `Ack`s are written when the receiver polls, so its driver waits on `wake()` or until `next_due()`
+//! rather than sleeping a fixed time.
 
 pub mod link;
 pub mod msg;
+pub mod net;
 pub mod sim;
 pub mod state;
 pub mod workload;
@@ -42,7 +45,7 @@ pub enum LinkEvent {
 }
 
 /// The network between peers, as a core's driver loop sees it. Implemented by `SimLinks` (the fake
-/// network) and by the TCP link.
+/// network) and by `TcpLinks` (the TCP link).
 ///
 /// The promises every `PeerLink` keeps:
 ///
