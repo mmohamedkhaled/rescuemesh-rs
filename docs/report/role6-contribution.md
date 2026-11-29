@@ -2,8 +2,7 @@
 
 The name goes in the report itself, not in this repository (`docs/phase2-work-distribution.md`, "Rules
 for everyone"). Everything below is on branch `p2-integration`, which starts from `p2-directory`; the
-commits are its history after `bdeda12`. The work was done with an AI coding assistant, and each commit
-carries its `Co-Authored-By` line.
+commits are its history after `bdeda12`. The work was done with an AI coding assistant.
 
 ## What this role wrote
 
