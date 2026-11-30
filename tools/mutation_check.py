@@ -262,6 +262,11 @@ P2_PEER = [
     ("src/net.rs", "    stats.add_out(bytes.len() + 4);\n    bytes", "    bytes", "a_server_counts_frames_to_other_servers", ["--lib"]),
     ("src/directory/net.rs", "    stats.add_out(bytes.len() + 4);\n    write_frame(w, &bytes)", "    write_frame(w, &bytes)", "a_server_counts_claims_and_their_answers", ["--lib"]),
     ("src/directory/net.rs", "                    counts.add_in(bytes.len() + 4);\n", "", "a_server_counts_claims_and_their_answers", ["--lib"]),
+    # The bench's settings, pacing and verdict (peer/bench.rs, D104)
+    ("src/peer/bench.rs", "r.p2p_at_servers_total == 0 && grew", "true && grew", "the_verdict", ["--lib"]),
+    ("src/peer/bench.rs", "grew as f64 <= MARGIN * r.direct.p2p_bytes as f64", "true", "the_verdict", ["--lib"]),
+    ("src/peer/bench.rs", "Some((p, at)) if p == ping => {", "Some((_p, at)) if true => {", "a_late_answer_to_a_lost_ping_is_ignored", ["--lib"]),
+    ("src/peer/bench.rs", "if self.zone_base as u32 + 2 * self.pairs as u32 > ZONES as u32 {", "if false {", "refused_settings", ["--lib"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER
