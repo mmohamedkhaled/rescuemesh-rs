@@ -186,12 +186,12 @@ P2_CLAIMS = [
     # The contract's claim keeps its request, lease and acted flag (peer/reconcile.rs, D138).
     ("src/peer/reconcile.rs", ".filter_map(OfflineClaim::from_contract).collect();", ".filter_map(|c| OfflineClaim::from_contract(c).map(|o| OfflineClaim { request: RequestId { client: o.request.client, seq: now_ms }, ..o })).collect();", "a_claim_sent_again_after_a_restart_is_the_same_claim", ["--lib"]),
     ("src/peer/reconcile.rs", "lease_ms: c.lease_ms, acted: c.acted })", "lease_ms: c.lease_ms, acted: false })", "a_contract_claim_converts", ["--lib"]),
-    # The peer's claims on disk (peer/claim_log.rs, D139).
-    ("src/peer/claim_log.rs", "        self.log.mark_acted(ClaimTarget::Resource(item))?;\n        Ok(self.rec.act(item))", "        Ok(self.rec.act(item))", "after_a_restart_an_acted_claim_is_kept_and_an_unacted_one_is_never_acted_on", ["--lib"]),
-    ("src/peer/reconcile.rs", "Entry { claim, state: SpecState::Offline, sent: true, first_send_ms: 0 }", "Entry { claim, state: SpecState::Offline, sent: false, first_send_ms: 0 }", "after_a_restart_an_acted_claim_is_kept_and_an_unacted_one_is_never_acted_on", ["--lib"]),
-    ("src/peer/claim_log.rs", "if len != (bytes.len() - 24) as u64 || sum != checksum(&bytes[24..]) {", "if len != (bytes.len() - 24) as u64 {", "every_truncation_and_byte_corruption_is_refused", ["--lib"]),
-    ("src/peer/claim_log.rs", "Err(e) if e.kind() == io::ErrorKind::NotFound && !existed => Vec::new(),", "Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),", "a_missing_file_is_not_mistaken_for_no_claims", ["--lib"]),
-    ("src/peer/claim_log.rs", "if self.tasks_sent.contains(&task) || ", "if false || ", "task_claims_go_to_the_servers_and_follow_the_answers", ["--lib"]),
+    # The hand-off with student 3's offline client (peer/offline.rs, peer/reconcile.rs, D139).
+    ("src/peer/offline.rs", "Some(Logged { action: SpecAction::Claim(c), settled: None, handed: false, .. }) if !c.acted", "Some(Logged { action: SpecAction::Claim(c), settled: None, .. }) if !c.acted", "a_claim_is_acted_on_only_before_it_is_handed_over", ["--lib"]),
+    ("src/peer/offline.rs", "        self.log.mark_handed(&seqs)?;", "        let _ = &seqs;", "a_claim_is_acted_on_only_before_it_is_handed_over", ["--lib"]),
+    ("src/peer/offline.rs", "            recs.push(Record::Handed { seqs: handed });", "            let _ = handed;", "a_claim_is_acted_on_only_before_it_is_handed_over", ["--lib"]),
+    ("src/peer/reconcile.rs", "Effect::Undo(i) => (i, ClaimOutcome::Reconciling),", "Effect::Undo(i) => (i, ClaimOutcome::Refused),", "an_offline_peer_claims_restarts_reconnects_and_reconciles", ["--test", "claims"]),
+    ("src/peer/reconcile.rs", "TaskOutcome::Contested if c.acted => {", "TaskOutcome::Contested if false => {", "an_offline_peer_claims_restarts_reconnects_and_reconciles", ["--test", "claims"]),
     # A task claimed before its plan is recorded (sm.rs, node.rs, D139; found by the demonstration).
     ("src/sm.rs", "            self.task_settled.insert((task, party));\n            return Outcome::Rejected;", "            return Outcome::Rejected;", "a_claim_before_its_plan_is_never_granted_by_a_later_copy", ["--lib"]),
     ("src/node.rs", "if !self.task_exists(task) && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "if false && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "a_task_claimed_as_soon_as_its_plan_arrives", ["--test", "claims"]),

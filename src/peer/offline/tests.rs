@@ -56,7 +56,7 @@ fn a_restart_shows_exactly_what_was_on_disk() {
     c.go_offline(T0 + 1).unwrap();
     let rid = c.report(spec(2, 3, T0 + 2, 600_000), T0 + 2).unwrap();
     let ack = c.ack(a.clone(), 4, T0 + 3).unwrap();
-    c.claim(ResourceRef { owner: 9, item: 1 }, 2, rid, T0 + 4).unwrap();
+    c.claim(ResourceRef { owner: 9, item: 1 }, (1, 2), rid, 60_000, T0 + 4).unwrap();
     c.log_mut().settle(&[(ack, Settle::Delivered)]).unwrap();
     let again = open(&disk);
     assert_eq!(again.log().upto(), 4);
@@ -91,7 +91,7 @@ fn a_torn_tail_at_any_byte_recovers_a_prefix_that_can_be_written_again() {
         assert!(s >= last, "cut at {len} shows less than a shorter cut");
         last = s;
         // the cut tail is gone, so the next write lands after the good prefix
-        let seq = l.log_action(T0 + 99, |_| SpecAction::Claim(OfflineClaim { item: ResourceRef { owner: 1, item: 0 }, seen_version: 1, request: RequestId { client: 1, seq: 1 }, made_ms: 0 })).unwrap();
+        let seq = l.log_action(T0 + 99, |_| SpecAction::Claim(OfflineClaim { target: ClaimTarget::Resource(ResourceRef { owner: 1, item: 0 }), claimer: 1, seen: (1, 1), made_ms: 0, request: RequestId { client: 1, seq: 1 }, lease_ms: 60_000, acted: false })).unwrap();
         assert!(OfflineLog::open(d).unwrap().get(seq).is_some(), "cut at {len}: a write after recovery was lost");
     }
     let whole = OfflineLog::open(disk).unwrap();
@@ -246,7 +246,7 @@ fn the_reconnection_runs_its_five_steps_in_order() {
     let mine = spec(3, 4, T0 + 10, 600_000);
     let rid = c.report(mine.clone(), T0 + 10).unwrap();
     let ack = c.ack(a.clone(), 10, T0 + 20).unwrap();
-    let claim = c.claim(ResourceRef { owner: 1_000, item: 0 }, 7, rid, T0 + 30).unwrap();
+    let claim = c.claim(ResourceRef { owner: 1_000, item: 0 }, (1, 7), rid, 60_000, T0 + 30).unwrap();
     assert_eq!(c.speculative().len(), 3, "all three are labelled speculative");
 
     let t = T0 + 5_000;
@@ -271,7 +271,7 @@ fn the_reconnection_runs_its_five_steps_in_order() {
     assert_eq!(c.on_event(t + 30, Event::Published { seq: ack }).unwrap(), vec![]);
     // 5. the claims, once every report and ack is settled
     let out = c.on_event(t + 40, Event::Submitted { seq: 1 }).unwrap();
-    assert!(matches!(&out[..], [Out::Reconcile { claims }] if claims.len() == 1 && claims[0].0 == claim && claims[0].1.seen_version == 7), "{out:?}");
+    assert!(matches!(&out[..], [Out::Reconcile { claims }] if claims.len() == 1 && claims[0].0 == claim && claims[0].1.seen == (1, 7)), "{out:?}");
     let out = c.on_event(t + 50, Event::Reconciled { results: vec![(claim, ClaimOutcome::Reconciling)] }).unwrap();
     let [Out::Done(r)] = &out[..] else { panic!("{out:?}") };
     assert_eq!((r.offline_ms, r.total_ms, r.register_ms, r.collect_ms, r.catchup_ms, r.send_ms, r.claims_ms), (5_000, 50, 5, 7, 8, 20, 10));
@@ -284,6 +284,45 @@ fn the_reconnection_runs_its_five_steps_in_order() {
     assert!(again.speculative().is_empty() && !again.is_offline());
     assert_eq!(again.log().update(&key(&a)).map(|u| u.version), Some(15));
     assert_eq!(again.log().get(claim).unwrap().settled, Some(Settle::Claim(ClaimOutcome::Reconciling)));
+}
+
+/// d139: a claim is acted on only before it is ever handed to reconciliation (it may reach its owner
+/// as not acted on, d136). both facts are on disk, so a restart and a compaction keep them.
+#[test]
+fn a_claim_is_acted_on_only_before_it_is_handed_over_and_the_disk_keeps_both() {
+    let disk = MemStore::new();
+    let mut c = open(&disk);
+    c.go_offline(T0).unwrap();
+    let acted = c.claim(ResourceRef { owner: 1_000, item: 0 }, (1, 3), RequestId { client: ME, seq: 1 }, 60_000, T0 + 1).unwrap();
+    let waiting = c.claim(ResourceRef { owner: 1_001, item: 0 }, (1, 3), RequestId { client: ME, seq: 2 }, 60_000, T0 + 2).unwrap();
+    assert!(c.act(acted).unwrap());
+    assert!(!c.act(acted).unwrap(), "once is enough");
+    let mut c = open(&disk);
+    assert!(matches!(&c.log().get(acted).unwrap().action, SpecAction::Claim(x) if x.acted && x.claimer == ME), "a restart keeps the action");
+
+    // a reconnection with no holders and nothing to send hands both claims over, handed on disk first
+    let t = T0 + 1_000;
+    c.start_reconnect(t, 0).unwrap();
+    assert_eq!(c.on_event(t + 1, Event::Registered).unwrap(), vec![Out::ChangesSince { since: 0 }]);
+    let out = c.on_event(t + 2, Event::Changes { since: 0, changes: vec![], upto: 0 }).unwrap();
+    assert!(matches!(&out[..], [Out::Reconcile { claims }] if claims.len() == 2), "{out:?}");
+    assert!(c.log().get(waiting).unwrap().handed);
+    assert!(!c.act(waiting).unwrap(), "handed: the owner may have it as not acted on");
+
+    // no answer came: both stay logged and handed, after a restart and after a compaction
+    c.go_offline(t + 100).unwrap();
+    let mut c = open(&disk);
+    assert!(c.log().get(waiting).unwrap().handed && !c.act(waiting).unwrap());
+    c.log_mut().set_compact_at(1);
+    let a = incident(1, 1, T0, 600_000);
+    for v in 1..=30 {
+        c.log_mut().receive(vec![summary(&a, v, 0)], None, t + 200).unwrap();
+    }
+    let (recs, _) = decode_records(&disk.bytes()[MAGIC.len()..]);
+    assert!(matches!(recs.first(), Some(Record::Base { .. })), "the log was compacted");
+    let mut c = open(&disk);
+    assert!(c.log().get(waiting).unwrap().handed && !c.act(waiting).unwrap(), "handed survives a compaction");
+    assert!(matches!(&c.log().get(acted).unwrap().action, SpecAction::Claim(x) if x.acted), "and so does acted");
 }
 
 #[test]
@@ -633,7 +672,7 @@ fn one_run(seed: u64) -> (ReconnectReport, usize) {
                 }
             }
             _ => {
-                c.claim(ResourceRef { owner: 2_000 + rng.below(5), item: rng.below(3) as u32 }, rng.below(9), RequestId { client: REPORTER, seq: 1 }, now).unwrap();
+                c.claim(ResourceRef { owner: 2_000 + rng.below(5), item: rng.below(3) as u32 }, (1, rng.below(9)), RequestId { client: REPORTER, seq: 1 }, 600_000, now).unwrap();
             }
         }
     }

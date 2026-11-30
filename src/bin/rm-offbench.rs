@@ -222,7 +222,7 @@ async fn one_run(o: &Opts, addrs: &[String], host: &Arc<ClientHost>, offline_ms:
             if let Some(u) = p.view(t).into_iter().find(|u| u.kind == UpdateKind::Summary).cloned() {
                 p.ack(u.incident, u.version, t).unwrap();
             }
-            p.claim(ResourceRef { owner: 1_000 + rng.below(30), item: 0 }, 1, rid, t).unwrap();
+            p.claim(ResourceRef { owner: 1_000 + rng.below(30), item: 0 }, (1, 1), rid, 600_000, t).unwrap();
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }

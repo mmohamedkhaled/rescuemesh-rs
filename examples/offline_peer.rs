@@ -126,13 +126,13 @@ async fn main() {
     let mine = peer.report(spec(99, 600_000), now_ms()).unwrap();
     let known = peer.view(now_ms())[0].clone();
     peer.ack(known.incident.clone(), known.version, now_ms()).unwrap();
-    peer.claim(ResourceRef { owner: 1_000, item: 0 }, 1, mine, now_ms()).unwrap();
+    peer.claim(ResourceRef { owner: 1_000, item: 0 }, (1, 1), mine, 600_000, now_ms()).unwrap();
     println!("3. offline, the peer reports an incident, acknowledges one, and claims a medic:");
     for l in peer.speculative() {
         let what = match &l.action {
             SpecAction::Report { id, spec } => format!("report {:?} in zone {} as request {id}", spec.category, spec.zone),
             SpecAction::Ack { incident, version } => format!("acknowledge incident {} at version {version}", incident.id),
-            SpecAction::Claim(c) => format!("claim resource {}/{} (its owner's row seen at version {})", c.item.owner, c.item.item, c.seen_version),
+            SpecAction::Claim(c) => format!("claim {:?} (its owner's row seen at {:?})", c.target, c.seen),
         };
         println!("   [speculative] #{} {what}", l.seq);
     }

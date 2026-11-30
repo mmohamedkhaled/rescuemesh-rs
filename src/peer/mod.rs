@@ -19,9 +19,8 @@
 //!
 //! `pending` and `offline`: updates held for an offline peer, and the local log of an offline client and
 //! its reconnection (student 3, D120-D129). `reconcile`: claims made offline, conflicts and their
-//! resolution (student 4, D130-D139); `claim_log`: one peer's whole claim path (D139).
+//! resolution (student 4, D130-D139), with `LiveReconciler`, the hand-off from `offline` (D139).
 
-pub mod claim_log;
 pub mod link;
 pub mod msg;
 pub mod net;
