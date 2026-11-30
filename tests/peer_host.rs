@@ -1,11 +1,14 @@
 //! `PeerHost` (design log D103): many simulated peers behind one address, which takes both claims and
 //! P2P envelopes, with each peer's directory row and P2P link kept in step.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rescuemesh::client::{Client, ClientConfig};
+use rescuemesh::client::{status, Client, ClientConfig};
 use rescuemesh::directory::claim::RoundConfig;
-use rescuemesh::directory::msg::{Caps, ClaimMsg, Claimer, ClientId, ResourceItem, ResourceRef, Role, Row};
+use rescuemesh::directory::msg::{Caps, ClaimMsg, Claimer, ClientId, Query, ResourceItem, ResourceRef, Role, Row};
+use rescuemesh::node::{self, NodeConfig, NodeHandle, ResourceSource};
 use rescuemesh::directory::net::{ClientHost, DirectClaim, HostConfig};
 use rescuemesh::net::{encode, read_frame, write_frame};
 use rescuemesh::peer::host::PeerHost;
@@ -261,6 +264,22 @@ async fn adding_a_hosted_peer_again_is_a_restart() {
     assert_eq!(received(&deliver_raw(&paddr, &e, &mut p, &clock).await), 1, "row and link agree: both started again");
 }
 
+/// A process that starts again is back in coverage: its row is sent again, so the link must take it
+/// back online too, or row and link would disagree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_peer_restarted_while_offline_is_back_online() {
+    let clock = Clock::new();
+    let mut p = peer_host(&clock).await;
+    p.add(user(7, 1, vec![1]));
+    p.set_online(7, false);
+    p.restart(user(7, 1, vec![1]));
+    let paddr = p.addr().to_string();
+    let mut a = other(&clock, 1).await;
+    a.send(out(&paddr, &env(&mut MsgIds::new(1, 1), 1, 7)));
+    let logs = drive(&mut [&mut a, &mut p], &clock, 300).await;
+    assert_eq!((delivered(&logs[0]), received(&logs[1])), (1, 1));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_peer_that_leaves_or_stops_is_no_longer_served() {
     let clock = Clock::new();
@@ -374,4 +393,121 @@ async fn shutting_down_frees_the_port() {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// End to end on three real nodes
+// ---------------------------------------------------------------------------
+
+/// Three nodes in directory mode over loopback, as in `tests/directory_roles.rs`, with the directory
+/// at a tenth of its default timers (heartbeat 200 ms, expiry 600 ms).
+struct Cluster {
+    addrs: Vec<String>,
+    handles: Vec<NodeHandle>,
+    dir: PathBuf,
+}
+
+impl Cluster {
+    async fn start(name: &str) -> Cluster {
+        let dir = std::env::temp_dir().join(format!("rescuemesh-peerhost-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut listeners = Vec::new();
+        for _ in 0..3 {
+            listeners.push(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+        }
+        let addrs: Vec<String> = listeners.iter().map(|l| l.local_addr().unwrap().to_string()).collect();
+        let mut handles = Vec::new();
+        for (i, listener) in listeners.into_iter().enumerate() {
+            let id = i as NodeId + 1;
+            let peers = (1..=3u8).filter(|p| *p != id).map(|p| (p, addrs[p as usize - 1].clone())).collect();
+            let mut cfg = NodeConfig::new(id, peers, dir.join(format!("node{id}")));
+            cfg.fsync = false;
+            cfg.resources = ResourceSource::Directory;
+            cfg.dir_heartbeat_ms = 200;
+            cfg.dir_expiry_ms = 600;
+            handles.push(node::start(cfg, listener).unwrap());
+        }
+        let c = Cluster { addrs, handles, dir };
+        c.wait(|st| st.len() == 3 && st.iter().all(|s| s.ready && s.dir_settled), "all nodes ready").await;
+        c
+    }
+
+    async fn wait(&self, cond: impl Fn(&[NodeStatus]) -> bool, what: &str) -> Vec<NodeStatus> {
+        for _ in 0..300 {
+            let mut st = Vec::new();
+            for a in &self.addrs {
+                if let Some(s) = status(a).await {
+                    st.push(s);
+                }
+            }
+            if cond(&st) {
+                return st;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("timed out waiting for: {what}");
+    }
+
+    fn client(&self) -> Client {
+        Client::connect(&self.addrs, ClientConfig { timeout_ms: 400, max_timeout_ms: 1_000, deadline_ms: 30_000 })
+    }
+
+    async fn stop(self) {
+        for h in self.handles {
+            h.shutdown().await;
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The team plan's end-to-end test for this role: peers on two client "machines" register through
+/// `PeerHost`, find a zone's listeners through the directory, and reach each one directly at its row's
+/// address; a claim on a resource of one of them works at the same address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn discovery_then_p2p_on_three_real_nodes() {
+    let cluster = Cluster::start("e2e").await;
+    let clock = Clock::new();
+    let mut p1 = PeerHost::start("127.0.0.1:0", None, cluster.client(), host_cfg(), fast()).await.unwrap();
+    let mut p2 = PeerHost::start("127.0.0.1:0", None, cluster.client(), host_cfg(), fast()).await.unwrap();
+    p1.poll(clock.ms());
+    p2.poll(clock.ms());
+    for id in 101..=120 {
+        let z = (id % 4) as ZoneId;
+        // 101 owns a pump and listens to its zone too.
+        p1.add(if id == 101 { Row { subscribed: vec![z], ..resource(id, z) } } else { user(id, z, vec![z]) });
+    }
+    for id in 201..=220 {
+        let z = (id % 4) as ZoneId;
+        p2.add(user(id, z, vec![z]));
+    }
+    // The directory lists zone 1's listeners: five on each host, 101 among them.
+    let client = cluster.client();
+    let mut listeners = Vec::new();
+    for _ in 0..100 {
+        listeners = client.dir_query(Query::Listening(1)).await.map(|a| a.rows).unwrap_or_default();
+        if listeners.len() == 10 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(listeners.len(), 10, "{listeners:?}");
+    assert!(listeners.iter().all(|r| r.addr == p1.addr() || r.addr == p2.addr()), "every row's address is its host's shared door");
+    assert!(listeners.iter().any(|r| r.id == 101));
+    // Peer 202 tells every listener directly, at the address its row gives.
+    let mut ids = MsgIds::new(202, 1);
+    for r in &listeners {
+        p2.send(out(&r.addr, &env(&mut ids, 202, r.id)));
+    }
+    let logs = drive(&mut [&mut p1, &mut p2], &clock, 1_000).await;
+    let got: BTreeSet<PeerId> = logs.iter().flatten().filter_map(|(_, ev)| if let LinkEvent::Received(e) = ev { Some(e.to) } else { None }).collect();
+    assert_eq!(got, listeners.iter().map(|r| r.id).collect::<BTreeSet<_>>(), "every listener received it");
+    assert_eq!(delivered(&logs[1]), 10);
+    // A claim on 101's pump, at the same address that took its P2P envelope.
+    let claim = DirectClaim::run(1, RequestId { client: 1, seq: 1 }, 1, &[(ResourceRef { owner: 101, item: 0 }, p1.addr().to_string())], RoundConfig::default()).await;
+    assert!(claim.holds_all());
+    // The three copies of the directory agree.
+    cluster.wait(|st| st.len() == 3 && st.iter().all(|s| s.dir_settled && s.dir_hash == st[0].dir_hash), "the three copies to agree").await;
+    p1.shutdown();
+    p2.shutdown();
+    cluster.stop().await;
 }
