@@ -445,6 +445,24 @@ impl IncidentView {
     }
 }
 
+/// Student 3's hand-off (`offline::IncidentSink`, D124): an offline client's returning updates go
+/// into its view. A summary from the cloud's `changes_since` has `from` 0; one held for it by a peer
+/// has that peer's ID and is taken in as `Source::Held`; an acknowledgement becomes the peer's
+/// acknowledgement. Returns whether it was news (what the stub `AllNew` always said).
+impl super::offline::IncidentSink for IncidentView {
+    fn apply(&mut self, update: &super::offline::PeerUpdate) -> bool {
+        use super::offline::UpdateKind;
+        match update.kind {
+            UpdateKind::Summary => {
+                let change = IncidentChange { incident: update.incident.clone(), changed_at: update.version, outcome: update.outcome.clone() };
+                let source = if update.from == 0 { Source::Cloud } else { Source::Held };
+                IncidentView::apply(self, &change, source, crate::util::now_ms()).is_news()
+            }
+            UpdateKind::Ack { by } => self.ack(&IncidentAck { incident: update.incident.id, by, version: update.version }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,6 +612,31 @@ mod tests {
         x.refuse(id(1), 2, 1);
         let s = x.get(id(1)).unwrap();
         assert!(s.outcome.is_none() && s.incident.status == IncidentStatus::Open);
+    }
+
+    /// The offline client's reconnection (student 3) hands its updates to the view through
+    /// `IncidentSink`: the cloud's and the held ones are told apart, copies are not news, and a held
+    /// speculative plan shows over the cloud's planless version.
+    #[test]
+    fn an_offline_clients_returning_updates_go_into_the_view() {
+        use crate::peer::offline::{IncidentSink, PeerUpdate};
+        let mut v = IncidentView::new();
+        let ttl_far = |mut c: IncidentChange| {
+            c.incident.spec.created_ms = crate::util::now_ms();
+            c
+        };
+        let cloud = PeerUpdate::from_change(&ttl_far(change(1, 5, None)));
+        assert!(IncidentSink::apply(&mut v, &cloud), "first word of the incident");
+        assert!(!IncidentSink::apply(&mut v, &cloud), "the same change again");
+        let mut held = PeerUpdate::from_change(&ttl_far(change(1, 0, Some(plan(1, 2, 0)))));
+        held.from = 7;
+        assert!(IncidentSink::apply(&mut v, &held), "a held speculative plan is news over a planless version");
+        let s = v.get(id(1)).unwrap();
+        assert!(s.speculative && s.outcome.is_some() && s.version == 5);
+        assert_eq!(v.sources(id(1)), BTreeSet::from([Source::Cloud, Source::Held]));
+        let ack = PeerUpdate::ack(s.incident.clone(), 5, 9);
+        assert!(IncidentSink::apply(&mut v, &ack) && !IncidentSink::apply(&mut v, &ack));
+        assert_eq!(v.get(id(1)).unwrap().acks, BTreeMap::from([(9, 5)]));
     }
 
     // ----- the randomized test: the same view whatever the order and source -----

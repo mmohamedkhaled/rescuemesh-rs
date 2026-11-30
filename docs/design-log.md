@@ -2143,6 +2143,121 @@ the real network, with the promises tested on it.
   12 s on `SimLinks`.
 - **Student 2:** byte counts include the 4-byte length prefix on TCP, but not on `SimLinks`.
 
+### D103. PeerHost: one address per process for claims and P2P (2026-11-30)
+**Decision.** `peer::host::PeerHost` hosts many simulated peers behind one listener, as `ClientHost`
+hosts many clients. That listener takes claims and P2P alike, because a peer has one address,
+`Row::addr` (D141). The design is in `docs/superpowers/specs/2026-11-30-peerhost-design.md`.
+- **The first frame decides.** `ClientHost::start_with_p2p` gives the host a `P2pAcceptor`, and each
+  connection is sorted by its first frame:
+  - a `Frame::P2p` first frame hands the whole connection to the TCP link (`adopt_after`); one over
+    `MAX_P2P_FRAME` closes it, as the link's own reader would;
+  - anything else is served as a claim, or skipped, exactly as before.
+
+  `start` and `start_persistent` have no acceptor and are unchanged, so none of their roughly 20
+  callers changed.
+- **One call per lifecycle step.** Each call changes the peer's row (`ClientHost`) and its place on
+  the link (`TcpLinks`) together, so the two never disagree:
+  - `add`, and `add` of a peer already hosted, which is a restart, so that both sides start again;
+  - `restart`;
+  - `set_online`, which takes the row's `disconnect`/`reconnect` and the link's new offline;
+  - `stop`;
+  - `leave`.
+
+  A call for a peer the host does not hold does nothing. A process that starts again is back in
+  coverage, so `add` also takes the peer back online on the link.
+- **Offline on the TCP link** (`TcpLinks::set_online`) is out of coverage while the process keeps
+  running, as on `SimLinks`:
+  - envelopes and `Ack`s for the peer are dropped before the protocol (`dropped_offline`);
+  - its own `Deliver`s are not put on the wire, so both directions end in `GaveUp`;
+  - what it received before is still remembered.
+
+  A stopped process is `remove_peer` instead, which forgets.
+- **Driving is unchanged.** `PeerHost` is a `PeerLink`, polled on the wall clock like `TcpLinks`. It
+  does not poll at start: a first poll at another clock's time would hold the link's time there.
+
+**Alternatives.**
+- **A loop inside `PeerHost`, with a mailbox per peer** (approach B). It is easiest for new
+  programs, but it duplicates the workload's `PeerWorld`, costs a channel per peer, and adds a hop
+  to the P2P latency being measured. It can be added on top later.
+- **A second address in each row, for P2P only** (D102). It would change the row format for every
+  role.
+
+**Why.** A peer that owns a resource could not receive P2P at its address. `rm-load` avoided this
+only because its peers own nothing. On the lab PCs, one port per client machine now takes everything.
+- `tests/peer_host.rs` covers each lifecycle step on both halves: the link (envelopes received or
+  not) and the row (claims answered or not, `the_row_follows_the_lifecycle_too`, added after the
+  review, which also shows a stopped peer is not brought back by `set_online`). It also covers both
+  kinds of mail at one address, 200 peers on one connection, garbage and oversized first frames, and
+  a plain thread.
+- `discovery_then_p2p_on_three_real_nodes` is the role's end-to-end test: three nodes, two hosts.
+  Peers find a zone's listeners through the directory, reach each one at its row's address, and claim
+  a pump at the same address. The three directory copies agree.
+- Each rule has a mutation-check entry (`--group p2-peer`).
+
+**Left to the team.**
+- **Student 5:** the hookup in `serve_claims` (their file), for review.
+- **Student 6:** whether `rm-load --peers --p2p tcp` moves to `PeerHost`, which drops its second host
+  and listener. Also, whether offline becomes `set_online` (process running) instead of `remove_peer`
+  (process stopped).
+
+### D104. The servers carry no P2P: socket counters and `rm-p2pbench` (2026-11-30)
+**Problem.** Student 1's list asks for counters that show the cloud carries no P2P payload, and
+measures P2P delivery latency against the cloud path and the servers' bytes during a P2P exchange.
+Until now a P2P frame that reached a server was skipped without being counted. The per-type
+counters also missed traffic: replies to clients were counted as 0 bytes, and nothing counted the
+bytes a server received from the other servers or the claim answers. The design is in
+`docs/superpowers/specs/2026-11-30-p2p-cloud-counters-design.md`.
+
+**Decision.**
+- **Socket counters.** `NetCounters` gains `wire_in`, `wire_out` and `p2p_in` (frames, bytes).
+  - `wire_in` counts every frame a server reads, before decoding: from clients, from servers, admin
+    requests, frames skipped while silent, frames that do not decode, and claim answers.
+  - `wire_out` counts every frame it writes: to servers, replies and pushes to clients, and claims.
+  - `p2p_in` counts frames that decode as `Frame::P2p`. These are still skipped (D100), and the
+    count should stay 0.
+  - The per-type counters keep their meaning. `rm-ctl status` prints the three per node.
+- **A bench, `rm-p2pbench`** (core in `peer::bench`). Pairs of peers, a pinger and an echoer in
+  zones `zone_base + 2i` and `+ 2i + 1`, find each other through the directory. After a warm-up, three
+  windows of the same length run, with every server's counters read around each:
+  - **idle:** heartbeats only;
+  - **direct:** pings and their answers over the P2P link;
+  - **via the servers:** the same exchange as row changes. The pinger's row version is the ping; the
+    echoer's `caps` names the version it answers. Both are pushed to the partner's subscription.
+- **Round trips.** Both paths are timed there and back on the pinger's clock, so no two machines'
+  clocks need agree. Each pair has one ping in flight: the next waits for the answer and the rate.
+- **The verdict.** No P2P frame reached a server, and the servers' bytes in the direct window grew by
+  at most 5% of its P2P bytes over the idle window. The 5% covers heartbeat timing noise.
+
+**Alternatives.**
+- Adding a P2P class to the per-type counters was rejected: those counts miss traffic, so the
+  "server bytes" figure would be low.
+- A request and reply to the servers as the cloud path was rejected: it is not one peer telling
+  another. Directory pushes are how one client reaches another without P2P.
+- Only the zero counter, with no bench, was rejected: a zero shows that no P2P frame arrived, not that
+  the servers' traffic is independent of the P2P traffic.
+
+**Why.** On three in-process servers (`tests/peer_bench.rs`, 3 pairs, 1 s windows) the servers'
+bytes were 6.7 KB/s in and 10.2 KB/s out idle, and 6.6 and 10.1 KB/s during a direct exchange of
+96 KB/s. The same exchange through the servers cost them 164 KB/s in and 319 KB/s out. Round trips on
+one machine were p50 0.59 ms direct against 1.69 ms through the servers.
+- Every counter has a unit test with exact byte counts.
+- The bench's run test also checks the contrast: the via-servers window must grow the servers' bytes
+  by more than its row changes. Otherwise a broken counter could pass the first check by counting
+  nothing.
+- The verdict, the pacer and a server that does not answer have tests too. Each rule has a
+  mutation-check entry (`--group p2-peer`).
+
+**Known limits.**
+- The bench needs servers no other client is using: others' traffic can't be told apart from its own.
+- On one PC the direct path never crosses the network. For network figures, run `--echo` on a second
+  PC and `--remote-echo` on the first.
+- `NodeStatus` changed shape, so `rm-node`, `rm-ctl` and `rm-load` must come from the same build on
+  the lab PCs.
+
+**Left to the team.**
+- Student 6 decides whether `rm-load` reports `wire_in` and `wire_out`.
+- The report's run on the lab PCs (one PC, or two with `--echo`) is for the team to schedule.
+
 ### D120. Offline clients: the problem, the options, and what was built on (2026-11-27)
 **Problem.** The project text asks for three things about clients that go offline: a peer may keep a
 best-effort pending update for an offline peer, with retention limits and a rule for obsolete updates;
@@ -3311,7 +3426,29 @@ checked against its raw data. Scenarios 1-5 run what exists today and are marked
 - P2P on the fake network, with stand-ins for dissemination and the pending store.
 - Under stress the fake network's single thread falls behind, and 4 of 5 stress runs could not measure
   their delivery ratio (marked NOTE by the check, which now flags such a run instead of passing 0/0).
-- The lab PCs and role 1's TCP link are still to do.
+- The lab PCs are still to do. Role 1's TCP link: campaign 3, below.
+
+**Campaign 3: the same campaign over role 1's TCP link (added 2026-11-29).** Only the transport
+changed (`P2P=tcp`, D159). The machine was as busy as for campaign 2 (`machine-load.txt`). All 50 runs
+agree with their raw data.
+- **Phase 1 with Phase 2 traffic: the same verdicts as campaign 2,** with numbers within a few percent.
+  For example, the full Phase 2 p99 is 61.7 ± 4.9 ms (63.5 ± 5.6 there), and control traffic only
+  gives 20.8 ± 2.0 ms against 22.9 ± 5.0 alone.
+- **P2P over real sockets:** delivery 1.0000 at every scale. Up to 1,000 peers, the P2P p50 is
+  1.6-3.6 ms, under half the reporter's own round trip to the cloud (6.7-8.1 ms).
+- **Found: one `rm-load` process, one world thread, falls behind** at 2,000 peers and under stress.
+  - The TCP link's bounded inbox then drops, by design (D102).
+  - A diagnosis run with each drop's reason (`p2p_drops`, new in the summary and in the check's
+    finding) puts most of them at a full inbox: 93% under stress, 84% at 2,000 peers.
+  - At 2,000 peers, every summary still arrives through the stand-in store's resends, but the P2P p50
+    rises to 22 ms.
+  - Under stress, 48% of the pairs measured at the end had arrived. On `SimLinks` the same backlog
+    had no bound, and delivery could not be measured.
+  - It is the harness's limit (about 1,000 peers at 5 s per process on this machine), not the link's.
+    A P2P stress figure needs the peers in several processes.
+- **Presumed abort over TCP:** no `Take` refused in any run, and every crashed client's retry got a
+  plan.
+- `docs/p2-measurements.md`, "Campaign 3", and `docs/p2-measurements/campaign3-tcp/`.
 
 ### D156. `ipc-rpc-tests` merged, and `main` brought under the Phase 2 branch (student 6, 2026-11-28)
 `ipc-rpc-tests` was already merged into `main` (`b91048c`). `p2-directory` (with student 1's contract
@@ -3382,3 +3519,44 @@ going offline and back. It checks the promises from outside the link (at most on
 reachable), and that every peer a summary was sent to holds it. It passes on `SimLinks` over 10 seeds.
 When the TCP link is merged it needs one implementation of `TestNet` (add a peer, take one offline)
 and one line. Not yet done: role 1's PR review.
+
+### D159. Integration: the Phase 2 branches merged, and the hand-offs connected (student 6, 2026-11-29)
+**What was merged into `p2-integration`.** Student 1's TCP peer link (`p2-peer-tcp`, D102, PR #4, no
+conflicts); student 4's claims, conflicts and `Reconciling` (`p2-claims`, D130-D137); student 3's held
+updates, offline log and reconnection (`p2-offline`, D120-D126). Student 2 had no branch yet. The full
+suite passes after each merge (340 unit tests and 12 end-to-end suites at the end).
+- **One order for the new variants.** Both students 4 and 6 appended to `CmdKind`, `NodeStatus` and
+  the state machine. Student 4's go first (built 2026-11-24), then presumed abort's (D150), so every
+  build from now on encodes them alike; `main`'s `Trace` comes before `Reconciling` in the admin
+  request and reply.
+- **Old snapshots.** Student 4 added counters inside `SmStats`, so the snapshot fallback
+  (`StateMachineV1`) now spells out the Phase 1 layout field by field, old `SmStats` included. A
+  snapshot written by the `p2-claims` branch alone (its tables, no `aborted`) does not restore; none
+  exists outside its tests.
+- **Mutation groups.** `p2-claims` and `p2-offline` join `p2-directory`, `p2-peer` and
+  `p2-integration`; every entry still finds its text after the merges.
+
+**What was connected.**
+- **Student 3 → student 6.** `impl offline::IncidentSink for IncidentView`, the hand-off the work plan
+  named, in place of the `AllNew` stub: a `changes_since` update (`from` 0) is `Source::Cloud`, a held
+  one `Source::Held`, an acknowledgement the peer's acknowledgement. Test on three real nodes:
+  `tests/p2_integration.rs`.
+- **Student 1 → the workload.** `rm-load --peers --p2p tcp`. Peers' rows live in a host of their own
+  that advertises the link's listener, so a row's address is the peer's P2P endpoint (D141) across
+  processes, until the claims listener hands P2P connections over (`P2pAcceptor`, `PeerHost`).
+- **Found by the first TCP run.** A TCP link has no "unreachable but running" switch, so a peer that goes
+  offline is no longer served, which stops its process; the link then drops its unfinished sends with
+  no event (promise 6). 9 of 21,832 summaries never arrived. `PeerWorld::stop_peer` now keeps them in the
+  store, as an offline client's local log would, and they go out once it is back: three runs of 200
+  peers then delivered every summary (about 21,000 each), P2P p50 2 ms.
+- **The demo.** Scenario 1 runs the workload over TCP, 3 student 3's `offline_peer`, 4 student 4's
+  `rm-conflict` and `rm-ctl reconciling`. The whole demo ran end to end on a local cluster.
+- **The cross-test of role 1** now also runs on the TCP link (D158).
+
+**Not connected yet, for the owners to decide.**
+- Student 3's offline claims and student 4's reconciliation use two different `OfflineClaim` types;
+  student 3's lacks the owner's incarnation, which the contract's has (D100 review). Until one is
+  chosen, offline claims still go to the `AcceptAll` stub.
+- Student 3's held-update store uses its own small TCP protocol, not the contract's envelopes.
+- Dissemination (student 2): the workload's one-hop stand-in stays until it exists.
+

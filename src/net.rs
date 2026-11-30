@@ -133,12 +133,19 @@ pub enum MsgClass {
     Claim = 10,
 }
 
-/// Counts of messages and bytes sent, by class. Election overhead is read from here.
+/// Counts of messages and bytes sent, by class. Election overhead is read from here. Apart from the
+/// classes, every frame read and written at the socket, and every P2P frame read (design log D104).
 #[derive(Default)]
 pub struct NetStats {
     counts: [AtomicU64; 11],
     bytes: [AtomicU64; 11],
+    /// Frames and bytes: read, written, and read as `Frame::P2p`.
+    wire: [(AtomicU64, AtomicU64); 3],
 }
+
+const WIRE_IN: usize = 0;
+const WIRE_OUT: usize = 1;
+const P2P_IN: usize = 2;
 
 impl NetStats {
     pub fn add(&self, class: MsgClass, bytes: usize) {
@@ -147,6 +154,32 @@ impl NetStats {
     }
     fn get(&self, class: MsgClass) -> (u64, u64) {
         (self.counts[class as usize].load(Ordering::Relaxed), self.bytes[class as usize].load(Ordering::Relaxed))
+    }
+
+    /// One frame read from a socket, of `bytes` bytes with its length prefix.
+    pub fn add_in(&self, bytes: usize) {
+        self.wire_add(WIRE_IN, bytes);
+    }
+
+    /// One frame written to a socket.
+    pub fn add_out(&self, bytes: usize) {
+        self.wire_add(WIRE_OUT, bytes);
+    }
+
+    /// One frame read that decoded as `Frame::P2p` (also counted by `add_in`).
+    pub fn add_p2p_in(&self, bytes: usize) {
+        self.wire_add(P2P_IN, bytes);
+    }
+
+    fn wire_add(&self, which: usize, bytes: usize) {
+        let (frames, total) = &self.wire[which];
+        frames.fetch_add(1, Ordering::Relaxed);
+        total.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+
+    fn wire_get(&self, which: usize) -> (u64, u64) {
+        let (frames, total) = &self.wire[which];
+        (frames.load(Ordering::Relaxed), total.load(Ordering::Relaxed))
     }
     pub fn snapshot(&self) -> NetCounters {
         NetCounters {
@@ -161,6 +194,9 @@ impl NetStats {
             dir_in: self.get(MsgClass::DirIn),
             dir_out: self.get(MsgClass::DirOut),
             claim: self.get(MsgClass::Claim),
+            wire_in: self.wire_get(WIRE_IN),
+            wire_out: self.wire_get(WIRE_OUT),
+            p2p_in: self.wire_get(P2P_IN),
         }
     }
 }
@@ -272,6 +308,7 @@ fn encode_peer(id: NodeId, msg: PeerMsg, stats: &NetStats) -> Vec<u8> {
     let class = classify(&msg);
     let bytes = encode(&Frame::Peer { from: id, msg });
     stats.add(class, bytes.len() + 4);
+    stats.add_out(bytes.len() + 4);
     bytes
 }
 
@@ -328,6 +365,8 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
     let conn = ClientConn::new();
     loop {
         let Ok(bytes) = read_frame(&mut rd).await else { break };
+        // Counted before anything decides about it: whatever crossed the wire is in the total (D104).
+        stats.add_in(bytes.len() + 4);
         let Ok(frame) = bincode::deserialize::<Frame>(&bytes) else { break };
         crate::trace::frame(&frame, "tcp.server_decoded", || serde_json::json!({"endpoint":endpoint,"bytes":bytes.len()+4,"silent":silent.load(Ordering::Relaxed)}));
         let ev = match frame {
@@ -341,7 +380,7 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
             Frame::Client(msg) => {
                 let tx = reply.get_or_insert_with(|| {
                     let (tx, rx) = mpsc::unbounded_channel();
-                    tokio::spawn(reply_writer(wr.take().expect("writer unused"), rx, conn.clone()));
+                    tokio::spawn(reply_writer(wr.take().expect("writer unused"), rx, conn.clone(), stats.clone()));
                     tx
                 });
                 match msg {
@@ -386,8 +425,13 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
                 }
             }
             // Claims go to resource clients' listeners, not to servers. A server never takes
-            // peer-to-peer traffic either (D100): a peer that has its address by mistake is skipped.
-            Frame::Reply(_) | Frame::Claim(_) | Frame::P2p(_) => continue,
+            // peer-to-peer traffic either (D100): a peer that has its address by mistake is skipped,
+            // and counted, so that "no P2P reached a server" can be shown (D104).
+            Frame::P2p(_) => {
+                stats.add_p2p_in(bytes.len() + 4);
+                continue;
+            }
+            Frame::Reply(_) | Frame::Claim(_) => continue,
         };
         if let Event::Client { id, .. } = &ev {
             crate::trace::event(*id, "ipc.node_queued", || serde_json::json!({"endpoint":endpoint}));
@@ -402,12 +446,14 @@ async fn connection(stream: TcpStream, events: mpsc::UnboundedSender<Event>, sil
 /// Write the node's replies to one client connection. It ends when every sender is gone or a write
 /// fails, not when the client's side closes: a client may half-close after its last request and still
 /// read the answers (design log D145; before, 0-9 of 50 such answers arrived).
-async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>, conn: Arc<ClientConn>) {
+async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::UnboundedReceiver<NodeReply>, conn: Arc<ClientConn>, stats: Arc<NetStats>) {
     let mut w = BufWriter::new(wr);
     while let Some(first) = rx.recv().await {
         if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(first.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
         let n = dir_weight(&first);
-        let ok = write_frame(&mut w, &encode(&Frame::Reply(first))).await.is_ok();
+        let bytes = encode(&Frame::Reply(first));
+        stats.add_out(bytes.len() + 4);
+        let ok = write_frame(&mut w, &bytes).await.is_ok();
         conn.written(n);
         if !ok {
             return;
@@ -415,7 +461,9 @@ async fn reply_writer(wr: tokio::net::tcp::OwnedWriteHalf, mut rx: mpsc::Unbound
         while let Ok(more) = rx.try_recv() {
             if crate::trace::enabled() { crate::trace::frame(&Frame::Reply(more.clone()), "tcp.reply_dequeued", || serde_json::json!({})); }
             let n = dir_weight(&more);
-            let ok = write_frame(&mut w, &encode(&Frame::Reply(more))).await.is_ok();
+            let bytes = encode(&Frame::Reply(more));
+            stats.add_out(bytes.len() + 4);
+            let ok = write_frame(&mut w, &bytes).await.is_ok();
             conn.written(n);
             if !ok {
                 return;
@@ -489,5 +537,105 @@ mod tests {
         s.flush().await.unwrap();
         let first = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("an event within 5 s").expect("the server is running");
         assert!(matches!(first, Event::Admin(AdminReq::Status, _)), "the P2P frame was skipped and the connection stayed open");
+    }
+
+    // The counters that show the servers carry no P2P (design log D104): every frame read and written,
+    // whatever it is, and every P2P frame that reaches a server.
+
+    /// A server on a port of its own: a connection to it, its events, its counters.
+    async fn served(silent: bool) -> (TcpStream, mpsc::UnboundedReceiver<Event>, Arc<NetStats>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let stats = Arc::new(NetStats::default());
+        tokio::spawn(serve(listener, tx, Arc::new(AtomicBool::new(silent)), stats.clone()));
+        (TcpStream::connect(addr).await.unwrap(), rx, stats)
+    }
+
+    /// The counters once `cond` holds, waiting up to 5 s.
+    async fn counted(stats: &NetStats, cond: impl Fn(&NetCounters) -> bool) -> NetCounters {
+        for _ in 0..500 {
+            let st = stats.snapshot();
+            if cond(&st) {
+                return st;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        stats.snapshot()
+    }
+
+    async fn next_event(rx: &mut mpsc::UnboundedReceiver<Event>) -> Event {
+        tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("an event within 5 s").expect("the server is running")
+    }
+
+    fn status_frame() -> Vec<u8> {
+        encode(&Frame::Client(ClientMsg::Admin(crate::types::AdminReq::Status)))
+    }
+
+    #[tokio::test]
+    async fn a_server_counts_every_frame_it_reads() {
+        use crate::peer::msg::{MsgId, P2pFrame};
+        use crate::types::AdminReq;
+        let (mut s, mut rx, stats) = served(false).await;
+        let stray = encode(&Frame::P2p(P2pFrame::Ack { from: 9, to: 7, id: MsgId { origin: 7, incarnation: 1, seq: 1 } }));
+        let (a, p) = (status_frame().len() as u64, stray.len() as u64);
+        for frame in [status_frame(), stray, status_frame()] {
+            write_frame(&mut s, &frame).await.unwrap();
+        }
+        s.flush().await.unwrap();
+        for _ in 0..2 {
+            assert!(matches!(next_event(&mut rx).await, Event::Admin(AdminReq::Status, _)));
+        }
+        let st = stats.snapshot();
+        assert_eq!(st.wire_in, (3, 2 * (a + 4) + p + 4), "both requests and the stray P2P frame");
+        assert_eq!(st.p2p_in, (1, p + 4));
+    }
+
+    #[tokio::test]
+    async fn a_silent_server_still_counts_what_it_reads() {
+        use crate::types::{AdminReq, ClientOp, RequestId};
+        let (mut s, mut rx, stats) = served(true).await;
+        let id = RequestId { client: 1, seq: 1 };
+        let request = encode(&Frame::Client(ClientMsg::Request { id, op: ClientOp::GetStatus(id) }));
+        let (r, a) = (request.len() as u64, status_frame().len() as u64);
+        write_frame(&mut s, &request).await.unwrap();
+        write_frame(&mut s, &status_frame()).await.unwrap();
+        s.flush().await.unwrap();
+        assert!(matches!(next_event(&mut rx).await, Event::Admin(AdminReq::Status, _)), "the request was skipped");
+        let st = stats.snapshot();
+        assert_eq!(st.wire_in, (2, r + 4 + a + 4), "a skipped frame still crossed the wire");
+        assert_eq!(st.client_in, (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_frame_that_does_not_decode_is_counted() {
+        let (mut s, _rx, stats) = served(false).await;
+        write_frame(&mut s, b"junk").await.unwrap();
+        s.flush().await.unwrap();
+        assert_eq!(counted(&stats, |st| st.wire_in.0 > 0).await.wire_in, (1, 8));
+    }
+
+    #[tokio::test]
+    async fn a_server_counts_its_replies() {
+        use crate::types::RequestId;
+        let (mut s, mut rx, stats) = served(false).await;
+        write_frame(&mut s, &status_frame()).await.unwrap();
+        s.flush().await.unwrap();
+        let Event::Admin(_, reply) = next_event(&mut rx).await else { panic!("an admin request") };
+        reply.send(NodeReply::TakeAck { request: RequestId { client: 1, seq: 1 } }).unwrap();
+        let m = read_frame(&mut s).await.unwrap().len() as u64;
+        assert_eq!(counted(&stats, |st| st.wire_out.0 > 0).await.wire_out, (1, m + 4));
+    }
+
+    #[tokio::test]
+    async fn a_server_counts_frames_to_other_servers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let stats = Arc::new(NetStats::default());
+        let (net, _tasks) = PeerNet::start(1, &[(2, addr)], Arc::new(AtomicBool::new(false)), stats.clone(), Arc::new(Chaos::default()));
+        net.send(2, PeerMsg::Ping { seq: 1, sent_us: 0 });
+        let (mut peer, _) = listener.accept().await.unwrap();
+        let k = read_frame(&mut peer).await.unwrap().len() as u64;
+        assert_eq!(counted(&stats, |st| st.wire_out.0 > 0).await.wire_out, (1, k + 4));
     }
 }

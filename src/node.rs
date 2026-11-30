@@ -1149,10 +1149,10 @@ impl Node {
             _ => Vec::new(),
         };
         let outcome = self.sm.apply(e.index, &e.cmd);
+        self.trace_applied(e.index, e.cmd.origin, &e.cmd.kind);
         for r in named {
             self.changes.on_apply(e.index, Some(r), outcome == Outcome::Ok || outcome == Outcome::Conflict, false, &self.sm);
         }
-        self.trace_applied(e.index, e.cmd.origin, &e.cmd.kind);
         let traced_request = match &e.cmd.kind {
             CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } | CmdKind::Aborted { request, .. } => Some(*request),
             _ => None,
@@ -2483,7 +2483,6 @@ impl Node {
                 }
             }
             AdminReq::Confirmed => AdminResp::Confirmed(self.confirmed_rows()),
-            AdminReq::Reconciling => AdminResp::Reconciling(self.sm.reconcile_view()),
             AdminReq::Trace { after } => match &mut self.trace {
                 Some(t) => {
                     let (next, events) = t.read(after);
@@ -2491,6 +2490,7 @@ impl Node {
                 }
                 None => AdminResp::Trace { enabled: false, next: after, events: Vec::new(), now_ms: now_ms(), newest: 0 },
             },
+            AdminReq::Reconciling => AdminResp::Reconciling(self.sm.reconcile_view()),
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {

@@ -98,7 +98,8 @@ def check_peers(run_dir, s):
     if p["view_conflicts"]:
         findings.append(f"{p['view_conflicts']} incident-view conflicts")
     if p.get("sent_to") and p["delivered_to"] < p["sent_to"]:
-        findings.append(f"delivered to {p['delivered_to']} of {p['sent_to']}")
+        why = ", ".join(f"{k} {v}" for k, v in sorted((p.get("p2p_drops") or {}).items(), key=lambda kv: -kv[1]))
+        findings.append(f"delivered to {p['delivered_to']} of {p['sent_to']}" + (f" (link drops: {why})" if why else ""))
     if mine["crash_retries_failed"]:
         findings.append(f"{mine['crash_retries_failed']} crashed clients' retries got no plan")
     return diffs, findings, mine, notes

@@ -216,7 +216,7 @@ P2_PEER = [
     ("src/peer/msg.rs", "if self.from == self.to {", "if false {", "check_refuses_a_send_to_itself", ["--lib"]),
     ("src/peer/msg.rs", "if self.hops > MAX_HOPS {", "if false {", "check_refuses_too_many_hops", ["--lib"]),
     ("src/peer/msg.rs", "if self.hops > MAX_HOPS {", "if self.hops >= MAX_HOPS {", "check_accepts_a_good_envelope", ["--lib"]),
-    ("src/net.rs", "Frame::Reply(_) | Frame::Claim(_) | Frame::P2p(_) => continue,", "Frame::Reply(_) | Frame::Claim(_) => continue,\n            Frame::P2p(_) => break,", "a_server_ignores_peer_traffic", ["--lib"]),
+    ("src/net.rs", "                stats.add_p2p_in(bytes.len() + 4);\n                continue;", "                stats.add_p2p_in(bytes.len() + 4);\n                break;", "a_server_ignores_peer_traffic", ["--lib"]),
     # The receipt protocol and SimLinks (peer/link.rs, peer/sim.rs, D101)
     ("src/peer/link.rs", "self.seen.get(key).map_or(false, |&forget_at| now_ms < forget_at)", "false", "a_second_copy_is_acked_but_not_received_again", ["--lib"]),
     ("src/peer/link.rs", "self.seen.get(key).map_or(false, |&forget_at| now_ms < forget_at)", "false", "delivery_invariant_holds_under_random_faults", ["--test", "peer_sim"]),
@@ -254,9 +254,75 @@ P2_PEER = [
     # Review fixes (D102): an Ack clears its entries from the unacked list, and a reader never waits
     # for room in the inbox (the version found in review, which let a copy be Received twice).
     ("src/peer/net.rs", "list.drain(..=pos);", "let _ = pos;", "a_healthy_connection_is_never_taken_for_stalled", ["--test", "peer_tcp"]),
+    # PeerHost and the shared door (D103): the first frame decides, offline on the link, and a lifecycle
+    # call changes both the row and the link.
+    ("src/directory/net.rs", "Ok(Frame::P2p(frame)) if std::mem::take(&mut first) && p2p.is_some() => {", "Ok(Frame::P2p(frame)) if std::mem::take(&mut first) && false => {", "one_address_takes_claims_and_p2p", ["--test", "peer_host"]),
+    ("src/directory/net.rs", "if bytes.len() <= MAX_P2P_FRAME {", "if true {", "an_oversized_first_p2p_frame_is_refused", ["--test", "peer_host"]),
+    ("src/peer/net.rs", "if self.offline.contains(&to) {", "if false {", "the_link_offline_matches_simlinks", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if self.offline.contains(&o.env.from) {", "if false {", "the_link_offline_matches_simlinks", ["--test", "peer_tcp"]),
+    ("src/peer/host.rs", "            self.links.restart(id);", "            self.links.add_peer(id);", "adding_a_hosted_peer_again_is_a_restart", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "        self.links.set_online(id, true);\n        id", "        id", "a_peer_restarted_while_offline_is_back_online", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "self.host().stop(id);\n            self.links.remove_peer(id);", "self.host().stop(id);", "a_peer_that_leaves_or_stops_is_no_longer_served", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "self.host().leave(id);\n            self.links.remove_peer(id);", "self.host().leave(id);", "a_peer_that_leaves_or_stops_is_no_longer_served", ["--test", "peer_host"]),
+    # The row's half of the lifecycle (review of D103): disconnect, reconnect, stop, and a stopped peer
+    # not brought back by set_online.
+    ("src/peer/host.rs", "            self.host().disconnect(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "            self.host().reconnect(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "            self.host().stop(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "if !self.hosted.contains(&id) || self.offline.contains(&id) != online {", "if self.offline.contains(&id) != online {", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    # Server counters (D104): every frame read and written at the socket, and every P2P frame read.
+    ("src/net.rs", "        stats.add_in(bytes.len() + 4);\n        let Ok(frame)", "        let Ok(frame)", "a_server_counts_every_frame_it_reads", ["--lib"]),
+    ("src/net.rs", "                stats.add_p2p_in(bytes.len() + 4);\n", "", "a_server_counts_every_frame_it_reads", ["--lib"]),
+    ("src/net.rs", "        stats.add_out(bytes.len() + 4);\n        let ok = write_frame(&mut w, &bytes)", "        let ok = write_frame(&mut w, &bytes)", "a_server_counts_its_replies", ["--lib"]),
+    ("src/net.rs", "    stats.add_out(bytes.len() + 4);\n    bytes", "    bytes", "a_server_counts_frames_to_other_servers", ["--lib"]),
+    ("src/directory/net.rs", "    stats.add_out(bytes.len() + 4);\n    write_frame(w, &bytes)", "    write_frame(w, &bytes)", "a_server_counts_claims_and_their_answers", ["--lib"]),
+    ("src/directory/net.rs", "                    counts.add_in(bytes.len() + 4);\n", "", "a_server_counts_claims_and_their_answers", ["--lib"]),
+    # The bench's settings, pacing and verdict (peer/bench.rs, D104)
+    ("src/peer/bench.rs", "r.p2p_at_servers_total == 0 && grew", "true && grew", "the_verdict", ["--lib"]),
+    ("src/peer/bench.rs", "grew as f64 <= MARGIN * r.direct.p2p_bytes as f64", "true", "the_verdict", ["--lib"]),
+    ("src/peer/bench.rs", "Some((p, at)) if p == ping => {", "Some((_p, at)) if true => {", "a_late_answer_to_a_lost_ping_is_ignored", ["--lib"]),
+    ("src/peer/bench.rs", "if self.zone_base as u32 + 2 * self.pairs as u32 > ZONES as u32 {", "if false {", "refused_settings", ["--lib"]),
+    # The bench run (D104): a server that does not answer stops it; the echoer's answer names the version.
+    ("src/peer/bench.rs", "None => return Err(io::Error::new(io::ErrorKind::Other, format!(\"server {a} did not answer a status read\"))),", "None => continue,", "a_server_that_does_not_answer_stops_the_bench", ["--test", "peer_bench"]),
+    ("src/peer/bench.rs", "|r| r.caps = Caps(version)", "|r| r.caps = Caps::NONE", "one_bench_run_on_three_real_nodes", ["--test", "peer_bench"]),
+    # Review of D104: no verdict without a direct exchange; a restarted server is an error; pingers follow
+    # the echoers' newest rows past stale ones.
+    ("src/peer/bench.rs", "r.direct.answered > 0 && ", "", "the_verdict", ["--lib"]),
+    ("src/peer/bench.rs", "if a.id != b.id || f(a) < f(b) {", "if a.id != b.id {", "a_server_that_restarted_is_an_error_not_a_smaller_sum", ["--lib"]),
+    ("src/peer/bench.rs", "                p.echoer_row = Some(row.clone());\n", "", "stale_rows_of_the_echoers_do_not_stop_the_bench", ["--test", "peer_bench"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER
+# Student 3's work in Phase 2 (design log D120-D126): `python tools/mutation_check.py --group p2-offline`
+P2_OFFLINE = [
+    # Held updates (peer/pending.rs, D121).
+    ("src/peer/pending.rs", "            if update.version() < have {", "            if false {", "a_newer_version_replaces_the_held_one", ["--lib"]),
+    ("src/peer/pending.rs", "        if update.expires_ms() <= now_ms {\n            self.stats.refused_obsolete += 1;", "        if false {\n            self.stats.refused_obsolete += 1;", "an_update_whose_ttl_ended", ["--lib"]),
+    ("src/peer/pending.rs", "        self.expire(now_ms);\n        match self.peers.get(&peer) {", "        match self.peers.get(&peer) {", "an_update_whose_ttl_ended", ["--lib"]),
+    ("src/peer/pending.rs", "min_by_key(|it| (it.update.priority(), it.seq))", "max_by_key(|it| (it.update.priority(), it.seq))", "the_per_peer_limits_evict", ["--lib"]),
+    ("src/peer/pending.rs", "        if epoch != self.epoch {\n            return 0;\n        }", "", "an_ack_for_another_epoch", ["--lib"]),
+    ("src/peer/pending.rs", "p.by_seq.range(..=upto)", "p.by_seq.range(..)", "collect_keeps_and_ack_removes", ["--lib"]),
+    ("src/peer/pending.rs", "held.saturating_add(self.cfg.max_age_ms) > now_ms", "held.saturating_add(self.cfg.max_age_ms * 10) > now_ms", "updates_held_too_long", ["--lib"]),
+    # The log on disk (peer/offline.rs, D122).
+    ("src/peer/offline.rs", "            return Err(e);\n        }\n        for r in recs {\n            self.apply(r);\n        }", "            for r in recs {\n                self.apply(r);\n            }\n            return Err(e);\n        }\n        for r in recs {\n            self.apply(r);\n        }", "nothing_is_shown_when_a_write_fails", ["--lib"]),
+    ("src/peer/offline.rs", "        if let Some(e) = &self.failed {\n            return Err(io::Error::other(e.clone()));\n        }\n        let mut buf", "        let mut buf", "nothing_is_shown_when_a_write_fails", ["--lib"]),
+    ("src/peer/offline.rs", "            log.store.truncate((MAGIC.len() + valid) as u64)?;", "", "a_torn_tail_at_any_byte", ["--lib"]),
+    ("src/peer/offline.rs", "if self.updates.get(&k).is_some_and(|have| u.version <= have.version) {", "if self.updates.get(&k).is_some_and(|have| u.version < have.version) {", "a_newer_version_wins", ["--lib"]),
+    ("src/peer/offline.rs", "if self.updates.get(&k).is_some_and(|have| u.version <= have.version) {", "if self.updates.get(&k).is_some_and(|have| u.version < have.version) {", "after_reconnecting_under_loss", ["--lib"]),
+    ("src/peer/offline.rs", "            if u.expires_ms() <= now_ms {\n                continue;\n            }", "", "a_newer_version_wins", ["--lib"]),
+    ("src/peer/offline.rs", "Record::Base { next_seq: self.next_seq,", "Record::Base { next_seq: 1,", "compaction_keeps_what_is_shown", ["--lib"]),
+    # Reconnection (peer/offline.rs, D124).
+    ("src/peer/offline.rs", "let new = self.log.receive(updates, Some(upto.max(since)), now_ms)?;", "let new = self.log.receive(updates, None, now_ms)?;", "the_reconnection_runs_its_five_steps_in_order", ["--lib"]),
+    ("src/peer/offline.rs", "|| since != self.log.upto() {", "{", "only_the_answer_to_the_read_from_the_saved_upto", ["--lib"]),
+    ("src/peer/offline.rs", "                        *h = HolderState::GaveUp;", "", "a_holder_that_never_answers", ["--lib"]),
+    ("src/peer/offline.rs", "            if ends <= now_ms {\n                obsolete.push", "            if false {\n                obsolete.push", "speculative_actions_whose_incident_expired", ["--lib"]),
+    ("src/peer/offline.rs", "Some(Out::Submit { seq, id: *id, spec: spec.clone() })", "Some(Out::Submit { seq, id: RequestId { client: id.client, seq: id.seq + seq }, spec: spec.clone() })", "a_crash_during_reconnection", ["--lib"]),
+    ("src/peer/offline.rs", "        if fresh {\n            self.log.settle(&[(seq, how)])?;\n        }", "", "reports_and_acks_not_settled_in_time", ["--lib"]),
+    # The driver on three real nodes (D125).
+    ("src/peer/offline.rs", "                Out::Show(update) => {\n                    sink.apply(&update);\n                }", "                Out::Show(_) => {}", "an_offline_peer_comes_back", ["--test", "offline"]),
+    ("src/peer/offline.rs", "let _ = hold_call::<PeerUpdate>(&addr, &HoldMsg::Ack { me, epoch, upto }, ms).await;", "let _ = (&addr, ms, epoch, upto);", "an_offline_peer_comes_back", ["--test", "offline"]),
+]
+MUT += P2_OFFLINE
 # Student 6's work in Phase 2 (design log D150-D159): `python tools/mutation_check.py --group p2-integration`
 P2_INTEGRATION = [
     # Presumed abort in the state machine (sm.rs, D150): the first of Taken and Aborted wins; an abort names
@@ -298,44 +364,17 @@ P2_INTEGRATION = [
     ("src/peer/workload.rs", "            if !newer_or_same(&env, old) {", "            if false {", "the_store_keeps_the_newest_held_envelope_in_either_order", ["--lib"]),
     ("src/peer/workload.rs", "        if back {\n            self.resend_held(Some(id));", "        if false {\n            self.resend_held(Some(id));", "an_offline_listener_gets_the_held_summary_when_it_returns", ["--lib"]),
     ("src/peer/workload.rs", "                    self.hold(env);", "                    let _ = env;", "every_zone_converges_under_loss_and_offline_periods", ["--lib"]),
+    # Integration (D159): a stopped peer's unfinished sends are kept; held updates reach the view as held.
+    ("src/peer/workload.rs", "                self.held_out.remove(&(env.to, env.id));\n                self.hold(env);", "                self.held_out.remove(&(env.to, env.id));\n                let _ = env;", "a_peer_that_stops_keeps_its_unfinished_sends_for_later", ["--lib"]),
+    ("src/peer/state.rs", "let source = if update.from == 0 { Source::Cloud } else { Source::Held };", "let source = Source::Cloud;", "an_offline_clients_returning_updates_go_into_the_view", ["--lib"]),
 ]
 MUT += P2_INTEGRATION
-# Student 3's work in Phase 2 (design log D120-D126): `python tools/mutation_check.py --group p2-offline`
-P2_OFFLINE = [
-    # Held updates (peer/pending.rs, D121).
-    ("src/peer/pending.rs", "            if update.version() < have {", "            if false {", "a_newer_version_replaces_the_held_one", ["--lib"]),
-    ("src/peer/pending.rs", "        if update.expires_ms() <= now_ms {\n            self.stats.refused_obsolete += 1;", "        if false {\n            self.stats.refused_obsolete += 1;", "an_update_whose_ttl_ended", ["--lib"]),
-    ("src/peer/pending.rs", "        self.expire(now_ms);\n        match self.peers.get(&peer) {", "        match self.peers.get(&peer) {", "an_update_whose_ttl_ended", ["--lib"]),
-    ("src/peer/pending.rs", "min_by_key(|it| (it.update.priority(), it.seq))", "max_by_key(|it| (it.update.priority(), it.seq))", "the_per_peer_limits_evict", ["--lib"]),
-    ("src/peer/pending.rs", "        if epoch != self.epoch {\n            return 0;\n        }", "", "an_ack_for_another_epoch", ["--lib"]),
-    ("src/peer/pending.rs", "p.by_seq.range(..=upto)", "p.by_seq.range(..)", "collect_keeps_and_ack_removes", ["--lib"]),
-    ("src/peer/pending.rs", "held.saturating_add(self.cfg.max_age_ms) > now_ms", "held.saturating_add(self.cfg.max_age_ms * 10) > now_ms", "updates_held_too_long", ["--lib"]),
-    # The log on disk (peer/offline.rs, D122).
-    ("src/peer/offline.rs", "            return Err(e);\n        }\n        for r in recs {\n            self.apply(r);\n        }", "            for r in recs {\n                self.apply(r);\n            }\n            return Err(e);\n        }\n        for r in recs {\n            self.apply(r);\n        }", "nothing_is_shown_when_a_write_fails", ["--lib"]),
-    ("src/peer/offline.rs", "        if let Some(e) = &self.failed {\n            return Err(io::Error::other(e.clone()));\n        }\n        let mut buf", "        let mut buf", "nothing_is_shown_when_a_write_fails", ["--lib"]),
-    ("src/peer/offline.rs", "            log.store.truncate((MAGIC.len() + valid) as u64)?;", "", "a_torn_tail_at_any_byte", ["--lib"]),
-    ("src/peer/offline.rs", "if self.updates.get(&k).is_some_and(|have| u.version <= have.version) {", "if self.updates.get(&k).is_some_and(|have| u.version < have.version) {", "a_newer_version_wins", ["--lib"]),
-    ("src/peer/offline.rs", "if self.updates.get(&k).is_some_and(|have| u.version <= have.version) {", "if self.updates.get(&k).is_some_and(|have| u.version < have.version) {", "after_reconnecting_under_loss", ["--lib"]),
-    ("src/peer/offline.rs", "            if u.expires_ms() <= now_ms {\n                continue;\n            }", "", "a_newer_version_wins", ["--lib"]),
-    ("src/peer/offline.rs", "Record::Base { next_seq: self.next_seq,", "Record::Base { next_seq: 1,", "compaction_keeps_what_is_shown", ["--lib"]),
-    # Reconnection (peer/offline.rs, D124).
-    ("src/peer/offline.rs", "let new = self.log.receive(updates, Some(upto.max(since)), now_ms)?;", "let new = self.log.receive(updates, None, now_ms)?;", "the_reconnection_runs_its_five_steps_in_order", ["--lib"]),
-    ("src/peer/offline.rs", "|| since != self.log.upto() {", "{", "only_the_answer_to_the_read_from_the_saved_upto", ["--lib"]),
-    ("src/peer/offline.rs", "                        *h = HolderState::GaveUp;", "", "a_holder_that_never_answers", ["--lib"]),
-    ("src/peer/offline.rs", "            if ends <= now_ms {\n                obsolete.push", "            if false {\n                obsolete.push", "speculative_actions_whose_incident_expired", ["--lib"]),
-    ("src/peer/offline.rs", "Some(Out::Submit { seq, id: *id, spec: spec.clone() })", "Some(Out::Submit { seq, id: RequestId { client: id.client, seq: id.seq + seq }, spec: spec.clone() })", "a_crash_during_reconnection", ["--lib"]),
-    ("src/peer/offline.rs", "        if fresh {\n            self.log.settle(&[(seq, how)])?;\n        }", "", "reports_and_acks_not_settled_in_time", ["--lib"]),
-    # The driver on three real nodes (D125).
-    ("src/peer/offline.rs", "                Out::Show(update) => {\n                    sink.apply(&update);\n                }", "                Out::Show(_) => {}", "an_offline_peer_comes_back", ["--test", "offline"]),
-    ("src/peer/offline.rs", "let _ = hold_call::<PeerUpdate>(&addr, &HoldMsg::Ack { me, epoch, upto }, ms).await;", "let _ = (&addr, ms, epoch, upto);", "an_offline_peer_comes_back", ["--test", "offline"]),
-]
-MUT += P2_OFFLINE
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
 if sys.argv[1:2] == ["--group"]:
-    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-integration": P2_INTEGRATION, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE}[sys.argv[2]]
+    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE, "p2-integration": P2_INTEGRATION}[sys.argv[2]]
 elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"

@@ -87,9 +87,6 @@ pub struct StateMachine {
     pub hazard: Vec<u16>,
     pub applied: Index,
     pub stats: SmStats,
-    /// Plans given up by presumed abort (design log D150). Last, so that a snapshot written before it
-    /// still restores (`restore`).
-    pub aborted: BTreeMap<RequestId, Aborts>,
     /// Items in `Reconciling`, and the highest contest closed on each item (design log D133).
     pub reconciling: BTreeMap<Contested, ReconcileRecord>,
     pub reconciled: BTreeMap<Contested, ContestId>,
@@ -97,11 +94,28 @@ pub struct StateMachine {
     /// late copy of their claim does not open it again (design log D134).
     pub tasks: BTreeMap<TaskRef, Party>,
     pub task_settled: BTreeSet<(TaskRef, Party)>,
+    /// Plans given up by presumed abort (design log D150). Last, so that a snapshot written before it
+    /// still restores (`restore`).
+    pub aborted: BTreeMap<RequestId, Aborts>,
 }
 
-/// The state machine as written before design log D150, without `aborted`: a snapshot from an older
-/// build still restores. Bincode is not self-describing, so the older layout is tried when the current
-/// one runs out of bytes.
+/// The counters as written before Phase 2 (without the contest and task counts of D131-D134).
+#[derive(Serialize, Deserialize)]
+struct SmStatsV1 {
+    assigned: BTreeMap<NodeId, u64>,
+    completed: BTreeMap<NodeId, u64>,
+    reassignments: u64,
+    conflicts: u64,
+    stale_completions: u64,
+    rejected: u64,
+    leases_expired: u64,
+}
+
+/// The state machine as written before Phase 2's commands (the Reconciling state and task claims of
+/// D131-D134, presumed abort of D150): a snapshot from an older build, the Phase 1 build on `main`
+/// included, still restores. Bincode is not self-describing, so the older layout is tried when the
+/// current one does not read. (A snapshot written by a build with the reconciliation tables but without
+/// `aborted`, only ever on the `p2-claims` branch, does not.)
 #[derive(Deserialize)]
 struct StateMachineV1 {
     nodes: Vec<NodeId>,
@@ -117,11 +131,12 @@ struct StateMachineV1 {
     zone_load: Vec<u16>,
     hazard: Vec<u16>,
     applied: Index,
-    stats: SmStats,
+    stats: SmStatsV1,
 }
 
 impl From<StateMachineV1> for StateMachine {
     fn from(v: StateMachineV1) -> Self {
+        let st = v.stats;
         StateMachine {
             nodes: v.nodes,
             config: v.config,
@@ -136,18 +151,27 @@ impl From<StateMachineV1> for StateMachine {
             zone_load: v.zone_load,
             hazard: v.hazard,
             applied: v.applied,
-            stats: v.stats,
-            aborted: BTreeMap::new(),
+            stats: SmStats {
+                assigned: st.assigned,
+                completed: st.completed,
+                reassignments: st.reassignments,
+                conflicts: st.conflicts,
+                stale_completions: st.stale_completions,
+                rejected: st.rejected,
+                leases_expired: st.leases_expired,
+                ..SmStats::default()
+            },
             reconciling: BTreeMap::new(),
             reconciled: BTreeMap::new(),
             tasks: BTreeMap::new(),
             task_settled: BTreeSet::new(),
+            aborted: BTreeMap::new(),
         }
     }
 }
 
-/// The state machine as written after design log D150 and before D133: the older layout followed by
-/// `aborted`, without the contests and task claims, which follow it now.
+/// The state machine as written by `p2-integration` with presumed abort (D150) and before the claim
+/// commands merged: the older layout followed by `aborted`, without the contests and task claims.
 type StateMachineV2 = (StateMachineV1, BTreeMap<RequestId, Aborts>);
 
 fn is_hazard(c: Category) -> bool {
@@ -171,11 +195,11 @@ impl StateMachine {
             hazard: vec![0; ZONES as usize],
             applied: 0,
             stats: SmStats::default(),
-            aborted: BTreeMap::new(),
             reconciling: BTreeMap::new(),
             reconciled: BTreeMap::new(),
             tasks: BTreeMap::new(),
             task_settled: BTreeSet::new(),
+            aborted: BTreeMap::new(),
         }
     }
 
@@ -997,7 +1021,8 @@ mod tests {
         assert!(sm.incidents.contains_key(&R1) && !sm.open.contains(&R1));
     }
 
-    /// A snapshot written by the build before design log D150 (no `aborted`) still restores.
+    /// A snapshot written by the Phase 1 build (no reconciliation tables, no `aborted`, the old counters)
+    /// still restores.
     #[test]
     fn a_snapshot_from_before_presumed_abort_restores() {
         #[derive(Serialize)]
@@ -1015,7 +1040,7 @@ mod tests {
             zone_load: &'a Vec<u16>,
             hazard: &'a Vec<u16>,
             applied: Index,
-            stats: &'a SmStats,
+            stats: SmStatsV1,
         }
         let mut sm = machine();
         offer(&mut sm, 1, ResourceKind::Pump);
@@ -1034,7 +1059,15 @@ mod tests {
             zone_load: &sm.zone_load,
             hazard: &sm.hazard,
             applied: sm.applied,
-            stats: &sm.stats,
+            stats: SmStatsV1 {
+                assigned: sm.stats.assigned.clone(),
+                completed: sm.stats.completed.clone(),
+                reassignments: sm.stats.reassignments,
+                conflicts: sm.stats.conflicts,
+                stale_completions: sm.stats.stale_completions,
+                rejected: sm.stats.rejected,
+                leases_expired: sm.stats.leases_expired,
+            },
         };
         let back = StateMachine::restore(&bincode::serialize(&old).unwrap());
         assert_eq!(back.hash(), sm.hash());
@@ -1112,18 +1145,33 @@ mod tests {
         assert_eq!(copy.hash(), sm.hash());
     }
 
-    /// A snapshot written after presumed abort (D150) and before contests (D133) restores with its
-    /// aborted plans: it is today's layout without the four empty collections at the end.
+    /// A snapshot written with presumed abort (D150) and before the claim commands restores with its
+    /// aborted plans: today's layout without the four empty collections that sit before `aborted`.
     #[test]
     fn a_snapshot_from_before_contests_keeps_its_aborted_plans() {
         let mut sm = machine();
         offer(&mut sm, 1, ResourceKind::Pump);
         sm.apply(2, &cmd(100, assign(3, R1)));
+        sm.stats = SmStats { assigned: sm.stats.assigned.clone(), completed: sm.stats.completed.clone(), ..SmStats::default() };
         sm.aborted.insert(R1, Aborts { plans: [(1, 2), (2, 3)].into_iter().collect(), at_ms: 77 });
         let now = sm.snapshot();
-        let (old, tail) = now.split_at(now.len() - 32);
-        assert_eq!(tail, [0u8; 32], "four empty collections, one length each");
-        let copy = StateMachine::restore(old);
+        let aborted = bincode::serialize(&sm.aborted).unwrap();
+        let stats_now = bincode::serialize(&sm.stats).unwrap();
+        let stats_old = bincode::serialize(&SmStatsV1 {
+            assigned: sm.stats.assigned.clone(),
+            completed: sm.stats.completed.clone(),
+            reassignments: 0,
+            conflicts: 0,
+            stale_completions: 0,
+            rejected: 0,
+            leases_expired: 0,
+        })
+        .unwrap();
+        // today: [...head, stats, 4 empty collections, aborted]; then: [...head, old stats, aborted]
+        let head = now.len() - aborted.len() - 32 - stats_now.len();
+        assert_eq!(&now[head + stats_now.len()..now.len() - aborted.len()], &[0u8; 32][..], "four empty collections");
+        let old = [&now[..head], &stats_old[..], &aborted[..]].concat();
+        let copy = StateMachine::restore(&old);
         assert_eq!(copy.aborted, sm.aborted);
         assert_eq!(copy.hash(), sm.hash());
     }
@@ -1403,7 +1451,8 @@ mod tests {
             sm.requests.clone(),
             sm.open.clone(),
             (sm.offers.clone(), sm.next_resource, sm.zone_load.clone(), sm.hazard.clone()),
-            (sm.aborted.clone(), sm.reconciling.clone(), sm.reconciled.clone(), sm.tasks.clone(), sm.task_settled.clone()),
+            (sm.reconciling.clone(), sm.reconciled.clone(), sm.tasks.clone(), sm.task_settled.clone()),
+            sm.aborted.clone(),
         )
     }
 

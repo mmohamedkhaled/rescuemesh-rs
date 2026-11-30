@@ -504,16 +504,6 @@ pub enum CmdKind {
         plan: Plan,
         claimed: Vec<ResourceRef>,
     },
-    /// Directory mode, presumed abort (design log D143, D150): `worker` gives up its plan for `attempt`
-    /// because the client's `Take` did not arrive in time. AbortIfNotTaken: accepted only if no plan of
-    /// the request has been taken. The first of `Taken` and `Aborted` for one plan wins; the worker
-    /// releases its claims only once its `Aborted` is accepted, so a `Take` that wins the race still
-    /// finds them held. An accepted abort leaves the request waiting for the client's retry.
-    Aborted {
-        request: RequestId,
-        attempt: u32,
-        worker: NodeId,
-    },
     // Claims, conflicts and the Reconciling state (design log D131-D134). Added last.
     /// Open a contest on `item`, or add losers to the one with this `id`. Reported by the item's owner,
     /// or opened by the log itself for a task. `by` is the request that carried the report (its answer).
@@ -544,6 +534,16 @@ pub enum CmdKind {
         task: TaskRef,
         party: Party,
         by: RequestId,
+    },
+    /// Directory mode, presumed abort (design log D143, D150): `worker` gives up its plan for `attempt`
+    /// because the client's `Take` did not arrive in time. AbortIfNotTaken: accepted only if no plan of
+    /// the request has been taken. The first of `Taken` and `Aborted` for one plan wins; the worker
+    /// releases its claims only once its `Aborted` is accepted, so a `Take` that wins the race still
+    /// finds them held. An accepted abort leaves the request waiting for the client's retry.
+    Aborted {
+        request: RequestId,
+        attempt: u32,
+        worker: NodeId,
     },
 }
 
@@ -876,6 +876,15 @@ pub struct NetCounters {
     pub dir_out: (u64, u64),
     /// Claims and releases sent to resources.
     pub claim: (u64, u64),
+    /// Every frame this server read, on any connection and whatever it is, counted before decoding:
+    /// from clients, from the other servers, admin requests, frames skipped while silent, frames that
+    /// do not decode, and claim answers (design log D104).
+    pub wire_in: (u64, u64),
+    /// Every frame this server wrote: to the other servers, to clients (replies, admin answers,
+    /// directory pushes) and to resources (claims).
+    pub wire_out: (u64, u64),
+    /// Frames read that decoded as `Frame::P2p`. The servers never carry P2P (D100), so this stays 0.
+    pub p2p_in: (u64, u64),
 }
 
 /// What a server's directory-mode worker did with claims (design log D82).

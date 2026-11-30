@@ -14,21 +14,24 @@ commits are its history after `bdeda12`. The work was done with an AI coding ass
 | The Phase 2 workload: peers over any `PeerLink`, with stand-ins for dissemination and the pending store; `rm-load --peers N`; `rm-load crash` | `src/peer/workload.rs`, `src/bin/rm-load.rs`, `src/bin/rm-load/peers.rs`, `src/bin/rm-load/crash.rs` | D152 |
 | The campaign, the check of each run against its raw data, the report and figures | `tools/p2_campaign.sh`, `tools/p2_check.py`, `tools/p2_summary.py`, `tools/p2_figures.py`, `docs/p2-campaign.md` | D153 |
 | The demonstration's frame, with scenario 6 | `scripts/demo-phase2.sh` | D154 |
-| Tests: 5 state-machine, 10 node, 2 client, 10 incident-view (one randomized), 6 workload (one randomized), 2 end to end, the cross-test of role 1's link; 32 mutation-check entries (`--group p2-integration`) | as above, `tests/direct.rs`, `tests/p2_link_cross.rs`, `tools/mutation_check.py` | D150-D158 |
+| Tests: 5 state-machine, 10 node, 2 client, 11 incident-view (one randomized), 7 workload (one randomized), 3 end to end, the cross-test of role 1's link on `SimLinks` and on TCP; 34 mutation-check entries (`--group p2-integration`) | as above, `tests/direct.rs`, `tests/p2_link_cross.rs`, `tests/p2_integration.rs`, `tools/mutation_check.py` | D150-D159 |
+| Integration: students 1's, 3's and 4's branches merged into `p2-integration` (conflicts resolved, one order for new variants, the old-snapshot fallback redone); the offline client feeds the incident view; the workload over the TCP link (`--p2p tcp`), with a stopped peer's sends kept; the demo runs the owners' scenarios | `src/sm.rs`, `src/types.rs`, `src/node.rs`, `src/peer/state.rs`, `src/peer/workload.rs`, `src/bin/rm-load/peers.rs`, `scripts/demo-phase2.sh`, `tests/p2_integration.rs` | D159 |
 | Report sections: in-flight requests, D92 and the incident view; architecture, process model, experimental method and raw data; this role's test plan | `docs/report/role6-*.md` | — |
 
 ## What this role ran
 
-- `cargo test --release` on Linux after every change. The suite passes (299 unit tests and every end
-  to end suite). The Windows run is still to do (`docs/phase2-work-distribution.md`, "Tests on both
-  sides").
+- `cargo test --release` on Linux after every change and every merge. The suite passes (340 unit tests
+  and 12 end-to-end suites after the merges of D159). The Windows run is still to do
+  (`docs/phase2-work-distribution.md`, "Tests on both sides").
 - The mutation check of this role's group. 30 of 32 were caught at first; two gaps were closed with new
-  tests, and all 32 are now caught (D157).
-- Two local campaigns of 50 runs each, a Phase 1 run at equal load (5 runs) and diagnosis runs, all on
-  a shared Linux machine (32 cores). Every run was checked against its raw data. Campaign 1's
-  findings led to three fixes (D157), and campaign 2 measured the fixed build (D155,
-  `docs/p2-measurements.md`).
+  tests, and all 32 are now caught (D157). Two more for D159 make 34, all caught. After the merges,
+  student 3's group still catches all 22 of its entries and student 4's all 16.
+- Three local campaigns of 50 runs each, a Phase 1 run at equal load (5 runs) and diagnosis runs, all
+  on a shared Linux machine (32 cores). Every run was checked against its raw data. Campaign 1's
+  findings led to three fixes (D157), campaign 2 measured the fixed build, and campaign 3 repeated it
+  over role 1's TCP link (D155, `docs/p2-measurements.md`).
+- The cross-test of role 1's TCP link (D158) and the workload over it (three runs, D159, then
+  campaign 3); the whole demo frame on a local cluster.
 - Not run:
   - the campaign on the lab PCs (planned for Dec 1-3);
-  - the cross-test on role 1's TCP link, which was not merged on 2026-11-28;
-  - the review of role 1's PR (the ring 6 → 1).
+  - the Windows test run.

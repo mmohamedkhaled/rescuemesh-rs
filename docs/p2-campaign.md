@@ -32,6 +32,8 @@ NODES=pc28:7001,pc29:7001,pc30:7001 CLAIMS_ADVERTISE=<this PC>:7400 CLAIMS_LISTE
 | `CRASH` | 0.02 | share of the peers' reports whose client crashes before `Take` (phase2, scale) |
 | `EXPERIMENTS` | all | any of `baseline,phase2,failover,scale,stress` |
 | `NODES` | unset | an existing cluster; without it, a local one on `RM_BASE_PORT` (7401) |
+| `P2P` | tcp | the peers' link: student 1's TCP link, or `sim` (the fake network of the first two campaigns) |
+| `P2P_LISTEN`, `P2P_ADVERTISE` | unset | with tcp on the lab PCs: where this PC's peers listen (e.g. `0.0.0.0:7500`) and the address the other PCs reach it at |
 
 What it writes, in `OUT`:
 - `log.txt`: the settings, the commit and a hash of uncommitted source changes, the load average and the
@@ -85,17 +87,18 @@ only; the peers' reports are in the Phase 2 columns. After them:
 | `claims_granted`, `claims_refused` | the peers' direct claims |
 
 `summary.json` has everything above and more under `"peers"`: the operation counts, P2P latency
-through the store, zone agreement, frames and bytes on the fake network, the speculative entries and
-conflicts left in the views. `peers.csv` has one line per peer operation: `t_ms` (from the end of the
+through the store, zone agreement, frames and bytes on the link (`transport`: `sim` or `tcp`), the
+frames lost or dropped (`p2p_lost`) and, over TCP, why (`p2p_drops`: `inbox_full`, `queue_full`,
+`down`, `stale_inbox`, ...), the speculative entries and conflicts left in the views. `peers.csv` has one line per peer operation: `t_ms` (from the end of the
 warm-up), `peer`, `op` (`report`, `crash`, `crash_retry`, `claim`, `claim_refused`, `claim_none`,
 `move`, `offline`), `ok`, `latency_ms` and `attempt` (for `offline`, the incidents its `changes_since`
 read brought).
 
 ## What it does not show
 
-- **P2P is on the fake network.** Student 1's TCP link does not exist yet; P2P runs on `SimLinks` in the
-  load generator's process, on its clock. The P2P latencies are the fake wire's (1-5 ms per frame) plus
-  the link's resends, not a real network's. The cloud traffic is real.
+- **P2P on the fake network in the first two campaigns.** They ran before student 1's TCP link was
+  merged, on `SimLinks`: their P2P latencies are the fake wire's (1-5 ms per frame) plus the link's
+  resends. From D159 the campaign runs P2P over the TCP link by default (`P2P=tcp`).
 - **Dissemination and the pending store are stand-ins** (D152): one hop, no forwarding; and a simple
   store. Zone agreement is low by design when the fanout is smaller than a zone.
 - **One machine.** Locally, the three nodes, the users and the peers share one host. Check the load

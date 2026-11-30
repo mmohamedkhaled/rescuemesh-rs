@@ -17,10 +17,16 @@
 //! `Ack`s are written when the receiver polls, so its driver waits on `wake()` or until `next_due()`
 //! rather than sleeping a fixed time.
 //!
-//! `pending` and `offline`: updates held for an offline peer, and the local log of an offline client and
-//! its reconnection (student 3, D120-D129). `reconcile`: claims made offline, conflicts and their
-//! resolution (student 4, D130-D139), with `LiveReconciler`, the hand-off from `offline` (D139).
+//! `host::PeerHost`: many simulated peers behind one address, which takes claims and P2P (D103).
+//! `bench`: the bench that shows the servers carry no P2P, behind `rm-p2pbench` (D104).
+//! `pending`, `offline`: updates held for an offline peer, and an offline client's local log and
+//! reconnection (student 3, D120-D129).
+//! `reconcile`: claims made offline, conflicts and their resolution (student 4, D130-D139), with
+//! `LiveReconciler`, the hand-off from `offline` (D139).
+//! `state`, `workload`: the peer's incident view and the Phase 2 workload's peers (student 6, D151-D152).
 
+pub mod bench;
+pub mod host;
 pub mod link;
 pub mod msg;
 pub mod net;

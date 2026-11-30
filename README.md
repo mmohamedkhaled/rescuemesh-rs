@@ -511,7 +511,8 @@ cargo test --release --test direct     # directory mode without the log in the r
 cargo test --release --test directory_roles  # student 5's API used as the other Phase 2 roles will use it
 python tools/mutation_check.py       # remove each fix in turn; its test must fail (138 mutations, about 1.5 hours)
 python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2 work (39 mutations)
-cargo test --release --test p2_link_cross   # the Phase 2 workload over a PeerLink (role 6's cross-test of role 1)
+cargo test --release --test p2_link_cross   # the Phase 2 workload over SimLinks and over the TCP link (role 6's cross-test of role 1)
+cargo test --release --test p2_integration  # Phase 2 parts together: an offline client's reconnection fills its incident view
 python tools/mutation_check.py --group p2-integration # only student 6's Phase 2 work (32 mutations)
 ```
 

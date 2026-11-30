@@ -16,18 +16,18 @@ The goals of this version:
 The final Phase 1 build is on `main`: the leaderless shared log (D73-D76), direct bidding (D84-D95),
 and the directory with publish-subscribe (D77-D83). All of Phase 2 uses directory mode.
 
-| Phase 2 requirement | State on 2026-11-17 |
+| Phase 2 requirement | State (2026-11-17; updated 2026-11-29 after the merges into `p2-integration`, D159) |
 |---|---|
 | Replicated Discovery/Presence service | Built (D77-D83). Heartbeat and expiry are not tuned (D80). |
 | Clients subscribe to zones; find a zone's subscribers | **Built** (D140, D141; reviewed and fixed in D145). Branch `p2-directory`. |
 | A returning client reads what changed | **Built** (D142; fixed in D145). Branch `p2-directory`. |
 | Leases on resources; two online claimers | Built (D78, D89, D93). |
-| Direct P2P after discovery | Not built |
-| Dissemination with duplicate suppression and bounded forwarding | Not built |
-| Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. |
-| Visible reconciliation state; a deliberate conflict | Not built |
+| Direct P2P after discovery | **Built** (D100-D102): the contract, `SimLinks` and the TCP link (PR #4); the workload runs over TCP (`--p2p tcp`, D159). `PeerHost` built (D103, branch `p2-peer-host`): one address per process for claims and P2P. The no-P2P-payload counters and `rm-p2pbench` built (D104, branch `p2-peer-bench`): the servers' bytes do not grow while peers talk directly. |
+| Dissemination with duplicate suppression and bounded forwarding | **Not built** (student 2, no branch on 2026-11-29). The workload has a one-hop stand-in (D152). |
+| Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. Feeds the incident view (D159); its claims still go to the stub, not to `reconcile` (the two `OfflineClaim` types differ). |
+| Visible reconciliation state; a deliberate conflict | **Built** (D130-D137, branch `p2-claims`): `Reconciling` in the log on all three servers, `rm-conflict`, `rm-ctl reconciling`. |
 | A plan that is never taken (D92) | **Built** (D150, 2026-11-28): presumed abort, decided by the log; branch `p2-integration`. |
-| Phase 2 demo scenarios and measurements | Workload `rm-load --peers`, campaign and checks (D152, D153), demo frame `scripts/demo-phase2.sh` (D154); first local campaign (D155). Lab PCs to do. |
+| Phase 2 demo scenarios and measurements | `scripts/demo-phase2.sh` runs scenarios 1, 3, 4, 5 and 6 with their owners' tools (2 waits for dissemination); workload, campaign and checks (D152, D153), two local campaigns (D155). Lab PCs to do. |
 | The peer's incident view | **Built** (D151): `peer::state::IncidentView`, the same in any order. |
 
 ## How the work stays independent
@@ -59,7 +59,7 @@ with a fake that exists from day 2.
 
 | Student | Own files | Branch | Design log |
 |---|---|---|---|
-| 1 | `src/peer/mod.rs`, `msg.rs`, `net.rs`, `sim.rs` | `p2-peer` | D100-D109 |
+| 1 | `src/peer/mod.rs`, `msg.rs`, `link.rs`, `net.rs`, `sim.rs`, `host.rs`, `bench.rs`, `src/bin/rm-p2pbench.rs` | `p2-peer` (then `p2-peer-sim`, `p2-peer-tcp`, `p2-peer-host`, `p2-peer-bench`) | D100-D109 |
 | 2 | `src/peer/gossip.rs`, P2P dashboard panel | `p2-gossip` | D110-D119 |
 | 3 | `src/peer/pending.rs`, `src/peer/offline.rs` | `p2-offline` | D120-D129 |
 | 4 | `src/peer/reconcile.rs`, the claim commands in `src/sm.rs` | `p2-claims` | D130-D139 |

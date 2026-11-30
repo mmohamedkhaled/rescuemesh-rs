@@ -67,6 +67,8 @@ pub struct WorldStats {
     pub held_dropped: u64,
     pub held_resent: u64,
     pub held_received: u64,
+    /// Sends a stopped peer had not seen end, moved to the store (`stop_peer`).
+    pub stopped_sends: u64,
 }
 
 struct Peer {
@@ -103,6 +105,9 @@ pub struct PeerWorld<L: PeerLink> {
     held: BTreeMap<PeerId, BTreeMap<(RequestId, u8), Envelope>>,
     /// Held envelopes sent again and not yet received, by `(receiver, id)`.
     held_out: BTreeSet<(PeerId, MsgId)>,
+    /// Every send not yet ended (`Delivered` or `GaveUp`), by `(from, to, id)`: a peer that stops
+    /// (`stop_peer`) hands its own to the store, since its link drops them with no event (promise 6).
+    outstanding: BTreeMap<(PeerId, PeerId, MsgId), Envelope>,
     next_held_retry: u64,
     stats: WorldStats,
     /// Summary delivery times, ms from `created_ms` to receipt: straight from the sender, and from the
@@ -123,6 +128,7 @@ impl<L: PeerLink> PeerWorld<L> {
             listeners: BTreeMap::new(),
             held: BTreeMap::new(),
             held_out: BTreeSet::new(),
+            outstanding: BTreeMap::new(),
             next_held_retry: 0,
             stats: WorldStats::default(),
             latencies: Vec::new(),
@@ -173,6 +179,23 @@ impl<L: PeerLink> PeerWorld<L> {
 
     /// The peer went offline or came back. The link's own state (`SimLinks::set_online`, a cut) is the
     /// caller's. On its return, what was held for it is sent again.
+    /// The peer's process stops, as a peer that goes offline does on a link with no "unreachable"
+    /// switch (the TCP link: its process is no longer served). Its link drops its sends with no event
+    /// (promise 6), so the sends it had not seen end are kept in the store, as an offline client's
+    /// local log keeps what it had not delivered, and sent again once it is back. Call it before the
+    /// link forgets the peer; then `set_online(id, false)`.
+    pub fn stop_peer(&mut self, id: PeerId) {
+        let mine: Vec<(PeerId, PeerId, MsgId)> =
+            self.outstanding.range((id, 0, MsgId { origin: 0, incarnation: 0, seq: 0 })..).take_while(|(k, _)| k.0 == id).map(|(k, _)| *k).collect();
+        for k in mine {
+            if let Some(env) = self.outstanding.remove(&k) {
+                self.stats.stopped_sends += 1;
+                self.held_out.remove(&(env.to, env.id));
+                self.hold(env);
+            }
+        }
+    }
+
     pub fn set_online(&mut self, id: PeerId, online: bool) {
         let back = match self.peers.get_mut(&id) {
             Some(p) => {
@@ -245,6 +268,7 @@ impl<L: PeerLink> PeerWorld<L> {
     fn send(&mut self, from: PeerId, to: PeerId, addr: &str, body: Body, now: u64) {
         let Some(p) = self.peers.get_mut(&from) else { return };
         let env = Envelope { id: p.ids.fresh(), from, to, hops: 0, created_ms: now, body };
+        self.outstanding.insert((env.from, env.to, env.id), env.clone());
         self.link.send(Outgoing { addr: addr.to_string(), env });
     }
 
@@ -283,6 +307,7 @@ impl<L: PeerLink> PeerWorld<L> {
             for (_, env) in store {
                 self.stats.held_resent += 1;
                 self.held_out.insert((to, env.id));
+                self.outstanding.insert((env.from, env.to, env.id), env.clone());
                 self.link.send(Outgoing { addr: addr.clone(), env });
             }
         }
@@ -294,8 +319,12 @@ impl<L: PeerLink> PeerWorld<L> {
         for ev in self.link.poll(now) {
             match ev {
                 LinkEvent::Received(env) => self.on_received(env, now),
-                LinkEvent::Delivered { .. } => self.stats.delivered += 1,
+                LinkEvent::Delivered { from, to, id } => {
+                    self.stats.delivered += 1;
+                    self.outstanding.remove(&(from, to, id));
+                }
                 LinkEvent::GaveUp(env) => {
+                    self.outstanding.remove(&(env.from, env.to, env.id));
                     self.stats.gave_up += 1;
                     self.held_out.remove(&(env.to, env.id));
                     self.hold(env);
@@ -606,5 +635,30 @@ mod tests {
             assert!(sent > 0);
             assert_eq!(got, sent, "seed {seed}: every peer a summary was sent to holds it");
         }
+    }
+
+    /// A peer that stops (over TCP: no longer served) loses its link's pending sends with no event. The
+    /// world keeps them and sends them again once it is back, so every target still gets its summary.
+    #[test]
+    fn a_peer_that_stops_keeps_its_unfinished_sends_for_later() {
+        let mut w = world(4, 1, SimFaults::default(), 6);
+        // Peer 2 is unreachable, so peer 1's summary to it stays pending.
+        w.link_mut().set_online(2, false);
+        w.cloud(1, &change(1, 1, 0, 4, None), 0);
+        run(&mut w, 0, 500);
+        // Peer 1 stops: its process is forgotten by the link (its pending sends end with no event).
+        w.stop_peer(1);
+        w.link_mut().restart(1);
+        w.set_online(1, false);
+        assert!(w.stats().stopped_sends >= 1 && w.held_now() >= 1, "{:?}", w.stats());
+        run(&mut w, 500, 3_000);
+        // Both come back: the kept summary reaches peer 2.
+        w.link_mut().set_online(2, true);
+        w.set_online(2, true);
+        w.set_online(1, true);
+        run(&mut w, 3_000, 9_000);
+        assert_eq!(w.view(2).unwrap().get(RequestId { client: 1, seq: 1 }).map(|s| s.version), Some(4));
+        let (got, sent) = w.delivery(9_000);
+        assert_eq!(got, sent);
     }
 }
