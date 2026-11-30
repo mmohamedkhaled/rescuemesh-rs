@@ -267,6 +267,9 @@ P2_PEER = [
     ("src/peer/bench.rs", "grew as f64 <= MARGIN * r.direct.p2p_bytes as f64", "true", "the_verdict", ["--lib"]),
     ("src/peer/bench.rs", "Some((p, at)) if p == ping => {", "Some((_p, at)) if true => {", "a_late_answer_to_a_lost_ping_is_ignored", ["--lib"]),
     ("src/peer/bench.rs", "if self.zone_base as u32 + 2 * self.pairs as u32 > ZONES as u32 {", "if false {", "refused_settings", ["--lib"]),
+    # The bench run (D104): a server that does not answer stops it; the echoer's answer names the version.
+    ("src/peer/bench.rs", "None => return Err(io::Error::new(io::ErrorKind::Other, format!(\"server {a} did not answer a status read\"))),", "None => continue,", "a_server_that_does_not_answer_stops_the_bench", ["--test", "peer_bench"]),
+    ("src/peer/bench.rs", "|r| r.caps = Caps(version)", "|r| r.caps = Caps::NONE", "one_bench_run_on_three_real_nodes", ["--test", "peer_bench"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER

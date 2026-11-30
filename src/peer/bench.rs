@@ -11,13 +11,26 @@
 //!
 //! Both paths are timed as round trips on the pinger's clock, so no two machines' clocks need agree.
 
-use serde::Serialize;
+use std::future::Future;
+use std::io;
+use std::time::{Duration, Instant};
 
-use crate::directory::msg::ClientId;
+use serde::Serialize;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+use crate::client::{self, Client, ClientConfig};
+use crate::directory::msg::{Caps, ClientId, Filter, Query, Role, Row};
 use crate::directory::net::HostConfig;
+use crate::directory::watch::SubEvent;
+use crate::peer::host::PeerHost;
+use crate::peer::msg::{Body, Envelope, MsgIds, PeerId};
 use crate::peer::net::TcpConfig;
+use crate::peer::{LinkEvent, Outgoing, PeerLink};
 use crate::planner::ZONES;
-use crate::types::ZoneId;
+use crate::stats::percentile;
+use crate::types::{Category, Incident, IncidentChange, IncidentSpec, IncidentStatus, NodeStatus, RequestId, ZoneId};
+use crate::util::{now_ms, Clock};
 
 /// Pinger *i* is `ID_BASE + 2i`, its echoer `ID_BASE + 2i + 1`. A bench on another machine (`--echo`)
 /// uses the same numbers, so each side knows the other's IDs.
@@ -183,6 +196,360 @@ pub struct BenchReport {
 pub fn verdict(r: &BenchReport) -> bool {
     let grew = r.direct.server_bytes().saturating_sub(r.idle.server_bytes());
     r.p2p_at_servers_total == 0 && grew as f64 <= MARGIN * r.direct.p2p_bytes as f64
+}
+
+/// Runs the bench against `servers`: finds the echoers through the directory, warms up (one answered
+/// ping per pair on each path, not counted), then the idle, direct and via-servers windows. With
+/// `local_echo` the echoers run here, on a host of their own (`echo`); otherwise another process runs
+/// them (`rm-p2pbench --echo`). Any server that does not answer a status read stops the bench with an
+/// error: a verdict from the others' sums would prove nothing.
+pub async fn run(cfg: &BenchConfig, servers: &[String], local_echo: bool) -> io::Result<BenchReport> {
+    cfg.check().map_err(invalid)?;
+    statuses(servers).await?;
+    let mut echoers = None;
+    if local_echo {
+        // On this machine, so on a port of its own whatever `listen` says.
+        let ecfg = BenchConfig { listen: "127.0.0.1:0".to_string(), advertise: None, ..cfg.clone() };
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(echo(ecfg, servers.to_vec(), async move {
+            let _ = stopped.await;
+        }));
+        echoers = Some((stop, task));
+    }
+    let client = Client::connect(servers, ClientConfig::default());
+    let side = Side::start(cfg, &client, |i| cfg.pinger(i), |i| cfg.echoer(i)).await?;
+    let mut pingers = Pingers::new(cfg, side, client);
+    let report = pingers.measure(cfg, servers).await;
+    pingers.side.shutdown();
+    if let Some((stop, task)) = echoers {
+        let _ = stop.send(());
+        let _ = task.await;
+    }
+    report
+}
+
+/// Hosts the echoers and answers pings on both paths until `until` completes: a direct ping with the
+/// same body sent back, a change of the pinger's row with a change of its own row whose `caps` name
+/// the version answered.
+pub async fn echo(cfg: BenchConfig, servers: Vec<String>, until: impl Future<Output = ()> + Send) -> io::Result<()> {
+    cfg.check().map_err(invalid)?;
+    let client = Client::connect(&servers, ClientConfig::default());
+    let mut side = Side::start(&cfg, &client, |i| cfg.echoer(i), |i| cfg.pinger(i)).await?;
+    let n = cfg.pairs as usize;
+    let mut ids: Vec<MsgIds> = (0..cfg.pairs).map(|i| cfg.echoer(i).0).map(|id| MsgIds::new(id, side.row(id).incarnation)).collect();
+    let mut pinger_rows: Vec<Option<Row>> = vec![None; n];
+    let mut answered: Vec<(u64, u64)> = vec![(0, 0); n];
+    let wake = side.host.wake();
+    tokio::pin!(until);
+    let mut pending: Option<(u16, SubEvent)> = None;
+    loop {
+        let changes: Vec<(u16, SubEvent)> = pending.take().into_iter().chain(std::iter::from_fn(|| side.subs.try_recv().ok())).collect();
+        for (i, ev) in changes {
+            let SubEvent::Up(row) = ev else { continue };
+            let i = i as usize;
+            if row.id != cfg.pinger(i as u16).0 {
+                continue;
+            }
+            if pinger_rows[i].as_ref().map_or(true, |r| row.key() > r.key()) {
+                pinger_rows[i] = Some(row.clone());
+            }
+            if row.key() > answered[i] {
+                answered[i] = row.key();
+                let version = row.version;
+                side.host.change(cfg.echoer(i as u16).0, |r| r.caps = Caps(version));
+            }
+        }
+        for ev in side.host.poll(side.clock.ms()) {
+            let LinkEvent::Received(env) = ev else { continue };
+            let Some(i) = pair_of(&cfg, env.to, true) else { continue };
+            let i = i as usize;
+            if env.from != cfg.pinger(i as u16).0 || !matches!(env.body, Body::Summary(_)) {
+                continue;
+            }
+            let Some(addr) = pinger_rows[i].as_ref().map(|r| r.addr.clone()) else { continue };
+            let back = Envelope { id: ids[i].fresh(), from: env.to, to: env.from, hops: 0, created_ms: now_ms(), body: env.body };
+            side.host.send(Outgoing { addr, env: back });
+        }
+        tokio::select! {
+            _ = &mut until => break,
+            _ = wake.notified() => {}
+            ev = side.subs.recv() => pending = ev,
+            _ = tokio::time::sleep(Duration::from_millis(1)) => {}
+        }
+    }
+    side.shutdown();
+    Ok(())
+}
+
+fn invalid(why: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, why)
+}
+
+/// Every server's status, or an error naming the first that does not answer.
+async fn statuses(servers: &[String]) -> io::Result<Vec<NodeStatus>> {
+    let mut all = Vec::new();
+    for a in servers {
+        match client::status(a).await {
+            Some(s) => all.push(s),
+            None => return Err(io::Error::new(io::ErrorKind::Other, format!("server {a} did not answer a status read"))),
+        }
+    }
+    Ok(all)
+}
+
+fn sum(st: &[NodeStatus], f: impl Fn(&NodeStatus) -> u64) -> u64 {
+    st.iter().map(f).sum()
+}
+
+/// Which pair `id` belongs to, as its echoer (`echoer`) or its pinger.
+fn pair_of(cfg: &BenchConfig, id: PeerId, echoer: bool) -> Option<u16> {
+    let off = id.checked_sub(ID_BASE + echoer as ClientId)?;
+    (off % 2 == 0 && off / 2 < cfg.pairs as ClientId).then(|| (off / 2) as u16)
+}
+
+/// A direct ping: an incident summary, the type the workload sends, whose ID carries the ping number.
+fn ping_body(pinger: PeerId, zone: ZoneId, n: u64) -> Body {
+    let spec = IncidentSpec { reporter: pinger, category: Category::BlockedRoad, zone, severity: 3, created_ms: now_ms(), ttl_ms: 60_000 };
+    let incident = Incident { id: RequestId { client: pinger, seq: n }, spec, status: IncidentStatus::Open };
+    Body::Summary(IncidentChange { incident, changed_at: n, outcome: None })
+}
+
+/// One side of the bench: a `PeerHost` with one peer per pair, each subscribed to its partner's zone;
+/// the subscriptions' changes arrive on `subs`, tagged with the pair.
+struct Side {
+    host: PeerHost,
+    clock: Clock,
+    subs: mpsc::UnboundedReceiver<(u16, SubEvent)>,
+    /// Kept so that `subs` never reports closed while the side runs.
+    _keep: mpsc::UnboundedSender<(u16, SubEvent)>,
+    forwarders: Vec<JoinHandle<()>>,
+}
+
+impl Side {
+    async fn start(cfg: &BenchConfig, client: &Client, me: impl Fn(u16) -> (ClientId, ZoneId), partner: impl Fn(u16) -> (ClientId, ZoneId)) -> io::Result<Side> {
+        let mut host = PeerHost::start(&cfg.listen, cfg.advertise.as_deref(), client.clone(), cfg.host.clone(), cfg.link).await?;
+        let clock = Clock::new();
+        // A send counts from the last poll: poll once before the first (D103).
+        host.poll(clock.ms());
+        let (tx, subs) = mpsc::unbounded_channel();
+        let mut forwarders = Vec::new();
+        for i in 0..cfg.pairs {
+            let (id, zone) = me(i);
+            host.add(Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new(), subscribed: Vec::new() });
+            let mut sub = client.dir_subscribe(Filter { zone: Some(partner(i).1), caps: Caps::NONE, listening: None });
+            let tx = tx.clone();
+            forwarders.push(tokio::spawn(async move {
+                while let Some(ev) = sub.recv().await {
+                    if tx.send((i, ev)).is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
+        Ok(Side { host, clock, subs, _keep: tx, forwarders })
+    }
+
+    fn row(&self, id: ClientId) -> Row {
+        self.host.host().row(id).expect("a hosted peer has a row")
+    }
+
+    /// Every peer leaves, and the subscriptions end.
+    fn shutdown(self) {
+        for f in &self.forwarders {
+            f.abort();
+        }
+        self.host.shutdown();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Path {
+    Direct,
+    ViaServers,
+}
+
+struct Pair {
+    id: PeerId,
+    zone: ZoneId,
+    ids: MsgIds,
+    echoer: ClientId,
+    /// The newest row of the echoer seen, from the directory query or the subscription.
+    echoer_row: Option<Row>,
+    pacer: Pacer,
+    next: u64,
+}
+
+#[derive(Default)]
+struct Tally {
+    sent: u64,
+    answered: u64,
+    lost: u64,
+    rtts_us: Vec<u64>,
+    answered_by: Vec<bool>,
+}
+
+struct Pingers {
+    side: Side,
+    client: Client,
+    pairs: Vec<Pair>,
+}
+
+impl Pingers {
+    fn new(cfg: &BenchConfig, side: Side, client: Client) -> Pingers {
+        let pairs = (0..cfg.pairs)
+            .map(|i| {
+                let (id, zone) = cfg.pinger(i);
+                let ids = MsgIds::new(id, side.row(id).incarnation);
+                Pair { id, zone, ids, echoer: cfg.echoer(i).0, echoer_row: None, pacer: Pacer::new(0, 0), next: 0 }
+            })
+            .collect();
+        Pingers { side, client, pairs }
+    }
+
+    async fn measure(&mut self, cfg: &BenchConfig, servers: &[String]) -> io::Result<BenchReport> {
+        self.find(cfg).await?;
+        for path in [Path::Direct, Path::ViaServers] {
+            self.exchange(cfg, Some(path), cfg.find_timeout_ms, true).await?;
+        }
+        let idle = self.window(cfg, servers, None).await?;
+        let direct = self.window(cfg, servers, Some(Path::Direct)).await?;
+        let via_servers = self.window(cfg, servers, Some(Path::ViaServers)).await?;
+        let last = statuses(servers).await?;
+        Ok(BenchReport { servers: servers.len(), idle, direct, via_servers, p2p_at_servers_total: sum(&last, |s| s.sent.p2p_in.0) })
+    }
+
+    /// Each echoer's row, found by a zone query.
+    async fn find(&mut self, cfg: &BenchConfig) -> io::Result<()> {
+        let end = Instant::now() + Duration::from_millis(cfg.find_timeout_ms);
+        for i in 0..cfg.pairs {
+            let (id, zone) = cfg.echoer(i);
+            loop {
+                let rows = self.client.dir_query(Query::InZone(zone)).await.map(|a| a.rows).unwrap_or_default();
+                if let Some(row) = rows.into_iter().find(|r| r.id == id) {
+                    self.pairs[i as usize].echoer_row = Some(row);
+                    break;
+                }
+                if Instant::now() >= end {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, format!("echoer {id} not found in zone {zone} within {} ms", cfg.find_timeout_ms)));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        Ok(())
+    }
+
+    fn p2p_bytes(&self) -> u64 {
+        let c = self.side.host.links().counters();
+        c.bytes_out + c.bytes_in
+    }
+
+    async fn window(&mut self, cfg: &BenchConfig, servers: &[String], path: Option<Path>) -> io::Result<WindowReport> {
+        let before = statuses(servers).await?;
+        let bytes = self.p2p_bytes();
+        let start = Instant::now();
+        let t = self.exchange(cfg, path, cfg.window_ms, false).await?;
+        let ms = start.elapsed().as_millis() as u64;
+        let after = statuses(servers).await?;
+        let delta = |f: fn(&NodeStatus) -> u64| sum(&after, f).saturating_sub(sum(&before, f));
+        let mut rtts: Vec<f64> = t.rtts_us.iter().map(|us| *us as f64 / 1_000.0).collect();
+        rtts.sort_by(|a, b| a.total_cmp(b));
+        Ok(WindowReport {
+            ms,
+            server_in: delta(|s| s.sent.wire_in.1),
+            server_out: delta(|s| s.sent.wire_out.1),
+            p2p_at_servers: delta(|s| s.sent.p2p_in.0),
+            p2p_bytes: self.p2p_bytes().saturating_sub(bytes),
+            sent: t.sent,
+            answered: t.answered,
+            lost: t.lost,
+            rtt_ms: [percentile(&rtts, 50.0), percentile(&rtts, 95.0), percentile(&rtts, 99.0)],
+        })
+    }
+
+    /// Pings on `path` (none: idle) for `ms`, or with `warm_up` until every pair has one answer (an
+    /// error if that takes longer than `ms`). Pings still outstanding at the end are not counted.
+    async fn exchange(&mut self, cfg: &BenchConfig, path: Option<Path>, ms: u64, warm_up: bool) -> io::Result<Tally> {
+        let Pingers { side, pairs, .. } = self;
+        let interval_us = 1_000_000 / cfg.rate as u64;
+        for p in pairs.iter_mut() {
+            p.pacer = Pacer::new(interval_us, cfg.lost_after_ms * 1_000);
+        }
+        let mut t = Tally { answered_by: vec![false; pairs.len()], ..Tally::default() };
+        let wake = side.host.wake();
+        let start = Instant::now();
+        let mut pending: Option<(u16, SubEvent)> = None;
+        loop {
+            let now_us = start.elapsed().as_micros() as u64;
+            let changes: Vec<(u16, SubEvent)> = pending.take().into_iter().chain(std::iter::from_fn(|| side.subs.try_recv().ok())).collect();
+            for (i, ev) in changes {
+                let SubEvent::Up(row) = ev else { continue };
+                let (i, p) = (i as usize, &mut pairs[i as usize]);
+                if row.id != p.echoer || p.echoer_row.as_ref().map_or(false, |r| row.key() < r.key()) {
+                    continue;
+                }
+                p.echoer_row = Some(row.clone());
+                if path == Some(Path::ViaServers) {
+                    if let Some(rtt) = p.pacer.answered(row.caps.0, now_us) {
+                        t.answered += 1;
+                        t.rtts_us.push(rtt);
+                        t.answered_by[i] = true;
+                    }
+                }
+            }
+            for ev in side.host.poll(side.clock.ms()) {
+                let LinkEvent::Received(env) = ev else { continue };
+                let (Some(i), Body::Summary(c)) = (pair_of(cfg, env.to, false), &env.body) else { continue };
+                let p = &mut pairs[i as usize];
+                if path == Some(Path::Direct) && env.from == p.echoer {
+                    if let Some(rtt) = p.pacer.answered(c.incident.id.seq, now_us) {
+                        t.answered += 1;
+                        t.rtts_us.push(rtt);
+                        t.answered_by[i as usize] = true;
+                    }
+                }
+            }
+            if warm_up && t.answered_by.iter().all(|a| *a) {
+                return Ok(t);
+            }
+            if now_us >= ms * 1_000 {
+                if warm_up {
+                    let missing: Vec<ClientId> = pairs.iter().zip(&t.answered_by).filter(|(_, a)| !**a).map(|(p, _)| p.echoer).collect();
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, format!("warm-up: no answer within {ms} ms from echoers {missing:?}")));
+                }
+                return Ok(t);
+            }
+            if let Some(path) = path {
+                for p in pairs.iter_mut() {
+                    if p.pacer.expire(now_us) {
+                        t.lost += 1;
+                    }
+                    if !p.pacer.due(now_us) {
+                        continue;
+                    }
+                    let ping = match path {
+                        Path::Direct => {
+                            let Some(addr) = p.echoer_row.as_ref().map(|r| r.addr.clone()) else { continue };
+                            p.next += 1;
+                            let env = Envelope { id: p.ids.fresh(), from: p.id, to: p.echoer, hops: 0, created_ms: now_ms(), body: ping_body(p.id, p.zone, p.next) };
+                            side.host.send(Outgoing { addr, env });
+                            p.next
+                        }
+                        Path::ViaServers => {
+                            side.host.change(p.id, |_| {});
+                            side.row(p.id).version
+                        }
+                    };
+                    p.pacer.sent(ping, now_us);
+                    t.sent += 1;
+                }
+            }
+            tokio::select! {
+                _ = wake.notified() => {}
+                ev = side.subs.recv() => pending = ev,
+                _ = tokio::time::sleep(Duration::from_millis(1)) => {}
+            }
+        }
+    }
 }
 
 #[cfg(test)]
