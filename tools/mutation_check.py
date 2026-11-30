@@ -270,6 +270,11 @@ P2_PEER = [
     # The bench run (D104): a server that does not answer stops it; the echoer's answer names the version.
     ("src/peer/bench.rs", "None => return Err(io::Error::new(io::ErrorKind::Other, format!(\"server {a} did not answer a status read\"))),", "None => continue,", "a_server_that_does_not_answer_stops_the_bench", ["--test", "peer_bench"]),
     ("src/peer/bench.rs", "|r| r.caps = Caps(version)", "|r| r.caps = Caps::NONE", "one_bench_run_on_three_real_nodes", ["--test", "peer_bench"]),
+    # Review of D104: no verdict without a direct exchange; a restarted server is an error; pingers follow
+    # the echoers' newest rows past stale ones.
+    ("src/peer/bench.rs", "r.direct.answered > 0 && ", "", "the_verdict", ["--lib"]),
+    ("src/peer/bench.rs", "if a.id != b.id || f(a) < f(b) {", "if a.id != b.id {", "a_server_that_restarted_is_an_error_not_a_smaller_sum", ["--lib"]),
+    ("src/peer/bench.rs", "                p.echoer_row = Some(row.clone());\n", "", "stale_rows_of_the_echoers_do_not_stop_the_bench", ["--test", "peer_bench"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER

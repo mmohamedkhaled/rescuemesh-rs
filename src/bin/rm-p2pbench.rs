@@ -78,6 +78,9 @@ async fn main() -> ExitCode {
         }
     }
     let yes = verdict(&report);
+    if report.direct.answered == 0 {
+        println!("the direct exchange did not run: no ping was answered, so nothing was shown");
+    }
     println!("the servers carried no P2P: {}", if yes { "yes" } else { "no" });
     if yes {
         ExitCode::SUCCESS

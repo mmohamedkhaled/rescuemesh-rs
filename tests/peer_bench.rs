@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rescuemesh::client::{status, Client, ClientConfig};
 use rescuemesh::directory::msg::{Caps, DirMsg, Role, Row, Update};
-use rescuemesh::directory::net::HostConfig;
+use rescuemesh::directory::net::{ClientHost, HostConfig};
 use rescuemesh::net::encode;
 use rescuemesh::node::{self, NodeConfig, NodeHandle, ResourceSource};
 use rescuemesh::peer::bench::{echo, run, verdict, BenchConfig};
@@ -109,9 +109,6 @@ impl Cluster {
     }
 }
 
-#[allow(dead_code)]
-fn unused(_: Client, _: ClientConfig) {}
-
 /// The whole claim on one run: no P2P frame reached a server, the servers' bytes did not grow with the
 /// P2P bytes, every ping was answered on both paths, and the same exchange sent through the servers
 /// does show up in their bytes (so the counters see traffic, and the first check is not passed by
@@ -160,6 +157,38 @@ async fn a_second_run_on_the_same_cluster_works() {
     let second = run(&cfg, &cluster.addrs, true).await.unwrap();
     assert!(verdict(&first) && verdict(&second), "{first:?} {second:?}");
     assert!(second.direct.answered > 0 && second.via_servers.answered > 0, "{second:?}");
+    cluster.stop().await;
+}
+
+/// Rows with the echoers' IDs left by an earlier run that stopped without a word: still listed, at an
+/// address nobody listens on. The pingers find those first, and must follow the directory to the real
+/// echoers when they start (review of D104: the second run above may see no stale rows at all, since
+/// a run's peers say goodbye when it ends).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_rows_of_the_echoers_do_not_stop_the_bench() {
+    let cluster = Cluster::start_with("stale", 200, 10_000).await;
+    let cfg = t();
+    let servers = Client::connect(&cluster.addrs, ClientConfig::default());
+    let old = ClientHost::start("127.0.0.1:0", Some("127.0.0.1:1"), servers, HostConfig { heartbeat_ms: 200, ..HostConfig::default() }).await.unwrap();
+    for i in 0..cfg.pairs {
+        let (id, zone) = cfg.echoer(i);
+        old.add(Row { id, zone, ..bench_row() });
+        old.stop(id);
+    }
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let addrs = cluster.addrs.clone();
+    let echoers = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        echo(t(), addrs, async move {
+            let _ = stopped.await;
+        })
+        .await
+    });
+    let r = run(&cfg, &cluster.addrs, false).await.unwrap();
+    assert!(verdict(&r) && r.direct.answered > 0 && r.via_servers.answered > 0, "{r:?}");
+    let _ = stop.send(());
+    echoers.await.unwrap().unwrap();
+    drop(old);
     cluster.stop().await;
 }
 

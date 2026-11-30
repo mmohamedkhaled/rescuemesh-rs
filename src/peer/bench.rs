@@ -192,10 +192,11 @@ pub struct BenchReport {
     pub p2p_at_servers_total: u64,
 }
 
-/// The servers carried no P2P: none reached them, and their bytes did not grow with the P2P bytes.
+/// The servers carried no P2P: a direct exchange took place (at least one ping answered: without one
+/// nothing was shown), no P2P frame reached them, and their bytes did not grow with the P2P bytes.
 pub fn verdict(r: &BenchReport) -> bool {
     let grew = r.direct.server_bytes().saturating_sub(r.idle.server_bytes());
-    r.p2p_at_servers_total == 0 && grew as f64 <= MARGIN * r.direct.p2p_bytes as f64
+    r.direct.answered > 0 && r.p2p_at_servers_total == 0 && grew as f64 <= MARGIN * r.direct.p2p_bytes as f64
 }
 
 /// Runs the bench against `servers`: finds the echoers through the directory, warms up (one answered
@@ -299,6 +300,24 @@ async fn statuses(servers: &[String]) -> io::Result<Vec<NodeStatus>> {
 
 fn sum(st: &[NodeStatus], f: impl Fn(&NodeStatus) -> u64) -> u64 {
     st.iter().map(f).sum()
+}
+
+/// How much one counter grew, summed over the servers, between two reads of the same servers (in the
+/// same order). A counter that went down means the server restarted in between: summed with the
+/// others', its drop would hide their growth, so it is an error naming it (review of D104).
+fn growth(before: &[NodeStatus], after: &[NodeStatus], f: fn(&NodeStatus) -> u64) -> Result<u64, String> {
+    let mut total = 0;
+    for (b, a) in before.iter().zip(after) {
+        if a.id != b.id || f(a) < f(b) {
+            return Err(format!("server {} restarted during the bench (its counters went back), so the figures cannot be trusted", a.id));
+        }
+        total += f(a) - f(b);
+    }
+    Ok(total)
+}
+
+fn other(why: String) -> io::Error {
+    io::Error::new(io::ErrorKind::Other, why)
 }
 
 /// Which pair `id` belongs to, as its echoer (`echoer`) or its pinger.
@@ -411,10 +430,13 @@ impl Pingers {
         for path in [Path::Direct, Path::ViaServers] {
             self.exchange(cfg, Some(path), cfg.find_timeout_ms, true).await?;
         }
+        let first = statuses(servers).await?;
         let idle = self.window(cfg, servers, None).await?;
         let direct = self.window(cfg, servers, Some(Path::Direct)).await?;
         let via_servers = self.window(cfg, servers, Some(Path::ViaServers)).await?;
         let last = statuses(servers).await?;
+        // A restart between two windows' reads would not show inside either window.
+        growth(&first, &last, |s| s.sent.wire_in.1).map_err(other)?;
         Ok(BenchReport { servers: servers.len(), idle, direct, via_servers, p2p_at_servers_total: sum(&last, |s| s.sent.p2p_in.0) })
     }
 
@@ -450,14 +472,14 @@ impl Pingers {
         let t = self.exchange(cfg, path, cfg.window_ms, false).await?;
         let ms = start.elapsed().as_millis() as u64;
         let after = statuses(servers).await?;
-        let delta = |f: fn(&NodeStatus) -> u64| sum(&after, f).saturating_sub(sum(&before, f));
+        let delta = |f: fn(&NodeStatus) -> u64| growth(&before, &after, f).map_err(other);
         let mut rtts: Vec<f64> = t.rtts_us.iter().map(|us| *us as f64 / 1_000.0).collect();
         rtts.sort_by(|a, b| a.total_cmp(b));
         Ok(WindowReport {
             ms,
-            server_in: delta(|s| s.sent.wire_in.1),
-            server_out: delta(|s| s.sent.wire_out.1),
-            p2p_at_servers: delta(|s| s.sent.p2p_in.0),
+            server_in: delta(|s| s.sent.wire_in.1)?,
+            server_out: delta(|s| s.sent.wire_out.1)?,
+            p2p_at_servers: delta(|s| s.sent.p2p_in.0)?,
             p2p_bytes: self.p2p_bytes().saturating_sub(bytes),
             sent: t.sent,
             answered: t.answered,
@@ -555,6 +577,7 @@ impl Pingers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::{NetCounters, NodeId};
 
     fn d() -> BenchConfig {
         BenchConfig::default()
@@ -610,13 +633,13 @@ mod tests {
         assert_eq!(p.answered(2, 5_000_200), Some(200));
     }
 
-    /// Idle: 100_000 server bytes (40_000 in, 60_000 out). Direct: `direct` server bytes and 100_000
-    /// P2P bytes.
+    /// Idle: 100_000 server bytes (40_000 in, 60_000 out). Direct: `direct` server bytes, 100_000 P2P
+    /// bytes, and 100 pings answered.
     fn report(direct: u64, p2p_at_servers_total: u64) -> BenchReport {
         BenchReport {
             servers: 3,
             idle: WindowReport { server_in: 40_000, server_out: 60_000, ..WindowReport::default() },
-            direct: WindowReport { server_in: direct / 2, server_out: direct - direct / 2, p2p_bytes: 100_000, ..WindowReport::default() },
+            direct: WindowReport { server_in: direct / 2, server_out: direct - direct / 2, p2p_bytes: 100_000, sent: 100, answered: 100, ..WindowReport::default() },
             via_servers: WindowReport::default(),
             p2p_at_servers_total,
         }
@@ -629,5 +652,22 @@ mod tests {
         assert!(!verdict(&report(105_001, 0)));
         assert!(verdict(&report(99_000, 0)), "fewer bytes than idle");
         assert!(!verdict(&report(100_000, 1)), "one P2P frame reached a server");
+        // Review of D104: with no ping answered there was no direct exchange, so nothing was shown.
+        let r = report(99_000, 0);
+        assert!(!verdict(&BenchReport { direct: WindowReport { answered: 0, ..r.direct.clone() }, ..r }), "no direct exchange took place");
+    }
+
+    fn status(id: NodeId, wire_in: u64) -> NodeStatus {
+        NodeStatus { id, sent: NetCounters { wire_in: (1, wire_in), ..NetCounters::default() }, ..NodeStatus::default() }
+    }
+
+    /// Review of D104: a server that restarted between two reads has smaller counters. Summed with the
+    /// others', its drop would hide their growth; it is an error naming the server instead.
+    #[test]
+    fn a_server_that_restarted_is_an_error_not_a_smaller_sum() {
+        let f = |s: &NodeStatus| s.sent.wire_in.1;
+        assert_eq!(growth(&[status(1, 100), status(2, 200)], &[status(1, 150), status(2, 260)], f), Ok(110));
+        let err = growth(&[status(1, 100), status(2, 200)], &[status(1, 150), status(2, 10)], f).unwrap_err();
+        assert!(err.contains("server 2"), "{err}");
     }
 }
