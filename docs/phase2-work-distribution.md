@@ -39,7 +39,9 @@ with a fake that exists from day 2.
 1. **The contract, on Nov 19.** One small PR with types and interfaces only, written by student 1
    and signed off by everyone:
    - `src/peer/msg.rs`: the envelope and P2P frames;
-   - the `PeerLink` interface: `send(to, envelope)`, plus a callback for what arrives;
+   - the `PeerLink` interface: `send(Outgoing)` hands over an envelope, and `poll(now)` returns what
+     happened since (`Received`, `Delivered`, `GaveUp`). The first draft had a callback; polling
+     keeps the cores free of I/O and lets the fake network control time (design log D100);
    - `IncidentStatus::Reconciling`, and the claim and reconciliation commands, added last.
 2. **A fake network from day 2.** Student 1 delivers `peer::sim::SimLinks`: an in-memory
    `PeerLink` with delay, loss, duplication and disconnection, driven by virtual time. Students 2,
