@@ -111,7 +111,7 @@ servers for a task, and returns one outcome per claim for the log to record: hel
 \code{Reconciling}, or expired. A claim with no answer stays in the log for the next reconnection.
 
 \paragraph{From an online claim to an offline one.} A peer does not have to know in advance that an owner
-is unreachable. \code{claim\_or\_offline} first claims from the owner directly; a grant or a refusal is an
+is unreachable. \code{claim_or_offline} first claims from the owner directly; a grant or a refusal is an
 ordinary claim. If no answer comes, the same claim goes into the offline log, under the same request. If
 the online claim did reach the owner and only the answer was lost, the owner already holds that request, so
 the claim sent on reconnect is granted again rather than contested.
