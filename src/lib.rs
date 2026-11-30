@@ -8,7 +8,8 @@
 //! - `select`, `loadmon`     worker election by metric bids              (E)
 //! - `client`, `stats`       client middleware, experiment statistics    (F)
 //! - `node`                  the event loop that ties them together
-//! - `peer`                  peer-to-peer messages between clients (Phase 2, student 1)
+//! - `peer`                  Phase 2 on the client side: peer messages and links (student 1), held
+//!                           updates and offline clients (student 3), claims and reconciliation (student 4)
 //! - `raft`                  Raft, the earlier design: kept for comparison only, not used by rm-node
 //! - `baseline`              Bully and ring elections from the survey, for comparison only
 //! - `peer`                  Phase 2, the peers' side: claims made offline and reconciliation (student 4)

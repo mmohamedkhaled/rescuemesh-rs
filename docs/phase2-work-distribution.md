@@ -24,7 +24,7 @@ and the directory with publish-subscribe (D77-D83). All of Phase 2 uses director
 | Leases on resources; two online claimers | Built (D78, D89, D93). |
 | Direct P2P after discovery | Not built |
 | Dissemination with duplicate suppression and bounded forwarding | Not built |
-| Offline clients: pending updates, local log, reconnection | Not built |
+| Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. |
 | Visible reconciliation state; a deliberate conflict | Not built |
 | A plan that is never taken (D92) | **Built** (D150, 2026-11-28): presumed abort, decided by the log; branch `p2-integration`. |
 | Phase 2 demo scenarios and measurements | Workload `rm-load --peers`, campaign and checks (D152, D153), demo frame `scripts/demo-phase2.sh` (D154); first local campaign (D155). Lab PCs to do. |
