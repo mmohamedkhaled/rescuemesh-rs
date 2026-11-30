@@ -24,8 +24,8 @@ and the directory with publish-subscribe (D77-D83). All of Phase 2 uses director
 | Leases on resources; two online claimers | Built (D78, D89, D93). |
 | Direct P2P after discovery | **Built** (D100-D102): the contract, `SimLinks` and the TCP link (PR #4); the workload runs over TCP (`--p2p tcp`, D159). `PeerHost` built (D103, branch `p2-peer-host`): one address per process for claims and P2P. The no-P2P-payload counters and `rm-p2pbench` built (D104, branch `p2-peer-bench`): the servers' bytes do not grow while peers talk directly. |
 | Dissemination with duplicate suppression and bounded forwarding | **Not built** (student 2, no branch on 2026-11-29). The workload has a one-hop stand-in (D152). |
-| Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. Feeds the incident view (D159); its claims still go to the stub, not to `reconcile` (the two `OfflineClaim` types differ). |
-| Visible reconciliation state; a deliberate conflict | **Built** (D130-D137, branch `p2-claims`): `Reconciling` in the log on all three servers, `rm-conflict`, `rm-ctl reconciling`. |
+| Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. Feeds the incident view (D159); its claims go to reconciliation (`LiveReconciler`, D139). |
+| Visible reconciliation state; a deliberate conflict | **Built** (D130-D139, branch `p2-claims`): `Reconciling` in the log on all three servers, `rm-conflict`, `rm-ctl reconciling`, the wall; offline claims reach it through the offline client's reconnection (D139). |
 | A plan that is never taken (D92) | **Built** (D150, 2026-11-28): presumed abort, decided by the log; branch `p2-integration`. |
 | Phase 2 demo scenarios and measurements | `scripts/demo-phase2.sh` runs scenarios 1, 3, 4, 5 and 6 with their owners' tools (2 waits for dissemination); workload, campaign and checks (D152, D153), two local campaigns (D155). Lab PCs to do. |
 | The peer's incident view | **Built** (D151): `peer::state::IncidentView`, the same in any order. |
