@@ -194,7 +194,7 @@ P2_CLAIMS = [
     ("src/peer/reconcile.rs", "TaskOutcome::Contested if c.acted => {", "TaskOutcome::Contested if false => {", "an_offline_peer_claims_restarts_reconnects_and_reconciles", ["--test", "claims"]),
     # A task claimed before its plan is recorded (sm.rs, node.rs, D139; found by the demonstration).
     ("src/sm.rs", "            self.task_settled.insert((task, party));\n            return Outcome::Rejected;", "            return Outcome::Rejected;", "a_claim_before_its_plan_is_never_granted_by_a_later_copy", ["--lib"]),
-    ("src/node.rs", "if !self.task_exists(task) && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "if false && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "a_task_claimed_as_soon_as_its_plan_arrives", ["--test", "claims"]),
+    ("src/node.rs", "if !self.task_exists(task) && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "if false && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "a_task_claimed_before_its_plan_is_recorded", ["--test", "claims"]),
     # Cross-test of student 5's subscriptions under client-link faults (tests/cross_subscriptions.rs, D139).
     ("src/client.rs", "            held.push(self.sid);\n            return;", "            let _ = self.sid;\n            return;", "subscriptions_under_flapping_client_links", ["--test", "cross_subscriptions"]),
     ("src/client.rs", "            for (sid, filter) in subs {", "            for (sid, filter) in subs.into_iter().take(0) {", "a_long_cut_on_both_sides", ["--test", "cross_subscriptions"]),

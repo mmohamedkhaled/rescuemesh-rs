@@ -2173,7 +2173,7 @@ not on disk.*
   goes when `PeerLink` is merged; the store does not change.
 - The reconnection is a state machine without I/O (`OfflineClient`). Its unit and randomized tests
   drive it on a fake network written in the test itself; `SimLinks` can replace that later.
-- Student 4's `on_reconnect` is the `Reconciler` trait (stub `AcceptAll`); student 6's
+- Student 4's `on_reconnect` is the `Reconciler` trait (stub `AcceptAll`; `LiveReconciler` since D139); student 6's
   `IncidentView::apply` is `IncidentSink` (stub `AllNew`); student 2's dissemination of a logged
   acknowledgement is `Outbox` (stub `KeepOutbox`).
 - `changes_since` and `ClientHost::disconnect/reconnect` exist only on `p2-directory`, which the
@@ -2563,41 +2563,45 @@ claims (a task claim goes to the log, D134). Two mutation-check entries (`--grou
 **Left to the team.**
 - **Student 1:** the fields are in student 1's file; the change is made on `p2-claims` so that both sides
   build together, for student 1 to review.
-- **Student 3:** store the contract's claim as it is, set `acted` with `Reconciler::act` (it refuses once
-  the claim was sent, D136), and call `on_reconnect_contract` last on reconnect.
+- **Student 3:** store the contract's claim as it is, set `acted` only before the claim is sent (D136),
+  and hand the claims over last on reconnect. Done when the offline log merged (D139).
 - **Settled in D139:** `ClaimTarget::Task` now carries a `TaskRef`, one action of the plan.
 
-### D139. Offline claims on disk, one peer's whole claim path, and the cross-test of subscriptions (2026-11-29)
-Until student 3's local log is in, nothing kept a peer's offline claims across a restart, an offline task
-claim had nowhere to go on reconnect, and a peer that could not reach an owner had no way from an online
-claim (`DirectClaim`) to an offline one. Each was a gap in the claim path itself, so it is closed here,
-in files of student 4, for student 3 to use or replace.
+### D139. Student 3's offline log and reconciliation joined; the cross-test of subscriptions (2026-11-29, 2026-11-30)
+Student 3's offline client (D120-D126) hands the claims it logged offline to reconciliation through a
+trait, `offline::Reconciler`, with the stub `AcceptAll` until this role merged. Its claim was a stand-in
+too: the item, the owner's row version (without the incarnation), the request and the time. What
+reconciliation needs is the contract's claim (D138), so the two are joined here.
 
-**`ClaimLog` (`src/peer/claim_log.rs`).** Every unsettled claim made offline, in the contract's form, in one
-file: magic, length, a checksum over magic and payload, payload. Each change writes a new file, syncs it and
-renames it over the old one (as the owner's checkpoint does, D131), and the claims change in memory only
-once the file is on disk, so nothing is shown before it is stored. One process at a time (an OS lock). A
-damaged file is refused, never read as fewer claims; so is a missing file where a log existed.
-*Alternative:* an append-only journal. A peer holds a handful of claims, so rewriting the whole file is
-cheap and leaves no torn tail to repair.
+**In the offline log (`src/peer/offline.rs`).**
+- A claim is the contract's `OfflineClaim`: a resource or a response task, the owner's row key, the request
+  it is made under, its lease, and `acted`. The log's version goes to 2 (`RMOFFL02`): a version-1 log is
+  refused rather than read with its claims cut off as a torn tail.
+- `claim`, `claim_task`, and `act`. `act` writes an `Acted` record before it returns, so the action is on
+  disk before it is shown, and it is refused once the claim was ever handed to reconciliation.
+- Step 5 writes a `Handed` record before it hands the claims over: from then on the owner may have the
+  claim as not acted on (D136), across restarts and compactions.
+- One more outcome, `Expired`: the lease ended before an answer came.
 
-**`OfflineClaims`.** The `Reconciler`, task claims and the `ClaimLog` for one peer:
-- `claim`, `claim_task`: on disk, then counted on and shown as speculative.
-- `act`, `act_task`: allowed only before the claim was ever sent (D136), written to disk, then acted on.
-- After a restart every claim in the log counts as sent (`Reconciler::restore`): it may have reached the
-  owner as not acted on before the crash, so it is not acted on from then on unless it already was.
-- `on_reconnect` returns the claims for the owners and the task claims for the servers
-  (`ClientOp::ClaimTask`, each under the request it was made with); `on_task_answer` turns the log's
-  answer into `Confirmed`, `Lost` or `Undo`, and `task_undone` gives the `ReleaseTask` to send.
-- A claim leaves the log when it is lost, withdrawn or over, or when the log has answered a task claim.
+**`LiveReconciler` (`src/peer/reconcile.rs`)** implements `offline::Reconciler`. Resource claims go to their
+owners through the `Reconciler` core and `OwnerLinks` (the address comes from the row the client saw);
+task claims go to the shared log as `ClientOp::ClaimTask`, each under the request it was made with. The
+answers map to the log's outcomes: granted is `Held`, `Stale` is `Refused`, a contest after acting is
+`Reconciling`, a lease that ran out is `Expired`. A claim with no answer in time gets none and stays logged
+for the next reconnection; handing it over again is harmless, because it is the same request. `undone`
+and `task_undone` send the withdrawal after the application has undone its action.
 
 **`claim_or_offline` extends `DirectClaim`.** It claims from the owner; a grant or a refusal is an ordinary
-claim. If no answer comes, the claim is recorded as made offline under the same request. If the online
-claim did reach the owner and only its answer was lost, the owner already has that request as holder, so
-the claim sent on reconnect is granted again instead of opening a contest with itself.
+claim. If no answer comes, the claim goes into the offline log under the same request. If the online claim
+did reach the owner and only its answer was lost, the owner already has that request as holder, so the
+claim sent on reconnect is granted again instead of opening a contest with itself.
 
 **Contract.** `ClaimTarget::Task` carries a `TaskRef` (incident and action index, D134) instead of the
 incident alone, so that an offline task claim names the action it is on.
+
+**History.** On 2026-11-29, before student 3's branch was on GitHub, these rules were written as a claim
+file of this role's own (`claim_log.rs`, with `ClaimLog` and `OfflineClaims`). When the offline log
+merged on 2026-11-30 it took them over, and that file was removed, so that a client has one local log.
 
 **Cross-test (student 5's subscriptions under client-link faults).** `tests/cross_subscriptions.rs`. The
 watcher's link and the resource host's link flap out of step for 30 rounds, under three seeds, while users
@@ -2617,19 +2621,24 @@ take it. Two fixes: the log remembers a claim refused for want of a plan (`task_
 of it is `Stale` and agrees with the first answer; and a server holds a task claim for a plan it has not
 applied yet for up to `TASK_WAIT_MS` (2 s) before proposing it, so that the volunteer is granted the task
 rather than told it does not exist. Tests: `a_claim_before_its_plan_is_never_granted_by_a_later_copy`, and
-end to end `a_task_claimed_as_soon_as_its_plan_arrives_is_answered_as_the_log_decides`, which fails
-without the wait. The earlier end-to-end test waited for the plan before claiming, so it never raced.
+end to end `a_task_claimed_before_its_plan_is_recorded_waits_for_the_plan_and_is_granted`, which sends the
+claim together with the incident's report, so that it always arrives first. A first version claimed as
+soon as the plan came back; it raced, and the mutation check caught the wait's removal only some of the
+time. The earlier end-to-end test waited for the plan before claiming, so it never raced at all.
 
-**Checked.** Unit tests of `claim_log` (restart, every truncation and byte flip, missing file, lost and
-withdrawn claims, task claims), and end to end
-`a_peer_that_cannot_reach_the_owner_claims_offline_keeps_it_across_a_restart_and_reconciles`. The mutation
-group `p2-claims` has 27 entries; one found that the task test did not check that a sent task claim cannot
-be acted on, and the test now does. Three entries of earlier groups that no longer found their code
-(`client.rs`, `node/direct.rs`, after D150) point at the current code again and are caught.
+**Checked.** In the offline log: `a_claim_is_acted_on_only_before_it_is_handed_over_and_the_disk_keeps_both`
+(a restart and a compaction keep `Acted` and `Handed`). End to end on three nodes:
+`an_offline_peer_claims_restarts_reconnects_and_reconciles_through_its_offline_log`: a peer that cannot
+reach the owner claims into its offline log, acts, restarts, runs the five reconnection steps, and its
+claim comes back `Reconciling`, visible on all three servers until it withdraws; then the same for a task.
+Student 3's own tests pass with the contract's claim. The mutation group `p2-claims` has 27 entries, and
+`p2-offline` still finds every one of its 22. Three entries of earlier groups that no longer found their
+code (`client.rs`, `node/direct.rs`, after D150) point at the current code again and are caught.
 
 **Left to the team.**
-- **Student 3:** keep the claims in this log, or in the local log with the same rules (on disk before
-  shown; `acted` through `act`; all claims count as sent after a restart), and call `on_reconnect` last.
+- **Student 3:** review the changes to `offline.rs` (the claim, `act`, `Acted`, `Handed`, `Expired`, the
+  log's version 2). The application calls `act` to act on a claim, and passes a `LiveReconciler` to
+  `reconnect` in place of `AcceptAll`.
 - **Student 5:** nothing to fix; the cross-test is there to keep it so.
 
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)

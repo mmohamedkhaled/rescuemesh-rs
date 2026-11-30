@@ -63,11 +63,12 @@ Each number is a field of `Retention` or `ReconnectConfig`.
 |---|---|
 | 1 (transport) | Carry `HoldMsg`/`HoldReply` on `PeerLink` instead of `pending::net`; implement `Held` for the contract's summary and ack (key, version, expiry, size, priority) |
 | 2 (dissemination) | When a subscriber cannot be reached, `PendingStore::offer(recipient, update, now)` (the sender holds it); a returning peer collects. Implement `Outbox::publish` to send a logged acknowledgement |
-| 4 (claims) | Implement `Reconciler::on_reconnect(claims)`, returning an outcome per claim. Each `OfflineClaim` carries `seen_version`, the owner's row version the client saw. It must be idempotent per claim: a client that crashed during reconnection hands the same claims over again |
+| 4 (claims) | Done (D139): `reconcile::LiveReconciler` implements `Reconciler::on_reconnect(claims)`, an outcome per claim (`Held`, `Refused`, `Reconciling`, `Expired`). A claim is the contract's `OfflineClaim` (owner's row key, request, lease, `acted`); `OfflineClient::act` acts on one only before it is handed over. Idempotent per claim: each goes under the request it was made with |
 | 5 (directory) | Nothing: step 1 uses `ClientHost::reconnect` and `dir_query_at`, step 3 `Client::changes_since` |
 | 6 (incident view, workload) | Implement `IncidentSink::apply(update)`: every update given to it is on disk already. `rm-load --peers` can drive `OfflineClient` and `reconnect()` for "go offline and come back" |
 
-The stubs (`AcceptAll`, `AllNew`, `KeepOutbox`) stand in until each role's code is merged. A
+The stubs (`AcceptAll`, `AllNew`, `KeepOutbox`) stand in until each role's code is merged; `AcceptAll`
+is replaced by `LiveReconciler` (D139) and stays for tests. A
 `PeerUpdate`'s version is the shared-log index of its incident's last change (`changed_at`), so the
 cloud's and the peers' copies compare directly; 0 means speculative.
 
