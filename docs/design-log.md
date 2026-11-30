@@ -2184,8 +2184,11 @@ hosts many clients. That listener takes claims and P2P alike, because a peer has
 
 **Why.** A peer that owns a resource could not receive P2P at its address. `rm-load` avoided this
 only because its peers own nothing. On the lab PCs, one port per client machine now takes everything.
-- `tests/peer_host.rs` covers each lifecycle step, both kinds of mail at one address, 200 peers on
-  one connection, garbage and oversized first frames, and a plain thread.
+- `tests/peer_host.rs` covers each lifecycle step on both halves: the link (envelopes received or
+  not) and the row (claims answered or not, `the_row_follows_the_lifecycle_too`, added after the
+  review, which also shows a stopped peer is not brought back by `set_online`). It also covers both
+  kinds of mail at one address, 200 peers on one connection, garbage and oversized first frames, and
+  a plain thread.
 - `discovery_then_p2p_on_three_real_nodes` is the role's end-to-end test: three nodes, two hosts.
   Peers find a zone's listeners through the directory, reach each one at its row's address, and claim
   a pump at the same address. The three directory copies agree.

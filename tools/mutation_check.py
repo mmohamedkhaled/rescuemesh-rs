@@ -249,6 +249,12 @@ P2_PEER = [
     ("src/peer/host.rs", "        self.links.set_online(id, true);\n        id", "        id", "a_peer_restarted_while_offline_is_back_online", ["--test", "peer_host"]),
     ("src/peer/host.rs", "self.host().stop(id);\n            self.links.remove_peer(id);", "self.host().stop(id);", "a_peer_that_leaves_or_stops_is_no_longer_served", ["--test", "peer_host"]),
     ("src/peer/host.rs", "self.host().leave(id);\n            self.links.remove_peer(id);", "self.host().leave(id);", "a_peer_that_leaves_or_stops_is_no_longer_served", ["--test", "peer_host"]),
+    # The row's half of the lifecycle (review of D103): disconnect, reconnect, stop, and a stopped peer
+    # not brought back by set_online.
+    ("src/peer/host.rs", "            self.host().disconnect(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "            self.host().reconnect(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "            self.host().stop(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "if !self.hosted.contains(&id) || self.offline.contains(&id) != online {", "if self.offline.contains(&id) != online {", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER

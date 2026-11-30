@@ -299,6 +299,33 @@ async fn a_peer_that_leaves_or_stops_is_no_longer_served() {
     assert_eq!(received(&logs[1]), 0);
 }
 
+/// The row's half of the lifecycle (review of D103): a resource out of coverage answers no claims, as
+/// its row is disconnected, and answers again once back; a stopped one answers none, and taking it
+/// offline and online again does not bring its row back, because it is no longer hosted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_row_follows_the_lifecycle_too() {
+    let clock = Clock::new();
+    let mut p = peer_host(&clock).await;
+    p.add(resource(7, 3));
+    p.add(resource(8, 3));
+    let mut s = TcpStream::connect(p.addr()).await.unwrap();
+    raw_write(&mut s, &claim(7, 1)).await;
+    assert!(answered(&mut s).await, "online: answered");
+    p.set_online(7, false);
+    raw_write(&mut s, &claim(7, 2)).await;
+    assert!(!answered(&mut s).await, "out of coverage: its row is disconnected and answers nothing");
+    p.set_online(7, true);
+    raw_write(&mut s, &claim(7, 3)).await;
+    assert!(answered(&mut s).await, "back in coverage: answered again");
+    p.stop(8);
+    raw_write(&mut s, &claim(8, 1)).await;
+    assert!(!answered(&mut s).await, "stopped: answers nothing");
+    p.set_online(8, false);
+    p.set_online(8, true);
+    raw_write(&mut s, &claim(8, 2)).await;
+    assert!(!answered(&mut s).await, "a stopped peer is not brought back by set_online");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lifecycle_calls_on_an_unknown_peer_do_nothing() {
     let clock = Clock::new();
@@ -493,7 +520,10 @@ async fn discovery_then_p2p_on_three_real_nodes() {
     assert_eq!(listeners.len(), 10, "{listeners:?}");
     assert!(listeners.iter().all(|r| r.addr == p1.addr() || r.addr == p2.addr()), "every row's address is its host's shared door");
     assert!(listeners.iter().any(|r| r.id == 101));
-    // Peer 202 tells every listener directly, at the address its row gives.
+    // Peer 202 tells every listener directly, at the address its row gives. A send counts from the
+    // link's last poll, so both are polled now: the directory wait above must not eat the give-up time.
+    p1.poll(clock.ms());
+    p2.poll(clock.ms());
     let mut ids = MsgIds::new(202, 1);
     for r in &listeners {
         p2.send(out(&r.addr, &env(&mut ids, 202, r.id)));
