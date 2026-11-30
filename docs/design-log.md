@@ -2200,6 +2200,64 @@ only because its peers own nothing. On the lab PCs, one port per client machine 
   and listener. Also, whether offline becomes `set_online` (process running) instead of `remove_peer`
   (process stopped).
 
+### D104. The servers carry no P2P: socket counters and `rm-p2pbench` (2026-11-30)
+**Problem.** Student 1's list asks for counters that show the cloud carries no P2P payload, and
+measures P2P delivery latency against the cloud path and the servers' bytes during a P2P exchange.
+Until now a P2P frame that reached a server was skipped without being counted. The per-type
+counters also missed traffic: replies to clients were counted as 0 bytes, and nothing counted the
+bytes a server received from the other servers or the claim answers. The design is in
+`docs/superpowers/specs/2026-11-30-p2p-cloud-counters-design.md`.
+
+**Decision.**
+- **Socket counters.** `NetCounters` gains `wire_in`, `wire_out` and `p2p_in` (frames, bytes).
+  - `wire_in` counts every frame a server reads, before decoding: from clients, from servers, admin
+    requests, frames skipped while silent, frames that do not decode, and claim answers.
+  - `wire_out` counts every frame it writes: to servers, replies and pushes to clients, and claims.
+  - `p2p_in` counts frames that decode as `Frame::P2p`. These are still skipped (D100), and the
+    count should stay 0.
+  - The per-type counters keep their meaning. `rm-ctl status` prints the three per node.
+- **A bench, `rm-p2pbench`** (core in `peer::bench`). Pairs of peers, a pinger and an echoer in
+  zones `zone_base + 2i` and `+ 2i + 1`, find each other through the directory. After a warm-up, three
+  windows of the same length run, with every server's counters read around each:
+  - **idle:** heartbeats only;
+  - **direct:** pings and their answers over the P2P link;
+  - **via the servers:** the same exchange as row changes. The pinger's row version is the ping; the
+    echoer's `caps` names the version it answers. Both are pushed to the partner's subscription.
+- **Round trips.** Both paths are timed there and back on the pinger's clock, so no two machines'
+  clocks need agree. Each pair has one ping in flight: the next waits for the answer and the rate.
+- **The verdict.** No P2P frame reached a server, and the servers' bytes in the direct window grew by
+  at most 5% of its P2P bytes over the idle window. The 5% covers heartbeat timing noise.
+
+**Alternatives.**
+- Adding a P2P class to the per-type counters was rejected: those counts miss traffic, so the
+  "server bytes" figure would be low.
+- A request and reply to the servers as the cloud path was rejected: it is not one peer telling
+  another. Directory pushes are how one client reaches another without P2P.
+- Only the zero counter, with no bench, was rejected: a zero shows that no P2P frame arrived, not that
+  the servers' traffic is independent of the P2P traffic.
+
+**Why.** On three in-process servers (`tests/peer_bench.rs`, 3 pairs, 1 s windows) the servers'
+bytes were 6.7 KB/s in and 10.2 KB/s out idle, and 6.6 and 10.1 KB/s during a direct exchange of
+96 KB/s. The same exchange through the servers cost them 164 KB/s in and 319 KB/s out. Round trips on
+one machine were p50 0.59 ms direct against 1.69 ms through the servers.
+- Every counter has a unit test with exact byte counts.
+- The bench's run test also checks the contrast: the via-servers window must grow the servers' bytes
+  by more than its row changes. Otherwise a broken counter could pass the first check by counting
+  nothing.
+- The verdict, the pacer and a server that does not answer have tests too. Each rule has a
+  mutation-check entry (`--group p2-peer`).
+
+**Known limits.**
+- The bench needs servers no other client is using: others' traffic can't be told apart from its own.
+- On one PC the direct path never crosses the network. For network figures, run `--echo` on a second
+  PC and `--remote-echo` on the first.
+- `NodeStatus` changed shape, so `rm-node`, `rm-ctl` and `rm-load` must come from the same build on
+  the lab PCs.
+
+**Left to the team.**
+- Student 6 decides whether `rm-load` reports `wire_in` and `wire_out`.
+- The report's run on the lab PCs (one PC, or two with `--echo`) is for the team to schedule.
+
 ### D120. Offline clients: the problem, the options, and what was built on (2026-11-27)
 **Problem.** The project text asks for three things about clients that go offline: a peer may keep a
 best-effort pending update for an offline peer, with retention limits and a rule for obsolete updates;

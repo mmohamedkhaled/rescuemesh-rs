@@ -56,7 +56,12 @@ struct Cluster {
 }
 
 impl Cluster {
+    /// Short directory times, to go with `t()`'s 200 ms heartbeat.
     async fn start(name: &str) -> Cluster {
+        Self::start_with(name, 200, 600).await
+    }
+
+    async fn start_with(name: &str, heartbeat_ms: u64, expiry_ms: u64) -> Cluster {
         let dir = std::env::temp_dir().join(format!("rescuemesh-bench-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut listeners = Vec::new();
@@ -71,8 +76,8 @@ impl Cluster {
             let mut cfg = NodeConfig::new(id, peers, dir.join(format!("node{id}")));
             cfg.fsync = false;
             cfg.resources = ResourceSource::Directory;
-            cfg.dir_heartbeat_ms = 200;
-            cfg.dir_expiry_ms = 600;
+            cfg.dir_heartbeat_ms = heartbeat_ms;
+            cfg.dir_expiry_ms = expiry_ms;
             handles.push(node::start(cfg, listener).unwrap());
         }
         let c = Cluster { addrs, handles, dir };
@@ -168,4 +173,29 @@ async fn a_server_that_does_not_answer_stops_the_bench() {
     };
     let err = run(&t(), &[dead.clone()], true).await.unwrap_err();
     assert!(err.to_string().contains(&dead), "{err}");
+}
+
+/// `rm-p2pbench` refuses settings that cannot work, with exit code 2.
+#[test]
+fn the_tool_refuses_bad_arguments() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rm-p2pbench")).args(["--pairs", "0", "--servers", "127.0.0.1:1"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// The tool on three in-process servers with the default directory times (the tool's peers heartbeat
+/// every 2 s): it prints the table and the verdict, and exits 0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_tool_runs_against_three_real_nodes() {
+    let cluster = Cluster::start_with("tool", 2_000, 6_000).await;
+    let servers = cluster.addrs.join(",");
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_rm-p2pbench")).args(["--servers", &servers, "--pairs", "3", "--rate", "100", "--window-s", "1"]).output().unwrap()
+    })
+    .await
+    .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    println!("{stdout}");
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert!(stdout.contains("the servers carried no P2P: yes"), "{stdout}");
+    cluster.stop().await;
 }
