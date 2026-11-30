@@ -357,11 +357,12 @@ Design questions to settle with the team before writing code (suggestions, not d
   peer from its applied state (fast, briefly stale). The project text says "sufficiently consistent".
 - **Conflict policy for claims**: version numbers, as the cloud already uses for plans, detect a
   stale claim at commit. Offline clients need more: a claim made offline carries the version it
-  saw, and a mismatch on reconnection puts the item into a `Reconciling` state. That state does not
-  exist yet (`IncidentStatus` has only `Open` and `Planned`).
+  saw, and a mismatch on reconnection puts the item into a `Reconciling` state. Phase 2 added that
+  state: `IncidentStatus::Reconciling` (design log D100).
 - **P2P transport**: peers are processes on three client machines, so endpoints are `host:port`.
-  The frame format in `src/net.rs` can be reused; a peer needs a listener, which `rm-load`'s
-  simulated users do not have today.
+  The frame format in `src/net.rs` is reused (`Frame::P2p`, D100). Phase 2's listener is
+  `peer::net::TcpLinks` (D102). `rm-load`'s simulated users get one through `PeerHost`, which comes
+  next.
 - **Dissemination**: hop limit plus a seen-set of message IDs is the simplest bounded scheme; the
   measurements required (duplicate rate, forwarding overhead) fall straight out of it.
 - Clients are currently simulated inside `rm-load` as tasks. Phase 2 clients have state (local log,
