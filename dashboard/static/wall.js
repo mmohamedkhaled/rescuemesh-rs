@@ -530,7 +530,8 @@ function updateServer(panel, n, p) {
     const share = S.data.shares?.[n - 1] ?? 0;
     const c = s.claims || {};
     field(panel, 'stats').innerHTML = `<span>plans computed per second</span><b>${fmt(share)}</b><span>plans computed, in total</span><b>${fmt(s.jobs_done)}</b>
-      <span>Take messages received</span><b>${fmt(s.takes)}</b><span>log slots applied</span><b>${fmt(s.applied)}</b><span>servers it suspects</span><b>${(s.suspected || []).map(x => 'S' + x).join(' ') || 'none'}</b>`;
+      <span>Take messages received</span><b>${fmt(s.takes)}</b><span>log slots applied</span><b>${fmt(s.applied)}</b><span>servers it suspects</span><b>${(s.suspected || []).map(x => 'S' + x).join(' ') || 'none'}</b>
+      <span>Reconciling: items (incidents)</span><b class="${s.reconciling_open ? 'reconciling' : ''}">${s.reconciling_open ? '\u26a0 ' : ''}${fmt(s.reconciling_open || 0)} (${fmt(s.reconciling_incidents || 0)})</b>`;
   }
   // bidding: the story's own bid if one is on screen, else the live cost
   const bid = f?.bidOut[n], showStory = st && bid && reached(st, p, 'bid');

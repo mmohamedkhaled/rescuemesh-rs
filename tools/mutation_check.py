@@ -192,6 +192,9 @@ P2_CLAIMS = [
     ("src/peer/claim_log.rs", "if len != (bytes.len() - 24) as u64 || sum != checksum(&bytes[24..]) {", "if len != (bytes.len() - 24) as u64 {", "every_truncation_and_byte_corruption_is_refused", ["--lib"]),
     ("src/peer/claim_log.rs", "Err(e) if e.kind() == io::ErrorKind::NotFound && !existed => Vec::new(),", "Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),", "a_missing_file_is_not_mistaken_for_no_claims", ["--lib"]),
     ("src/peer/claim_log.rs", "if self.tasks_sent.contains(&task) || ", "if false || ", "task_claims_go_to_the_servers_and_follow_the_answers", ["--lib"]),
+    # A task claimed before its plan is recorded (sm.rs, node.rs, D139; found by the demonstration).
+    ("src/sm.rs", "            self.task_settled.insert((task, party));\n            return Outcome::Rejected;", "            return Outcome::Rejected;", "a_claim_before_its_plan_is_never_granted_by_a_later_copy", ["--lib"]),
+    ("src/node.rs", "if !self.task_exists(task) && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "if false && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "a_task_claimed_as_soon_as_its_plan_arrives", ["--test", "claims"]),
     # Cross-test of student 5's subscriptions under client-link faults (tests/cross_subscriptions.rs, D139).
     ("src/client.rs", "            held.push(self.sid);\n            return;", "            let _ = self.sid;\n            return;", "subscriptions_under_flapping_client_links", ["--test", "cross_subscriptions"]),
     ("src/client.rs", "            for (sid, filter) in subs {", "            for (sid, filter) in subs.into_iter().take(0) {", "a_long_cut_on_both_sides", ["--test", "cross_subscriptions"]),

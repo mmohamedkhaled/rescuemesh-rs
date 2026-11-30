@@ -393,3 +393,26 @@ async fn a_peer_that_cannot_reach_the_owner_claims_offline_keeps_it_across_a_res
     let _ = std::fs::remove_dir_all(&dir9);
     cluster.stop().await;
 }
+
+/// A volunteer claims a task the moment its plan arrives, before the log has recorded the plan (found by
+/// running the demonstration, design log D139). The answer must agree with the log: granted and held, on
+/// every server. Repeated on several incidents, since it is a race.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_claimed_as_soon_as_its_plan_arrives_is_answered_as_the_log_decides() {
+    let cluster = Cluster::start("early-task").await;
+    let users = cluster.client();
+    for i in 0..5u64 {
+        let r = RequestId { client: 50 + i, seq: 1 };
+        let plan = incident(&users, r, Category::Flooding).await;
+        assert!(!plan.actions.is_empty());
+        let task = TaskRef { incident: r, index: 0 };
+        let volunteer = 80 + i;
+        let answer = users.request(RequestId { client: volunteer, seq: 1 }, ClientOp::ClaimTask { task, claimer: volunteer, acted: false }).await.unwrap().result;
+        let OpResult::Task { outcome, holder } = answer else { panic!("{answer:?}") };
+        assert_eq!(outcome, TaskOutcome::Granted, "incident {i}: the claim waits for the plan instead of finding no task");
+        assert_eq!(holder, Some(Party { request: RequestId { client: volunteer, seq: 1 }, claimer: Claimer::Client(volunteer) }));
+    }
+    cluster.wait_views(|v| v.tasks_held == 5 && v.open.is_empty(), "five tasks held, each by the volunteer told so").await;
+    cluster.same_state().await;
+    cluster.stop().await;
+}

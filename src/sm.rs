@@ -624,6 +624,10 @@ impl StateMachine {
     /// for a task someone else holds, opens a contest (`Conflict`); one not acted on is refused.
     fn claim_task(&mut self, task: TaskRef, party: Party, acted: bool, ts: u64) -> Outcome {
         if !self.task_exists(task) {
+            // Its claimer is told there is no such task. Remembered, so that another copy of the same
+            // claim, applied once the plan is recorded, is refused too instead of granting a task its
+            // claimer believes does not exist (design log D139).
+            self.task_settled.insert((task, party));
             return Outcome::Rejected;
         }
         if self.task_settled.contains(&(task, party)) {
@@ -1162,6 +1166,24 @@ mod tests {
         let plan = Plan { actions: vec![Action::Dispatch, Action::PumpWater], ..Plan::default() };
         assert_eq!(sm.apply(2, &cmd(110, taken(1, 2, &plan, vec![]))), Outcome::Ok);
         sm
+    }
+
+    /// A volunteer claims a task as soon as it sees the plan, before the log has recorded it: the claim is
+    /// refused ("no such task"). Another server's copy of the same claim, applied after the plan, must not
+    /// grant it, or the volunteer would hold a task it was told does not exist (found by the demo, D139).
+    #[test]
+    fn a_claim_before_its_plan_is_never_granted_by_a_later_copy() {
+        let mut sm = machine();
+        let t0 = TaskRef { incident: R1, index: 0 };
+        let a = party(1, 10);
+        let claim = CmdKind::ClaimTask { task: t0, party: a, acted: false };
+        assert_eq!(sm.apply(1, &cmd(90, claim.clone())), Outcome::Rejected, "no plan yet");
+        sm.apply(2, &cmd(100, started(1, 2)));
+        let plan = Plan { actions: vec![Action::Dispatch, Action::PumpWater], ..Plan::default() };
+        assert_eq!(sm.apply(3, &cmd(110, taken(1, 2, &plan, vec![]))), Outcome::Ok);
+        assert_eq!(sm.apply(4, &cmd(120, claim)), Outcome::Stale, "the second copy agrees with the first");
+        assert!(sm.tasks.is_empty(), "nobody holds the task");
+        assert_eq!(sm.apply(5, &cmd(130, CmdKind::ClaimTask { task: t0, party: party(1, 11), acted: false })), Outcome::Ok, "a new claim gets it");
     }
 
     /// A contest names the incidents of its parties: they show `Reconciling` on every replica until it is

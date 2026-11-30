@@ -2347,9 +2347,72 @@ claims (a task claim goes to the log, D134). Two mutation-check entries (`--grou
   build together, for student 1 to review.
 - **Student 3:** store the contract's claim as it is, set `acted` with `Reconciler::act` (it refuses once
   the claim was sent, D136), and call `on_reconnect_contract` last on reconnect.
-- **Open:** `ClaimTarget::Task` names only the incident; a task here is one action of its plan
-  (`TaskRef { incident, index }`, D134). Task claims go to the log through `ClientOp::ClaimTask`, not
-  through this hand-off, so nothing breaks, but the two names should agree.
+- **Settled in D139:** `ClaimTarget::Task` now carries a `TaskRef`, one action of the plan.
+
+### D139. Offline claims on disk, one peer's whole claim path, and the cross-test of subscriptions (2026-11-29)
+Until student 3's local log is in, nothing kept a peer's offline claims across a restart, an offline task
+claim had nowhere to go on reconnect, and a peer that could not reach an owner had no way from an online
+claim (`DirectClaim`) to an offline one. Each was a gap in the claim path itself, so it is closed here,
+in files of student 4, for student 3 to use or replace.
+
+**`ClaimLog` (`src/peer/claim_log.rs`).** Every unsettled claim made offline, in the contract's form, in one
+file: magic, length, a checksum over magic and payload, payload. Each change writes a new file, syncs it and
+renames it over the old one (as the owner's checkpoint does, D131), and the claims change in memory only
+once the file is on disk, so nothing is shown before it is stored. One process at a time (an OS lock). A
+damaged file is refused, never read as fewer claims; so is a missing file where a log existed.
+*Alternative:* an append-only journal. A peer holds a handful of claims, so rewriting the whole file is
+cheap and leaves no torn tail to repair.
+
+**`OfflineClaims`.** The `Reconciler`, task claims and the `ClaimLog` for one peer:
+- `claim`, `claim_task`: on disk, then counted on and shown as speculative.
+- `act`, `act_task`: allowed only before the claim was ever sent (D136), written to disk, then acted on.
+- After a restart every claim in the log counts as sent (`Reconciler::restore`): it may have reached the
+  owner as not acted on before the crash, so it is not acted on from then on unless it already was.
+- `on_reconnect` returns the claims for the owners and the task claims for the servers
+  (`ClientOp::ClaimTask`, each under the request it was made with); `on_task_answer` turns the log's
+  answer into `Confirmed`, `Lost` or `Undo`, and `task_undone` gives the `ReleaseTask` to send.
+- A claim leaves the log when it is lost, withdrawn or over, or when the log has answered a task claim.
+
+**`claim_or_offline` extends `DirectClaim`.** It claims from the owner; a grant or a refusal is an ordinary
+claim. If no answer comes, the claim is recorded as made offline under the same request. If the online
+claim did reach the owner and only its answer was lost, the owner already has that request as holder, so
+the claim sent on reconnect is granted again instead of opening a contest with itself.
+
+**Contract.** `ClaimTarget::Task` carries a `TaskRef` (incident and action index, D134) instead of the
+incident alone, so that an offline task claim names the action it is on.
+
+**Cross-test (student 5's subscriptions under client-link faults).** `tests/cross_subscriptions.rs`. The
+watcher's link and the resource host's link flap out of step for 30 rounds, under three seeds, while users
+join, move between zones, leave and expire, a server is silent for 1.5 s, and subscriptions are made and
+dropped (one always while cut). At the end each subscription equals every copy, its events replayed give
+the same view and no key goes back, and every server holds exactly the live subscriptions. A second test
+cuts both sides past the expiry period and checks that the users come back with keys no older than before.
+Both pass; each catches the removal of one of student 5's fixes (two mutation entries). The live wall
+shows each server's count of items and incidents `Reconciling` (`dashboard/live.py`, `wall.js`).
+
+**Found by running the demonstration: a task claimed before its plan is recorded.** A volunteer claims a
+task as soon as the plan reaches it, which is before the worker's `Taken` is in the log. Two servers
+proposed the claim within one turn of each other. The first copy reached the log before the plan and was
+refused as "no such task", and that answer went back to the volunteer; the second copy came after the
+plan and was granted. The volunteer then held a task it had been told did not exist, and nobody else could
+take it. Two fixes: the log remembers a claim refused for want of a plan (`task_settled`), so a later copy
+of it is `Stale` and agrees with the first answer; and a server holds a task claim for a plan it has not
+applied yet for up to `TASK_WAIT_MS` (2 s) before proposing it, so that the volunteer is granted the task
+rather than told it does not exist. Tests: `a_claim_before_its_plan_is_never_granted_by_a_later_copy`, and
+end to end `a_task_claimed_as_soon_as_its_plan_arrives_is_answered_as_the_log_decides`, which fails
+without the wait. The earlier end-to-end test waited for the plan before claiming, so it never raced.
+
+**Checked.** Unit tests of `claim_log` (restart, every truncation and byte flip, missing file, lost and
+withdrawn claims, task claims), and end to end
+`a_peer_that_cannot_reach_the_owner_claims_offline_keeps_it_across_a_restart_and_reconciles`. The mutation
+group `p2-claims` has 27 entries; one found that the task test did not check that a sent task claim cannot
+be acted on, and the test now does. Three entries of earlier groups that no longer found their code
+(`client.rs`, `node/direct.rs`, after D150) point at the current code again and are caught.
+
+**Left to the team.**
+- **Student 3:** keep the claims in this log, or in the local log with the same rules (on disk before
+  shown; `acted` through `act`; all claims count as sent after a restart), and call `on_reconnect` last.
+- **Student 5:** nothing to fix; the cross-test is there to keep it so.
 
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)
 **Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server

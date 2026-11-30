@@ -143,3 +143,6 @@ select { background: #0e1730; border: 1px solid var(--line); border-radius: 10px
   letter-spacing: .1em; padding: 6px 18px; border: 2px solid var(--s3); border-radius: 12px; background: rgba(251, 191, 36, .1); z-index: 5; }
 .caption.fail { background: linear-gradient(90deg, rgba(255, 93, 115, .16), rgba(251, 191, 36, .1)); }
 .caption.fail b { color: var(--bad); }
+
+/* A conflict that could not be settled automatically: the item is Reconciling on this server. */
+b.reconciling { color: var(--s3); }

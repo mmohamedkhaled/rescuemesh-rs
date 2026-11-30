@@ -99,6 +99,25 @@ and both send a responder.
 If user 9 had not sent a responder yet, it would simply be refused and drop its claim: nobody used the
 pump twice, so there is nothing to reconcile.
 
+\paragraph{Kept on disk.} A peer's offline claims are kept in a small file of their own; the code is in
+\code{src/peer/claim_log.rs}. A claim is written there before it is shown, and an action on it before
+the action is shown, so a crash cannot hide a responder that was already sent. Each change writes a new file
+and renames it over the old one; a damaged file is refused rather than read as fewer claims. A claim keeps
+the request ID it was made under: after a restart it is sent again as the same claim, which the owner
+recognises, instead of looking like a second claimer that would lose to the first and open a contest with
+itself. Every claim found in the file after a restart counts as already sent, because it may have reached
+the owner as not acted on just before the crash; it is then never acted on before its answer.
+
+\paragraph{From an online claim to an offline one.} A peer does not have to know in advance that an owner
+is unreachable. \code{claim\_or\_offline} first claims from the owner directly; a grant or a refusal is an
+ordinary claim. If no answer comes, the same claim is recorded as made offline, under the same request. If
+the online claim did reach the owner and only the answer was lost, the owner already holds that request, so
+the claim sent on reconnect is granted again rather than contested.
+
+\paragraph{Offline task claims.} A task claimed offline is kept in the same file and sent to the servers on
+reconnect, under the request it was made with. The log's answer becomes ``yours'', ``lost'', or ``undo''
+for the peer, as for a resource.
+
 % ------------------------------------------------------------------------------------------
 \subsection{The Reconciling state}
 \label{sec:claims-reconciling}
@@ -163,6 +182,9 @@ the losers have undone what they did or their leases have ended.
   \item The rule assumes that clocks run at the same speed. A clock that jumps is not covered.
   \item Undoing an action is the application's job. The protocol tells the loser to undo and waits for its
     withdrawal or for its lease to end; it cannot recall a responder by itself.
+  \item A peer's claims survive a crash of the peer, not the loss of its disk. A peer whose disk is gone
+    forgets that it acted; its owner still counts it until its lease ends, so the item is not given away
+    early, but the peer itself is no longer told to undo.
 \end{itemize}
 
 % ------------------------------------------------------------------------------------------
@@ -179,14 +201,21 @@ the losers have undone what they did or their leases have ended.
 Test & What it checks \\
 \midrule
 Unit tests (owner and peer) & Each row of \cref{tab:claims-rule}, retries and late copies, a contest
-  ending by withdrawal and by lease, a restarted owner, a claim that is never answered \\
+  ending by withdrawal and by lease, a restarted owner, a claim that is never answered, a claim sent again
+  after the peer restarted \\
+Unit tests (claim file) & A restart keeps claims and actions; every truncation and every flipped byte of the
+  file is refused; a missing file is refused; lost, withdrawn and task claims leave the file \\
 Unit tests (shared log) & Contest records in any order, incident status, task claims and their
   contests, snapshots; and the existing property tests, with the new commands added: replicas that
   apply the same log agree, and a command applied twice changes nothing more \\
 Randomized test & The main rule, after every simulated millisecond, for every item (below) \\
 End to end, three real nodes over TCP & A resource conflict shown on all three servers until the loser
-  withdraws; a task conflict; a report made while one server is silent, shown on it after its return \\
-Mutation check & Sixteen rules broken on purpose, one at a time; a test fails for each \\
+  withdraws; a task conflict; a report made while one server is silent, shown on it after its return; a
+  peer that cannot reach the owner claims offline, restarts, reconnects, loses and withdraws, then does the
+  same with a task; tasks claimed the moment their plan arrives \\
+Cross-test of discovery & Another member's subscriptions while client links are cut and healed many times
+  (below) \\
+Mutation check & Twenty-seven rules broken on purpose, one at a time; a test fails for each \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -202,12 +231,28 @@ every fault healed, every contest must be closed at its owner and in the log, an
 hold the same state. In 65 runs it made about three million checks, about \num{45000} of them at a moment
 when two parties acted on the same item.
 
+\paragraph{Cross-test.} Each member also tests the next member's part. Ours is the directory's
+subscriptions under client-link faults. The links of a subscriber and of a host of 8 users are cut and healed
+many times, out of step, while users join, move between zones, leave and expire, one server is silent for
+1.5~s, and subscriptions are made and dropped, some while cut. Afterwards each subscription must show
+exactly what every server holds, its events replayed must give the same view with no row going back to an
+older version, and every server must hold exactly the subscriptions still alive. It passed under three
+seeds; removing either of two fixes in that code makes it fail, so it does test them.
+
 \paragraph{A bug it found.} With long offline leases (1--2~s) the check failed. A peer sent a claim it had
 not acted on, got no answer in time, and stopped waiting. The owner's refusal arrived just after and was
 ignored, and the peer, offline again, then acted on the claim: two parties used the item and nobody knew.
 Now a claim that was sent once may never be acted on before its answer, and an answer counts even if the
 peer had stopped waiting. Either change alone prevents the failure; both are kept, a unit test replays the
 exact sequence, and the randomized test now also runs the long leases that found it.
+
+\paragraph{A bug the demonstration found.} Running the task scenario by hand showed a volunteer told
+``no such task'' who then held the task. The volunteer had claimed it the moment the plan reached it,
+before the plan was recorded in the shared log. Two servers proposed the claim; the first copy arrived
+before the plan and was refused, the second after it and was granted. Now the log remembers a claim refused
+for want of a plan, so a later copy of it is refused as well, and a server holds such a claim for up to
+2~s, until its copy of the log has the plan, before proposing it; the volunteer is then simply granted the
+task. A new end-to-end test claims every task the moment its plan arrives, and fails without the fix.
 
 % ------------------------------------------------------------------------------------------
 \subsection{Measurements}
@@ -255,4 +300,5 @@ The scenario ``conflicting claim'' is run by \code{rm-conflict} against the runn
 claim one pump while offline and both act on it, then reconnect; the pump and both incidents are
 \code{Reconciling} on all three servers (shown with \code{rm-ctl reconciling}) until the loser withdraws.
 With \code{--task}, three volunteers claim one response task: one is granted, one is refused, and the one
-that had acted offline makes the task \code{Reconciling} until it withdraws.
+that had acted offline makes the task \code{Reconciling} until it withdraws. Both are scenario~4 of the
+team's demonstration script (\code{scripts/demo-phase2.sh 4}). The live wall shows, on each server's screen, how many items and incidents are \code{Reconciling}.
