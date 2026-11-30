@@ -876,6 +876,15 @@ pub struct NetCounters {
     pub dir_out: (u64, u64),
     /// Claims and releases sent to resources.
     pub claim: (u64, u64),
+    /// Every frame this server read, on any connection and whatever it is, counted before decoding:
+    /// from clients, from the other servers, admin requests, frames skipped while silent, frames that
+    /// do not decode, and claim answers (design log D104).
+    pub wire_in: (u64, u64),
+    /// Every frame this server wrote: to the other servers, to clients (replies, admin answers,
+    /// directory pushes) and to resources (claims).
+    pub wire_out: (u64, u64),
+    /// Frames read that decoded as `Frame::P2p`. The servers never carry P2P (D100), so this stays 0.
+    pub p2p_in: (u64, u64),
 }
 
 /// What a server's directory-mode worker did with claims (design log D82).

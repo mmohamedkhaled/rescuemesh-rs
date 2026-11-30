@@ -98,6 +98,7 @@ impl ClaimNet {
 async fn write_claim(w: &mut BufWriter<OwnedWriteHalf>, msg: ClaimMsg, stats: &NetStats) -> bool {
     let bytes = encode(&Frame::Claim(msg));
     stats.add(MsgClass::Claim, bytes.len() + 4);
+    stats.add_out(bytes.len() + 4);
     write_frame(w, &bytes).await.is_ok()
 }
 
@@ -107,9 +108,11 @@ async fn claim_link(addr: String, mut rx: mpsc::Receiver<ClaimMsg>, on_answer: O
         if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(&addr)).await {
             let _ = stream.set_nodelay(true);
             let (mut rd, wr) = stream.into_split();
-            let (on, quiet) = (on_answer.clone(), silent.clone());
+            let (on, quiet, counts) = (on_answer.clone(), silent.clone(), stats.clone());
             let reader = tokio::spawn(async move {
                 while let Ok(bytes) = read_frame(&mut rd).await {
+                    // In the server's totals whatever it is, as on its listener (design log D104).
+                    counts.add_in(bytes.len() + 4);
                     // A silent server hears nothing, answers included.
                     if let Ok(Frame::Claim(m)) = bincode::deserialize::<Frame>(&bytes) {
                         if !quiet.load(Ordering::Relaxed) {
@@ -826,6 +829,30 @@ mod tests {
             }
         }
         panic!("old persistent owner did not release its OS lock");
+    }
+
+    /// A server's claim links count what they write and the answers they read (design log D104): the
+    /// claim and the answer cross the wire, so they are in the server's totals.
+    #[tokio::test]
+    async fn a_server_counts_claims_and_their_answers() {
+        let resource = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = resource.local_addr().unwrap().to_string();
+        let (item, request) = (ResourceRef { owner: 40, item: 0 }, RequestId { client: 1, seq: 1 });
+        let answer = encode(&Frame::Claim(ClaimMsg::Granted { item, request, attempt: 1, plan: 1, lease_ms: 2_000, version: 3 }));
+        let d = answer.len() as u64;
+        let (tx, mut answers) = mpsc::unbounded_channel();
+        let stats = Arc::new(NetStats::default());
+        let mut net = ClaimNet::new(Arc::new(move |m| { let _ = tx.send(m); }), Arc::new(AtomicBool::new(false)), stats.clone());
+        net.send(&addr, ClaimMsg::Claim { item, request, attempt: 1, plan: 1, claimer: Claimer::Server(1) });
+        let (mut s, _) = resource.accept().await.unwrap();
+        let c = read_frame(&mut s).await.unwrap().len() as u64;
+        write_frame(&mut s, &answer).await.unwrap();
+        s.flush().await.unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(5), answers.recv()).await.expect("the answer within 5 s");
+        assert!(matches!(got, Some(ClaimMsg::Granted { .. })));
+        let st = stats.snapshot();
+        assert_eq!(st.wire_out, (1, c + 4), "the claim");
+        assert_eq!(st.wire_in, (1, d + 4), "the answer");
     }
 
     #[tokio::test]

@@ -201,7 +201,7 @@ P2_PEER = [
     ("src/peer/msg.rs", "if self.from == self.to {", "if false {", "check_refuses_a_send_to_itself", ["--lib"]),
     ("src/peer/msg.rs", "if self.hops > MAX_HOPS {", "if false {", "check_refuses_too_many_hops", ["--lib"]),
     ("src/peer/msg.rs", "if self.hops > MAX_HOPS {", "if self.hops >= MAX_HOPS {", "check_accepts_a_good_envelope", ["--lib"]),
-    ("src/net.rs", "Frame::Reply(_) | Frame::Claim(_) | Frame::P2p(_) => continue,", "Frame::Reply(_) | Frame::Claim(_) => continue,\n            Frame::P2p(_) => break,", "a_server_ignores_peer_traffic", ["--lib"]),
+    ("src/net.rs", "                stats.add_p2p_in(bytes.len() + 4);\n                continue;", "                stats.add_p2p_in(bytes.len() + 4);\n                break;", "a_server_ignores_peer_traffic", ["--lib"]),
     # The receipt protocol and SimLinks (peer/link.rs, peer/sim.rs, D101)
     ("src/peer/link.rs", "self.seen.get(key).map_or(false, |&forget_at| now_ms < forget_at)", "false", "a_second_copy_is_acked_but_not_received_again", ["--lib"]),
     ("src/peer/link.rs", "self.seen.get(key).map_or(false, |&forget_at| now_ms < forget_at)", "false", "delivery_invariant_holds_under_random_faults", ["--test", "peer_sim"]),
@@ -255,6 +255,13 @@ P2_PEER = [
     ("src/peer/host.rs", "            self.host().reconnect(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
     ("src/peer/host.rs", "            self.host().stop(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
     ("src/peer/host.rs", "if !self.hosted.contains(&id) || self.offline.contains(&id) != online {", "if self.offline.contains(&id) != online {", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    # Server counters (D104): every frame read and written at the socket, and every P2P frame read.
+    ("src/net.rs", "        stats.add_in(bytes.len() + 4);\n        let Ok(frame)", "        let Ok(frame)", "a_server_counts_every_frame_it_reads", ["--lib"]),
+    ("src/net.rs", "                stats.add_p2p_in(bytes.len() + 4);\n", "", "a_server_counts_every_frame_it_reads", ["--lib"]),
+    ("src/net.rs", "        stats.add_out(bytes.len() + 4);\n        let ok = write_frame(&mut w, &bytes)", "        let ok = write_frame(&mut w, &bytes)", "a_server_counts_its_replies", ["--lib"]),
+    ("src/net.rs", "    stats.add_out(bytes.len() + 4);\n    bytes", "    bytes", "a_server_counts_frames_to_other_servers", ["--lib"]),
+    ("src/directory/net.rs", "    stats.add_out(bytes.len() + 4);\n    write_frame(w, &bytes)", "    write_frame(w, &bytes)", "a_server_counts_claims_and_their_answers", ["--lib"]),
+    ("src/directory/net.rs", "                    counts.add_in(bytes.len() + 4);\n", "", "a_server_counts_claims_and_their_answers", ["--lib"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER
