@@ -1,7 +1,7 @@
 //! The fake network between peers (design log D101): a `PeerLink` in memory, driven by virtual time,
-//! for testing cores and for running many peers in one process until the TCP link exists. It runs the
-//! real receipt protocol (`link::LinkCore`) over a wire of frames in flight, so every fault acts on a
-//! single `Deliver` or `Ack`. The same seed and the same calls give the same events.
+//! for testing cores and for running many peers in one process; the real one is `net::TcpLinks`. It
+//! runs the real receipt protocol (`link::LinkCore`) over a wire of frames in flight, so every fault
+//! acts on a single `Deliver` or `Ack`. The same seed and the same calls give the same events.
 //!
 //! What each fault means:
 //!
