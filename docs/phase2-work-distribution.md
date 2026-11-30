@@ -22,7 +22,7 @@ and the directory with publish-subscribe (D77-D83). All of Phase 2 uses director
 | Clients subscribe to zones; find a zone's subscribers | **Built** (D140, D141; reviewed and fixed in D145). Branch `p2-directory`. |
 | A returning client reads what changed | **Built** (D142; fixed in D145). Branch `p2-directory`. |
 | Leases on resources; two online claimers | Built (D78, D89, D93). |
-| Direct P2P after discovery | **Built** (D100-D102): the contract, `SimLinks` and the TCP link (PR #4); the workload runs over TCP (`--p2p tcp`, D159). `PeerHost` and the no-P2P-payload counters still to do. |
+| Direct P2P after discovery | **Built** (D100-D102): the contract, `SimLinks` and the TCP link (PR #4); the workload runs over TCP (`--p2p tcp`, D159). `PeerHost` built (D103, branch `p2-peer-host`): one address per process for claims and P2P. The no-P2P-payload counters still to do. |
 | Dissemination with duplicate suppression and bounded forwarding | **Not built** (student 2, no branch on 2026-11-29). The workload has a one-hop stand-in (D152). |
 | Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. Feeds the incident view (D159); its claims still go to the stub, not to `reconcile` (the two `OfflineClaim` types differ). |
 | Visible reconciliation state; a deliberate conflict | **Built** (D130-D137, branch `p2-claims`): `Reconciling` in the log on all three servers, `rm-conflict`, `rm-ctl reconciling`. |
@@ -59,7 +59,7 @@ with a fake that exists from day 2.
 
 | Student | Own files | Branch | Design log |
 |---|---|---|---|
-| 1 | `src/peer/mod.rs`, `msg.rs`, `net.rs`, `sim.rs` | `p2-peer` | D100-D109 |
+| 1 | `src/peer/mod.rs`, `msg.rs`, `link.rs`, `net.rs`, `sim.rs`, `host.rs` | `p2-peer` (then `p2-peer-sim`, `p2-peer-tcp`, `p2-peer-host`) | D100-D109 |
 | 2 | `src/peer/gossip.rs`, P2P dashboard panel | `p2-gossip` | D110-D119 |
 | 3 | `src/peer/pending.rs`, `src/peer/offline.rs` | `p2-offline` | D120-D129 |
 | 4 | `src/peer/reconcile.rs`, the claim commands in `src/sm.rs` | `p2-claims` | D130-D139 |
