@@ -330,6 +330,12 @@ P2_GOSSIP = [
     ("src/peer/gossip.rs", "                if d.origin != self.me {\n                    let ack", "                if false && d.origin != self.me {\n                    let ack", "the_worked_example_nine_listeners_two_messages_each", ["--lib"]),
     ("src/peer/gossip.rs", "    let parts = fanout.max(n.div_ceil(max_part.max(1))).min(n).max(1);", "    let parts = fanout.min(n).max(1);", "split_puts_every_member_in_exactly_one_part_of_near_equal_size", ["--lib"]),
     ("src/peer/gossip.rs", "        self.remember(env.id, now_ms);\n        self.stats.delivered += 1;", "        self.stats.delivered += 1;", "a_second_copy_of_an_id_is_counted_and_not_forwarded", ["--lib"]),
+    # Student 1's cross-test over the TCP link (tests/gossip_cross_tcp.rs): the same rules under a real cut,
+    # where the link gives up on frames that did arrive.
+    ("src/peer/gossip.rs", "if self.seen.contains_key(&env.id) {", "if false {", "a_cut_longer_than_the_give_up_is_repaired_and_reaches_every_listener", ["--test", "gossip_cross_tcp"]),
+    ("src/peer/gossip.rs", "for m in missing {", "for m in missing.into_iter().take(0) {", "a_cut_longer_than_the_give_up_is_repaired_and_reaches_every_listener", ["--test", "gossip_cross_tcp"]),
+    ("src/peer/gossip.rs", "if d.origin != self.me {", "if false {", "a_cut_shorter_than_the_give_up_is_carried_by_the_links_resends", ["--test", "gossip_cross_tcp"]),
+    ("src/peer/gossip.rs", "if !rest.is_empty() {", "if false {", "a_cut_longer_than_the_give_up_is_repaired_and_reaches_every_listener", ["--test", "gossip_cross_tcp"]),
     # The workload (peer/workload.rs, D113): only the reporter starts a dissemination.
     ("src/peer/workload.rs", "let own = change.incident.spec.reporter == peer && matches!(source, Source::Local | Source::Cloud);", "let own = true;", "only_the_reporter_starts_a_dissemination", ["--lib"]),
 ]
