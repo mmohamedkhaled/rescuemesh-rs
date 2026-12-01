@@ -95,6 +95,12 @@ async fn print_status(addrs: &[String]) -> Vec<Option<NodeStatus>> {
         }
         all.push(s);
     }
+    // Every frame each server read and wrote, and the P2P frames that reached it, which should stay
+    // 0 (design log D104).
+    for s in all.iter().flatten() {
+        let ((ni, bi), (no, bo), (np, _)) = (s.sent.wire_in, s.sent.wire_out, s.sent.p2p_in);
+        println!("node {}: wire in {ni} frames / {bi} B, wire out {no} frames / {bo} B, P2P frames received {np}", s.id);
+    }
     all
 }
 
