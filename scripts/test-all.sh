@@ -11,8 +11,9 @@
 #               reproduced, the offline and conflict examples, the whole demo, the
 #               no-P2P bench, a short campaign of every experiment, the offline
 #               measurement
-#   full        + the mutation check of every Phase 2 group (the default)             a few hours
-#   everything  + the Phase 1 mutation check and the full local campaign              most of a day
+#   full        + the mutation check of every Phase 2 group (the default)             about 2 hours
+#   everything  + the Phase 1 mutation check and the full local campaign              about 3.5 hours
+#   (Times measured on 2026-12-01 on a shared 32-core machine; the phase2 level took 15 minutes there.)
 #
 # Output: results/test-all/<date-time>/: one log per step, and summary.txt with PASS, FAIL or SKIP,
 # the time each step took, and a note. Exit status 1 if any step failed. `--list` prints the steps.
@@ -46,11 +47,11 @@ STEPS=(
   "campaign-smoke:3:every campaign experiment once, short, each run checked against its raw data"
   "offline-measure:3:student 3's offline measurement, one short run per offline time"
   "mutation-p2:4:mutation check of the six Phase 2 groups (every rule's test must catch its removal)"
-  "mutation-phase1:5:mutation check of the Phase 1 list"
+  "mutation-phase1:5:mutation check of the Phase 1 entries (those of no Phase 2 group)"
   "campaign:5:the full local Phase 2 campaign (tools/p2_campaign.sh, 50 runs)"
 )
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit "${1:-0}"; }
 
 LEVEL=full
 ONLY=""
@@ -204,7 +205,7 @@ step_mutation_p2() {
 }
 
 step_mutation_phase1() {
-  python3 tools/mutation_check.py
+  python3 tools/mutation_check.py --group phase1
   local rc=$?
   bins >/dev/null
   note "$(grep -c '^CAUGHT' "$OUT/mutation-phase1.log" || true) caught, $(grep -c -E '^(MISSED|SKIP|BUILD)' "$OUT/mutation-phase1.log" || true) missed, skipped or not compiling"

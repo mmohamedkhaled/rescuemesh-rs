@@ -510,8 +510,8 @@ scripts/test-all.sh quick        # the Rust suite, as GitHub CI runs it (about 6
 scripts/test-all.sh ci           # everything GitHub CI runs (about 15 min)
 scripts/test-all.sh phase2       # + the Windows type-check, the dissemination sweep, the examples, the
                                  #   whole demo, the no-P2P bench, a short campaign, the offline measurement
-scripts/test-all.sh              # + the mutation check of every Phase 2 group (a few hours)
-scripts/test-all.sh everything   # + the Phase 1 mutation check and the full local campaign
+scripts/test-all.sh              # + the mutation check of every Phase 2 group (about 2 hours)
+scripts/test-all.sh everything   # + the Phase 1 mutation check and the full local campaign (about 3.5 hours)
 scripts/test-all.sh --list       # the steps; --only and --skip pick some
 ```
 
@@ -519,7 +519,8 @@ Each run writes `results/test-all/<date-time>/summary.txt` (PASS, FAIL or SKIP f
 note) and exits with 1 if a step failed. On Windows: `powershell -ExecutionPolicy Bypass -File
 scripts\test-all.ps1`. On the six lab PCs, from a laptop: `scripts/lab-all.sh` (see its `--help`). It
 deploys, starts the cloud, runs student 2's dissemination tests, student 1's bench, student 3's
-offline measurement and the campaign, fetches the results and fills in the results sheet.
+offline measurement, the campaign and student 1's lab tests of the link, fetches the results and fills
+in the results sheet.
 
 The parts, one by one:
 

@@ -404,8 +404,13 @@ MUT += P2_GOSSIP
 # Several names select every mutation whose file or test contains one of them.
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
+# `--group phase1` runs the entries of no Phase 2 group: without arguments the list is every entry.
 if sys.argv[1:2] == ["--group"]:
-    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE, "p2-integration": P2_INTEGRATION, "p2-gossip": P2_GOSSIP}[sys.argv[2]]
+    P2 = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE, "p2-integration": P2_INTEGRATION, "p2-gossip": P2_GOSSIP}
+    if sys.argv[2] == "phase1":
+        MUT = [m for m in MUT if not any(m in g for g in P2.values())]
+    else:
+        MUT = P2[sys.argv[2]]
 elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"

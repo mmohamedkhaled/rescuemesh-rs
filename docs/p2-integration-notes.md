@@ -37,7 +37,9 @@ Its process keeps running, as on the fake network.
 3. **On the lab PCs**, all in `scripts/lab-all.sh`:
    - the campaign (`tools/p2_campaign.sh` with `NODES`);
    - student 2's dissemination tests (`docs/p2-gossip-lab-test-plan.md`);
-   - student 1's `rm-p2pbench`;
+   - student 1's `rm-p2pbench`, and student 1's own lab tests of the link (`scripts/p2-peer-lab.sh`,
+     D105, about 2.5 hours; the step `peer-lab` runs them once student 1's PR #9 is merged, and skips
+     them before);
    - student 3's offline measurement.
 4. **The Windows test run** (`scripts\test-all.ps1`).
 
@@ -56,5 +58,6 @@ shared 32-core machine): 18 of 20 steps passed, among them the suite, all of CI,
 short campaign and campaign 4 (50 runs, all OK; `docs/p2-measurements.md`). The two mutation steps failed
 on one entry, the same in both: student 5's `reconnecting_after_a_cut_always_subscribes_again` catches
 its mutation only when two threads race at once, and on the busy machine it did so in 1 of 7 runs
-(`docs/known-issues.md`, item 18). Every other entry of every group was caught (210 of 211 for Phase 2,
-309 of 310 for Phase 1).
+(`docs/known-issues.md`, item 18). Every other entry was caught: 210 of 211 in the Phase 2 groups, and 309
+of the whole list's 310 (Phase 1's 99 entries and the Phase 2 ones again). Since then the step
+`mutation-phase1` runs only Phase 1's 99 (`--group phase1`), which saves the repeat (about 1.7 hours).

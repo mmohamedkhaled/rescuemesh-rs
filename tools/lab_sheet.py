@@ -74,6 +74,22 @@ def text(path, last=3):
         return "(missing)"
 
 
+def tally(path):
+    """Student 1's lab tests: the count of each result in their summary.tsv, and which did not pass."""
+    try:
+        with open(path) as f:
+            rows = [ln.rstrip("\n").split("\t") for ln in f][1:]
+    except OSError:
+        return "(not run)"
+    n = {}
+    for r in rows:
+        if len(r) > 2:
+            n[r[2]] = n.get(r[2], 0) + 1
+    bad = [f"{r[1]} {r[2]}" for r in rows if len(r) > 2 and r[2] in ("FAIL", "ERROR")]
+    out = ", ".join(f"{k} {v}" for k, v in sorted(n.items())) or "(empty)"
+    return out + (f"; not passed: {', '.join(bad)}" if bad else "")
+
+
 def main(root):
     c = lambda n, name: peers(os.path.join(root, f"client{n}", name))
     out = ["| Test | PC | Ratio | Per listener | Duplicates | Repairs | Unacknowledged | P2P p50 / p99 (ms) | Pass? |",
@@ -104,6 +120,8 @@ def main(root):
     print(f"- rm-p2pbench across CLIENT1 and CLIENT2: {text(os.path.join(root, 'client1', 'p2pbench.txt'), 2)}")
     print(f"- offline measurement: {text(os.path.join(root, 'client1', 'offline', 'summary.txt'), 8)}")
     print(f"- campaign: {text(os.path.join(root, 'client1', 'campaign', 'log.txt'), 3)}")
+    print(f"- student 1's lab tests of the P2P link (D105, in client1/peer-lab/): "
+          f"{tally(os.path.join(root, 'client1', 'peer-lab', 'summary.tsv'))}")
     print(f"- clock offsets: {text(os.path.join(root, 'clocks.txt'), 8)}")
 
 

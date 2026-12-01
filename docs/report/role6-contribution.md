@@ -31,10 +31,10 @@ commits are its history after `bdeda12`. The work was done with an AI coding ass
   all caught.
 - Every mutation group on the merged branch (2026-12-01, commit `f835711`): 210 of the 211 Phase 2
   entries were caught (`p2-peer` 78, `p2-directory` 38 of 39, `p2-integration` 35, `p2-claims` 27,
-  `p2-offline` 22, `p2-gossip` 10), and 309 of the 310 entries of the Phase 1 list. The one entry
-  missed is the same in both. Student 5's test catches it only when two threads race at the same
-  moment, which the busy machine rarely allowed: it caught it in 1 of 7 runs. Proposed to student 5
-  (`docs/known-issues.md`, item 18).
+  `p2-offline` 22, `p2-gossip` 10). The whole list (310 entries: Phase 1's 99 and the 211 above
+  again) caught 309, so every Phase 1 entry was caught. The one entry missed was the same both times.
+  Student 5's test catches it only when two threads race at the same moment, which the busy machine
+  rarely allowed: it caught it in 1 of 7 runs. Proposed to student 5 (`docs/known-issues.md`, item 18).
 - Four local campaigns of 50 runs each, a Phase 1 run at equal load (5 runs) and diagnosis runs, all
   on a shared Linux machine (32 cores). Every run was checked against its raw data. Campaign 1's
   findings led to three fixes (D157), campaign 2 measured the fixed build, and campaign 3 repeated it

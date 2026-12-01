@@ -3795,12 +3795,16 @@ suite passes after each merge (340 unit tests and 12 end-to-end suites at the en
     the full campaign). It prints a summary with PASS, FAIL or SKIP per step.
   - `scripts/test-all.ps1` runs the same suite on Windows.
   - `scripts/lab-all.sh` runs from a laptop on the six lab PCs: deploy, the cloud, student 2's T1-T7,
-    student 1's bench across two PCs, student 3's offline measurement, the campaign, the fetch, and
-    the results sheet filled in from the runs' summaries (`tools/lab_sheet.py`).
+    student 1's bench across two PCs, student 3's offline measurement, the campaign, student 1's own
+    lab tests (`scripts/p2-peer-lab.sh`, D105, once merged; run after our nodes stop, since it refuses
+    to start beside them), the fetch, and the results sheet filled in from the runs' summaries
+    (`tools/lab_sheet.py`).
   - The `phase2` steps all passed on this machine before the change above. `lab-all.sh` was checked
     with `--dry-run` only: the lab PCs were not reachable from here.
   - The whole `everything` level then ran on `f835711` (5 h 22 min): 18 of 20 steps passed, with
     campaign 4 (D155). The two mutation steps missed one entry, the same in both: student 5's
     `reconnecting_after_a_cut_always_subscribes_again` catches it only when two threads race at once,
-    which the busy machine allowed in 1 of 7 runs. Every other entry was caught: 210 of 211 for Phase 2
-    and 309 of 310 for Phase 1. Proposed to student 5: `docs/known-issues.md`, item 18.
+    which the busy machine allowed in 1 of 7 runs. Every other entry was caught: 210 of 211 in the
+    Phase 2 groups, and 309 of the whole list's 310 (Phase 1's 99 and the Phase 2 entries again).
+    Proposed to student 5: `docs/known-issues.md`, item 18. The step `mutation-phase1` now runs only
+    Phase 1's 99 (`tools/mutation_check.py --group phase1`), not the Phase 2 groups a second time.
