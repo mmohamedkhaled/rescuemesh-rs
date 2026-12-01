@@ -199,6 +199,22 @@ P2_PEER = [
     ("src/peer/link.rs", "        self.prune(now_ms);\n        if !self.served.contains(&env.to) {", "        if !self.served.contains(&env.to) {", "memory_is_forgotten_as_new_copies_arrive", ["--lib"]),
     ("src/peer/sim.rs", "self.wire.retain(|_, f| f.to != peer);", "", "a_restarted_receiver_receives_a_resend_again", ["--test", "peer_sim"]),
     ("src/peer/sim.rs", "        self.core.forget(peer);\n        self.drop_events_of(peer);", "        self.core.forget(peer);", "a_restart_or_leave_drops_an_ending_not_yet_polled", ["--test", "peer_sim"]),
+    # The TCP link (peer/net.rs, D102): what a stranger can make it read, where Acks go, and the wire budget.
+    ("src/peer/net.rs", "if len > MAX_P2P_FRAME {", "if false {", "an_oversized_frame_closes_the_connection_without_reading_it", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if item.reply.try_send(q).is_err() {", "if true {", "an_envelope_crosses_real_sockets_and_is_acknowledged", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if q.at.elapsed() > queue_age {", "if false {", "a_frame_that_waited_too_long_in_its_queue_is_dropped", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if stall_deadline(&unacked, stall).is_some_and(|d| Instant::now() >= d) {", "if false {", "a_stalled_connection_is_aborted_and_its_frames_never_arrive_late", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "let _ = stream.set_zero_linger();", "", "a_stalled_connection_is_aborted_and_its_frames_never_arrive_late", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "w.into_inner().forget();", "drop(w);", "a_stalled_connection_is_aborted_and_its_frames_never_arrive_late", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if item.at.elapsed() > inbox_age {", "if false {", "a_slow_poll_drops_stale_arrivals", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if last.elapsed() >= idle {", "if false {", "an_idle_connection_closes_and_the_next_send_reopens_it", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "_ = tokio::time::sleep(Duration::from_millis(backoff)) => {}", "_ = tokio::time::sleep(Duration::ZERO) => {}", "a_send_to_an_address_nobody_listens_on_gives_up_and_backs_off", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if budget > t.remember_ms - t.give_up_ms {", "if false {", "refused_settings", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if let Some(frame) = first {", "if let Some(frame) = first.filter(|_| false) {", "a_handed_over_connection_works_like_an_accepted_one", ["--test", "peer_tcp"]),
+    # Review fixes (D102): an Ack clears its entries from the unacked list, and a reader never waits
+    # for room in the inbox (the version found in review, which let a copy be Received twice).
+    ("src/peer/net.rs", "list.drain(..=pos);", "let _ = pos;", "a_healthy_connection_is_never_taken_for_stalled", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
