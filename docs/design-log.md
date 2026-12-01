@@ -2143,6 +2143,154 @@ the real network, with the promises tested on it.
   12 s on `SimLinks`.
 - **Student 2:** byte counts include the 4-byte length prefix on TCP, but not on `SimLinks`.
 
+### D110. Zone dissemination: the problem, the options, and the split list (student 2, 2026-11-30)
+**Problem.** The project text asks that a peer can subscribe to incident updates for its zones, and
+that peers spread incident summaries and acknowledgements "without creating uncontrolled broadcast
+storms", with "duplicate suppression and a bounded forwarding policy". The work plan adds the rule
+this role is tested on: *the messages per delivered summary stay bounded, and every reachable
+subscriber gets the summary*, with a storm of 1,000 peers on `SimLinks`. Until now the workload had a
+stand-in (D152): one hop to at most `fanout` listeners, no forwarding.
+
+**Options considered.**
+- **(A) Random push gossip.** Each peer that gets a new summary forwards it to F random listeners
+  until a hop limit, with a seen set. Classic, and robust to dead peers, but it only reaches everyone
+  with high probability: a randomized test over many seeds finds a miss, and raising F or the limit
+  until it never misses gives up the bound.
+- **(B) Split list (chosen by the user, 2026-11-30).** The origin splits the zone's listener list into
+  F parts and sends each part's first member the summary with the rest of the part; each receiver
+  splits its part again. Listeners acknowledge to the origin, which repairs once, directly, after a
+  timeout. About one summary and one acknowledgement per listener, and every reachable listener is
+  reached. Its weak spot, a forwarder that crashes after receiving, is what the repair covers.
+- Flooding (every peer to every listener: n squared messages, the storm the text forbids) and the
+  origin sending to every listener itself (n messages, but fanout and hop limit would mean nothing,
+  and the origin's link does all the work) were not built.
+
+**Decision.** B, in `src/peer/gossip.rs`, with A built as a mode of the same core
+(`gossip::Mode::RandomPush`) for the measured comparison only. The design document, with the review
+that settled its open points, is `docs/superpowers/specs/2026-11-30-zone-dissemination-design.md`.
+
+### D111. The split list's rules (student 2, 2026-12-01)
+One new body, `Body::Disseminate(Dissem { summary, origin, origin_addr, part })`, added after the
+contract's two variants (bincode's format depends on the order). The acknowledgement is the
+contract's own `Body::IncidentAck`. The rules:
+1. **Split.** Into F parts of near-equal size, more if a part would exceed `max_part` (1,000), so a
+   message always fits in `MAX_P2P_FRAME`. The order depends on the incident, so different incidents
+   use different trees and the forwarding work spreads.
+2. **Seen set.** Each message ID is handled once; a further copy is counted and dropped. The set is
+   bounded in age (60 s) and size (100,000), the oldest first.
+3. **Forwarding is a duty.** On the first copy of an ID a receiver always forwards its part and
+   acknowledges, whatever its incident view says (a head that already had the version must not
+   starve its part).
+4. **Hop limit.** A receiver whose forward would reach the limit sends the rest of its part
+   directly: the limit bounds the depth and never leaves anyone out.
+5. **Pass on `GaveUp`.** The failed member's job goes to the next member of its part, under the same
+   ID: that member was never sent it by this peer, so the contract's "never the same ID to the same
+   peer" holds. The origin skips members that acknowledged meanwhile.
+6. **Repair.** The origin waits `ack_timeout_ms` (7,000 ms, longer than the link's 6,000 ms give-up,
+   so passes come first), then sends every listener that has not acknowledged, once, under a new ID.
+   One that still does not acknowledge is counted as unreached.
+7. **Held, not forwarded.** What goes to the pending store is a plain `Body::Summary`: the part is
+   dropped, so a peer that comes back does not forward to it long after the fact.
+
+**Why acknowledgements to the origin.** They are already in the contract and in the role (summaries
+*and* acknowledgements), and the reporter's view already tracks them (D151). They cost one message
+per listener, and they are what lets the origin repair a crashed forwarder's part.
+
+### D112. Who starts, and what the bound counts (student 2, 2026-12-01)
+- **One origin per change.** Only the incident's reporter starts a dissemination, when its own report
+  (`Source::Local`) or the cloud's plan for its own request (`Source::Cloud`) is news to its view. A
+  peer that hears of another's incident from the cloud (a `changes_since` answer), from a held update
+  or from a peer stays quiet. Before, the stand-in told the zone on any news from the cloud, so
+  several peers could start the same change; with full trees that would multiply the cost by the
+  number of starters. Test: `only_the_reporter_starts_a_dissemination`.
+- **The bound** counts every envelope the cores ask the link to send for one dissemination: first
+  sends, forwards, passes, repairs and acknowledgements. The link's own resends are not counted (they
+  are the link's, D102). With no loss it is 2n for n listeners; the storm test asserts at most
+  4n + F under 5% loss, 2% duplication, delays up to 40 ms, five crashed forwarders and five restarts
+  per run.
+
+### D113. Dissemination in the workload, and the tests (student 2, 2026-12-01)
+- **The workload** (`peer::workload`, student 6's file) now disseminates with the core instead of the
+  one-hop stand-in: `tell_zone` calls `GossipCore::publish`, a received `Disseminate` goes through
+  `on_received` and then to the incident view, `GaveUp` goes through `on_gave_up` before the store,
+  and every poll runs the cores' repair timers. `WorldConfig` gained `hop_limit`, `ack_timeout_ms`
+  and `mode`; `fanout` now means parts per split. The edits to student 6's files are the smallest the
+  new variant needs: one arm in `IncidentView::apply_body`, and the workload's helpers that match on
+  `Body`. Every delivery-ratio target is now every listener of the zone, not only the `fanout` the
+  stand-in sent to.
+- **Tests** (`peer::gossip::tests`, on `SimLinks`): the worked example of the design (9 listeners,
+  18 envelopes, no repair); a forwarder that crashes after receiving (its part repaired); a give-up
+  passed to the next member before the repair is due; a second copy counted and not forwarded; the
+  hop limit sending the rest directly; a held dissemination stripped to a summary; an
+  acknowledgement for a newer version clearing an older wait; the seen set's limits; the storm of
+  1,000 peers over 12 seeds; and random push against the split list.
+- **Mutation check:** ten entries (`python tools/mutation_check.py --group p2-gossip`), each rule
+  removed in turn; all caught. One finding: removing "remember the ID on receipt" was not caught by
+  the storm test, because the split list almost never delivers one ID twice. The direct duplicate
+  test catches it, and the entry points there. Two older entries of D159 were updated to the new
+  lines of `workload.rs` they break.
+
+### D114. The dissemination sweep: method and results (student 2, 2026-12-01)
+**Method.** `cargo run --release --example gossip_sweep` runs both modes of `GossipCore` on `SimLinks`,
+on virtual time: one summary from its reporter to every other listener of one zone. Grid: mode (split
+list, random push) x zone (100, 1,000 listeners) x fanout (2, 3, 4, 8) x hop limit (2, 3, 4, 6) x
+loss (0, 5%), five seeds per point, delays 1-5 ms, no duplication and no crashed peers (the storm test
+of D113 covers those). Random push is the textbook protocol: forward to F random listeners on the
+first copy while under the hop limit, no acknowledgements, no repair. Output:
+`docs/gossip-measurements/sweep.csv`, 128 rows: delivery ratio, duplicate rate, envelopes per listener
+(everything the cores asked the link to send), acknowledgements per listener, repairs, wire frames per
+listener (the link's frames and its own acknowledgements, resends included), delivery p50/p99, the
+deepest hop, and the busiest sender (the most summaries one peer sent). The run takes about 25 s.
+
+**Results.**
+- Split list: delivery 1.0000 at all 64 points, exactly 2.000 envelopes per listener, no duplicates,
+  no repairs. 5% loss adds about 0.1 wire frames per listener (link resends) and moves the p99 from
+  15-35 ms to 215-635 ms (the link's 200 ms first resend).
+- Random push, 1,000 listeners, 5% loss: F=3, hop 4 delivers 0.271 at 0.32 envelopes per listener
+  (a ceiling of the settings: hops 0-4 carry at most 3+9+27+81+243 = 363 summaries, so the fair
+  comparison is the rows whose ceiling exceeds n: F=8 with hop 4 or more, F=4 with hop 6);
+  F=4, hop 6 delivers 0.976 at 3.59; F=8, hop 4 delivers 0.9988 at 7.57 (6.58 duplicates per
+  delivery); F=8, hop 6 delivers 0.9990 at 8.00. In a zone of 100, F=8 with hop 3 or more reaches
+  everyone at about 8 envelopes per listener.
+- Fanout and hop limit change the split list's shape, not its cost. With F=2 and hop limit 2 the last
+  forwarders send their whole part directly (busiest sender 249 of 1,000); with F=2 and hop limit 6
+  the tree is deep (p99 635 ms under loss). The defaults, F=3 and hop limit 4, give a busiest sender
+  of 11 and a p99 of 425 ms under loss.
+
+**Decision.** Keep F=3, hop limit 4 as the core's defaults. The workload keeps F=8 from D152 (its
+zones are small; the depth is then two or three hops). The measurements count messages and hops
+exactly but are on one machine and virtual time; the TCP link's cost is not in them.
+
+**Checks in the workload** (`rm-load --peers`, local three-node cluster, 2026-12-01). Over student 1's
+TCP link (demo scenario 1: 60 peers, 4 zones) the split list reached 27,183 of 27,183 listeners at 2.00
+envelopes per listener, no duplicates, no repairs. On `SimLinks` with 100 peers in 8 zones, F=3, hop
+limit 4: split list 23,192/23,192 at 2.00 envelopes per listener, P2P p50 7 ms; random push
+22,774/23,189 (0.982) at 3.18, 51,038 duplicates, p50 7 ms. With 500 peers (demo scenario 2) random
+push's P2P p50 rose to 394 ms against 11 ms for the split list: the one machine was overloaded (the
+cloud's p99 was about 2 s in both runs) and random push sends more frames, so its delay is the
+machine's, not the protocol's; at 100 peers the two are equal.
+
+### D115. The cross-test of the pending store, and dissemination's limits (student 2, 2026-12-01)
+**Cross-test** (`tests/gossip_cross_pending.rs`). Dissemination hands what the link gave up on to
+student 3's `PendingStore` (D121), as a plain summary (D111 rule 7). One randomized test, 300 seeds of
+400 steps each, drives the store in the order a busy zone produces: offers of 12 incidents in 6
+versions for 8 recipients, collects, acknowledgements that arrive after newer versions replaced what
+was collected, acknowledgements from an older epoch, expiries, and limits small enough (6 per
+recipient, 1,500 bytes per recipient, 6,000 in all, 4 s of age) that evictions happen all the time.
+After every step it checks the store's own five promises: one update per (recipient, key) and the
+newest one; no expired update handed out; an ack never removes a later offer, and an ack of another
+epoch removes nothing; the limits hold; every kept update ends in exactly one counted way or is still
+held. Result: all pass; no change to student 3's code was needed.
+
+**Limits of dissemination** (also in the report):
+- If the origin stops before its repair is due, the listeners under a crashed forwarder are not
+  repaired by dissemination; they learn the incident from the cloud (`changes_since`) or a held update.
+- Every acknowledgement goes to the origin: n incoming messages for a zone of n listeners.
+- A listener under a crashed forwarder hears of the incident about 7 s later than the others (the
+  repair waits longer than the link's give-up, so that passes come first).
+- No authentication: any peer can send a summary for any zone.
+- Random push, kept as a mode for the comparison, can miss listeners; it is not used by default.
+
 ### D120. Offline clients: the problem, the options, and what was built on (2026-11-27)
 **Problem.** The project text asks for three things about clients that go offline: a peer may keep a
 best-effort pending update for an offline peer, with retention limits and a rule for obsolete updates;

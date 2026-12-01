@@ -7,42 +7,63 @@
 //! - **News from the cloud** (`cloud`): the plan answered to its own request, or a `changes_since`
 //!   answer after it was offline. Its view takes it in, and if it is news the peer tells its zone.
 //! - **A report of its own** (`report`): taken in as `Source::Local` (speculative), and told.
-//! - **Telling the zone:** the summaries of the incident (`IncidentView::summaries`) go to at most
-//!   `fanout` of the listeners of the incident's zone (`set_listeners`, from the directory's
-//!   `Query::Listening`). A receiver takes each in as `Source::Peer` and acknowledges news to the
-//!   incident's reporter with a `Body::IncidentAck`.
+//! - **Telling the zone** (student 2, `peer::gossip`, D110-D119): when the incident's reporter has
+//!   news of its own incident (its report, or the cloud's plan for its request), it disseminates that
+//!   change to every listener of the incident's zone (`set_listeners`, from the directory's
+//!   `Query::Listening`): split list by default, random push for the comparison (`WorldConfig::mode`).
+//!   Each receiver takes the summary in as `Source::Peer`, forwards its part and acknowledges to the
+//!   reporter with a `Body::IncidentAck`.
 //! - **Offline and back** (`set_online`): what the link gave up on is held for its receiver, and sent
 //!   again when it is back, then taken in as `Source::Held`.
 //!
-//! **Stand-ins.** Two parts belong to other roles and are not built yet; this module has the simplest
-//! version of each, to be replaced by theirs:
-//! - *dissemination* (student 2, `peer::gossip`): one hop, no forwarding, no seen set (the view's own
-//!   `Applied` says what is a duplicate);
+//! **Stand-in.** One part belongs to another role; this module has the simplest version of it:
 //! - *the pending store* (student 3, `peer::pending`): per receiver, the newest envelope per incident
 //!   and kind, at most `max_held`, the oldest dropped first; sent again when the receiver comes back,
 //!   and every `retry_held_ms` while it is online.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::msg::{Body, Envelope, IncidentAck, MsgId, MsgIds, PeerId};
+use super::gossip::{GossipConfig, GossipCore, GossipStats, Mode};
+use super::msg::{Body, Envelope, IncidentAck, Member, MsgId, MsgIds, PeerId};
 use super::state::{Applied, IncidentView, Source};
 use super::{LinkEvent, Outgoing, PeerLink};
 use crate::types::{IncidentChange, NodeId, RequestId, ZoneId};
-use crate::util::mix;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorldConfig {
-    /// Most listeners one summary is sent to.
+    /// Dissemination: parts per split (split list), or receivers per forward (random push).
     pub fanout: usize,
+    /// Dissemination: no envelope goes further than this many hops from the reporter.
+    pub hop_limit: u8,
+    /// Dissemination: how long the reporter waits for acknowledgements before its repair. Longer than
+    /// the link's give-up.
+    pub ack_timeout_ms: u64,
+    /// Dissemination: split list (the design) or random push (the comparison).
+    pub mode: Mode,
     /// Most envelopes held for one receiver.
     pub max_held: usize,
     /// How often held envelopes for an online receiver are tried again.
     pub retry_held_ms: u64,
 }
 
+impl WorldConfig {
+    /// The dissemination settings of one peer.
+    pub fn gossip(&self) -> GossipConfig {
+        GossipConfig {
+            fanout: self.fanout,
+            hop_limit: self.hop_limit,
+            ack_timeout_ms: self.ack_timeout_ms,
+            unreached_after_ms: self.ack_timeout_ms,
+            mode: self.mode,
+            ..GossipConfig::default()
+        }
+    }
+}
+
 impl Default for WorldConfig {
     fn default() -> Self {
-        WorldConfig { fanout: 8, max_held: 256, retry_held_ms: 2_000 }
+        let g = GossipConfig::default();
+        WorldConfig { fanout: 8, hop_limit: g.hop_limit, ack_timeout_ms: g.ack_timeout_ms, mode: g.mode, max_held: 256, retry_held_ms: 2_000 }
     }
 }
 
@@ -77,12 +98,31 @@ struct Peer {
     addr: String,
     ids: MsgIds,
     view: IncidentView,
+    gossip: GossipCore,
+}
+
+/// The summary an envelope carries, plain or on its way through the zone.
+fn summary_of(body: &Body) -> Option<&IncidentChange> {
+    match body {
+        Body::Summary(c) => Some(c),
+        Body::Disseminate(d) => Some(&d.summary),
+        Body::IncidentAck(_) => None,
+    }
+}
+
+/// What may be held for a receiver: a dissemination loses its part and becomes a plain summary
+/// (dissemination's rule 7), so the receiver does not forward to the part long after the fact.
+fn as_held(env: Envelope) -> Envelope {
+    match env.body {
+        Body::Disseminate(d) => Envelope { body: Body::Summary(d.summary), ..env },
+        _ => env,
+    }
 }
 
 /// The kind of a held envelope: one summary and one acknowledgement per incident.
 fn held_key(env: &Envelope) -> Option<(RequestId, u8)> {
     match &env.body {
-        Body::Summary(c) => Some((c.incident.id, 0)),
+        Body::Summary(_) | Body::Disseminate(_) => summary_of(&env.body).map(|c| (c.incident.id, 0)),
         Body::IncidentAck(a) => Some((a.incident, 1)),
     }
 }
@@ -90,9 +130,11 @@ fn held_key(env: &Envelope) -> Option<(RequestId, u8)> {
 /// Whether `new` makes `old` obsolete.
 fn newer_or_same(new: &Envelope, old: &Envelope) -> bool {
     match (&new.body, &old.body) {
-        (Body::Summary(n), Body::Summary(o)) => n.changed_at >= o.changed_at,
         (Body::IncidentAck(n), Body::IncidentAck(o)) => n.version >= o.version,
-        _ => true,
+        (n, o) => match (summary_of(n), summary_of(o)) {
+            (Some(n), Some(o)) => n.changed_at >= o.changed_at,
+            _ => true,
+        },
     }
 }
 
@@ -149,7 +191,8 @@ impl<L: PeerLink> PeerWorld<L> {
     /// A peer of this world, at `addr` (its directory row's), in `zone`. `incarnation` is its row's
     /// (message IDs start again with each one).
     pub fn add_peer(&mut self, id: PeerId, incarnation: u64, zone: ZoneId, addr: &str) {
-        self.peers.insert(id, Peer { zone, online: true, addr: addr.to_string(), ids: MsgIds::new(id, incarnation.max(1)), view: IncidentView::new() });
+        let gossip = GossipCore::new(id, addr, self.cfg.gossip());
+        self.peers.insert(id, Peer { zone, online: true, addr: addr.to_string(), ids: MsgIds::new(id, incarnation.max(1)), view: IncidentView::new(), gossip });
     }
 
     pub fn peer_ids(&self) -> Vec<PeerId> {
@@ -191,7 +234,7 @@ impl<L: PeerLink> PeerWorld<L> {
             if let Some(env) = self.outstanding.remove(&k) {
                 self.stats.stopped_sends += 1;
                 self.held_out.remove(&(env.to, env.id));
-                self.hold(env);
+                self.hold(as_held(env));
             }
         }
     }
@@ -234,35 +277,59 @@ impl<L: PeerLink> PeerWorld<L> {
     fn take_in(&mut self, peer: PeerId, change: &IncidentChange, source: Source, now: u64) -> Applied {
         let Some(p) = self.peers.get_mut(&peer) else { return Applied::Duplicate };
         let applied = p.view.apply(change, source, now);
-        if applied.is_news() {
-            self.tell_zone(peer, change.incident.id, change.incident.spec.zone, now);
+        // Only the reporter starts a dissemination, and only for news of its own incident from its own
+        // report or the cloud's answer to its request: one tree per change (design, decision 1).
+        let own = change.incident.spec.reporter == peer && matches!(source, Source::Local | Source::Cloud);
+        if applied.is_news() && own {
+            self.tell_zone(peer, change, now);
         }
         applied
     }
 
-    /// Send the summaries of `incident` to at most `fanout` listeners of `zone` (the stand-in for
-    /// dissemination). Which listeners depends on the incident, so the load spreads.
-    fn tell_zone(&mut self, from: PeerId, incident: RequestId, zone: ZoneId, now: u64) {
-        let Some(p) = self.peers.get(&from) else { return };
-        let summaries = p.view.summaries(incident);
-        let mut to: Vec<(u64, PeerId, String)> = self
-            .listeners
-            .get(&zone)
-            .map(|v| v.iter().filter(|(id, _)| *id != from).map(|(id, a)| (mix(incident.seq ^ incident.client.rotate_left(17) ^ *id), *id, a.clone())).collect())
-            .unwrap_or_default();
-        to.sort();
-        to.truncate(self.cfg.fanout);
-        let expires = summaries.first().map_or(0, |s| s.incident.spec.created_ms.saturating_add(s.incident.spec.ttl_ms));
-        let version = summaries.iter().map(|s| s.changed_at).max().unwrap_or(0);
-        for (_, target, addr) in to {
-            let sent = self.targets.entry(incident).or_insert_with(|| (expires, BTreeMap::new()));
-            let v = sent.1.entry(target).or_insert(version);
-            *v = (*v).max(version);
-            for s in &summaries {
-                self.send(from, target, &addr, Body::Summary(s.clone()), now);
-                self.stats.summaries_sent += 1;
-            }
+    /// Disseminate `change` to every listener of its zone (student 2, `peer::gossip`). Every listener is
+    /// a target of the delivery ratio, whichever mode spreads it.
+    fn tell_zone(&mut self, from: PeerId, change: &IncidentChange, now: u64) {
+        let zone = change.incident.spec.zone;
+        let listeners: Vec<Member> = self.listeners.get(&zone).cloned().unwrap_or_default();
+        let Some(p) = self.peers.get_mut(&from) else { return };
+        let out = p.gossip.publish(change, &listeners, &mut p.ids, now);
+        let incident = change.incident.id;
+        let expires = change.incident.spec.created_ms.saturating_add(change.incident.spec.ttl_ms);
+        let sent = self.targets.entry(incident).or_insert_with(|| (expires, BTreeMap::new()));
+        for (target, _) in listeners.iter().filter(|(id, _)| *id != from) {
+            let v = sent.1.entry(*target).or_insert(change.changed_at);
+            *v = (*v).max(change.changed_at);
         }
+        self.stats.summaries_sent += out.len() as u64;
+        for o in out {
+            self.send_out(o);
+        }
+    }
+
+    /// Send an envelope a core built, and remember it until it ends.
+    fn send_out(&mut self, o: Outgoing) {
+        self.outstanding.insert((o.env.from, o.env.to, o.env.id), o.env.clone());
+        self.link.send(o);
+    }
+
+    /// Dissemination's numbers, summed over every peer.
+    pub fn gossip_stats(&self) -> GossipStats {
+        let mut g = GossipStats::default();
+        for p in self.peers.values() {
+            g.add(&p.gossip.stats());
+        }
+        g
+    }
+
+    /// Dissemination's delivery times (ms) and hop counts of first copies since the last call.
+    pub fn take_gossip_samples(&mut self) -> (Vec<u64>, Vec<u8>) {
+        let (mut ms, mut hops) = (Vec::new(), Vec::new());
+        for p in self.peers.values_mut() {
+            let (a, b) = p.gossip.take_samples();
+            ms.extend(a);
+            hops.extend(b);
+        }
+        (ms, hops)
     }
 
     fn send(&mut self, from: PeerId, to: PeerId, addr: &str, body: Body, now: u64) {
@@ -327,9 +394,31 @@ impl<L: PeerLink> PeerWorld<L> {
                     self.outstanding.remove(&(env.from, env.to, env.id));
                     self.stats.gave_up += 1;
                     self.held_out.remove(&(env.to, env.id));
-                    self.hold(env);
+                    // Dissemination first: the failed member's job goes to the next member of its
+                    // part, and its own copy comes back as a plain summary to hold.
+                    let (out, hold) = match self.peers.get_mut(&env.from) {
+                        Some(p) => {
+                            let g = p.gossip.on_gave_up(env);
+                            (g.out, g.hold)
+                        }
+                        None => (Vec::new(), Some(as_held(env))),
+                    };
+                    for o in out {
+                        self.send_out(o);
+                    }
+                    if let Some(h) = hold {
+                        self.hold(h);
+                    }
                 }
             }
+        }
+        // Dissemination's repairs that are due.
+        let mut repairs = Vec::new();
+        for p in self.peers.values_mut().filter(|p| p.online) {
+            repairs.extend(p.gossip.tick(&mut p.ids, now));
+        }
+        for o in repairs {
+            self.send_out(o);
         }
         if now >= self.next_held_retry {
             self.next_held_retry = now + self.cfg.retry_held_ms;
@@ -372,9 +461,34 @@ impl<L: PeerLink> PeerWorld<L> {
                     self.stats.duplicates += 1;
                 }
             }
+            Body::Disseminate(d) => {
+                // Random push forwards from this peer's own list of the zone's listeners.
+                let listeners: Vec<Member> = match p.gossip.config().mode {
+                    Mode::RandomPush => self.listeners.get(&d.summary.incident.spec.zone).cloned().unwrap_or_default(),
+                    Mode::SplitList => Vec::new(),
+                };
+                let h = p.gossip.on_received(&env, &listeners, &mut p.ids, now);
+                if h.duplicate {
+                    self.stats.duplicates += 1;
+                }
+                if let Some(change) = h.summary {
+                    self.latencies.push(now.saturating_sub(env.created_ms));
+                    if p.view.apply(&change, source, now).is_news() {
+                        self.stats.news += 1;
+                    } else {
+                        self.stats.duplicates += 1;
+                    }
+                }
+                self.stats.acks_sent += h.out.iter().filter(|o| matches!(o.env.body, Body::IncidentAck(_))).count() as u64;
+                for o in h.out {
+                    self.send_out(o);
+                }
+            }
             Body::IncidentAck(ack) => {
                 self.stats.acks_received += 1;
                 p.view.ack(ack);
+                // The reporter's dissemination stops waiting for this listener.
+                p.gossip.on_received(&env, &[], &mut p.ids, now);
             }
         }
     }
@@ -499,6 +613,23 @@ mod tests {
             w.poll(t);
             t += 10;
         }
+    }
+
+    /// Dissemination's decision 1 (D113): one tree per change, started by the incident's reporter only.
+    /// A peer that hears of someone else's incident from the cloud (a `changes_since` answer after it
+    /// was offline) takes it in and stays quiet.
+    #[test]
+    fn only_the_reporter_starts_a_dissemination() {
+        let mut w = world(12, 3, SimFaults::default(), 1);
+        let c = change(3, 1, 0, 4, Some(2));
+        assert_eq!(w.cloud(6, &c, 0), Applied::New);
+        run(&mut w, 0, 1_000);
+        assert_eq!(w.gossip_stats().published, 0, "peer 6 is not the reporter");
+        assert_eq!(w.stats().summaries_sent, 0);
+        assert_eq!(w.cloud(3, &c, 1_000), Applied::New);
+        run(&mut w, 1_000, 2_000);
+        let g = w.gossip_stats();
+        assert_eq!((g.published, g.targets), (1, 3), "the reporter tells the other three listeners of zone 0");
     }
 
     #[test]

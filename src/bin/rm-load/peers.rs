@@ -16,7 +16,7 @@
 //! default) or on student 1's TCP link (`--p2p tcp`, D102). Over TCP the peers' rows live in a host of
 //! their own that advertises the link's listener, so peers in different `rm-load` processes (the lab's
 //! client PCs) reach each other: a peer's row address is its P2P endpoint (D141). `peer::workload` has
-//! the stand-ins for dissemination and the pending store.
+//! the world: zone dissemination (`peer::gossip`, `--gossip`, D110-D115) and the held updates.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -53,6 +53,10 @@ pub struct PeerLoad {
     pub crash_share: f64,
     pub crash_retry_ms: u64,
     pub fanout: usize,
+    /// Zone dissemination (design log D110-D115): the split list (the design) or random push (the comparison).
+    pub gossip: rescuemesh::peer::gossip::Mode,
+    pub hop_limit: u8,
+    pub ack_timeout_ms: u64,
     /// P2P frames lost on SimLinks, per mille.
     pub loss_permille: u32,
     pub transport: Transport,
@@ -89,7 +93,10 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
   --peer-offline-ms MS how long a peer stays offline (default 3000)
   --crash-before-take F  share of reports whose client crashes before Take and retries (default 0)
   --crash-retry-ms MS  when that client retries (default 4000: after the servers' 2 s take timeout)
-  --fanout N           most listeners one summary goes to (default 8)
+  --fanout N           parts a zone's listener list is split into, or random targets per hop (default 8)
+  --gossip split|random  zone dissemination: the split list (default) or random push (the comparison)
+  --hop-limit N        deepest forward of one dissemination (default 4)
+  --ack-timeout-ms MS  when the origin repairs listeners that have not acknowledged (default 7000)
   --p2p-loss PCT       P2P frames lost on the fake network (default 0)
   --p2p sim|tcp        the P2P link: the fake network in this process (default), or the TCP link (D102)
   --p2p-listen ADDR    with tcp: where the peers' listener binds (default 127.0.0.1:0)
@@ -113,6 +120,15 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
             crash_share: args.num("crash-before-take", 0.0),
             crash_retry_ms: args.num("crash-retry-ms", 4_000),
             fanout: args.num("fanout", 8),
+            gossip: match args.string("gossip", "split").parse() {
+                Ok(m) => m,
+                Err(_) => {
+                    eprintln!("--gossip is split or random");
+                    std::process::exit(2);
+                }
+            },
+            hop_limit: args.num("hop-limit", 4),
+            ack_timeout_ms: args.num("ack-timeout-ms", 7_000),
             loss_permille: (args.num::<f64>("p2p-loss", 0.0) * 10.0) as u32,
             transport: match args.string("p2p", "sim").as_str() {
                 "tcp" => Transport::Tcp { listen: args.string("p2p-listen", "127.0.0.1:0"), advertise: args.get("p2p-advertise").map(|a| a.to_string()) },
@@ -193,6 +209,14 @@ pub struct PeerSummary {
     pub held_resent: u64,
     pub held_received: u64,
     pub held_left: u64,
+    /// Zone dissemination: the mode, every envelope its cores asked the link to send, further copies
+    /// received, repairs from the origin, and listeners still unacknowledged when the origin stopped waiting.
+    pub gossip: String,
+    pub gossip_envelopes: u64,
+    pub gossip_listeners: u64,
+    pub gossip_duplicates: u64,
+    pub gossip_repairs: u64,
+    pub gossip_unreached: u64,
     pub p2p_frames: u64,
     pub p2p_bytes: u64,
     pub p2p_lost: u64,
@@ -266,6 +290,7 @@ struct Finished {
     speculative: u64,
     conflicts: u64,
     held_left: u64,
+    gossip: rescuemesh::peer::gossip::GossipStats,
 }
 
 /// A handle on the P2P world's thread.
@@ -407,6 +432,7 @@ fn world_thread<L: Net>(mut w: PeerWorld<L>, rx: std::sync::mpsc::Receiver<Cmd>)
                         speculative,
                         conflicts,
                         held_left: w.held_now() as u64,
+                        gossip: w.gossip_stats(),
                     });
                     return;
                 }
@@ -473,7 +499,7 @@ fn add_peers<L: Net>(world: &mut PeerWorld<L>, host: &ClientHost, p: &PeerLoad, 
 /// host; over TCP the peers get a host of their own, advertising the TCP listener.
 pub async fn register(p: &PeerLoad, nodes: &[String], host: Arc<ClientHost>, heartbeat_ms: u64, run_nonce: u64, seed: u64) -> Prepared {
     let mut rng = SplitMix64::new(seed ^ 0x9EE3);
-    let cfg = WorldConfig { fanout: p.fanout, ..WorldConfig::default() };
+    let cfg = WorldConfig { fanout: p.fanout, hop_limit: p.hop_limit, ack_timeout_ms: p.ack_timeout_ms, mode: p.gossip, ..WorldConfig::default() };
     let (world, zone_of, host, own) = match &p.transport {
         Transport::Sim => {
             let faults = SimFaults { loss_permille: p.loss_permille, ..SimFaults::default() };
@@ -749,6 +775,7 @@ async fn peer_loop(
 
 /// Stop the peers, let the P2P layer settle for a second, and collect what they did. Writes `peers.csv`.
 pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummary {
+    let mode = run.load.gossip;
     run.stop.store(true, Ordering::Relaxed);
     let mut recs = Vec::new();
     for t in run.tasks {
@@ -765,7 +792,7 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
     }
     let (tx, rx) = std::sync::mpsc::channel();
     run.world.send(Cmd::Finish(tx));
-    let Finished { stats: st, wire: (frames, bytes, lost), drops, direct, held, agree: (agree, pairs), delivery: (delivered_to, sent_to), speculative, conflicts, held_left } =
+    let Finished { stats: st, wire: (frames, bytes, lost), drops, direct, held, agree: (agree, pairs), delivery: (delivered_to, sent_to), speculative, conflicts, held_left, gossip } =
         tokio::task::spawn_blocking(move || rx.recv().expect("the P2P world's results")).await.expect("join");
     let _ = tokio::task::spawn_blocking(move || run.thread.join()).await;
     // The peers' own host (over TCP): its peers' tasks have ended, so this is the last handle.
@@ -820,6 +847,12 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
         held_resent: st.held_resent,
         held_received: st.held_received,
         held_left,
+        gossip: mode.as_str().to_string(),
+        gossip_envelopes: gossip.envelopes(),
+        gossip_listeners: gossip.targets,
+        gossip_duplicates: gossip.duplicates,
+        gossip_repairs: gossip.repairs,
+        gossip_unreached: gossip.unreached,
         p2p_frames: frames,
         p2p_bytes: bytes,
         p2p_lost: lost,
@@ -871,6 +904,26 @@ pub fn print(s: &PeerSummary) {
         s.claims_refused,
         s.claims_no_resource
     );
+    if s.gossip == "random" {
+        println!(
+            "dissemination (random push, no acknowledgements or repair): {} envelopes for {} listeners ({:.2} per listener), {} duplicates",
+            s.gossip_envelopes,
+            s.gossip_listeners,
+            s.gossip_envelopes as f64 / s.gossip_listeners.max(1) as f64,
+            s.gossip_duplicates
+        );
+    } else if !s.gossip.is_empty() {
+        println!(
+            "dissemination ({}): {} envelopes for {} listeners ({:.2} per listener), {} duplicates, {} repairs, {} unacknowledged after the repair",
+            s.gossip,
+            s.gossip_envelopes,
+            s.gossip_listeners,
+            s.gossip_envelopes as f64 / s.gossip_listeners.max(1) as f64,
+            s.gossip_duplicates,
+            s.gossip_repairs,
+            s.gossip_unreached
+        );
+    }
     if s.crashes > 0 || s.takes_refused > 0 {
         println!(
             "presumed abort (D150): {} clients crashed before Take; their retries got a plan after p50 {:.0} / p99 {:.0} ms (highest attempt {}, {} failed); {} taken plans refused, {} asked again",

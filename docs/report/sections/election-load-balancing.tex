@@ -1,0 +1,97 @@
+% Part: Worker election and load balancing, updated to the final build (Phase 2, student 2).
+% Uses the shared macros of the report's main file: \RM, \code, \msg, \todo.
+% Updates Section 4 of the Phase 1 report; the measurements it cites are that report's (Sections 4 and 7).
+\section{Worker Election and Load Balancing}
+\label{sec:election}
+
+% \owner{...}  The author's name goes here in the final report (names stay out of tracked files).
+
+Every incident needs a plan from one of the three servers, and the client takes exactly one plan. Which
+server plans should follow the servers' load. This part restates the election as it runs in the final
+build, says what changed since Phase~1, and gives the evidence for each choice.
+
+% ------------------------------------------------------------------------------------------
+\subsection{What changed since Phase 1}
+\label{sec:election-changes}
+
+The election itself is the one the Phase~1 report described: direct bidding, in which the cheapest bidder
+plans at once and the shared log only records (design log D84--D95). Phase~2 changed two things around it,
+and neither changes who wins:
+\begin{itemize}
+  \item \textbf{A plan that is never taken is given up} (presumed abort, D150). A winner whose plan the
+        client does not take within the timeout releases its resources and lets a retry be bid again; a
+        \msg{Take} already waiting in its queue defers the abort (D157). This bounds how long a winner holds
+        work it was elected for.
+  \item \textbf{Peer traffic does not reach the servers.} Summaries, acknowledgements and their forwarding
+        go peer to peer (\cref{sec:dissemination}); the servers see only the peers' own reports, which are
+        bid on like any other request. Measured on one machine, Phase~2's control traffic left Phase~1's
+        throughput and latency within the rule set beforehand (272 against 271 requests per second, p99 22
+        against 24\,ms; D155). That campaign ran before the split list replaced the one-hop stand-in, so
+        it does not measure dissemination's own cost; dissemination adds no message to or from the
+        servers, and its cost on the peers is measured in \cref{sec:dissem-results}.
+\end{itemize}
+
+% ------------------------------------------------------------------------------------------
+\subsection{Why the worker is chosen by bidding}
+\label{sec:election-why}
+
+The Phase~0 survey separated two elections: the \emph{worker} of each request, chosen for every request,
+which must be cheap and follow load; and a \emph{coordinator}, chosen rarely. Once the instructor ruled
+out any coordinator, only the first remained. Of the survey's three options (a fixed server, a random
+one, bidding on measured load), bidding is the only one that uses the current load. Bully and the
+Chang--Roberts ring both elect the highest ID whatever its load, and both have properties that hurt here:
+a Bully leader returning from a 20\,s silence takes over with stale data, and the ring assumes reliable
+delivery. Bidding needs one parallel round of $n(n-1)=6$ messages for three servers, and every server
+computes the result itself.
+
+% ------------------------------------------------------------------------------------------
+\subsection{How a round works}
+\label{sec:election-round}
+
+\begin{enumerate}
+  \item \textbf{The bid.} A server that received the request and can take work (caught up, not silent,
+        its directory copy settled, not excluded, fewer than 64 jobs) sends its cost to the other two.
+  \item \textbf{The window.} It decides once it holds a bid from every server it counts as working, about
+        one LAN round trip (0.67\,ms between the lab PCs), or after at most 20\,ms.
+  \item \textbf{The winner rule.} The smallest $(\lfloor \mathrm{cost}/w \rfloor, \mathrm{nonce},
+        \mathrm{server\ ID})$ wins, with buckets of $w=0.05$. Buckets make the order transitive, so every
+        server holding the same bids reaches the same winner with no further message; the nonce spreads
+        near-ties over the servers.
+  \item \textbf{The cheapest starts at once}, with no confirmation round.
+  \item \textbf{A late bid} is applied again over every bid held. The win can move only to the late
+        bidder, because the minimum of a larger set is either the old minimum or the new bid; a server
+        that is no longer the winner stops unless its plan is already sent, and the client then chooses.
+  \item \textbf{Bidding again.} A suspected peer's requests (after 400\,ms of silence), work not
+        confirmed 5\,s after the decision, and rounds nobody could bid in (after 250\,ms) are opened again
+        as the next attempt, leaving the failed server out.
+\end{enumerate}
+
+% ------------------------------------------------------------------------------------------
+\subsection{The load score}
+\label{sec:election-score}
+
+A bid's cost is the weighted mean of six measurements, each smoothed ($\hat c \leftarrow 0.8\hat c +
+0.2c$) and normalised to $[0,1]$: queue length (weight 250), CPU (100), delay to the peers (50), recent
+service time (500), disk sync time (50) and reliability (50). The planners are the bottleneck, so the time
+a server needs per plan is the best predictor of when it will finish the next one, and the queue is the
+second term. The weights were chosen by measurement: with one server made 60\,ms slower per plan, the
+service-time-first weights gave $759\pm14$ requests per second against $672\pm9$ for the previous set,
+with no difference on a healthy cluster. A server's service time is only measured when it finishes a
+plan, so an idle server lets it fade by one smoothing step every 200\,ms; a server that was slow wins work
+again once it is fast (D95).
+
+% ------------------------------------------------------------------------------------------
+\subsection{The evidence}
+\label{sec:election-evidence}
+
+From the Phase~1 campaigns on the six lab PCs:
+\begin{itemize}
+  \item \textbf{Bidding pays under imbalance.} With one server slowed, metric bidding completed 1.7 times
+        as many requests as random choice, with a 42\% lower p99, and the slow server did 20.5\% of the
+        work.
+  \item \textbf{It costs nothing on a healthy cluster.} Jain's index of the servers' shares was 0.997 or
+        more at every load, as even as random choice.
+  \item \textbf{It is cheap.} Six bids of 59 bytes per request; the decision waits for one LAN round trip.
+  \item \textbf{Its limit.} A bid describes the load when it was sent; under heavy load the plan starts
+        later (bid age about 70\,ms at 64 users), so the winner is chosen from older information.
+\end{itemize}

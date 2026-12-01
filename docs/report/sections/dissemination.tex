@@ -1,0 +1,183 @@
+% Part: Zone dissemination (Phase 2, student 2).
+% Uses the shared macros of the report's main file: \RM, \code, \msg, \todo, and the tikz styles.
+\section{Zone Dissemination}
+\label{sec:dissemination}
+
+% \owner{...}  The author's name goes here in the final report (names stay out of tracked files).
+
+When an incident happens in a zone, every peer that listens to that zone must hear about it directly
+from other peers, without the cloud carrying the message. A peer listens to a zone when the zone is in
+the \code{subscribed} list of its directory row (the discovery part). The project asks for two things
+at once: incident summaries and acknowledgements must spread ``without creating uncontrolled broadcast
+storms'', with ``duplicate suppression and a bounded forwarding policy''. Our rule for this part is
+stricter than either alone: \emph{every reachable listener gets the summary, and the messages spent per
+delivered summary stay bounded}. This part explains the protocol, why it was chosen over classic
+gossip, and what the tests and the measurements show.
+
+% ------------------------------------------------------------------------------------------
+\subsection{Two ways to spread a summary}
+\label{sec:dissem-options}
+
+\begin{table}[H]
+\centering
+\small
+\caption{The two approaches built and compared (design log D110).}
+\label{tab:dissem-options}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}
+  >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+ & A. Random push (comparison) & B. Split list (the design) \\
+\midrule
+How it spreads & Each peer that gets a new summary sends it to $F$ random listeners, until the hop limit & The origin splits the zone's listener list into $F$ parts; each part's first member receives the summary with the rest of its part, and splits it again \\
+Messages per listener & Several, duplicates by design & About two: one summary, one acknowledgement \\
+Every reachable listener reached & With high probability only & Yes; a repair covers a forwarder that crashed \\
+Needs peers' lists to agree & No & No: the list travels inside the message \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Random push is the textbook answer, and it tolerates dead peers well. But it reaches everyone only with
+high probability: over many randomized runs some listener is missed, and making that impossible means
+raising the fanout or the hop limit until the bound is gone. The split list sends each listener the
+summary once, and its one weakness, a forwarder that crashes after it received the summary and before it
+forwarded it, is exactly what the acknowledgements let the origin repair. We built B as the protocol and
+A as a mode of the same code, so that both run on the same network and the comparison is measured, not
+argued (\cref{sec:dissem-results}).
+
+% ------------------------------------------------------------------------------------------
+\subsection{The protocol}
+\label{sec:dissem-protocol}
+
+One new message body is added to the peer contract, after its existing two (bincode's format depends on
+the order): \msg{Disseminate}, carrying the summary, the origin and its address, and the \emph{part}: the
+listeners the receiver is responsible for. The acknowledgement is the contract's own \msg{IncidentAck}.
+\begin{enumerate}
+  \item \textbf{One origin per change.} Only the incident's reporter starts a dissemination, when its
+        own report or the cloud's plan for its own request is news to its view. One tree per change keeps
+        the bound; a peer that learns of another's incident from the cloud or from a peer stays quiet.
+  \item \textbf{Split.} Into $F$ parts of near-equal size (more if a part would not fit in one P2P
+        frame), in an order that depends on the incident, so different incidents use different trees.
+  \item \textbf{Seen set.} Each message ID is handled once; a further copy is counted as a duplicate and
+        dropped. The set is bounded in age (60\,s) and in size (100{,}000).
+  \item \textbf{Forwarding is a duty.} On the first copy of an ID a receiver always forwards its part and
+        acknowledges, whatever its own view says, so a part never depends on its head's news.
+  \item \textbf{Hop limit.} A receiver whose forward would reach the limit sends the rest of its part
+        directly: the limit bounds the depth and never leaves anyone out.
+  \item \textbf{Pass on give-up.} When the link gives up on a member, that member's job goes to the next
+        member of its part, under the same ID.
+  \item \textbf{Repair.} The origin waits 7\,s (longer than the link's 6\,s give-up, so passes come
+        first), then sends every listener that has not acknowledged, once, directly, under a new ID.
+  \item \textbf{Held, not forwarded.} What goes to the pending store (the offline part) is a plain
+        summary without its part, so a peer that comes back does not forward to a part long after the
+        fact.
+\end{enumerate}
+
+\paragraph{Example.} Zone~5 has 9 listeners, $F=3$, hop limit 3. The origin sends the summary to
+listeners 1, 4 and 7, each with its part of two. Listeners 1 and 7 acknowledge and forward to their
+parts. Listener 4 crashes after receiving, before it acknowledges or forwards, so 5 and 6 get nothing.
+After 7\,s the origin, which holds acknowledgements from the other six, sends 4, 5 and 6 directly; 5 and
+6 acknowledge, and 4 is counted as unreached. In total: 10 summaries (3 first sends, 4 forwards, 3
+repairs) and 8 acknowledgements, 18 messages for 9 listeners.
+
+\paragraph{The bound.} We count every envelope the dissemination code asks the link to send: first
+sends, forwards, passes, repairs and acknowledgements. The link's own resends are the link's
+(the P2P transport part). With no loss this is $2n$ for $n$ listeners. The storm test asserts at most $4n+F$.
+
+% ------------------------------------------------------------------------------------------
+\subsection{Tests}
+\label{sec:dissem-tests}
+
+All on the fake network (\code{SimLinks}), on virtual time, in \code{src/peer/gossip.rs}:
+\begin{itemize}
+  \item \textbf{The storm:} 1{,}000 peers in one zone, 12 seeds, 5\% loss, 2\% duplication, delays up
+        to 40\,ms, five forwarders that crash after receiving and five peers that restart in the middle.
+        Every reachable listener holds the summary, and the envelopes stay within $4n+F$.
+  \item \textbf{Each rule on its own:} the worked example (18 envelopes, no repair); a crashed forwarder's
+        part repaired; a give-up passed to the next member before the repair is due; a second copy
+        counted and not forwarded; the hop limit sending directly; a held message stripped to a summary;
+        the seen set's limits; one origin per change, in the workload.
+  \item \textbf{Mutation check:} each of the ten rules removed in turn; a test fails every time
+        (\code{python tools/mutation\_check.py --group p2-gossip}).
+  \item \textbf{Cross-test of the pending store} (student 3): a randomized run of 300 seeds against the
+        store's own five promises, in the order a busy zone produces.
+\end{itemize}
+
+% ------------------------------------------------------------------------------------------
+\subsection{The sweep}
+\label{sec:dissem-results}
+
+The sweep (\code{examples/gossip\_sweep.rs}, design log D114) runs both modes of the same code on the
+fake network, on virtual time: one summary from its reporter to every other listener of one zone, for
+zones of 100 and 1{,}000 listeners, fanout 2, 3, 4 and 8, hop limit 2, 3, 4 and 6, no loss and 5\% loss,
+five seeds per point, delays of 1--5\,ms and no crashed peers (the storm test covers those). The origin's
+own sends are hop~0. Random push is built as the textbook protocol: no acknowledgements and no repair.
+All 128 points are in \code{docs/gossip-measurements/sweep.csv}; \cref{tab:dissem-sweep} shows a
+selection for 1{,}000 listeners and 5\% loss.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Split list against random push, 1{,}000 listeners, 5\% loss, five seeds per row. Envelopes are
+every message the dissemination code asked the link to send (summaries and acknowledgements), per
+listener; duplicates are further copies per delivered summary; the busiest sender is the most summaries
+one peer sent.}
+\label{tab:dissem-sweep}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Mode & $F$ & Hop limit & Delivered & Duplicates & Envelopes & p99 (ms) & Busiest sender \\
+\midrule
+Split list & 3 & 4 & 1.0000 & 0 & 2.00 & 425 & 11 \\
+Split list & 2 & 2 & 1.0000 & 0 & 2.00 & 415 & 249 \\
+Split list & 8 & 2 & 1.0000 & 0 & 2.00 & 415 & 15 \\
+Split list & 2 & 6 & 1.0000 & 0 & 2.00 & 635 & 14 \\
+\midrule
+Random push & 3 & 4 & 0.2710 & 0.18 & 0.32 & 420 & 3 \\
+Random push & 4 & 6 & 0.9756 & 2.68 & 3.59 & 35 & 4 \\
+Random push & 8 & 3 & 0.9556 & 2.28 & 3.13 & 215 & 8 \\
+Random push & 8 & 4 & 0.9988 & 6.58 & 7.57 & 25 & 8 \\
+Random push & 8 & 6 & 0.9990 & 7.01 & 8.00 & 25 & 8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+What the sweep shows:
+\begin{itemize}
+  \item \textbf{The split list reached every listener at every one of its 64 points}, with exactly two
+        envelopes per listener (one summary, one acknowledgement) and no duplicates, whatever the fanout,
+        hop limit, zone size or loss. Loss is absorbed by the link's own resends (about 0.1 more frames
+        per listener at 5\% loss); no repair was needed.
+  \item \textbf{Random push trades delivery against cost.} With the design's settings ($F=3$, hop limit
+        4) it reached 27\% of 1{,}000 listeners, but that is a ceiling, not bad luck: hops 0 to 4 can carry
+        at most $3+9+27+81+243=363$ summaries. The fair comparison is the rows where random push can reach
+        everyone ($F=8$ with hop limit 4 or more, $F=4$ with hop limit 6). To reach more than 99.8\% it needed $F=8$ and a hop limit
+        of 4 or more, which cost 7.6 to 8 envelopes per listener, about 6.6 to 7 of them duplicates, and
+        it still missed listeners in some runs (0.9988 and 0.9990 at 5\% loss). In a zone of 100 the
+        same settings reached everyone at about 8 envelopes per listener.
+  \item \textbf{The fanout and the hop limit set the split list's shape, not its cost.} Neither changes
+        the total; they decide how deep the tree is and how much one peer sends. A low hop limit makes
+        the last forwarders send the rest of their part directly: with $F=2$ and a hop limit of 2 one peer
+        sent 249 summaries. A high hop limit with a small fanout makes the tree deeper and the delivery
+        later (p99 635\,ms with $F=2$, hop limit 6, against 425\,ms with $F=3$, hop limit 4). The default,
+        $F=3$ and hop limit 4, keeps the busiest sender at 11 summaries for 1{,}000 listeners and the
+        depth at five levels.
+  \item \textbf{Delivery time} under loss is set by the link's resend timer (first resend after
+        200\,ms), not by the protocol: with no loss the p99 was 15--35\,ms of virtual time for every split
+        point.
+\end{itemize}
+
+These are measurements on virtual time on one machine; they count messages and hops exactly but do not
+measure the TCP link's cost or the lab network.
+
+% ------------------------------------------------------------------------------------------
+\subsection{Limits}
+\label{sec:dissem-limits}
+
+\begin{itemize}
+  \item If the origin itself stops before its repair is due, the listeners under a crashed forwarder are
+        not repaired by dissemination; they learn the incident later from the cloud (\code{changes\_since})
+        or from a held update.
+  \item All acknowledgements go to the origin: $n$ incoming messages for a zone of $n$ listeners.
+  \item The repair waits longer than the link's give-up (7\,s), so a listener under a crashed forwarder
+        hears of the incident seconds later than the others.
+  \item There is no authentication: a peer can send a summary for any zone.
+\end{itemize}
