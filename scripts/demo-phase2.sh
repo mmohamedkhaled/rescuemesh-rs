@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The Phase 2 demonstration (design log D154): one scenario per student, in directory mode. Each
 # scenario prints what to look for. Scenarios 3, 4 and 6 run their owners' own demonstrations; 1 runs
-# the workload over student 1's TCP link; 2 waits for dissemination (student 2) and runs the workload's
-# one-hop stand-in. Each student may replace the body of their own function (keep its name, its
+# the workload over student 1's TCP link; 2 runs dissemination (student 2) with the split list and then
+# random push for comparison. Each student may replace the body of their own function (keep its name, its
 # number and the `say` line) and says "what to look for" in the same way.
 #
 #   scripts/demo-phase2.sh            all six scenarios on a fresh local three-node cluster
@@ -65,13 +65,20 @@ scenario1() {
 }
 
 # ---------------------------------------------------------------------------------------------------
-# 2. Zone dissemination without a broadcast storm (student 2). Replace with the gossip core: seen set,
-#    hop limit and fanout, and the P2P dashboard panel.
+# 2. Zone dissemination without a broadcast storm (student 2, D110-D115): the split list, then random
+#    push on the same workload for comparison.
 # ---------------------------------------------------------------------------------------------------
 scenario2() {
-  say "2. Zone dissemination (student 2) - for now the workload's one-hop stand-in"
-  load --users 0 --peers "$PEERS" --peer-zones 8 --peer-mix 100,0,0,0 --fanout 4 --duration 10 --label dissemination --out "$OUT/dissemination" | tail -2
-  look "'delivered to X/X': every listener a summary was sent to has it; 'frames per news' stays near the fanout."
+  say "2. Zone dissemination (student 2): the split list - every listener once, about two messages each"
+  load --users 0 --peers "$PEERS" --peer-zones 8 --peer-mix 100,0,0,0 --gossip split --fanout 3 --hop-limit 4 \
+    --duration 10 --label dissemination --out "$OUT/dissemination" | tail -3
+  look "'delivered to X/X': every listener of every reporter's zone has the summary."
+  look "'dissemination (split)': 'per listener' near 2 (one summary, one acknowledgement), 'duplicates' near 0,"
+  look "'repairs' and 'unacknowledged' 0 on a healthy run: no broadcast storm, whatever the zone's size."
+  say "   The same workload with random push gossip (the comparison):"
+  load --users 0 --peers "$PEERS" --peer-zones 8 --peer-mix 100,0,0,0 --gossip random --fanout 3 --hop-limit 4 \
+    --duration 10 --label dissemination-random --out "$OUT/dissemination-random" | tail -3
+  look "Random push: many duplicates, and 'delivered to' falls short of every listener (the split list's is X/X)."
 }
 
 # ---------------------------------------------------------------------------------------------------

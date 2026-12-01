@@ -19,6 +19,8 @@
 //!
 //! `host::PeerHost`: many simulated peers behind one address, which takes claims and P2P (D103).
 //! `bench`: the bench that shows the servers carry no P2P, behind `rm-p2pbench` (D104).
+//! `gossip`: zone dissemination, a summary spread to a zone's listeners by splitting the list (student 2,
+//! D110-D119).
 //! `pending`, `offline`: updates held for an offline peer, and an offline client's local log and
 //! reconnection (student 3, D120-D129).
 //! `reconcile`: claims made offline, conflicts and their resolution (student 4, D130-D139).
@@ -26,6 +28,7 @@
 
 pub mod bench;
 pub mod host;
+pub mod gossip;
 pub mod link;
 pub mod msg;
 pub mod net;

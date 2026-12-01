@@ -23,7 +23,7 @@ and the directory with publish-subscribe (D77-D83). All of Phase 2 uses director
 | A returning client reads what changed | **Built** (D142; fixed in D145). Branch `p2-directory`. |
 | Leases on resources; two online claimers | Built (D78, D89, D93). |
 | Direct P2P after discovery | **Built** (D100-D102): the contract, `SimLinks` and the TCP link (PR #4); the workload runs over TCP (`--p2p tcp`, D159). `PeerHost` built (D103, branch `p2-peer-host`): one address per process for claims and P2P. The no-P2P-payload counters and `rm-p2pbench` built (D104, branch `p2-peer-bench`): the servers' bytes do not grow while peers talk directly. |
-| Dissemination with duplicate suppression and bounded forwarding | **Not built** (student 2, no branch on 2026-11-29). The workload has a one-hop stand-in (D152). |
+| Dissemination with duplicate suppression and bounded forwarding | **Built** (student 2, D110-D115, 2026-12-01, branch `p2-gossip`): the split list with acknowledgements and one repair (`peer::gossip`), random push as the measured comparison; it replaces the workload's one-hop stand-in. |
 | Offline clients: pending updates, local log, reconnection | **Built** (D120-D126, 2026-11-27). Branch `p2-offline`; `docs/offline-design.md`. Feeds the incident view (D159); its claims still go to the stub, not to `reconcile` (the two `OfflineClaim` types differ). |
 | Visible reconciliation state; a deliberate conflict | **Built** (D130-D137, branch `p2-claims`): `Reconciling` in the log on all three servers, `rm-conflict`, `rm-ctl reconciling`. |
 | A plan that is never taken (D92) | **Built** (D150, 2026-11-28): presumed abort, decided by the log; branch `p2-integration`. |

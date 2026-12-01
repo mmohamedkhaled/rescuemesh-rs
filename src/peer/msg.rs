@@ -107,7 +107,28 @@ pub enum Body {
     Summary(IncidentChange),
     /// A peer saw, or is responding to, an incident.
     IncidentAck(IncidentAck),
-    // Students 2, 3 and 4 add their variants here, after these.
+    /// A summary spread through a zone by splitting its listener list (student 2, design log D110).
+    /// The receiver keeps the summary, acknowledges it to `origin`, and forwards it to `part`.
+    Disseminate(Dissem),
+    // Students 3 and 4 add their variants here, after these.
+}
+
+/// One listener of a zone, as a dissemination carries it: its peer ID and its P2P address
+/// (`Row::addr`).
+pub type Member = (PeerId, String);
+
+/// A summary on its way through a zone (`Body::Disseminate`, student 2, D110).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dissem {
+    /// The summary itself, the same type as `Body::Summary`.
+    pub summary: IncidentChange,
+    /// The peer that started this dissemination (the incident's reporter), and where it listens, so
+    /// that each listener can acknowledge to it.
+    pub origin: PeerId,
+    pub origin_addr: String,
+    /// The listeners this receiver is responsible for: it forwards the summary to them. Empty for a
+    /// leaf, a repair, or the random-push comparison mode.
+    pub part: Vec<Member>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

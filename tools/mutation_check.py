@@ -362,18 +362,34 @@ P2_INTEGRATION = [
     # The workload's stand-ins (peer/workload.rs, D152).
     ("src/peer/workload.rs", "            if !newer_or_same(&env, old) {", "            if false {", "the_store_keeps_the_newest_held_envelope_in_either_order", ["--lib"]),
     ("src/peer/workload.rs", "        if back {\n            self.resend_held(Some(id));", "        if false {\n            self.resend_held(Some(id));", "an_offline_listener_gets_the_held_summary_when_it_returns", ["--lib"]),
-    ("src/peer/workload.rs", "                    self.hold(env);", "                    let _ = env;", "every_zone_converges_under_loss_and_offline_periods", ["--lib"]),
+    ("src/peer/workload.rs", "                    if let Some(h) = hold {\n                        self.hold(h);", "                    if let Some(h) = hold {\n                        let _ = h;", "every_zone_converges_under_loss_and_offline_periods", ["--lib"]),
     # Integration (D159): a stopped peer's unfinished sends are kept; held updates reach the view as held.
-    ("src/peer/workload.rs", "                self.held_out.remove(&(env.to, env.id));\n                self.hold(env);", "                self.held_out.remove(&(env.to, env.id));\n                let _ = env;", "a_peer_that_stops_keeps_its_unfinished_sends_for_later", ["--lib"]),
+    ("src/peer/workload.rs", "                self.held_out.remove(&(env.to, env.id));\n                self.hold(as_held(env));", "                self.held_out.remove(&(env.to, env.id));\n                let _ = env;", "a_peer_that_stops_keeps_its_unfinished_sends_for_later", ["--lib"]),
     ("src/peer/state.rs", "let source = if update.from == 0 { Source::Cloud } else { Source::Held };", "let source = Source::Cloud;", "an_offline_clients_returning_updates_go_into_the_view", ["--lib"]),
 ]
 MUT += P2_INTEGRATION
+# Student 2's work in Phase 2 (design log D110-D119): `python tools/mutation_check.py --group p2-gossip`
+P2_GOSSIP = [
+    # Zone dissemination (peer/gossip.rs, D110-D112): each rule of the split list, removed in turn.
+    ("src/peer/gossip.rs", "        if self.seen.contains_key(&env.id) {\n            self.stats.duplicates += 1;", "        if false && self.seen.contains_key(&env.id) {\n            self.stats.duplicates += 1;", "a_second_copy_of_an_id_is_counted_and_not_forwarded", ["--lib"]),
+    ("src/peer/gossip.rs", "                    if next < self.cfg.hop_limit {", "                    if true {", "at_the_hop_limit_the_rest_of_the_part_is_sent_directly", ["--lib"]),
+    ("src/peer/gossip.rs", ".filter(|(_, w)| w.due_ms <= now_ms)", ".filter(|(_, w)| false && w.due_ms <= now_ms)", "a_forwarder_that_crashes_after_receiving_is_repaired_from_the_origin", ["--lib"]),
+    ("src/peer/gossip.rs", "        if !rest.is_empty() {\n            let head = rest.remove(0);", "        if false && !rest.is_empty() {\n            let head = rest.remove(0);", "when_the_link_gives_up_on_a_head_its_part_goes_to_the_next_member", ["--lib"]),
+    ("src/peer/gossip.rs", "                if w.missing.remove(&ack.by).is_some() {", "                if w.missing.get(&ack.by).is_some() {", "the_worked_example_nine_listeners_two_messages_each", ["--lib"]),
+    ("src/peer/gossip.rs", "        let hold = Envelope { body: Body::Summary(summary), ..env };", "        let _ = summary;\n        let hold = env;", "a_held_dissemination_is_a_plain_summary_without_its_part", ["--lib"]),
+    ("src/peer/gossip.rs", "                if d.origin != self.me {\n                    let ack", "                if false && d.origin != self.me {\n                    let ack", "the_worked_example_nine_listeners_two_messages_each", ["--lib"]),
+    ("src/peer/gossip.rs", "    let parts = fanout.max(n.div_ceil(max_part.max(1))).min(n).max(1);", "    let parts = fanout.min(n).max(1);", "split_puts_every_member_in_exactly_one_part_of_near_equal_size", ["--lib"]),
+    ("src/peer/gossip.rs", "        self.remember(env.id, now_ms);\n        self.stats.delivered += 1;", "        self.stats.delivered += 1;", "a_second_copy_of_an_id_is_counted_and_not_forwarded", ["--lib"]),
+    # The workload (peer/workload.rs, D113): only the reporter starts a dissemination.
+    ("src/peer/workload.rs", "let own = change.incident.spec.reporter == peer && matches!(source, Source::Local | Source::Cloud);", "let own = true;", "only_the_reporter_starts_a_dissemination", ["--lib"]),
+]
+MUT += P2_GOSSIP
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
 if sys.argv[1:2] == ["--group"]:
-    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE, "p2-integration": P2_INTEGRATION}[sys.argv[2]]
+    MUT = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE, "p2-integration": P2_INTEGRATION, "p2-gossip": P2_GOSSIP}[sys.argv[2]]
 elif len(sys.argv) > 1:
     MUT = [m for m in MUT if any(a in m[0] or a in m[3] for a in sys.argv[1:])]
 BACKUP = ".mutation-backup"
