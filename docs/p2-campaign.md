@@ -99,7 +99,9 @@ read brought).
 - **P2P on the fake network in the first two campaigns.** They ran before student 1's TCP link was
   merged, on `SimLinks`: their P2P latencies are the fake wire's (1-5 ms per frame) plus the link's
   resends. From D159 the campaign runs P2P over the TCP link by default (`P2P=tcp`).
-- **Dissemination and the pending store are stand-ins** (D152): one hop, no forwarding; and a simple
-  store. Zone agreement is low by design when the fanout is smaller than a zone.
+- **Dissemination was a stand-in in the first three campaigns** (D152): one hop, no forwarding, so
+  zone agreement was low by design when the fanout was smaller than a zone. Since 2026-12-01 the
+  workload tells a zone with role 2's split list (`--gossip`, D113). The pending store is still a
+  stand-in: a simple store of its own.
 - **One machine.** Locally, the three nodes, the users and the peers share one host. Check the load
   average in `log.txt` before reading anything into small differences.

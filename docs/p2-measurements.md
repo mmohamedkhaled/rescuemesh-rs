@@ -282,11 +282,26 @@ P2P p50: from a peer's send to the receiving peer's view. Mean over 5 runs.
   PC, with `P2P_LISTEN` and `P2P_ADVERTISE`), or spread the world over threads. One process and one
   thread carry about 1,000 peers at a 5 s think time on this machine.
 
+## The workload's TCP peers in `PeerHost` (2026-12-01)
+
+Not a campaign: one change, checked before and after. Since 2026-12-01, `rm-load --p2p tcp` puts its
+peers in role 1's `PeerHost`, and an offline peer is out of coverage rather than removed (D159,
+addendum). Three runs of the Phase 2 experiment on each side, all OK against their raw data:
+
+- every summary was delivered on both sides;
+- P2P p50 is 4 ms after and 5 ms before;
+- Phase 1's latency is the same within the runs' spread;
+- fewer updates go through the store, and each takes at least the link's 6 s give-up.
+
+Numbers and the reasons: `docs/p2-measurements/peerhost-check/README.md`.
+
 ## What is still to do
 
 - **The lab PCs.** Run `tools/p2_campaign.sh` with `NODES` and `CLAIMS_ADVERTISE` set. Separate
   machines remove the shared CPU, which is the largest threat to these numbers.
 - **The real P2P link across machines.** Campaign 3 measured it on one machine. On the lab PCs, set
-  `P2P_LISTEN` and `P2P_ADVERTISE` on each machine. `PeerHost` (one listener for claims and P2P) is
-  still to come from role 1.
-- **The stand-ins** for dissemination and the pending store are to be replaced by roles 2 and 3.
+  `P2P_LISTEN` and `P2P_ADVERTISE` on each machine. Since 2026-12-01 the peers live in role 1's
+  `PeerHost`, so that one port per machine takes their claims and P2P.
+- **The stand-ins.** Role 2's dissemination replaced the one-hop stand-in on 2026-12-01 (D113), after
+  the three campaigns above, which measured the stand-in. The pending store's stand-in is still to be
+  replaced by role 3's.

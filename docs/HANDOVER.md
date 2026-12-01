@@ -361,9 +361,8 @@ Design questions to settle with the team before writing code (suggestions, not d
   state: `IncidentStatus::Reconciling` (design log D100).
 - **P2P transport**: peers are processes on three client machines, so endpoints are `host:port`.
   The frame format in `src/net.rs` is reused (`Frame::P2p`, D100). Phase 2's listener is
-  `peer::net::TcpLinks` (D102). `rm-load --p2p tcp` gives its simulated users that listener, with
-  their rows in a host of their own that advertises it (D159). `peer::host::PeerHost` (D103) puts
-  many peers' claims and P2P on one address.
+  `peer::net::TcpLinks` (D102). `peer::host::PeerHost` (D103) puts many peers' claims and P2P on
+  one address; `rm-load --p2p tcp` hosts its simulated users in it (D159).
 - **Dissemination**: hop limit plus a seen-set of message IDs is the simplest bounded scheme; the
   measurements required (duplicate rate, forwarding overhead) fall straight out of it.
 - Clients are currently simulated inside `rm-load` as tasks. Phase 2 clients have state (local log,

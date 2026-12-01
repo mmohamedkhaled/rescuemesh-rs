@@ -1,6 +1,6 @@
 //! The peers of the Phase 2 workload (design log D152): many peers in one process, each with its own
-//! incident view (`state::IncidentView`), over any `PeerLink` (`sim::SimLinks` now, the TCP link once it
-//! exists), with no I/O and no clock. `rm-load --peers` drives it with the real cloud and directory; the
+//! incident view (`state::IncidentView`), over any `PeerLink` (`sim::SimLinks`, or student 1's TCP link
+//! in `host::PeerHost`), with no I/O and no clock. `rm-load --peers` drives it with the real cloud and directory; the
 //! tests drive it on virtual time.
 //!
 //! What a peer does here:
@@ -188,6 +188,11 @@ impl<L: PeerLink> PeerWorld<L> {
         &mut self.link
     }
 
+    /// The link back, when the world is done (`PeerHost::shutdown` takes it by value).
+    pub fn into_link(self) -> L {
+        self.link
+    }
+
     /// A peer of this world, at `addr` (its directory row's), in `zone`. `incarnation` is its row's
     /// (message IDs start again with each one).
     pub fn add_peer(&mut self, id: PeerId, incarnation: u64, zone: ZoneId, addr: &str) {
@@ -220,13 +225,11 @@ impl<L: PeerLink> PeerWorld<L> {
         self.listeners.insert(zone, who);
     }
 
-    /// The peer went offline or came back. The link's own state (`SimLinks::set_online`, a cut) is the
-    /// caller's. On its return, what was held for it is sent again.
-    /// The peer's process stops, as a peer that goes offline does on a link with no "unreachable"
-    /// switch (the TCP link: its process is no longer served). Its link drops its sends with no event
-    /// (promise 6), so the sends it had not seen end are kept in the store, as an offline client's
-    /// local log keeps what it had not delivered, and sent again once it is back. Call it before the
-    /// link forgets the peer; then `set_online(id, false)`.
+    /// The peer's process stops (`TcpLinks::remove_peer`), rather than leaving coverage while it keeps
+    /// running (`set_online` on the link, which both links have since D103). Its link drops its sends
+    /// with no event (promise 6), so the sends it had not seen end are kept in the store, as an offline
+    /// client's local log keeps what it had not delivered, and sent again once it is back. Call it
+    /// before the link forgets the peer; then `set_online(id, false)`.
     pub fn stop_peer(&mut self, id: PeerId) {
         let mine: Vec<(PeerId, PeerId, MsgId)> =
             self.outstanding.range((id, 0, MsgId { origin: 0, incarnation: 0, seq: 0 })..).take_while(|(k, _)| k.0 == id).map(|(k, _)| *k).collect();
@@ -239,6 +242,8 @@ impl<L: PeerLink> PeerWorld<L> {
         }
     }
 
+    /// The peer went offline or came back. The link's own state (`set_online` on the link, a cut) is
+    /// the caller's. On its return, what was held for it is sent again.
     pub fn set_online(&mut self, id: PeerId, online: bool) {
         let back = match self.peers.get_mut(&id) {
             Some(p) => {

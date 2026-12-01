@@ -3706,7 +3706,8 @@ suite passes after each merge (340 unit tests and 12 end-to-end suites at the en
   `tests/p2_integration.rs`.
 - **Student 1 → the workload.** `rm-load --peers --p2p tcp`. Peers' rows live in a host of their own
   that advertises the link's listener, so a row's address is the peer's P2P endpoint (D141) across
-  processes, until the claims listener hands P2P connections over (`P2pAcceptor`, `PeerHost`).
+  processes, until the claims listener hands P2P connections over (`P2pAcceptor`, `PeerHost`). Since
+  2026-12-01 they live in `PeerHost` (the addendum below).
 - **Found by the first TCP run.** A TCP link has no "unreachable but running" switch, so a peer that goes
   offline is no longer served, which stops its process; the link then drops its unfinished sends with
   no event (promise 6). 9 of 21,832 summaries never arrived. `PeerWorld::stop_peer` now keeps them in the
@@ -3723,3 +3724,29 @@ suite passes after each merge (340 unit tests and 12 end-to-end suites at the en
 - Student 3's held-update store uses its own small TCP protocol, not the contract's envelopes.
 - Dissemination (student 2): the workload's one-hop stand-in stays until it exists.
 
+**Addendum (2026-12-01): the second round.**
+- **Merged by their owners.** Student 1's `PeerHost` and the no-P2P bench (D103-D104, PRs #5 to #8) and
+  student 2's dissemination (D110-D115). Student 2 replaced the workload's one-hop stand-in with
+  `peer::gossip` (D113).
+- **Merged by this role.** `p2-claims`: student 3's offline log joined to student 4's reconciliation
+  (D138-D139), which closes the first item under "Not connected yet". Three documentation conflicts,
+  resolved by keeping both sides' news. The full suite passes on the merge (370 library unit tests, 16
+  end-to-end suites).
+- **D103's two questions to this role, decided.**
+  - `rm-load --p2p tcp` moves to `PeerHost`. The second host and its listener are gone: one address per
+    process takes the peers' claims and P2P, as on the lab PCs. The flags are unchanged.
+  - A peer that goes offline is out of coverage (`PeerHost::set_online`): its row stops, and the link
+    drops what is for it or from it but keeps its memory, as on `SimLinks`. Its own sends end in
+    `GaveUp` and go to the store, so `rm-load` no longer needs `PeerWorld::stop_peer`. It stays for a
+    process that really stops, with its test.
+  - On both links a peer's row and its place on the link now change together, in the world's thread
+    (the workload's `Net::admit`, `moved` and `online`), as D103 asks. Before, the peer's task changed
+    the row and then told the world.
+- **Checked before and after** (`docs/p2-measurements/peerhost-check/`): the Phase 2 experiment over TCP,
+  3 runs on each side, every run OK against its raw data. Both deliver every summary. P2P p50 is 4 ms
+  after and 5 ms before, and Phase 1's latency is the same within the runs' spread. Fewer updates go
+  through the store (210-243 a run, against 1,026-1,658), and each takes at least the link's 6 s
+  give-up, against 3 s before. Frames dropped at an offline peer are now counted (`offline`, about
+  40,000 a run).
+- **Still open:** the workload's own held-update store in place of student 3's `peer::pending`
+  (`docs/p2-integration-notes.md`).
