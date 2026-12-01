@@ -13,7 +13,7 @@
 
 use std::process::ExitCode;
 
-use rescuemesh::peer::bench::{echo, run, verdict, BenchConfig, BenchReport, WindowReport, MARGIN};
+use rescuemesh::peer::bench::{echo, run, to_json, verdict, BenchConfig, BenchReport, WindowReport, MARGIN};
 use rescuemesh::util::Args;
 
 const USAGE: &str = "usage: rm-p2pbench --servers A,B,C [--pairs N] [--rate R] [--window-s S] [--zone-base Z]
@@ -24,9 +24,11 @@ const USAGE: &str = "usage: rm-p2pbench --servers A,B,C [--pairs N] [--rate R] [
   --zone-base Z    pair i uses zones Z+2i and Z+2i+1 (default 200; zones end at 255)
   --listen ADDR    where this bench's peers listen (default 127.0.0.1:0)
   --advertise ADDR the address in their rows, for a bench on another PC
-  --json PATH      also write the report as JSON
+  --json PATH      also write the report as JSON, with the settings and the verdict
   --echo           only answer pings, until stopped (run on a second PC)
   --remote-echo    only send pings; the echoers run elsewhere with --echo
+                   (both need an address the other PC can reach: --advertise, or a --listen
+                   address that is not loopback or 0.0.0.0)
 The servers must be quiet: other clients add server bytes the bench cannot tell from its own.";
 
 #[tokio::main]
@@ -51,6 +53,17 @@ async fn main() -> ExitCode {
         eprintln!("rm-p2pbench: {why}\n{USAGE}");
         return ExitCode::from(2);
     }
+    let remote = args.flag("remote-echo");
+    if args.flag("echo") && remote {
+        eprintln!("rm-p2pbench: --echo and --remote-echo are the two ends of a two-PC run: one on each PC\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    if args.flag("echo") || remote {
+        if let Err(why) = cfg.check_remote() {
+            eprintln!("rm-p2pbench: {why}");
+            return ExitCode::from(2);
+        }
+    }
     if args.flag("echo") {
         eprintln!("rm-p2pbench: answering pings for {} pairs (zones {}..={}); stop with Ctrl-C", cfg.pairs, cfg.zone_base, cfg.zone_base + 2 * cfg.pairs - 1);
         return match echo(cfg, servers, std::future::pending()).await {
@@ -61,7 +74,6 @@ async fn main() -> ExitCode {
             }
         };
     }
-    let remote = args.flag("remote-echo");
     let report = match run(&cfg, &servers, !remote).await {
         Ok(r) => r,
         Err(e) => {
@@ -71,7 +83,7 @@ async fn main() -> ExitCode {
     };
     print_report(&cfg, &report, remote);
     if let Some(path) = args.get("json") {
-        let json = serde_json::to_string_pretty(&report).expect("the report serializes");
+        let json = serde_json::to_string_pretty(&to_json(&cfg, &servers, remote, &report)).expect("the report serializes");
         if let Err(e) = std::fs::write(path, json) {
             eprintln!("rm-p2pbench: writing {path}: {e}");
             return ExitCode::from(2);

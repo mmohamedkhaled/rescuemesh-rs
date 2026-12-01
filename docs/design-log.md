@@ -2258,6 +2258,22 @@ one machine were p50 0.59 ms direct against 1.69 ms through the servers.
 - Student 6 decides whether `rm-load` reports `wire_in` and `wire_out`.
 - The report's run on the lab PCs (one PC, or two with `--echo`) is for the team to schedule.
 
+**Follow-up (2026-12-01): two minors from the review, done before the lab run.**
+- **The two-PC modes check the address in the rows.** That address is `--advertise`, or else the
+  address bound on `--listen`. `--echo` and `--remote-echo` refuse it, with exit code 2, when:
+  - its host is loopback or unspecified (127.x, ::1, localhost, 0.0.0.0, ::);
+  - its port is missing or not a number;
+  - it is an advertised port 0.
+
+  Before, `--echo` with the default `--listen` ran until stopped, and its rows led the other PC back
+  to itself. The other side's warm-up then timed out without saying why. One process given both
+  `--echo` and `--remote-echo` is refused too: `--echo` used to win without a word.
+- **`--json` writes the settings and the verdict.** The report's figures stay at the top level.
+  `settings` holds the servers, `remote_echo`, the pairs, the rate, the window, the zone base, the
+  loss timeout, the heartbeat, `listen`, `advertise` and the margin. `verdict` sits beside them.
+  A figure in the report can then be traced to the run that made it.
+- Each rule has a mutation-check entry (`--group p2-peer`).
+
 ### D120. Offline clients: the problem, the options, and what was built on (2026-11-27)
 **Problem.** The project text asks for three things about clients that go offline: a peer may keep a
 best-effort pending update for an offline peer, with retention limits and a rule for obsolete updates;

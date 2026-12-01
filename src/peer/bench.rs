@@ -13,6 +13,7 @@
 
 use std::future::Future;
 use std::io;
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -92,6 +93,25 @@ impl BenchConfig {
             return Err("the pairs' zones go past the last zone (255): fewer pairs or a lower zone base");
         }
         Ok(())
+    }
+
+    /// For the two-PC modes (`--echo`, `--remote-echo`): the other PC reaches these peers at the address
+    /// in their rows, which is `advertise`, or else the address bound on `listen`. A loopback or
+    /// unspecified host (127.x, ::1, localhost, 0.0.0.0, ::) would lead the other PC back to itself,
+    /// and an advertised port must be a real one, not 0.
+    pub fn check_remote(&self) -> Result<(), String> {
+        let addr = self.advertise.as_deref().unwrap_or(&self.listen);
+        let refused = |why: &str| Err(format!("the peers' rows would carry {addr}, {why}. Give --advertise with this PC's network address and the port of --listen (that works on one PC too)"));
+        let Some((host, port)) = addr.rsplit_once(':') else { return refused("which has no port") };
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        if host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().map_or(false, |ip| ip.is_loopback() || ip.is_unspecified()) {
+            return refused("which the other PC cannot reach");
+        }
+        match port.parse::<u16>() {
+            Err(_) => refused("whose port is not a number"),
+            Ok(0) if self.advertise.is_some() => refused("and port 0 is not the port listened on"),
+            Ok(_) => Ok(()),
+        }
     }
 
     pub fn pinger(&self, i: u16) -> (ClientId, ZoneId) {
@@ -197,6 +217,27 @@ pub struct BenchReport {
 pub fn verdict(r: &BenchReport) -> bool {
     let grew = r.direct.server_bytes().saturating_sub(r.idle.server_bytes());
     r.direct.answered > 0 && r.p2p_at_servers_total == 0 && grew as f64 <= MARGIN * r.direct.p2p_bytes as f64
+}
+
+/// What `rm-p2pbench --json` writes: the report's figures at the top level, the settings of the run
+/// under `settings` (so a figure can be traced to how it was made), and the verdict.
+pub fn to_json(cfg: &BenchConfig, servers: &[String], remote_echo: bool, r: &BenchReport) -> serde_json::Value {
+    let mut v = serde_json::to_value(r).expect("the report serializes");
+    v["settings"] = serde_json::json!({
+        "servers": servers,
+        "remote_echo": remote_echo,
+        "pairs": cfg.pairs,
+        "rate": cfg.rate,
+        "window_ms": cfg.window_ms,
+        "zone_base": cfg.zone_base,
+        "lost_after_ms": cfg.lost_after_ms,
+        "heartbeat_ms": cfg.host.heartbeat_ms,
+        "listen": cfg.listen,
+        "advertise": cfg.advertise,
+        "margin": MARGIN,
+    });
+    v["verdict"] = verdict(r).into();
+    v
 }
 
 /// Runs the bench against `servers`: finds the echoers through the directory, warms up (one answered
@@ -596,6 +637,68 @@ mod tests {
             assert!(bad.check().is_err(), "pairs {} rate {} window {} lost {}", bad.pairs, bad.rate, bad.window_ms, bad.lost_after_ms);
         }
         assert!(BenchConfig { pairs: 28, ..d() }.check().is_ok(), "200 + 56 = 256: zones 200 to 255");
+    }
+
+    /// In the two-PC modes the rows' address is how the other PC reaches these peers: `--advertise`, or
+    /// else the address bound on `--listen`. One that leads back to the other PC itself is refused.
+    #[test]
+    fn the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach() {
+        let at = |listen: &str, advertise: Option<&str>| BenchConfig { listen: listen.to_string(), advertise: advertise.map(str::to_string), ..d() };
+        for (listen, advertise) in [
+            ("127.0.0.1:0", None),
+            ("0.0.0.0:7400", None),
+            ("[::]:7400", None),
+            ("0.0.0.0:7400", Some("127.0.0.1:7400")),
+            ("0.0.0.0:7400", Some("127.8.9.10:7400")),
+            ("0.0.0.0:7400", Some("localhost:7400")),
+            ("0.0.0.0:7400", Some("LocalHost:7400")),
+            ("0.0.0.0:7400", Some("[::1]:7400")),
+            ("0.0.0.0:7400", Some("0.0.0.0:7400")),
+            ("0.0.0.0:7400", Some("10.7.57.12:0")),
+            ("0.0.0.0:7400", Some("10.7.57.12")),
+            ("0.0.0.0:7400", Some("10.7.57.12:http")),
+        ] {
+            let err = at(listen, advertise).check_remote().expect_err(&format!("listen {listen}, advertise {advertise:?}"));
+            assert!(err.contains(advertise.unwrap_or(listen)), "the error names the address in the rows: {err}");
+        }
+        for (listen, advertise) in [
+            ("0.0.0.0:7400", Some("10.7.57.12:7400")),
+            ("0.0.0.0:0", Some("10.7.57.12:7400")),
+            ("0.0.0.0:7400", Some("pc2.lab:7400")),
+            ("0.0.0.0:7400", Some("[fe80::1]:7400")),
+            ("10.7.57.12:7400", None),
+            ("10.7.57.12:0", None),
+        ] {
+            assert_eq!(at(listen, advertise).check_remote(), Ok(()), "listen {listen}, advertise {advertise:?}");
+        }
+    }
+
+    /// What `--json` writes: the report's figures where they always were, the settings of the run, and
+    /// the verdict.
+    #[test]
+    fn the_json_has_the_settings_and_the_verdict() {
+        let cfg = BenchConfig { pairs: 3, rate: 50, window_ms: 1_500, zone_base: 100, listen: "0.0.0.0:7401".to_string(), advertise: Some("10.7.57.11:7401".to_string()), ..d() };
+        let servers = ["10.7.57.1:7000".to_string(), "10.7.57.2:7000".to_string(), "10.7.57.3:7000".to_string()];
+        let v = to_json(&cfg, &servers, true, &report(104_000, 0));
+        assert_eq!(v["verdict"], true);
+        assert_eq!(v["direct"]["answered"], 100, "the report's figures stay at the top level");
+        assert_eq!(v["servers"], 3);
+        let s = &v["settings"];
+        assert_eq!(s["servers"], serde_json::json!(["10.7.57.1:7000", "10.7.57.2:7000", "10.7.57.3:7000"]));
+        assert_eq!(s["remote_echo"], true);
+        assert_eq!(s["pairs"], 3);
+        assert_eq!(s["rate"], 50);
+        assert_eq!(s["window_ms"], 1_500);
+        assert_eq!(s["zone_base"], 100);
+        assert_eq!(s["lost_after_ms"], 5_000);
+        assert_eq!(s["heartbeat_ms"], 2_000);
+        assert_eq!(s["listen"], "0.0.0.0:7401");
+        assert_eq!(s["advertise"], "10.7.57.11:7401");
+        assert_eq!(s["margin"], 0.05);
+        let v = to_json(&BenchConfig { pairs: 3, ..d() }, &servers, false, &report(105_001, 0));
+        assert_eq!(v["verdict"], false, "grew past 5%");
+        assert_eq!(v["settings"]["remote_echo"], false);
+        assert_eq!(v["settings"]["advertise"], serde_json::Value::Null);
     }
 
     #[test]
