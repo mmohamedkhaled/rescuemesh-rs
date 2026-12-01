@@ -275,6 +275,20 @@ P2_PEER = [
     ("src/peer/bench.rs", "r.direct.answered > 0 && ", "", "the_verdict", ["--lib"]),
     ("src/peer/bench.rs", "if a.id != b.id || f(a) < f(b) {", "if a.id != b.id {", "a_server_that_restarted_is_an_error_not_a_smaller_sum", ["--lib"]),
     ("src/peer/bench.rs", "                p.echoer_row = Some(row.clone());\n", "", "stale_rows_of_the_echoers_do_not_stop_the_bench", ["--test", "peer_bench"]),
+    # The bench's two-PC modes refuse an address the other PC cannot reach, and --json carries the
+    # settings and the verdict (D104, the deferred review minors).
+    ("src/peer/bench.rs", "ip.is_loopback() || ip.is_unspecified()", "ip.is_loopback()", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--lib"]),
+    ("src/peer/bench.rs", "ip.is_loopback() || ip.is_unspecified()", "ip.is_unspecified()", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--lib"]),
+    ("src/peer/bench.rs", "if host.eq_ignore_ascii_case(\"localhost\") || ", "if ", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--lib"]),
+    ("src/peer/bench.rs", ".trim_start_matches('[').trim_end_matches(']')", "", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--lib"]),
+    ("src/peer/bench.rs", "Ok(0) if self.advertise.is_some() =>", "Ok(0) if false =>", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--lib"]),
+    ("src/peer/bench.rs", "Ok(0) if self.advertise.is_some() =>", "Ok(0) if true =>", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--lib"]),
+    ("src/peer/bench.rs", "let addr = self.advertise.as_deref().unwrap_or(&self.listen);", "let addr = self.listen.as_str();", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--lib"]),
+    ("src/peer/bench.rs", "v[\"verdict\"] = verdict(r).into();", "v[\"verdict\"] = true.into();", "the_json_has_the_settings_and_the_verdict", ["--lib"]),
+    ("src/peer/bench.rs", "\"remote_echo\": remote_echo,", "\"remote_echo\": false,", "the_json_has_the_settings_and_the_verdict", ["--lib"]),
+    ("src/bin/rm-p2pbench.rs", "if args.flag(\"echo\") || remote {", "if remote {", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--test", "peer_bench"]),
+    ("src/bin/rm-p2pbench.rs", "if args.flag(\"echo\") && remote {", "if false {", "the_tool_refuses_both_ends_at_once", ["--test", "peer_bench"]),
+    ("src/bin/rm-p2pbench.rs", "&to_json(&cfg, &servers, remote, &report)", "&report", "the_tool_runs_against_three_real_nodes", ["--test", "peer_bench"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER

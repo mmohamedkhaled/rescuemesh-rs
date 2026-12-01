@@ -211,14 +211,58 @@ fn the_tool_refuses_bad_arguments() {
     assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
+/// Runs the tool and returns its exit code and stderr; a tool still running after 10 s is killed and
+/// fails the test (`--echo` runs until stopped).
+fn tool_exit(args: &[&str]) -> (Option<i32>, String) {
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rm-p2pbench"))
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= end {
+            child.kill().unwrap();
+            let _ = child.wait();
+            panic!("rm-p2pbench {args:?} still running after 10 s");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// In the two-PC modes the other PC reaches these peers at the address in their rows. The default
+/// listen address is loopback, so each mode refuses it at once, naming it, before any server is
+/// asked (the server here does not exist).
+#[test]
+fn the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach() {
+    for mode in ["--echo", "--remote-echo"] {
+        let (code, stderr) = tool_exit(&[mode, "--servers", "127.0.0.1:1"]);
+        assert_eq!(code, Some(2), "{mode}: {stderr}");
+        assert!(stderr.contains("127.0.0.1:0"), "{mode}: the error names the address in the rows: {stderr}");
+    }
+}
+
+/// `--echo` and `--remote-echo` are the two ends of one two-PC run; one process given both is refused.
+#[test]
+fn the_tool_refuses_both_ends_at_once() {
+    let (code, stderr) = tool_exit(&["--echo", "--remote-echo", "--listen", "0.0.0.0:0", "--advertise", "10.7.57.12:7400", "--servers", "127.0.0.1:1"]);
+    assert_eq!(code, Some(2), "{stderr}");
+}
+
 /// The tool on three in-process servers with the default directory times (the tool's peers heartbeat
-/// every 2 s): it prints the table and the verdict, and exits 0.
+/// every 2 s): it prints the table and the verdict, exits 0, and with `--json` writes the report with
+/// its settings and verdict.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_tool_runs_against_three_real_nodes() {
     let cluster = Cluster::start_with("tool", 2_000, 6_000).await;
     let servers = cluster.addrs.join(",");
+    let json = std::env::temp_dir().join(format!("rm-p2pbench-tool-{}.json", std::process::id()));
+    let path = json.to_str().unwrap().to_string();
     let out = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_rm-p2pbench")).args(["--servers", &servers, "--pairs", "3", "--rate", "100", "--window-s", "1"]).output().unwrap()
+        std::process::Command::new(env!("CARGO_BIN_EXE_rm-p2pbench")).args(["--servers", &servers, "--pairs", "3", "--rate", "100", "--window-s", "1", "--json", &path]).output().unwrap()
     })
     .await
     .unwrap();
@@ -226,5 +270,12 @@ async fn the_tool_runs_against_three_real_nodes() {
     println!("{stdout}");
     assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
     assert!(stdout.contains("the servers carried no P2P: yes"), "{stdout}");
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).expect("--json wrote the file")).unwrap();
+    let _ = std::fs::remove_file(&json);
+    assert_eq!(v["verdict"], true, "{v}");
+    assert_eq!(v["settings"]["pairs"], 3, "{v}");
+    assert_eq!(v["settings"]["window_ms"], 1_000, "{v}");
+    assert_eq!(v["settings"]["servers"].as_array().map(Vec::len), Some(3), "{v}");
+    assert!(v["direct"]["answered"].as_u64() > Some(0), "{v}");
     cluster.stop().await;
 }
