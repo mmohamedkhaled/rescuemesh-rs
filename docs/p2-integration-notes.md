@@ -50,3 +50,11 @@ Its process keeps running, as on the fake network.
 | The six lab PCs, from a laptop | `scripts/lab-all.sh` (`--help`, `--dry-run`) | deploy, the cloud, every role's lab steps, the results fetched and the sheet filled in |
 
 Each prints PASS, FAIL or SKIP for every step and exits with 1 if one failed.
+
+**The last full run** (`scripts/test-all.sh everything`, commit `f835711`, 2026-12-01, 5 h 22 min on the
+shared 32-core machine): 18 of 20 steps passed, among them the suite, all of CI, the demo, the bench, the
+short campaign and campaign 4 (50 runs, all OK; `docs/p2-measurements.md`). The two mutation steps failed
+on one entry, the same in both: student 5's `reconnecting_after_a_cut_always_subscribes_again` catches
+its mutation only when two threads race at once, and on the busy machine it did so in 1 of 7 runs
+(`docs/known-issues.md`, item 18). Every other entry of every group was caught (210 of 211 for Phase 2,
+309 of 310 for Phase 1).

@@ -27,12 +27,21 @@ commits are its history after `bdeda12`. The work was done with an AI coding ass
   after the merges and changes of 2026-12-01). The Windows run is still to do
   (`docs/phase2-work-distribution.md`, "Tests on both sides").
 - The mutation check of this role's group. 30 of 32 were caught at first; two gaps were closed with new
-  tests, and all 32 are now caught (D157). Two more for D159 make 34, all caught. After the merges,
-  student 3's group still catches all 22 of its entries and student 4's all 16.
-- Three local campaigns of 50 runs each, a Phase 1 run at equal load (5 runs) and diagnosis runs, all
+  tests, and all 32 are now caught (D157). Two more for D159 and one for the pending store make 35,
+  all caught.
+- Every mutation group on the merged branch (2026-12-01, commit `f835711`): 210 of the 211 Phase 2
+  entries were caught (`p2-peer` 78, `p2-directory` 38 of 39, `p2-integration` 35, `p2-claims` 27,
+  `p2-offline` 22, `p2-gossip` 10), and 309 of the 310 entries of the Phase 1 list. The one entry
+  missed is the same in both. Student 5's test catches it only when two threads race at the same
+  moment, which the busy machine rarely allowed: it caught it in 1 of 7 runs. Proposed to student 5
+  (`docs/known-issues.md`, item 18).
+- Four local campaigns of 50 runs each, a Phase 1 run at equal load (5 runs) and diagnosis runs, all
   on a shared Linux machine (32 cores). Every run was checked against its raw data. Campaign 1's
   findings led to three fixes (D157), campaign 2 measured the fixed build, and campaign 3 repeated it
-  over role 1's TCP link (D155, `docs/p2-measurements.md`).
+  over role 1's TCP link. Campaign 4 measured the real gossip, `PeerHost` and pending store in place
+  of the stand-ins (D155, `docs/p2-measurements.md`).
+- `scripts/test-all.sh everything` on commit `f835711` (5 h 22 min): 18 of 20 steps passed. The two
+  steps that failed are the two mutation checks, on the one entry above.
 - The cross-test of role 1's TCP link (D158) and the workload over it (three runs, D159, then
   campaign 3); the whole demo frame on a local cluster.
 - Not run:

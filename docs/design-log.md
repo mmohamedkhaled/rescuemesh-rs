@@ -3613,6 +3613,26 @@ agree with their raw data.
   plan.
 - `docs/p2-measurements.md`, "Campaign 3", and `docs/p2-measurements/campaign3-tcp/`.
 
+**Campaign 4: the real parts in place of the stand-ins (added 2026-12-01).** Student 2's gossip
+(D113), student 1's `PeerHost` (D103) and student 3's pending store (D121, D159), at commit `f835711`.
+The settings and the machine were campaign 3's. All 50 runs agree with their raw data.
+- **Phase 1 with Phase 2 traffic: the same verdicts as campaign 3, except one.** Full Phase 2 now
+  raises Phase 1's p50 by 5% (6.54 to 6.89 ms), within the rule's 10%; in campaign 3 the rise was 17%.
+  The p99 verdicts are unchanged (21.3 to 56.8 ms with full Phase 2), for the same reason: the peers'
+  127 req/s of reports.
+- **The cost of a news item no longer grows with the peers.**
+  - It is 4.5 frames at every scale, against 4.2-26.1 with the one-hop stand-in.
+  - The duplicate rate is 0.07-0.08, against up to 0.86.
+  - Delivery is still 1.0000 at every scale.
+  - At 2,000 peers the world thread keeps up: 962 updates held a run, against 953,205, and a P2P p50
+    of 8.6 ms against 22 ms.
+- **Stress is still overload, with the same FINDING.**
+  - 88% of the pairs had arrived, against 48%, but later: P2P p50 2.9 s.
+  - The users' throughput rose from 171 to 260 req/s, likely because the peers sent 20 times fewer
+    frames per news item in the same process.
+  - The store's limits dropped about 102,000 updates a run.
+- `docs/p2-measurements.md`, "Campaign 4", and `docs/p2-measurements/campaign4-real-parts/`.
+
 ### D156. `ipc-rpc-tests` merged, and `main` brought under the Phase 2 branch (student 6, 2026-11-28)
 `ipc-rpc-tests` was already merged into `main` (`b91048c`). `p2-directory` (with student 1's contract
 and `SimLinks`) was 16 commits behind it; `main` was merged into `p2-integration`. One conflict, in
@@ -3779,3 +3799,8 @@ suite passes after each merge (340 unit tests and 12 end-to-end suites at the en
     the results sheet filled in from the runs' summaries (`tools/lab_sheet.py`).
   - The `phase2` steps all passed on this machine before the change above. `lab-all.sh` was checked
     with `--dry-run` only: the lab PCs were not reachable from here.
+  - The whole `everything` level then ran on `f835711` (5 h 22 min): 18 of 20 steps passed, with
+    campaign 4 (D155). The two mutation steps missed one entry, the same in both: student 5's
+    `reconnecting_after_a_cut_always_subscribes_again` catches it only when two threads race at once,
+    which the busy machine allowed in 1 of 7 runs. Every other entry was caught: 210 of 211 for Phase 2
+    and 309 of 310 for Phase 1. Proposed to student 5: `docs/known-issues.md`, item 18.

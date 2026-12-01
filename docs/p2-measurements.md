@@ -302,6 +302,108 @@ keeps it in role 3's `PendingStore`, and hands it over with its `collect` and `a
 side, all OK. Every summary is delivered on both sides, at the same P2P times, and nothing is left held.
 Numbers: `docs/p2-measurements/pending-store-check/README.md`.
 
+## Campaign 4: the real parts in place of the stand-ins (2026-12-01, commit `f835711`)
+
+Evidence: `docs/p2-measurements/campaign4-real-parts/` (`report.md`, every `runs.csv`, `checks.txt`,
+`log.txt`, `figures/`). It was the last step of `scripts/test-all.sh everything`.
+
+**What changed from campaign 3: the three stand-ins are gone.**
+- **Dissemination** is student 2's split-list gossip (D113), not the one-hop stand-in (D152).
+- **The peers live in student 1's `PeerHost`** (D103), one listener for their claims and P2P, and an
+  offline peer is out of coverage.
+- **What the link gives up on** is kept by the sending peer in student 3's `PendingStore` (D121), with
+  its limits.
+- **Everything else is the same:** 5 runs of 20 s; 16 users with a 50 ms think time; 1,000 peers acting
+  every 5 s; TCP on loopback; the same machine. The load average was 31-36 at the start and at the end.
+  Other users' CPU was not sampled this time.
+
+**Check.** All 50 runs agree with their raw data, and no invariant broke. As in campaign 3, the 5
+stress runs carry a FINDING: their delivery ratio is below 1 (see "Stress" below).
+
+### Does Phase 2 traffic make Phase 1 worse? (campaign 4)
+
+Same rule as campaign 2. Mean ± 95% half-width over 5 runs.
+
+| Case | Phase 1 alone | with Phase 2 traffic | verdict | campaign 3's verdict |
+|---|---|---|---|---|
+| **control traffic only** (no reports): throughput | 276.7 ± 5.2 req/s | 276.7 ± 4.8 | not worse | not worse |
+| control traffic only: p50 | 6.54 ± 0.04 ms | 6.59 ± 0.03 | not worse | not worse |
+| control traffic only: p99 | 21.3 ± 10.5 ms | 18.0 ± 5.5 | not worse | not worse |
+| **full Phase 2** (+127 req/s of cloud load): throughput | 276.7 ± 5.2 | 270.5 ± 4.5 | not worse | not worse |
+| full Phase 2: p50 | 6.54 ± 0.04 | 6.89 ± 0.09 | **not worse** (+5%) | worse (+17%) |
+| full Phase 2: p99 | 21.3 ± 10.5 | 56.8 ± 3.8 | worse | worse |
+| **a worker silenced for 5 s**: longest gap | 30 ± 3 ms | 32 ± 3 | not worse | not worse |
+| worker silenced: recovery | 25 ± 13 ms | 20 ± 11 | not worse | not worse |
+| worker silenced: p99 during the fault | 30.8 ± 1.6 ms | 56.6 ± 8.1 | worse | worse |
+| worker silenced: p99 over the run | 32.1 ± 1.5 ms | 58.7 ± 5.1 | worse | worse |
+
+- **One verdict changed.** With full Phase 2 traffic, Phase 1's p50 now rises by 5%, inside the rule's
+  10%. In campaign 3 it rose by 17%.
+- **The p99 verdicts did not change, and neither did their reason.** The peers' reports add 127 req/s to
+  the cloud, and campaign 2's equal-load comparison covers that.
+- **A likely reason for the smaller p50 rise** is the P2P traffic, about a quarter of campaign 3's (next
+  table). The users, the resource clients and the peers share one `rm-load` process on a busy machine.
+
+### P2P at each scale (campaign 4 against campaign 3)
+
+Mean over 5 runs. Delivery was 1.0000 at every scale in both campaigns.
+
+| Peers | P2P p50 | duplicates | frames per news | held a run | Phase 1 req/s / p99 |
+|---|---|---|---|---|---|
+| 100 | 2.0 / 1.6 ms | 0.08 / 0.26 | 4.5 / 4.2 | 3 / 33 | 277 / 272; 23 / 25 ms |
+| 500 | 3.0 / 2.0 | 0.08 / 0.73 | 4.5 / 9.8 | 89 / 762 | 274 / 270; 43 / 43 |
+| 1,000 | 3.0 / 3.6 | 0.07 / 0.86 | 4.5 / 17.0 | 222 / 2,143 | 270 / 263; 59 / 61 |
+| 2,000 | 8.6 / 22.2 | 0.08 / 0.84 | 4.5 / 26.1 | 962 / 953,205 | 247 / 227; 95 / 115 |
+
+- **Every summary still arrives, at every scale.**
+- **The cost of a news item no longer grows with the number of peers.** It is 4.5 frames at every
+  scale, against 4.2 to 26.1 with the stand-in. The duplicate rate is 0.07-0.08 at every scale, against
+  up to 0.86. The split list sends each listener about two messages (D113).
+- **At 2,000 peers the one world thread now keeps up.** 962 updates are held a run, against 953,205.
+  The P2P p50 is 8.6 ms, against 22.2 ms. Phase 1 does better at that scale too: 247 against 227 req/s,
+  and a p99 of 95 against 115 ms.
+- **The P2P p99 is still about 3 s at every scale.** It is still the resend to a peer that comes back
+  from a 3 s offline period.
+- **Without reports, nothing goes peer to peer.** Campaign 3 had about 5,500 summaries a run here. Only
+  the reporter starts a dissemination (D113); the stand-in forwarded what the cloud told a peer.
+
+### Stress (32 users, no think time; 1,000 peers every 300 ms; 10% crashes)
+
+| | campaign 4 | campaign 3 |
+|---|---|---|
+| users' req/s | 260.0 ± 4.7 | 170.6 ± 15.5 |
+| users' p50 / p99 | 98 / 471 ms | 163 / 696 ms |
+| peers' req/s; their report p99 | 300; 935 ms | 291; 1,075 ms |
+| crashes → aborts; refused `Take`s | 817 → 698; 0 | 785 → 670; 0 |
+| delivery | 0.88 ± 0.01 (5 FINDINGs) | 0.48 ± 0.05 (5 FINDINGs) |
+| P2P p50 / p99 of what arrived | 2.9 s / 19.9 s | 1.6 ms / 5 ms |
+| frames per news | 34.9 | 687.6 |
+| held a run; dropped by the store | 799,000; 102,000 | 3.17 million; 5 |
+
+- **The cloud side is still correct.** About 700 plans are given up per run and released, and no `Take`
+  is refused.
+- **More summaries arrive, later.**
+  - 88% of the summaries reach the peer they were sent to, against 48%.
+  - The P2P p50 is 2.9 s, because much of what arrives comes after the link's resends, gossip's
+    repairs or a hand-over from the store.
+  - Campaign 3's 1.6 ms was the p50 of the half that arrived quickly.
+- **The users do much better: 260 against 171 req/s, with a p99 of 471 against 696 ms.**
+  - The likely reason: the peers send 20 times fewer frames per news item (35 against 688). That
+    leaves more of the shared process and machine to the users.
+  - The servers used more CPU (6.0 against 5.1 cores) because they answered more requests.
+- **The store's limits now act.**
+  - About 102,000 updates a run were dropped, by a limit (256 or 64 KiB per receiver, 4 MiB in all),
+    by age (two minutes at most) or by the incident's TTL.
+  - In run 1, 548,000 were still held when the run ended.
+  - The stand-in kept everything.
+- **The world thread still does not keep up at this rate.** In run 1 the link dropped:
+  - 2.5 million frames at an offline peer (counted since `PeerHost`);
+  - 2.2 million while the inbox was full;
+  - 1.3 million while the sender's queue was full.
+
+  The cause is the harness, as in campaign 3: one thread runs every peer of the process. For a P2P
+  stress figure, the peers still need several processes.
+
 ## What is still to do
 
 - **The lab PCs.** Run `tools/p2_campaign.sh` with `NODES` and `CLAIMS_ADVERTISE` set. Separate
@@ -310,5 +412,5 @@ Numbers: `docs/p2-measurements/pending-store-check/README.md`.
   `P2P_LISTEN` and `P2P_ADVERTISE` on each machine. Since 2026-12-01 the peers live in role 1's
   `PeerHost`, so that one port per machine takes their claims and P2P.
 - **The stand-ins** are gone since 2026-12-01: role 2's dissemination (D113) and role 3's pending store
-  (D159) replaced them, after the three campaigns above, which measured the stand-ins. A campaign on
-  the lab PCs measures the real parts (`scripts/lab-all.sh`).
+  (D159) replaced them. Campaigns 1 to 3 measured the stand-ins; campaign 4 measured the real parts on
+  this machine. A campaign on the lab PCs measures them on separate machines (`scripts/lab-all.sh`).
