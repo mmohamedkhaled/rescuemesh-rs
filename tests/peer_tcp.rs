@@ -686,7 +686,10 @@ async fn a_receiver_that_never_reads_cannot_block_the_sender() {
     let mut a = bound(fast(), &clock).await;
     a.add_peer(1);
     let (log, slowest) = flood(&mut a, &clock, &sink(0).await).await;
-    assert!(slowest < Duration::from_millis(100), "a call took {slowest:?}");
+    // A sender that blocked would wait at least the stall limit (500 ms here). The bound sits well
+    // below that but above a scheduling pause on a busy machine: at 100 ms it failed once in a full
+    // `cargo test --release` run, with every suite's threads competing.
+    assert!(slowest < Duration::from_millis(250), "a call took {slowest:?}");
     let c = a.counters();
     assert!(c.aborted_stalled + c.write_failed >= 1, "{c:?}");
     assert_eq!(gave_up(&log).len(), 500);

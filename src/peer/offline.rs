@@ -5,8 +5,9 @@
 //! - report an incident. it gets its request id at once, so sending it again later is idempotent
 //!   (the cloud drops a repeated request id).
 //! - acknowledge an incident it knows, at the version it saw.
-//! - claim a resource, carrying the owner's row version it saw. the claim is not decided here:
-//!   it is handed to reconciliation (student 4) when the client is back.
+//! - claim a resource or a response task, carrying the owner's row key it saw, and act on the claim
+//!   before it is ever handed over. the claim is not decided here: it is handed to reconciliation
+//!   (student 4, `reconcile::LiveReconciler`) when the client is back (d139).
 //! each of these is *speculative* until it is settled: it is labelled so in the client's view, and
 //! it never changes anything another party owns. nothing else is allowed offline.
 //!
@@ -43,9 +44,9 @@ use serde::{Deserialize, Serialize};
 use super::pending::net::{hold_call, HoldMsg, HoldReply};
 use super::pending::Held;
 use crate::client::{dir_query_at, Client};
-use crate::directory::msg::{ClientId, Query, ResourceRef};
+use crate::directory::msg::{ClientId, Key, Query, ResourceRef};
 use crate::directory::net::ClientHost;
-use crate::types::{ClientOp, Incident, IncidentChange, IncidentOutcome, IncidentSpec, Index, RequestId, ZoneId};
+use crate::types::{ClientOp, Incident, IncidentChange, IncidentOutcome, IncidentSpec, Index, RequestId, TaskRef, ZoneId};
 use crate::util::{fnv64, now_ms};
 
 // ---------------------------------------------------------------------------
@@ -141,16 +142,11 @@ fn expiry(spec: &IncidentSpec) -> u64 {
 // speculative actions
 // ---------------------------------------------------------------------------
 
-/// a claim made offline. what it carries is what reconciliation (student 4) needs to tell a stale
-/// claim from a good one: the owner's row version the client saw.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OfflineClaim {
-    pub item: ResourceRef,
-    pub seen_version: u64,
-    /// the request the resource is claimed for.
-    pub request: RequestId,
-    pub made_ms: u64,
-}
+/// a claim made offline is the contract's (`peer::msg::OfflineClaim`, d100, d138): what it is on (a
+/// resource or a response task), the owner's row key the client saw, the request it is made under,
+/// how long the client may count on it, and whether the client acted on it. it replaced the
+/// stand-in of d122 when the contract merged (d139).
+pub use crate::peer::msg::{ClaimTarget, OfflineClaim};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpecAction {
@@ -170,6 +166,8 @@ pub enum ClaimOutcome {
     Reconciling,
     /// someone else holds it.
     Refused,
+    /// its lease ended before an answer came: the client no longer counts on it (d139).
+    Expired,
 }
 
 /// how a speculative action ended.
@@ -193,6 +191,9 @@ pub struct Logged {
     pub action: SpecAction,
     /// none while it is speculative.
     pub settled: Option<Settle>,
+    /// a claim handed to reconciliation at least once (d139): it may have reached its owner as not
+    /// acted on, so it is not acted on from then on. kept on disk, so a restart does not forget it.
+    pub handed: bool,
 }
 
 impl Logged {
@@ -218,9 +219,15 @@ enum Record {
     Upto(Index),
     Offline { at_ms: u64 },
     Online { at_ms: u64 },
+    /// the client acted on claim `seq` (it sent a responder, say). written before the action is shown.
+    Acted { seq: u64 },
+    /// these claims are about to be handed to reconciliation (d139).
+    Handed { seqs: Vec<u64> },
 }
 
-const MAGIC: &[u8; 8] = b"RMOFFL01";
+/// version 2: a claim is the contract's `OfflineClaim`, and `Acted` and `Handed` exist (d139). a
+/// version-1 log is refused rather than read with its claims cut off as a torn tail.
+const MAGIC: &[u8; 8] = b"RMOFFL02";
 
 /// where the log's bytes live. `FileStore` on a real disk, `MemStore` in tests.
 pub trait LogStore {
@@ -541,6 +548,26 @@ impl<S: LogStore> OfflineLog<S> {
         self.commit(&recs)
     }
 
+    /// claim `seq` was acted on (d139): on disk when this returns. false if it is not an unsettled claim,
+    /// was acted on already, or was handed to reconciliation (it may have reached its owner as not
+    /// acted on, d136).
+    pub fn mark_acted(&mut self, seq: u64) -> io::Result<bool> {
+        let ok = matches!(self.actions.get(&seq), Some(Logged { action: SpecAction::Claim(c), settled: None, handed: false, .. }) if !c.acted);
+        if ok {
+            self.commit(&[Record::Acted { seq }])?;
+        }
+        Ok(ok)
+    }
+
+    /// these claims are handed to reconciliation now: on disk before they go.
+    pub fn mark_handed(&mut self, seqs: &[u64]) -> io::Result<()> {
+        let new: Vec<u64> = seqs.iter().copied().filter(|s| self.actions.get(s).is_some_and(|l| !l.handed)).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        self.commit(&[Record::Handed { seqs: new }])
+    }
+
     /// keep the updates that are new to the client, and move `upto` forward if one is given, in one
     /// write. returns the new updates, which may be shown now: they are on disk. an update is new if
     /// its incident has not expired and its version is higher than the one the client has; within
@@ -600,7 +627,7 @@ impl<S: LogStore> OfflineLog<S> {
                 self.offline_since = *offline_since;
             }
             Record::Action { seq, made_ms, action } => {
-                self.actions.insert(*seq, Logged { seq: *seq, made_ms: *made_ms, action: action.clone(), settled: None });
+                self.actions.insert(*seq, Logged { seq: *seq, made_ms: *made_ms, action: action.clone(), settled: None, handed: false });
                 self.next_seq = self.next_seq.max(seq + 1);
             }
             Record::Settled { seq, how } => {
@@ -619,6 +646,18 @@ impl<S: LogStore> OfflineLog<S> {
                 self.offline_since.get_or_insert(*at_ms);
             }
             Record::Online { .. } => self.offline_since = None,
+            Record::Acted { seq } => {
+                if let Some(Logged { action: SpecAction::Claim(c), .. }) = self.actions.get_mut(seq) {
+                    c.acted = true;
+                }
+            }
+            Record::Handed { seqs } => {
+                for seq in seqs {
+                    if let Some(l) = self.actions.get_mut(seq) {
+                        l.handed = true;
+                    }
+                }
+            }
         }
     }
 
@@ -632,6 +671,10 @@ impl<S: LogStore> OfflineLog<S> {
         self.actions.retain(|_, l| l.settled.is_none());
         let mut recs = vec![Record::Base { next_seq: self.next_seq, upto: self.upto, offline_since: self.offline_since }];
         recs.extend(self.actions.values().map(|l| Record::Action { seq: l.seq, made_ms: l.made_ms, action: l.action.clone() }));
+        let handed: Vec<u64> = self.actions.values().filter(|l| l.handed).map(|l| l.seq).collect();
+        if !handed.is_empty() {
+            recs.push(Record::Handed { seqs: handed });
+        }
         recs.extend(self.updates.values().cloned().map(Record::Got));
         let mut buf = MAGIC.to_vec();
         for r in &recs {
@@ -772,6 +815,8 @@ pub struct ReconnectReport {
     pub claims_held: usize,
     pub claims_reconciling: usize,
     pub claims_refused: usize,
+    /// claims whose lease ended before an answer came (d139).
+    pub claims_expired: usize,
     pub claims_unanswered: usize,
     pub upto_before: Index,
     pub upto_after: Index,
@@ -891,9 +936,28 @@ impl<S: LogStore> OfflineClient<S> {
         self.log.log_action(now_ms, |_| SpecAction::Ack { incident, version })
     }
 
-    /// claim a resource while offline, saying which version of its owner's row was seen.
-    pub fn claim(&mut self, item: ResourceRef, seen_version: u64, request: RequestId, now_ms: u64) -> io::Result<u64> {
-        self.log.log_action(now_ms, |_| SpecAction::Claim(OfflineClaim { item, seen_version, request, made_ms: now_ms }))
+    /// claim a resource while offline: the owner's row key it was seen free at, the request the claim is
+    /// made under, and how long the client may count on it. not acted on yet (`act`).
+    pub fn claim(&mut self, item: ResourceRef, seen: Key, request: RequestId, lease_ms: u64, now_ms: u64) -> io::Result<u64> {
+        let claimer = self.id;
+        self.log.log_action(now_ms, |_| SpecAction::Claim(OfflineClaim { target: ClaimTarget::Resource(item), claimer, seen, made_ms: now_ms, request, lease_ms, acted: false }))
+    }
+
+    /// claim a response task while offline (d134, d139); the shared log decides it on reconnect.
+    pub fn claim_task(&mut self, task: TaskRef, request: RequestId, lease_ms: u64, now_ms: u64) -> io::Result<u64> {
+        let claimer = self.id;
+        self.log.log_action(now_ms, |_| SpecAction::Claim(OfflineClaim { target: ClaimTarget::Task(task), claimer, seen: (0, 0), made_ms: now_ms, request, lease_ms, acted: false }))
+    }
+
+    /// act on claim `seq` (send a responder, start the task). only before the claim was ever handed to
+    /// reconciliation, and on disk before it returns true: show the action only then (d139).
+    pub fn act(&mut self, seq: u64) -> io::Result<bool> {
+        self.log.mark_acted(seq)
+    }
+
+    /// the unsettled claim on `target`, if there is one.
+    pub fn claim_on(&self, target: ClaimTarget) -> Option<&Logged> {
+        self.log.unsettled().find(|l| matches!(&l.action, SpecAction::Claim(c) if c.target == target))
     }
 
     /// an update that arrived while online (from a peer, or from the cloud). returns it if it is new
@@ -1081,6 +1145,7 @@ impl<S: LogStore> OfflineClient<S> {
                 Settle::Claim(ClaimOutcome::Held) => run.report.claims_held += 1,
                 Settle::Claim(ClaimOutcome::Reconciling) => run.report.claims_reconciling += 1,
                 Settle::Claim(ClaimOutcome::Refused) => run.report.claims_refused += 1,
+                Settle::Claim(ClaimOutcome::Expired) => run.report.claims_expired += 1,
                 _ => {}
             }
         }
@@ -1144,6 +1209,9 @@ impl<S: LogStore> OfflineClient<S> {
 
     /// step 5: hand the logged claims to reconciliation.
     fn enter_claims(&mut self, now_ms: u64) -> io::Result<Vec<Out>> {
+        // on disk before they go: from now on none of them is acted on (d139)
+        let seqs: Vec<u64> = self.log.unsettled().filter(|l| matches!(l.action, SpecAction::Claim(_))).map(|l| l.seq).collect();
+        self.log.mark_handed(&seqs)?;
         let log = &self.log;
         let run = self.run.as_mut().expect("a step change happens during a run");
         if run.phase == Phase::Send {

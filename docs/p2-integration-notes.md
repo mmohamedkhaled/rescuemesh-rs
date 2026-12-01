@@ -15,6 +15,13 @@ x86_64-pc-windows-gnu --all-targets`); the Windows test run itself is still to d
 
 ## 1. Offline claims do not reach reconciliation yet (students 3 and 4)
 
+**Done on 2026-11-30 (design log D139), as proposed below.** The offline log keeps the contract's
+`OfflineClaim` (row key, lease, `acted`), `OfflineClient::act` acts only before a claim is handed over,
+and `reconcile::LiveReconciler` implements `offline::Reconciler`: Held, Refused, Reconciling or Expired
+per claim. End to end: `an_offline_peer_claims_restarts_reconnects_and_reconciles_through_its_offline_log`
+(`tests/claims.rs`). The demonstration's scenario 3 hands its claim to the owner through it. What follows
+is the note as written on 2026-11-29.
+
 A claim made offline is logged by student 3's client and, on reconnection, handed to a `Reconciler`.
 Today that is the stub `AcceptAll`, which says yes to every claim. So the project's case "two
 disconnected clients both believe they hold a claim" never reaches student 4's code on the way through

@@ -244,7 +244,7 @@ async fn an_offline_peer_comes_back_with_every_update_meant_for_it() {
     let known = peer.view(now_ms()).into_iter().find(|u| u.kind == UpdateKind::Summary).cloned().unwrap();
     let ack = peer.ack(known.incident.clone(), known.version, now_ms()).unwrap();
     let item = ResourceRef { owner: 1_000, item: 0 };
-    let claim = peer.claim(item, 1, mine, now_ms()).unwrap();
+    let claim = peer.claim(item, (1, 1), mine, 600_000, now_ms()).unwrap();
     assert_eq!(peer.speculative().len(), 3);
     assert!(peer.view(now_ms()).iter().all(|u| !later.contains(&u.incident.id)), "nothing new is shown while offline");
     tokio::time::sleep(Duration::from_millis(1_600)).await;
@@ -288,7 +288,7 @@ async fn an_offline_peer_comes_back_with_every_update_meant_for_it() {
     assert_eq!(after.iter().filter(|(i, _)| i.id == mine).count(), 1, "the offline report is not in the cloud once");
     // 5. the claim went to reconciliation with the version it saw
     assert_eq!(rec.seen.len(), 1);
-    assert_eq!((rec.seen[0].0, rec.seen[0].1.item, rec.seen[0].1.seen_version), (claim, item, 1));
+    assert_eq!((rec.seen[0].0, rec.seen[0].1.target, rec.seen[0].1.seen), (claim, rescuemesh::peer::msg::ClaimTarget::Resource(item), (1, 1)));
     assert!(peer.speculative().is_empty());
     // the holder lets go once the peer's ack arrives
     for _ in 0..100 {

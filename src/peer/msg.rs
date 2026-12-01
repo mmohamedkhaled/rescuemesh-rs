@@ -20,7 +20,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::directory::msg::{ClientId, Key, ResourceRef};
-use crate::types::{IncidentChange, Index, RequestId};
+use crate::types::{IncidentChange, Index, RequestId, TaskRef};
 
 /// A peer is a client: the same number as its directory row's `id`.
 pub type PeerId = ClientId;
@@ -153,8 +153,8 @@ pub enum P2pFrame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ClaimTarget {
     Resource(ResourceRef),
-    /// A response task: the incident it belongs to.
-    Task(RequestId),
+    /// A response task: one action of the plan taken for an incident (design log D134, D139).
+    Task(TaskRef),
 }
 
 /// A claim made while offline. Offline support keeps it in the local log and hands it to
@@ -168,8 +168,19 @@ pub struct OfflineClaim {
     /// version starts again at 1 when it restarts. For a task it is `(0, changed_at)`: a log index never
     /// starts again.
     pub seen: Key,
-    /// The claimer's own clock when it claimed: for the report and the reconciliation delay, not a rule.
+    /// The claimer's own clock when it claimed: for the report and the reconciliation delay, and, with
+    /// `lease_ms`, when the claimer stops counting on the item (on its own clock only).
     pub made_ms: u64,
+    /// Added for reconciliation (design log D138). The request the claim is made under, kept in the
+    /// local log so that a send after a restart is the same claim to the owner, not a second claimer.
+    pub request: RequestId,
+    /// How long the claimer may count on the item. A contest whose loser never comes back ends when
+    /// this runs out.
+    pub lease_ms: u64,
+    /// The claimer already acted on the claim (sent a volunteer, used the item). Written to the local
+    /// log before the action is shown. The owner refuses a claim not acted on quietly, and makes one
+    /// acted on `Reconciling` (D131).
+    pub acted: bool,
 }
 
 #[cfg(test)]
@@ -243,8 +254,8 @@ mod tests {
 
     #[test]
     fn an_offline_claim_survives_encoding() {
-        for target in [ClaimTarget::Resource(ResourceRef { owner: 5, item: 2 }), ClaimTarget::Task(RequestId { client: 7, seq: 3 })] {
-            let claim = OfflineClaim { target, claimer: 9, seen: (3, 11), made_ms: 1_234 };
+        for target in [ClaimTarget::Resource(ResourceRef { owner: 5, item: 2 }), ClaimTarget::Task(TaskRef { incident: RequestId { client: 7, seq: 3 }, index: 1 })] {
+            let claim = OfflineClaim { target, claimer: 9, seen: (3, 11), made_ms: 1_234, request: RequestId { client: 9, seq: 4 }, lease_ms: 30_000, acted: true };
             let back: OfflineClaim = bincode::deserialize(&bincode::serialize(&claim).unwrap()).unwrap();
             assert_eq!(back, claim);
         }

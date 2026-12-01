@@ -44,7 +44,8 @@ TRACED = 5040
 KEEP_EVENTS = 60000
 # The parts of a server's status the page draws. The rest would only make each poll larger.
 FIELDS = ['id', 'silent', 'ready', 'applied', 'chosen_upto', 'max_slot_seen', 'queue_len', 'cost', 'components', 'jobs_done',
-          'takes', 'claims', 'cpu_centis', 'rss_kb', 'recoveries', 'last_recovery_ms', 'rebids_after_suspicion', 'wrong_suspicions', 'late_bids', 'not_taken_in', 'eligible', 'proposals', 'slots_lost']
+          'takes', 'claims', 'cpu_centis', 'rss_kb', 'recoveries', 'last_recovery_ms', 'rebids_after_suspicion', 'wrong_suspicions', 'late_bids', 'not_taken_in', 'eligible', 'proposals', 'slots_lost',
+          'reconciling_open', 'reconciling_incidents']
 
 
 class Live:

@@ -3,13 +3,18 @@
 //! loopback. These are the demonstration scenario "conflicting claim", checked on all three servers.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rescuemesh::client::{admin, status, Client, ClientConfig};
 use rescuemesh::directory::msg::{Caps, ClaimMsg, Claimer, ClientId, RefuseReason, ResourceItem, ResourceRef, Role, Row};
 use rescuemesh::directory::net::{ClientHost, HostConfig};
 use rescuemesh::node::{self, NodeConfig, NodeHandle, ResourceSource};
-use rescuemesh::peer::reconcile::{Effect, OfflineClaim, OwnerLinks, ReconcileConfig, Reconciler};
+use rescuemesh::directory::claim::{RoundConfig, RoundState};
+use rescuemesh::directory::net::DirectClaim;
+use rescuemesh::peer::offline::{reconnect, AllNew, ClaimOutcome, FileStore, HostRegistrar, KeepOutbox, OfflineClient, ReconnectConfig, Settle, SpecAction, Wiring};
+use rescuemesh::peer::reconcile::{claim_or_offline, Claimed, Effect, LiveReconciler, OfflineClaim, OwnerLinks, ReconcileConfig, Reconciler};
 use rescuemesh::types::*;
 use rescuemesh::util::now_ms;
 use tokio::net::TcpListener;
@@ -281,5 +286,127 @@ async fn a_report_made_while_a_server_is_silent_reaches_it_after_its_return() {
     cluster.wait_views(|v| v.open.len() == 1, "the contest on all three, the returned server included").await;
     cluster.same_state().await;
     drop(host);
+    cluster.stop().await;
+}
+
+fn user(id: ClientId) -> Row {
+    Row { id, incarnation: 1, version: 1, role: Role::User, zone: 3, caps: Caps::bit(12), addr: String::new(), resources: Vec::new(), subscribed: vec![] }
+}
+
+/// The whole path of one peer, student 3's offline client and student 4's reconciliation together
+/// (design log D139). Peer 9 claims the pump online. Peer 7 is offline: `claim_or_offline` cannot reach
+/// the owner, so the claim goes into the offline log; the peer acts on it, and its process restarts.
+/// After the restart the claim and the action are still there. On reconnect, the offline client's five
+/// steps hand the claim to `LiveReconciler`: it lost after acting, so the pump and both incidents are
+/// Reconciling on all three servers, and the offline log records the claim as `Reconciling`. The peer
+/// undoes and withdraws, and the contest closes. Then the same for a response task, decided by the log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_offline_peer_claims_restarts_reconnects_and_reconciles_through_its_offline_log() {
+    let cluster = Cluster::start("offline-log").await;
+    let host = Arc::new(ClientHost::start("127.0.0.1:0", None, cluster.client(), HostConfig { heartbeat_ms: HEARTBEAT_MS, ..HostConfig::default() }).await.unwrap());
+    host.add(pump_owner(40));
+    host.add(user(7));
+    let pump = ResourceRef { owner: 40, item: 0 };
+    cluster.wait_status(|st| st.iter().all(|s| s.dir_rows == 2), "every copy to hold the owner and the peer").await;
+    let users = cluster.client();
+    let (r7, r9) = (RequestId { client: 7, seq: 1 }, RequestId { client: 9, seq: 1 });
+    let plan = incident(&users, r7, Category::Medical).await;
+    incident(&users, r9, Category::Medical).await;
+    cluster.wait_status(|st| st.iter().all(|s| s.requests_open == 0 && s.completed_by_node.iter().map(|x| x.1).sum::<u64>() == 2), "both plans recorded").await;
+    let row = host.row(40).unwrap();
+    let seen = (row.incarnation, row.version);
+    let dir = std::env::temp_dir().join(format!("rescuemesh-claims-offline7-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cfg = ReconnectConfig { retry_ms: 200, holder_timeout_ms: 1_000, send_timeout_ms: 5_000 };
+    let open = || OfflineClient::open(7, 7_000, FileStore::open(&dir, true).unwrap(), cfg).unwrap();
+
+    // Peer 9 reaches the owner: an ordinary claim.
+    let online = DirectClaim::run(9, r9, 1, &[(pump, host.addr().to_string())], RoundConfig::default()).await;
+    assert_eq!(online.round.state(), RoundState::Held);
+
+    // Peer 7 is offline and cannot reach the owner: the claim goes into its offline log, then it acts.
+    let mut p7 = open();
+    p7.go_offline(now_ms()).unwrap();
+    let fast = RoundConfig { retry_ms: 50, tries: 3 };
+    let Claimed::Offline { seq } = claim_or_offline(&mut p7, pump, "127.0.0.1:1", seen, r7, 30_000, fast).await.unwrap() else { panic!("not recorded offline") };
+    assert!(p7.act(seq).unwrap(), "it sends a responder");
+    assert_eq!(p7.speculative().len(), 1, "labelled speculative");
+
+    // The process restarts: the claim and the action are still there.
+    drop(p7);
+    let mut p7 = open();
+    assert!(matches!(&p7.log().get(seq).unwrap().action, SpecAction::Claim(c) if c.acted && c.request == r7));
+
+    // Reconnect: the five steps, the last handing the claim to reconciliation.
+    let w = Wiring {
+        cloud: cluster.client(),
+        registrar: Arc::new(HostRegistrar::new(host.clone(), 7, cluster.addrs.clone())),
+        holders: Vec::new(),
+        zones: vec![3],
+        changes_client: 7_100,
+        changes_seq: Arc::new(AtomicU64::new(1)),
+        hold_call_ms: 500,
+        tick_ms: 20,
+    };
+    let owner_addr = host.addr().to_string();
+    let mut live = LiveReconciler::new(7, cluster.client(), Box::new(move |id| (id == 40).then(|| owner_addr.clone())), ReconcileConfig::default());
+    let (mut view, mut out) = (AllNew::default(), KeepOutbox::default());
+    let r = reconnect(&mut p7, &w, &mut live, &mut view, &mut out).await.unwrap();
+    assert_eq!((r.claims, r.claims_reconciling, r.claims_unanswered), (1, 1, 0), "{r:?}");
+    assert_eq!(p7.log().get(seq).unwrap().settled, Some(Settle::Claim(ClaimOutcome::Reconciling)));
+    let holder = Party { request: r9, claimer: Claimer::Client(9) };
+    let views = cluster.wait_views(|v| v.open.len() == 1 && v.open[0].holder == holder, "the pump Reconciling, held by peer 9").await;
+    assert_eq!(views[0].incidents, vec![r7, r9]);
+
+    // Peer 7 recalls its responder and withdraws.
+    assert!(live.undone(pump).await);
+    cluster.wait_views(|v| v.open.is_empty() && v.incidents.is_empty(), "no contest left").await;
+
+    // A task of peer 7's incident: volunteer 1 takes it online; peer 7 had claimed it offline and
+    // started, so on reconnect it is contested, and withdrawn.
+    assert!(!plan.actions.is_empty());
+    let task = TaskRef { incident: r7, index: 0 };
+    let first = users.request(RequestId { client: 1, seq: 100 }, ClientOp::ClaimTask { task, claimer: 1, acted: false }).await.unwrap().result;
+    assert!(matches!(first, OpResult::Task { outcome: TaskOutcome::Granted, .. }), "{first:?}");
+    p7.go_offline(now_ms()).unwrap();
+    let tseq = p7.claim_task(task, RequestId { client: 7, seq: 2 }, 30_000, now_ms()).unwrap();
+    assert!(p7.act(tseq).unwrap());
+    let r = reconnect(&mut p7, &w, &mut live, &mut view, &mut out).await.unwrap();
+    assert_eq!((r.claims, r.claims_reconciling), (1, 1), "{r:?}");
+    cluster.wait_views(|v| v.open.len() == 1 && v.open[0].item == Contested::Task(task), "the task Reconciling").await;
+    assert!(live.task_undone(task).await);
+    cluster.wait_views(|v| v.open.is_empty() && v.incidents.is_empty(), "the task contest closed").await;
+    assert!(p7.speculative().is_empty(), "nothing speculative left");
+    cluster.same_state().await;
+    drop((p7, host));
+    let _ = std::fs::remove_dir_all(&dir);
+    cluster.stop().await;
+}
+
+/// A volunteer claims a task before the log has recorded its plan (found by running the demonstration,
+/// design log D139): here the claim is sent together with the incident's report, so it always reaches
+/// the servers first, as one from a volunteer who heard of the plan from a peer would. A server holds it
+/// until its copy of the log has the plan, so the answer is the log's real one: granted, and held by that
+/// volunteer on every server. Without the wait the log would answer that there is no such task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_claimed_before_its_plan_is_recorded_waits_for_the_plan_and_is_granted() {
+    let cluster = Cluster::start("early-task").await;
+    let users = cluster.client();
+    for i in 0..3u64 {
+        let r = RequestId { client: 50 + i, seq: 1 };
+        let task = TaskRef { incident: r, index: 0 };
+        let volunteer = 80 + i;
+        let report = {
+            let users = users.clone();
+            tokio::spawn(async move { incident(&users, r, Category::Flooding).await })
+        };
+        let answer = users.request(RequestId { client: volunteer, seq: 1 }, ClientOp::ClaimTask { task, claimer: volunteer, acted: false }).await.unwrap().result;
+        assert!(!report.await.unwrap().actions.is_empty());
+        let OpResult::Task { outcome, holder } = answer else { panic!("{answer:?}") };
+        assert_eq!(outcome, TaskOutcome::Granted, "incident {i}: the claim waits for the plan instead of finding no task");
+        assert_eq!(holder, Some(Party { request: RequestId { client: volunteer, seq: 1 }, claimer: Claimer::Client(volunteer) }));
+    }
+    cluster.wait_views(|v| v.tasks_held == 3 && v.open.is_empty(), "three tasks held, each by the volunteer told so").await;
+    cluster.same_state().await;
     cluster.stop().await;
 }

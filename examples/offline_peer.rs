@@ -12,6 +12,7 @@ use rescuemesh::client::{dir_query_at, status, Client, ClientConfig};
 use rescuemesh::directory::msg::{Caps, Query, ResourceItem, ResourceRef, Role, Row};
 use rescuemesh::directory::net::{ClientHost, HostConfig};
 use rescuemesh::node::{self, NodeConfig, ResourceSource};
+use rescuemesh::peer::reconcile::{LiveReconciler, ReconcileConfig};
 use rescuemesh::peer::offline::{reconnect, AcceptAll, AllNew, FileStore, HostRegistrar, KeepOutbox, OfflineClient, PeerUpdate, ReconnectConfig, SpecAction, UpdateKind, Wiring};
 use rescuemesh::peer::pending::net::{hold_call, HoldMsg, HoldServer};
 use rescuemesh::peer::pending::Retention;
@@ -126,13 +127,14 @@ async fn main() {
     let mine = peer.report(spec(99, 600_000), now_ms()).unwrap();
     let known = peer.view(now_ms())[0].clone();
     peer.ack(known.incident.clone(), known.version, now_ms()).unwrap();
-    peer.claim(ResourceRef { owner: 1_000, item: 0 }, 1, mine, now_ms()).unwrap();
+    let seen = host.row(1_000).map(|r| r.key()).unwrap_or((1, 1));
+    let claim = peer.claim(ResourceRef { owner: 1_000, item: 0 }, seen, mine, 600_000, now_ms()).unwrap();
     println!("3. offline, the peer reports an incident, acknowledges one, and claims a medic:");
     for l in peer.speculative() {
         let what = match &l.action {
             SpecAction::Report { id, spec } => format!("report {:?} in zone {} as request {id}", spec.category, spec.zone),
             SpecAction::Ack { incident, version } => format!("acknowledge incident {} at version {version}", incident.id),
-            SpecAction::Claim(c) => format!("claim resource {}/{} (its owner's row seen at version {})", c.item.owner, c.item.item, c.seen_version),
+            SpecAction::Claim(c) => format!("claim {:?} (its owner's row seen at {:?})", c.target, c.seen),
         };
         println!("   [speculative] #{} {what}", l.seq);
     }
@@ -140,14 +142,18 @@ async fn main() {
 
     // 4. back
     peer_link.set_cut(false);
-    let (mut rec, mut view, mut out) = (AcceptAll::default(), AllNew::default(), KeepOutbox::default());
+    // the claim goes to its owner through student 4's reconciliation (the owners run on `host`)
+    let owners = host.addr().to_string();
+    let mut rec = LiveReconciler::new(PEER, client(), Box::new(move |id| (1_000..1_100).contains(&id).then(|| owners.clone())), ReconcileConfig::default());
+    let (mut view, mut out) = (AllNew::default(), KeepOutbox::default());
     let r = reconnect(&mut peer, &w, &mut rec, &mut view, &mut out).await.unwrap();
     println!("\n4. peer {PEER} reconnects after {} ms offline; reconciled in {} ms:", r.offline_ms, r.total_ms);
     println!("   register again          {:>4} ms  (listed by {} servers)", r.register_ms, listed(&addrs).await);
     println!("   collect held updates    {:>4} ms  ({} from {} holder; the short one was dropped as obsolete)", r.collect_ms, r.held_got, r.holders);
     println!("   changes since index {:<3} {:>4} ms  ({} incidents, {} new to it; now up to {})", r.upto_before, r.catchup_ms, r.changes_got, r.changes_new, r.upto_after);
     println!("   send logged actions     {:>4} ms  ({} report, {} ack, {} obsolete)", r.send_ms, r.reports_sent, r.acks_sent, r.obsolete);
-    println!("   hand claims over        {:>4} ms  ({} claim to reconciliation, the stub accepts it)", r.claims_ms, r.claims);
+    let outcome = peer.log().get(claim).and_then(|l| l.settled);
+    println!("   hand claims over        {:>4} ms  ({} claim to its owner through reconciliation: {outcome:?})", r.claims_ms, r.claims);
     let hs = holder.store().lock().unwrap().stats();
     println!("   holder: {} held, {} delivered, {} dropped because the ttl ended", hs.held, hs.delivered, hs.ttl_ended);
     println!("\nwhat the peer shows now (every line is in its log on disk):");

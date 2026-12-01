@@ -27,7 +27,7 @@ MUT = [
     ("src/raft/mod.rs", "so it waits for that write like everything else.\n        self.gate(out);", "so it waits for that write like everything else.", "an_acknowledgement_waits", ["--lib"]),
     ("src/node.rs", "winner.filter(|w| *w != me && overdue && policy", "winner.filter(|w| false && *w != me && overdue && policy", "overdue_work_under_a_baseline_is_reassigned_to_the_computed_winner", ["--lib"]),
     ("src/node.rs", "if worker != me && self.work_seen.age(request, attempt as u64, now) >= timeout {", "if false && worker != me && self.work_seen.age(request, attempt as u64, now) >= timeout {", "overdue_work_of_any_peer", ["--test", "cluster"]),
-    ("src/client.rs", ".entry(id).or_insert_with(|| Waiting { started, txs: Vec::new() }).txs.push(tx);", ".insert(id, Waiting { started, txs: vec![tx] });", "two_callers", ["--lib"]),
+    ("src/client.rs", "let w = pending.entry(id).or_insert_with(|| Waiting { started, txs: Vec::new(), take });", "pending.insert(id, Waiting { started, txs: Vec::new(), take });\n            let w = pending.get_mut(&id).unwrap();", "two_callers", ["--lib"]),
     ("src/stats.rs", "31..=40 => 2.040,", "31..=40 => 2.021,", "the_critical_value", ["--lib"]),
     ("src/bin/rm-load.rs", "map_or(false, |n| (1..=nodes).contains(&n))", "is_ok()", "a_node_to_inject", ["--bin", "rm-load"]),
     # Closing the gaps against the survey (design log D53-D57).
@@ -96,8 +96,8 @@ MUT = [
     ("src/node/direct.rs", "        if Some(bid.entry.node) == r.exclude {", "        if false && Some(bid.entry.node) == r.exclude {", "a_server_that_has_not_suspected_yet_joins_a_rebid", ["--lib"]),
     ("src/node/direct.rs", "        let wrong = after < WRONG_SUSPICION_MS;", "        let wrong = after > WRONG_SUSPICION_MS;", "a_wrong_suspicion_is_counted", ["--lib"]),
     ("src/node/direct.rs", "                    Some(w) if w != me && age >= timeout => Some((*id, *a, Some(w))),", "                    Some(w) if w != me && age >= timeout * 1000 => Some((*id, *a, Some(w))),", "overdue_work_is_rebid_without_its_worker", ["--lib"]),
-    ("src/node/direct.rs", "        let (attempt, exclude) = d.attempts.iter().next_back().map_or((1, None), |(a, r)| (*a, r.exclude));\n        self.d_open(id, attempt, exclude);", "        let _ = d;\n        self.dreqs.get_mut(&id).unwrap().attempts.clear();\n        self.d_open(id, 1, None);", "bids_that_arrive_before_the_request_are_kept", ["--lib"]),
-    ("src/node/direct.rs", "        if let Some((plan, attempt)) = self.my_jobs.get(&id).and_then(|j| j.sent.as_ref().map(|(p, _)| (p.clone(), j.attempt))) {", "        if let Some((plan, attempt)) = None::<(Plan, u32)> {", "a_client_retry_gets_the_plan_already_sent", ["--lib"]),
+    ("src/node/direct.rs", "        let (attempt, exclude) = newest.map_or((1, None), |(a, _, x)| (a, x));", "        self.dreqs.get_mut(&id).unwrap().attempts.clear();\n        let (attempt, exclude) = newest.filter(|_| false).map_or((1, None), |(a, _, x)| (a, x));", "bids_that_arrive_before_the_request_are_kept", ["--lib"]),
+    ("src/node/direct.rs", "        if let Some((plan, attempt)) = self.my_jobs.get(&id).filter(|j| !j.aborting).and_then(|j| j.sent.as_ref().map(|(p, _)| (p.clone(), j.attempt))) {", "        if let Some((plan, attempt)) = None::<(Plan, u32)> {", "a_client_retry_gets_the_plan_already_sent", ["--lib"]),
     ("src/node/direct.rs", "        if let Some(job) = self.my_jobs.remove(&request) {\n            job.cancel.store(true, Ordering::Relaxed);\n        }", "        if let Some(job) = self.my_jobs.remove(&request) {\n            let _ = job;\n        }", "a_cheaper_late_bid_stops_a_running_job", ["--lib"]),
     ("src/node.rs", "                if refusals.iter().any(|r| r.reason == RefuseReason::Superseded) {", "                if false && refusals.iter().any(|r| r.reason == RefuseReason::Superseded) {", "a_refused_resource_is_left_out_of_the_next_plan", ["--lib"]),
     ("src/node.rs", "                if !self.direct() {\n                    self.rounds.clear();\n                }", "                self.rounds.clear();\n                for r in self.claiming.keys().copied().collect::<Vec<_>>() {\n                    self.close_round(r, 0);\n                }", "installing_a_snapshot_keeps_a_directory_mode_plan", ["--lib"]),
@@ -183,6 +183,21 @@ P2_CLAIMS = [
     ("src/peer/reconcile.rs", "ClaimMsg::Refused { reason: RefuseReason::Contested, .. } if e.claim.acted => {", "ClaimMsg::Refused { reason: RefuseReason::Contested, .. } if false => {", SIM, ["--lib"]),
     ("src/peer/reconcile.rs", "Some(e) if e.state == SpecState::Offline && !e.sent => {", "Some(e) if e.state == SpecState::Offline => {", "a_late_answer_counts_and_a_sent_claim_is_never_acted_on", ["--lib"]),
     ("src/peer/reconcile.rs", "let waiting = matches!(e.state, SpecState::Sent { .. }) || (e.state == SpecState::Offline && e.sent);", "let waiting = matches!(e.state, SpecState::Sent { .. });", "a_late_answer_counts_and_a_sent_claim_is_never_acted_on", ["--lib"]),
+    # The contract's claim keeps its request, lease and acted flag (peer/reconcile.rs, D138).
+    ("src/peer/reconcile.rs", ".filter_map(OfflineClaim::from_contract).collect();", ".filter_map(|c| OfflineClaim::from_contract(c).map(|o| OfflineClaim { request: RequestId { client: o.request.client, seq: now_ms }, ..o })).collect();", "a_claim_sent_again_after_a_restart_is_the_same_claim", ["--lib"]),
+    ("src/peer/reconcile.rs", "lease_ms: c.lease_ms, acted: c.acted })", "lease_ms: c.lease_ms, acted: false })", "a_contract_claim_converts", ["--lib"]),
+    # The hand-off with student 3's offline client (peer/offline.rs, peer/reconcile.rs, D139).
+    ("src/peer/offline.rs", "Some(Logged { action: SpecAction::Claim(c), settled: None, handed: false, .. }) if !c.acted", "Some(Logged { action: SpecAction::Claim(c), settled: None, .. }) if !c.acted", "a_claim_is_acted_on_only_before_it_is_handed_over", ["--lib"]),
+    ("src/peer/offline.rs", "        self.log.mark_handed(&seqs)?;", "        let _ = &seqs;", "a_claim_is_acted_on_only_before_it_is_handed_over", ["--lib"]),
+    ("src/peer/offline.rs", "            recs.push(Record::Handed { seqs: handed });", "            let _ = handed;", "a_claim_is_acted_on_only_before_it_is_handed_over", ["--lib"]),
+    ("src/peer/reconcile.rs", "Effect::Undo(i) => (i, ClaimOutcome::Reconciling),", "Effect::Undo(i) => (i, ClaimOutcome::Refused),", "an_offline_peer_claims_restarts_reconnects_and_reconciles", ["--test", "claims"]),
+    ("src/peer/reconcile.rs", "TaskOutcome::Contested if c.acted => {", "TaskOutcome::Contested if false => {", "an_offline_peer_claims_restarts_reconnects_and_reconciles", ["--test", "claims"]),
+    # A task claimed before its plan is recorded (sm.rs, node.rs, D139; found by the demonstration).
+    ("src/sm.rs", "            self.task_settled.insert((task, party));\n            return Outcome::Rejected;", "            return Outcome::Rejected;", "a_claim_before_its_plan_is_never_granted_by_a_later_copy", ["--lib"]),
+    ("src/node.rs", "if !self.task_exists(task) && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "if false && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "a_task_claimed_before_its_plan_is_recorded", ["--test", "claims"]),
+    # Cross-test of student 5's subscriptions under client-link faults (tests/cross_subscriptions.rs, D139).
+    ("src/client.rs", "            held.push(self.sid);\n            return;", "            let _ = self.sid;\n            return;", "subscriptions_under_flapping_client_links", ["--test", "cross_subscriptions"]),
+    ("src/client.rs", "            for (sid, filter) in subs {", "            for (sid, filter) in subs.into_iter().take(0) {", "a_long_cut_on_both_sides", ["--test", "cross_subscriptions"]),
     # The log's record of contests and tasks (sm.rs, D133, D134).
     ("src/sm.rs", "            None => {\n                self.reconciled.insert(item, id);\n                Outcome::Ok\n            }", "            None => Outcome::Ok,", "contest_reports_in_any_order", ["--lib"]),
     ("src/sm.rs", "|| matches!(item, Contested::Task(t) if t.incident == request)", "|| false", "task_claims_and_their_contests", ["--lib"]),

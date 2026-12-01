@@ -5,7 +5,7 @@
 //! already acted on it (`acted`: it sent a responder, say, which it cannot simply take back). A claim
 //! that has not been acted on may not be acted on until the owner confirms it.
 //!
-//! On reconnect (student 3 calls `on_reconnect` with the claims from its local log), each claim goes to
+//! On reconnect (student 3's offline client hands its logged claims to `LiveReconciler`, D139), each claim goes to
 //! its owner as `ClaimMsg::Speculative`, with what is left of its own lease. The owner decides
 //! (`directory::claim`): granted, refused `Stale` (lost; it had not acted), or `Contested` (lost after
 //! acting). A contested claim must undo its action (`Effect::Undo`); once the application has done so it
@@ -14,9 +14,12 @@
 //! A claim counts on its item (`believes`) from the moment it is made until it is lost, withdrawn, or
 //! its lease runs out, and while it is speculative the application must label it so (`is_speculative`).
 //!
-//! No I/O; time is an argument. `OwnerLinks` sends the messages to the owners over TCP.
+//! The `Reconciler` core has no I/O; time is an argument. `OwnerLinks` sends its messages to the owners
+//! over TCP, and `LiveReconciler` is the hand-off with student 3's offline client (design log D139):
+//! the claims of a reconnection go out, and their outcomes come back for the offline log.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io;
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
@@ -25,9 +28,14 @@ use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
-use crate::directory::msg::{ClaimMsg, Claimer, Key, RefuseReason, ResourceRef};
+use crate::client::Client;
+use crate::directory::claim::{Refusal, RoundConfig, RoundState};
+use crate::directory::msg::{ClaimMsg, Claimer, ClientId, Key, RefuseReason, ResourceRef};
+use crate::directory::net::DirectClaim;
 use crate::net::{encode, read_frame, write_frame};
-use crate::types::{Frame, RequestId};
+use crate::peer::offline::{ClaimOutcome, LogStore, OfflineClient};
+use crate::types::{ClientOp, Frame, OpResult, RequestId, TaskOutcome, TaskRef};
+use crate::util::now_ms;
 
 /// One claim made while the owner could not be reached, as the local log keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,14 +53,27 @@ pub struct OfflineClaim {
 }
 
 impl OfflineClaim {
-    /// A claim in the contract's form (`peer::msg::OfflineClaim`, D100), as student 3's local log hands
-    /// it over. The contract does not carry yet whether the peer acted on the claim or how long it may
-    /// count on the item (asked of student 1 on 2026-11-28), so the caller gives them, and the request ID
-    /// the claim is made under. A task claim is `None`: tasks go to the log (`ClientOp::ClaimTask`, D134).
-    pub fn from_contract(c: &crate::peer::msg::OfflineClaim, request: RequestId, lease_ms: u64, acted: bool) -> Option<OfflineClaim> {
+    /// A claim in the contract's form (`peer::msg::OfflineClaim`, D100, D138), as student 3's local log
+    /// hands it over. A task claim is `None`: tasks go to the log (`ClientOp::ClaimTask`, D134).
+    pub fn from_contract(c: &crate::peer::msg::OfflineClaim) -> Option<OfflineClaim> {
         match c.target {
-            crate::peer::msg::ClaimTarget::Resource(item) => Some(OfflineClaim { item, request, seen: c.seen, made_ms: c.made_ms, lease_ms, acted }),
+            crate::peer::msg::ClaimTarget::Resource(item) => {
+                Some(OfflineClaim { item, request: c.request, seen: c.seen, made_ms: c.made_ms, lease_ms: c.lease_ms, acted: c.acted })
+            }
             crate::peer::msg::ClaimTarget::Task(_) => None,
+        }
+    }
+
+    /// The claim in the contract's form, for the local log: what `from_contract` reads back.
+    pub fn to_contract(&self, claimer: crate::peer::msg::PeerId) -> crate::peer::msg::OfflineClaim {
+        crate::peer::msg::OfflineClaim {
+            target: crate::peer::msg::ClaimTarget::Resource(self.item),
+            claimer,
+            seen: self.seen,
+            made_ms: self.made_ms,
+            request: self.request,
+            lease_ms: self.lease_ms,
+            acted: self.acted,
         }
     }
 
@@ -195,6 +216,18 @@ impl Reconciler {
             }
         }
         out
+    }
+
+    /// `on_reconnect` with the claims in the contract's form, as student 3's local log keeps them. Only
+    /// this claimer's resource claims are taken: a task claim goes to the log (D134), and a claim by
+    /// another peer is not this claimer's to send.
+    pub fn on_reconnect_contract(&mut self, claims: &[crate::peer::msg::OfflineClaim], now_ms: u64) -> Vec<ClaimMsg> {
+        let me = match self.claimer {
+            Claimer::Client(id) => Some(id),
+            Claimer::Server(_) => None,
+        };
+        let mine = claims.iter().filter(|c| Some(c.claimer) == me).filter_map(OfflineClaim::from_contract).collect();
+        self.on_reconnect(mine, now_ms)
     }
 
     /// Take in an answer from an owner. Returns nothing to send; effects are read with `take_effects`.
@@ -379,6 +412,198 @@ impl OwnerLinks {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// The hand-off with student 3's offline client (design log D139)
+// ---------------------------------------------------------------------------
+
+/// What `LiveReconciler` needs to reach an item's owner: its address, from the row the client saw.
+pub type OwnerAddr = Box<dyn Fn(ClientId) -> Option<String> + Send + Sync>;
+
+/// Student 3's `offline::Reconciler`, for real: the claims of a reconnection go to their owners (a
+/// resource, through the `Reconciler` core and `OwnerLinks`) or to the shared log (a response task,
+/// `ClientOp::ClaimTask`), and each answer comes back as the outcome the offline log records. A claim
+/// with no answer within `wait_ms` gets none: it stays in the log for the next reconnection. Handing
+/// the same claims over again is harmless: each goes under the request it was made with, so an owner
+/// or the log answers it as the same claim.
+pub struct LiveReconciler {
+    me: ClientId,
+    core: Reconciler,
+    links: OwnerLinks,
+    cloud: Client,
+    owner_addr: OwnerAddr,
+    /// How long one hand-over waits for the answers.
+    pub wait_ms: u64,
+    /// Contested task claims, for `task_undone`: the request each was made under.
+    tasks: BTreeMap<TaskRef, RequestId>,
+    /// Effects of claims from earlier hand-overs (a lease that ran out, say), for the application.
+    later: Vec<Effect>,
+}
+
+impl LiveReconciler {
+    pub fn new(me: ClientId, cloud: Client, owner_addr: OwnerAddr, cfg: ReconcileConfig) -> Self {
+        let wait_ms = cfg.retry_ms * u64::from(cfg.tries) + cfg.retry_ms;
+        LiveReconciler { me, core: Reconciler::new(Claimer::Client(me), cfg), links: OwnerLinks::new(), cloud, owner_addr, wait_ms, tasks: BTreeMap::new(), later: Vec::new() }
+    }
+
+    /// The claims as the owners have answered them so far (`believes`, `is_speculative`, `state`).
+    pub fn core(&self) -> &Reconciler {
+        &self.core
+    }
+
+    /// Effects that arrived outside a hand-over.
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        self.later.extend(self.core.take_effects());
+        std::mem::take(&mut self.later)
+    }
+
+    async fn send(&mut self, msgs: Vec<ClaimMsg>) {
+        let addr = &self.owner_addr;
+        self.links.send_all(msgs, |item| addr(item.owner)).await;
+    }
+
+    /// Decide the claims of one reconnection.
+    pub async fn settle(&mut self, claims: Vec<(u64, crate::peer::msg::OfflineClaim)>) -> Vec<(u64, ClaimOutcome)> {
+        use crate::peer::msg::ClaimTarget;
+        let mut out = Vec::new();
+        let mut items: BTreeMap<ResourceRef, u64> = BTreeMap::new();
+        let mut mine = Vec::new();
+        let mut tasks = Vec::new();
+        for (seq, c) in claims.into_iter().filter(|(_, c)| c.claimer == self.me) {
+            match c.target {
+                ClaimTarget::Resource(item) => {
+                    items.insert(item, seq);
+                    mine.extend(OfflineClaim::from_contract(&c));
+                }
+                ClaimTarget::Task(task) => tasks.push((seq, task, c)),
+            }
+        }
+        // Tasks: the shared log answers each, under the request the claim was made with.
+        for (seq, task, c) in tasks {
+            let op = ClientOp::ClaimTask { task, claimer: self.me, acted: c.acted };
+            let Ok(reply) = self.cloud.request(c.request, op).await else { continue };
+            let OpResult::Task { outcome, .. } = reply.result else { continue };
+            let how = match outcome {
+                TaskOutcome::Granted => ClaimOutcome::Held,
+                TaskOutcome::Contested if c.acted => {
+                    self.tasks.insert(task, c.request);
+                    ClaimOutcome::Reconciling
+                }
+                TaskOutcome::Contested | TaskOutcome::Refused | TaskOutcome::NoSuchTask | TaskOutcome::Released => ClaimOutcome::Refused,
+            };
+            out.push((seq, how));
+        }
+        // Resources: their owners answer, through the core's resends.
+        let now = now_ms();
+        let msgs = self.core.on_reconnect(mine, now);
+        self.send(msgs).await;
+        let until = tokio::time::Instant::now() + Duration::from_millis(self.wait_ms);
+        let mut answered: BTreeMap<u64, ClaimOutcome> = BTreeMap::new();
+        loop {
+            for e in self.core.take_effects() {
+                let (item, how) = match e {
+                    Effect::Confirmed(i) => (i, ClaimOutcome::Held),
+                    Effect::Lost(i) => (i, ClaimOutcome::Refused),
+                    Effect::Undo(i) => (i, ClaimOutcome::Reconciling),
+                    Effect::Expired(i) => (i, ClaimOutcome::Expired),
+                };
+                match items.get(&item) {
+                    Some(seq) => {
+                        answered.entry(*seq).or_insert(how);
+                    }
+                    None => self.later.push(e),
+                }
+            }
+            if answered.len() == items.len() || tokio::time::Instant::now() >= until {
+                break;
+            }
+            let step = Duration::from_millis((self.core.cfg.retry_ms / 4).max(5));
+            tokio::select! {
+                Some(m) = self.links.answers.recv() => self.core.on_answer(&m, now_ms()),
+                _ = tokio::time::sleep(step) => {
+                    let again = self.core.tick(now_ms());
+                    self.send(again).await;
+                }
+            }
+        }
+        out.extend(answered);
+        out
+    }
+
+    /// The application undid what it did on a contested resource claim (`ClaimOutcome::Reconciling`):
+    /// `Withdraw` goes to the owner, and is sent again a few times, as the core's `tick` says.
+    pub async fn undone(&mut self, item: ResourceRef) -> bool {
+        let Some(w) = self.core.undone(item, now_ms()) else { return false };
+        self.send(vec![w]).await;
+        while matches!(self.core.state(item), Some(SpecState::Withdrawing { .. })) {
+            tokio::time::sleep(Duration::from_millis(self.core.cfg.retry_ms)).await;
+            let again = self.core.tick(now_ms());
+            self.send(again).await;
+        }
+        true
+    }
+
+    /// The application stopped working on a contested task: `ReleaseTask` goes to the shared log,
+    /// under a request of its own. True once the log has it.
+    pub async fn task_undone(&mut self, task: TaskRef) -> bool {
+        let Some(claim) = self.tasks.get(&task).copied() else { return false };
+        let by = RequestId { client: claim.client, seq: claim.seq.wrapping_add(1 << 32) };
+        let op = ClientOp::ReleaseTask { task, claimer: self.me, claim };
+        let ok = matches!(self.cloud.request(by, op).await.map(|r| r.result), Ok(OpResult::Task { .. }));
+        if ok {
+            self.tasks.remove(&task);
+        }
+        ok
+    }
+}
+
+impl crate::peer::offline::Reconciler for LiveReconciler {
+    fn on_reconnect(&mut self, claims: Vec<(u64, crate::peer::msg::OfflineClaim)>) -> crate::peer::offline::BoxFut<'_, Vec<(u64, ClaimOutcome)>> {
+        Box::pin(self.settle(claims))
+    }
+}
+
+/// What `claim_or_offline` did.
+pub enum Claimed {
+    /// The owner granted it: an ordinary claim, not speculative.
+    Held(Box<DirectClaim>),
+    /// The owner refused it.
+    Refused(Vec<Refusal>),
+    /// The owner could not be reached: the claim is in the offline log, speculative, as action `seq`.
+    Offline { seq: u64 },
+    /// The owner could not be reached, and the log already has an unsettled claim on the item.
+    AlreadyOffline { seq: u64 },
+}
+
+/// `DirectClaim` with the offline fallback (design log D139): claim `item` from its owner at `addr`;
+/// if no answer comes, the claim goes into the client's offline log under the same request, with the
+/// owner's row key the client last saw. If the online claim did reach the owner and only its answer was
+/// lost, the owner already has that request as holder, so the claim sent on reconnect is granted again
+/// rather than contested.
+#[allow(clippy::too_many_arguments)]
+pub async fn claim_or_offline<S: LogStore>(
+    client: &mut OfflineClient<S>,
+    item: ResourceRef,
+    addr: &str,
+    seen: Key,
+    request: RequestId,
+    lease_ms: u64,
+    cfg: RoundConfig,
+) -> io::Result<Claimed> {
+    let c = DirectClaim::run(client.id(), request, 1, &[(item, addr.to_string())], cfg).await;
+    if c.round.state() == RoundState::Held {
+        return Ok(Claimed::Held(Box::new(c)));
+    }
+    let refusals = c.round.refusals();
+    if !refusals.is_empty() {
+        return Ok(Claimed::Refused(refusals));
+    }
+    if let Some(l) = client.claim_on(crate::peer::msg::ClaimTarget::Resource(item)) {
+        return Ok(Claimed::AlreadyOffline { seq: l.seq });
+    }
+    let seq = client.claim(item, seen, request, lease_ms, now_ms())?;
+    Ok(Claimed::Offline { seq })
 }
 
 #[cfg(test)]
@@ -637,11 +862,40 @@ mod tests {
     #[test]
     fn a_contract_claim_converts() {
         use crate::peer::msg::{ClaimTarget, OfflineClaim as Contract};
-        let c = Contract { target: ClaimTarget::Resource(PUMP), claimer: 7, seen: (1, 5), made_ms: 100 };
-        let mine = OfflineClaim::from_contract(&c, req(7), 30_000, true).unwrap();
+        let c = Contract { target: ClaimTarget::Resource(PUMP), claimer: 7, seen: (1, 5), made_ms: 100, request: req(7), lease_ms: 30_000, acted: true };
+        let mine = OfflineClaim::from_contract(&c).unwrap();
         assert_eq!(mine, OfflineClaim { item: PUMP, request: req(7), seen: (1, 5), made_ms: 100, lease_ms: 30_000, acted: true });
-        let task = Contract { target: ClaimTarget::Task(req(5)), claimer: 7, seen: (0, 9), made_ms: 100 };
-        assert!(OfflineClaim::from_contract(&task, req(7), 30_000, true).is_none());
+        assert_eq!(mine.to_contract(7), c, "what the local log writes is what it reads back");
+        let task = Contract { target: ClaimTarget::Task(crate::types::TaskRef { incident: req(5), index: 0 }), ..c.clone() };
+        assert!(OfflineClaim::from_contract(&task).is_none());
+
+        // On reconnect only this peer's resource claims are sent.
+        let other = Contract { claimer: 8, request: req(8), ..c.clone() };
+        let mut p = peer(7);
+        let out = p.on_reconnect_contract(&[task, other, c], 1_000);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(out[0], ClaimMsg::Speculative { request, acted: true, .. } if request == req(7)));
+    }
+
+    /// The request ID is in the local log: after the claimer restarts, its claim is the same claim to the
+    /// owner, which grants it again, rather than a second claimer that acted (a contest with itself).
+    #[test]
+    fn a_claim_sent_again_after_a_restart_is_the_same_claim() {
+        let (mut o, mut t) = owner();
+        let mut p = peer(7);
+        let log = vec![offline(7, o.row().key(), 100, true).to_contract(7)];
+        let out = p.on_reconnect_contract(&log, 1_000);
+        let answer = t.handle(&mut o, &out[0], 1_000).unwrap();
+        assert!(matches!(answer, ClaimMsg::Granted { .. }));
+
+        // The answer is lost and the phone restarts: a new Reconciler, the same local log.
+        let mut again = peer(7);
+        let out = again.on_reconnect_contract(&log, 2_000);
+        let answer = t.handle(&mut o, &out[0], 2_000).unwrap();
+        assert!(matches!(answer, ClaimMsg::Granted { .. }), "the same claim, granted again: {answer:?}");
+        assert!(t.contest(PUMP.item).is_none(), "no contest with itself");
+        again.on_answer(&answer, 2_001);
+        assert_eq!(again.take_effects(), vec![Effect::Confirmed(PUMP)]);
     }
 
     /// The owner does not answer: the claim is sent `tries` times, then waits for the next reconnect.

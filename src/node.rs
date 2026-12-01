@@ -76,6 +76,9 @@ const GC_MS: u64 = 5_000;
 const WAITER_TTL_MS: u64 = 120_000;
 /// Status reads and resource offers: the peer of rank r acts after r times this.
 const RANK_DELAY_MS: u64 = 100;
+/// How long a server holds a task claim for a plan it has not applied yet before proposing it anyway
+/// (design log D139).
+const TASK_WAIT_MS: u64 = 2_000;
 /// How often the directory copy deletes rows whose clients have gone quiet.
 const DIR_EXPIRE_MS: u64 = 250;
 /// Most incidents in one `ChangesSince` answer (design log D142); the client continues from `upto`.
@@ -1529,6 +1532,14 @@ impl Node {
                 }
                 // Another server's copy was applied first, and this node has answered from it.
                 Delayed::Record(_) if !self.waiters.contains_key(&id) => {}
+                // A claim for a task whose plan this copy has not applied yet (a volunteer who saw the
+                // plan before the log recorded it): wait for the plan a little, rather than have the log
+                // answer that there is no such task (design log D139).
+                Delayed::Record(CmdKind::ClaimTask { task, .. })
+                    if !self.task_exists(task) && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>
+                {
+                    self.delayed.push((now + RANK_DELAY_MS, id, op));
+                }
                 Delayed::Record(kind) => {
                     self.submit(kind);
                 }

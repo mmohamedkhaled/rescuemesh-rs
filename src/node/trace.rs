@@ -108,6 +108,11 @@ pub(super) fn about(kind: &CmdKind) -> Option<(RequestId, &'static str)> {
         CmdKind::Reassign { request, .. } => Some((*request, "Reassign")),
         CmdKind::Complete { request, .. } => Some((*request, "Complete")),
         CmdKind::OfferResource { request, .. } => Some((*request, "OfferResource")),
+        // The request that carried the report or the claim (design log D132, D134).
+        CmdKind::MarkReconciling { by, .. } => Some((*by, "MarkReconciling")),
+        CmdKind::ResolveReconciling { by, .. } => Some((*by, "ResolveReconciling")),
+        CmdKind::ClaimTask { party, .. } => Some((party.request, "ClaimTask")),
+        CmdKind::ReleaseTask { by, .. } => Some((*by, "ReleaseTask")),
         _ => None,
     }
 }

@@ -170,6 +170,10 @@ impl From<StateMachineV1> for StateMachine {
     }
 }
 
+/// The state machine as written by `p2-integration` with presumed abort (D150) and before the claim
+/// commands merged: the older layout followed by `aborted`, without the contests and task claims.
+type StateMachineV2 = (StateMachineV1, BTreeMap<RequestId, Aborts>);
+
 fn is_hazard(c: Category) -> bool {
     matches!(c, Category::BlockedRoad | Category::Flooding)
 }
@@ -206,7 +210,10 @@ impl StateMachine {
     pub fn restore(data: &[u8]) -> Self {
         match bincode::deserialize(data) {
             Ok(sm) => sm,
-            Err(_) => bincode::deserialize::<StateMachineV1>(data).expect("snapshot deserializes").into(),
+            Err(_) => match bincode::deserialize::<StateMachineV2>(data) {
+                Ok((v1, aborted)) => StateMachine { aborted, ..v1.into() },
+                Err(_) => bincode::deserialize::<StateMachineV1>(data).expect("snapshot deserializes").into(),
+            },
         }
     }
 
@@ -641,6 +648,10 @@ impl StateMachine {
     /// for a task someone else holds, opens a contest (`Conflict`); one not acted on is refused.
     fn claim_task(&mut self, task: TaskRef, party: Party, acted: bool, ts: u64) -> Outcome {
         if !self.task_exists(task) {
+            // Its claimer is told there is no such task. Remembered, so that another copy of the same
+            // claim, applied once the plan is recorded, is refused too instead of granting a task its
+            // claimer believes does not exist (design log D139).
+            self.task_settled.insert((task, party));
             return Outcome::Rejected;
         }
         if self.task_settled.contains(&(task, party)) {
@@ -1134,6 +1145,37 @@ mod tests {
         assert_eq!(copy.hash(), sm.hash());
     }
 
+    /// A snapshot written with presumed abort (D150) and before the claim commands restores with its
+    /// aborted plans: today's layout without the four empty collections that sit before `aborted`.
+    #[test]
+    fn a_snapshot_from_before_contests_keeps_its_aborted_plans() {
+        let mut sm = machine();
+        offer(&mut sm, 1, ResourceKind::Pump);
+        sm.apply(2, &cmd(100, assign(3, R1)));
+        sm.stats = SmStats { assigned: sm.stats.assigned.clone(), completed: sm.stats.completed.clone(), ..SmStats::default() };
+        sm.aborted.insert(R1, Aborts { plans: [(1, 2), (2, 3)].into_iter().collect(), at_ms: 77 });
+        let now = sm.snapshot();
+        let aborted = bincode::serialize(&sm.aborted).unwrap();
+        let stats_now = bincode::serialize(&sm.stats).unwrap();
+        let stats_old = bincode::serialize(&SmStatsV1 {
+            assigned: sm.stats.assigned.clone(),
+            completed: sm.stats.completed.clone(),
+            reassignments: 0,
+            conflicts: 0,
+            stale_completions: 0,
+            rejected: 0,
+            leases_expired: 0,
+        })
+        .unwrap();
+        // today: [...head, stats, 4 empty collections, aborted]; then: [...head, old stats, aborted]
+        let head = now.len() - aborted.len() - 32 - stats_now.len();
+        assert_eq!(&now[head + stats_now.len()..now.len() - aborted.len()], &[0u8; 32][..], "four empty collections");
+        let old = [&now[..head], &stats_old[..], &aborted[..]].concat();
+        let copy = StateMachine::restore(&old);
+        assert_eq!(copy.aborted, sm.aborted);
+        assert_eq!(copy.hash(), sm.hash());
+    }
+
     #[test]
     fn an_unusable_configuration_is_rejected() {
         let mut sm = machine();
@@ -1172,6 +1214,24 @@ mod tests {
         let plan = Plan { actions: vec![Action::Dispatch, Action::PumpWater], ..Plan::default() };
         assert_eq!(sm.apply(2, &cmd(110, taken(1, 2, &plan, vec![]))), Outcome::Ok);
         sm
+    }
+
+    /// A volunteer claims a task as soon as it sees the plan, before the log has recorded it: the claim is
+    /// refused ("no such task"). Another server's copy of the same claim, applied after the plan, must not
+    /// grant it, or the volunteer would hold a task it was told does not exist (found by the demo, D139).
+    #[test]
+    fn a_claim_before_its_plan_is_never_granted_by_a_later_copy() {
+        let mut sm = machine();
+        let t0 = TaskRef { incident: R1, index: 0 };
+        let a = party(1, 10);
+        let claim = CmdKind::ClaimTask { task: t0, party: a, acted: false };
+        assert_eq!(sm.apply(1, &cmd(90, claim.clone())), Outcome::Rejected, "no plan yet");
+        sm.apply(2, &cmd(100, started(1, 2)));
+        let plan = Plan { actions: vec![Action::Dispatch, Action::PumpWater], ..Plan::default() };
+        assert_eq!(sm.apply(3, &cmd(110, taken(1, 2, &plan, vec![]))), Outcome::Ok);
+        assert_eq!(sm.apply(4, &cmd(120, claim)), Outcome::Stale, "the second copy agrees with the first");
+        assert!(sm.tasks.is_empty(), "nobody holds the task");
+        assert_eq!(sm.apply(5, &cmd(130, CmdKind::ClaimTask { task: t0, party: party(1, 11), acted: false })), Outcome::Ok, "a new claim gets it");
     }
 
     /// A contest names the incidents of its parties: they show `Reconciling` on every replica until it is
