@@ -2143,6 +2143,63 @@ the real network, with the promises tested on it.
   12 s on `SimLinks`.
 - **Student 2:** byte counts include the 4-byte length prefix on TCP, but not on `SimLinks`.
 
+### D103. PeerHost: one address per process for claims and P2P (2026-11-30)
+**Decision.** `peer::host::PeerHost` hosts many simulated peers behind one listener, as `ClientHost`
+hosts many clients. That listener takes claims and P2P alike, because a peer has one address,
+`Row::addr` (D141). The design is in `docs/superpowers/specs/2026-11-30-peerhost-design.md`.
+- **The first frame decides.** `ClientHost::start_with_p2p` gives the host a `P2pAcceptor`, and each
+  connection is sorted by its first frame:
+  - a `Frame::P2p` first frame hands the whole connection to the TCP link (`adopt_after`); one over
+    `MAX_P2P_FRAME` closes it, as the link's own reader would;
+  - anything else is served as a claim, or skipped, exactly as before.
+
+  `start` and `start_persistent` have no acceptor and are unchanged, so none of their roughly 20
+  callers changed.
+- **One call per lifecycle step.** Each call changes the peer's row (`ClientHost`) and its place on
+  the link (`TcpLinks`) together, so the two never disagree:
+  - `add`, and `add` of a peer already hosted, which is a restart, so that both sides start again;
+  - `restart`;
+  - `set_online`, which takes the row's `disconnect`/`reconnect` and the link's new offline;
+  - `stop`;
+  - `leave`.
+
+  A call for a peer the host does not hold does nothing. A process that starts again is back in
+  coverage, so `add` also takes the peer back online on the link.
+- **Offline on the TCP link** (`TcpLinks::set_online`) is out of coverage while the process keeps
+  running, as on `SimLinks`:
+  - envelopes and `Ack`s for the peer are dropped before the protocol (`dropped_offline`);
+  - its own `Deliver`s are not put on the wire, so both directions end in `GaveUp`;
+  - what it received before is still remembered.
+
+  A stopped process is `remove_peer` instead, which forgets.
+- **Driving is unchanged.** `PeerHost` is a `PeerLink`, polled on the wall clock like `TcpLinks`. It
+  does not poll at start: a first poll at another clock's time would hold the link's time there.
+
+**Alternatives.**
+- **A loop inside `PeerHost`, with a mailbox per peer** (approach B). It is easiest for new
+  programs, but it duplicates the workload's `PeerWorld`, costs a channel per peer, and adds a hop
+  to the P2P latency being measured. It can be added on top later.
+- **A second address in each row, for P2P only** (D102). It would change the row format for every
+  role.
+
+**Why.** A peer that owns a resource could not receive P2P at its address. `rm-load` avoided this
+only because its peers own nothing. On the lab PCs, one port per client machine now takes everything.
+- `tests/peer_host.rs` covers each lifecycle step on both halves: the link (envelopes received or
+  not) and the row (claims answered or not, `the_row_follows_the_lifecycle_too`, added after the
+  review, which also shows a stopped peer is not brought back by `set_online`). It also covers both
+  kinds of mail at one address, 200 peers on one connection, garbage and oversized first frames, and
+  a plain thread.
+- `discovery_then_p2p_on_three_real_nodes` is the role's end-to-end test: three nodes, two hosts.
+  Peers find a zone's listeners through the directory, reach each one at its row's address, and claim
+  a pump at the same address. The three directory copies agree.
+- Each rule has a mutation-check entry (`--group p2-peer`).
+
+**Left to the team.**
+- **Student 5:** the hookup in `serve_claims` (their file), for review.
+- **Student 6:** whether `rm-load --peers --p2p tcp` moves to `PeerHost`, which drops its second host
+  and listener. Also, whether offline becomes `set_online` (process running) instead of `remove_peer`
+  (process stopped).
+
 ### D120. Offline clients: the problem, the options, and what was built on (2026-11-27)
 **Problem.** The project text asks for three things about clients that go offline: a peer may keep a
 best-effort pending update for an offline peer, with retention limits and a rule for obsolete updates;

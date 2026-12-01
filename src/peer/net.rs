@@ -16,7 +16,7 @@
 //! Dropping the link stops every task it started and closes every socket: its pending sends end with
 //! no event (promise 6), and its port can be bound again.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -132,6 +132,8 @@ pub struct TcpCounters {
     pub dropped_stale_inbox: u64,
     /// A frame that arrived while the inbox was full: dropped, so that readers never stop reading.
     pub dropped_inbox_full: u64,
+    /// A `Deliver` or `Ack` for an offline peer, or a `Deliver` from one (D103).
+    pub dropped_offline: u64,
     /// An `Ack` whose connection is gone or whose queue is full.
     pub dropped_reply: u64,
     /// Bytes that do not decode as `Frame::P2p`; the connection is closed.
@@ -160,6 +162,7 @@ struct Stats {
     dropped_stale_queue: AtomicU64,
     dropped_stale_inbox: AtomicU64,
     dropped_inbox_full: AtomicU64,
+    dropped_offline: AtomicU64,
     dropped_reply: AtomicU64,
     bad_frames: AtomicU64,
     too_large_frames: AtomicU64,
@@ -191,6 +194,7 @@ impl Stats {
             dropped_stale_queue: g(&self.dropped_stale_queue),
             dropped_stale_inbox: g(&self.dropped_stale_inbox),
             dropped_inbox_full: g(&self.dropped_inbox_full),
+            dropped_offline: g(&self.dropped_offline),
             dropped_reply: g(&self.dropped_reply),
             bad_frames: g(&self.bad_frames),
             too_large_frames: g(&self.too_large_frames),
@@ -240,6 +244,8 @@ pub struct TcpLinks {
     /// Each destination address's queue; its task owns the connection.
     links: HashMap<String, mpsc::Sender<Queued>>,
     addr: Option<String>,
+    /// Peers out of coverage (D103): nothing reaches them and nothing leaves them.
+    offline: BTreeSet<PeerId>,
     ctx: Ctx,
     /// Dropped with the link, which tells every task to stop.
     _stop: watch::Sender<()>,
@@ -275,7 +281,7 @@ impl TcpLinks {
             addr = Some(listener.local_addr()?.to_string());
             ctx.handle.spawn(accept_loop(listener, ctx.clone()));
         }
-        Ok(TcpLinks { core: LinkCore::new(cfg.timers), now: 0, events: Vec::new(), inbox, links: HashMap::new(), addr, ctx, _stop: stop_tx })
+        Ok(TcpLinks { core: LinkCore::new(cfg.timers), now: 0, events: Vec::new(), inbox, links: HashMap::new(), addr, offline: BTreeSet::new(), ctx, _stop: stop_tx })
     }
 
     /// The address bound, e.g. `127.0.0.1:41234`.
@@ -303,6 +309,20 @@ impl TcpLinks {
     pub fn remove_peer(&mut self, peer: PeerId) {
         self.core.stop_serving(peer);
         drop_events_of(&mut self.events, peer);
+        self.offline.remove(&peer);
+    }
+
+    /// `peer` is out of coverage (`false`) while its process keeps running, or back (`true`), as
+    /// `SimLinks::set_online` (D103). While offline, a `Deliver` or `Ack` for it is dropped before the
+    /// protocol sees it, so its senders get no `Ack` and give up, and its own `Deliver`s are not put on
+    /// the wire, so its sends end in `GaveUp`. What it received before is still remembered. A restart
+    /// leaves it offline; `remove_peer` clears it.
+    pub fn set_online(&mut self, peer: PeerId, online: bool) {
+        if online {
+            self.offline.remove(&peer);
+        } else {
+            self.offline.insert(peer);
+        }
     }
 
     /// The next time a poll has work: now if events or arrivals wait, else the protocol's next resend
@@ -327,6 +347,10 @@ impl TcpLinks {
     /// Puts each `Deliver` on its address's queue, opening a connection to a new address.
     fn transmit(&mut self, outs: Vec<Outgoing>) {
         for o in outs {
+            if self.offline.contains(&o.env.from) {
+                add(&self.ctx.stats.dropped_offline, 1);
+                continue;
+            }
             let key = (o.env.from, o.env.to, o.env.id);
             let bytes = encode(&Frame::P2p(P2pFrame::Deliver(o.env)));
             self.offer(o.addr, Queued { bytes, key: Some(key), at: Instant::now() });
@@ -376,6 +400,14 @@ impl PeerLink for TcpLinks {
             // the receiver would no longer remember.
             if item.at.elapsed() > inbox_age {
                 add(&self.ctx.stats.dropped_stale_inbox, 1);
+                continue;
+            }
+            let to = match &item.frame {
+                P2pFrame::Deliver(env) => env.to,
+                P2pFrame::Ack { to, .. } => *to,
+            };
+            if self.offline.contains(&to) {
+                add(&self.ctx.stats.dropped_offline, 1);
                 continue;
             }
             let arrival = self.core.on_frame(item.frame, now);

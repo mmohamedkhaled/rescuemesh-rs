@@ -239,6 +239,22 @@ P2_PEER = [
     # Review fixes (D102): an Ack clears its entries from the unacked list, and a reader never waits
     # for room in the inbox (the version found in review, which let a copy be Received twice).
     ("src/peer/net.rs", "list.drain(..=pos);", "let _ = pos;", "a_healthy_connection_is_never_taken_for_stalled", ["--test", "peer_tcp"]),
+    # PeerHost and the shared door (D103): the first frame decides, offline on the link, and a lifecycle
+    # call changes both the row and the link.
+    ("src/directory/net.rs", "Ok(Frame::P2p(frame)) if std::mem::take(&mut first) && p2p.is_some() => {", "Ok(Frame::P2p(frame)) if std::mem::take(&mut first) && false => {", "one_address_takes_claims_and_p2p", ["--test", "peer_host"]),
+    ("src/directory/net.rs", "if bytes.len() <= MAX_P2P_FRAME {", "if true {", "an_oversized_first_p2p_frame_is_refused", ["--test", "peer_host"]),
+    ("src/peer/net.rs", "if self.offline.contains(&to) {", "if false {", "the_link_offline_matches_simlinks", ["--test", "peer_tcp"]),
+    ("src/peer/net.rs", "if self.offline.contains(&o.env.from) {", "if false {", "the_link_offline_matches_simlinks", ["--test", "peer_tcp"]),
+    ("src/peer/host.rs", "            self.links.restart(id);", "            self.links.add_peer(id);", "adding_a_hosted_peer_again_is_a_restart", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "        self.links.set_online(id, true);\n        id", "        id", "a_peer_restarted_while_offline_is_back_online", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "self.host().stop(id);\n            self.links.remove_peer(id);", "self.host().stop(id);", "a_peer_that_leaves_or_stops_is_no_longer_served", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "self.host().leave(id);\n            self.links.remove_peer(id);", "self.host().leave(id);", "a_peer_that_leaves_or_stops_is_no_longer_served", ["--test", "peer_host"]),
+    # The row's half of the lifecycle (review of D103): disconnect, reconnect, stop, and a stopped peer
+    # not brought back by set_online.
+    ("src/peer/host.rs", "            self.host().disconnect(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "            self.host().reconnect(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "            self.host().stop(id);\n", "", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
+    ("src/peer/host.rs", "if !self.hosted.contains(&id) || self.offline.contains(&id) != online {", "if self.offline.contains(&id) != online {", "the_row_follows_the_lifecycle_too", ["--test", "peer_host"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER

@@ -29,6 +29,8 @@ use super::msg::*;
 use super::owner::Owner;
 use crate::client::Client;
 use crate::net::{encode, read_frame, write_frame, MsgClass, NetStats};
+use crate::peer::msg::MAX_P2P_FRAME;
+use crate::peer::net::P2pAcceptor;
 use crate::types::{ClientOp, ContestReport, Frame, RequestId};
 use crate::util::{now_ms, Clock};
 
@@ -323,7 +325,13 @@ impl ClientHost {
     /// This constructor is ephemeral for simulations. Use `start_persistent`
     /// when stable resource IDs must survive an owner-process restart.
     pub async fn start(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig) -> io::Result<ClientHost> {
-        Self::start_internal(listen, advertise, servers, cfg, None).await
+        Self::start_internal(listen, advertise, servers, cfg, None, None).await
+    }
+
+    /// Like `start`, and a connection whose first frame is P2P goes to the TCP peer link, whole
+    /// (design log D103): one address takes claims and direct messages, as `Row::addr` says (D141).
+    pub async fn start_with_p2p(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig, p2p: P2pAcceptor) -> io::Result<ClientHost> {
+        Self::start_internal(listen, advertise, servers, cfg, None, Some(p2p)).await
     }
 
     /// Persist grants before replying and preserve holders across owner restart.
@@ -333,10 +341,10 @@ impl ClientHost {
     /// all future grants. Consumers must still respect lease expiry; this is not
     /// a fencing token enforced by an external physical actuator.
     pub async fn start_persistent(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig, state_dir: &Path) -> io::Result<ClientHost> {
-        Self::start_internal(listen, advertise, servers, cfg, Some(DurableStore::open(state_dir)?)).await
+        Self::start_internal(listen, advertise, servers, cfg, Some(DurableStore::open(state_dir)?), None).await
     }
 
-    async fn start_internal(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig, store: Option<DurableStore>) -> io::Result<ClientHost> {
+    async fn start_internal(listen: &str, advertise: Option<&str>, servers: Client, cfg: HostConfig, store: Option<DurableStore>, p2p: Option<P2pAcceptor>) -> io::Result<ClientHost> {
         let listener = TcpListener::bind(listen).await?;
         let addr = advertise.map_or(listener.local_addr()?.to_string(), |a| a.to_string());
         if addr.len() > MAX_ADDR {
@@ -370,7 +378,7 @@ impl ClientHost {
                             continue;
                         };
                         let _ = stream.set_nodelay(true);
-                        sessions.spawn(serve_claims(stream, st.clone(), srv.clone()));
+                        sessions.spawn(serve_claims(stream, st.clone(), srv.clone(), p2p.clone()));
                     }
                     _ = sessions.join_next(), if !sessions.is_empty() => {}
                 }
@@ -683,11 +691,27 @@ fn send_reports(state: &Arc<Mutex<HostState>>, servers: &Client) {
 }
 
 /// One connection from a claimer: each claim gets its answer on the same connection.
-async fn serve_claims(stream: TcpStream, state: Arc<Mutex<HostState>>, servers: Client) {
+async fn serve_claims(stream: TcpStream, state: Arc<Mutex<HostState>>, servers: Client, p2p: Option<P2pAcceptor>) {
     let (mut rd, wr) = stream.into_split();
     let mut w = BufWriter::new(wr);
+    let mut first = true;
     while let Ok(bytes) = read_frame(&mut rd).await {
-        let Ok(Frame::Claim(msg)) = bincode::deserialize::<Frame>(&bytes) else { continue };
+        let msg = match bincode::deserialize::<Frame>(&bytes) {
+            // The first frame decides (D103): a peer's P2P connection goes to the peer link, whole, if
+            // this host has one; a frame over the link's own limit closes the connection instead.
+            Ok(Frame::P2p(frame)) if std::mem::take(&mut first) && p2p.is_some() => {
+                if bytes.len() <= MAX_P2P_FRAME {
+                    p2p.unwrap().adopt_after(rd, w.into_inner(), frame);
+                }
+                return;
+            }
+            Ok(Frame::Claim(msg)) => msg,
+            _ => {
+                first = false;
+                continue;
+            }
+        };
+        first = false;
         let (answer, update) = state.lock().unwrap().handle(&msg);
         // The owner's row changed (a grant, takeover or release): the servers hear it now, not at
         // the next heartbeat.
