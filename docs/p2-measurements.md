@@ -295,6 +295,13 @@ addendum). Three runs of the Phase 2 experiment on each side, all OK against the
 
 Numbers and the reasons: `docs/p2-measurements/peerhost-check/README.md`.
 
+## The workload's held updates in role 3's pending store (2026-12-01)
+
+Also one change, checked before and after (D159, addendum): the sender of what the link gave up on
+keeps it in role 3's `PendingStore`, and hands it over with its `collect` and `ack`. Three runs on each
+side, all OK. Every summary is delivered on both sides, at the same P2P times, and nothing is left held.
+Numbers: `docs/p2-measurements/pending-store-check/README.md`.
+
 ## What is still to do
 
 - **The lab PCs.** Run `tools/p2_campaign.sh` with `NODES` and `CLAIMS_ADVERTISE` set. Separate
@@ -302,6 +309,6 @@ Numbers and the reasons: `docs/p2-measurements/peerhost-check/README.md`.
 - **The real P2P link across machines.** Campaign 3 measured it on one machine. On the lab PCs, set
   `P2P_LISTEN` and `P2P_ADVERTISE` on each machine. Since 2026-12-01 the peers live in role 1's
   `PeerHost`, so that one port per machine takes their claims and P2P.
-- **The stand-ins.** Role 2's dissemination replaced the one-hop stand-in on 2026-12-01 (D113), after
-  the three campaigns above, which measured the stand-in. The pending store's stand-in is still to be
-  replaced by role 3's.
+- **The stand-ins** are gone since 2026-12-01: role 2's dissemination (D113) and role 3's pending store
+  (D159) replaced them, after the three campaigns above, which measured the stand-ins. A campaign on
+  the lab PCs measures the real parts (`scripts/lab-all.sh`).

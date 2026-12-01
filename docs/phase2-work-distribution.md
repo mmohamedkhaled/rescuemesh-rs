@@ -294,7 +294,9 @@ There is a 30-minute walkthrough every Monday and Thursday.
   - no clock, randomness or floats in the state machine;
   - nothing revealed before it is on disk;
   - every replicated command is conditional.
-- **Tests on both sides.** Run `cargo test --release` on Windows and on Linux before merging.
+- **Tests on both sides.** Run `cargo test --release` on Windows and on Linux before merging. One
+  command each: `scripts/test-all.sh` on Linux (by level, `--list` for the steps),
+  `scripts\test-all.ps1` on Windows, and `scripts/lab-all.sh` for the lab PCs from a laptop.
 - **No names in tracked files.** No names or student IDs go in tracked files; names go only in the
   report.
 - **Honest contribution sections.** Each contribution section states what that student actually

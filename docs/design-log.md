@@ -3748,5 +3748,34 @@ suite passes after each merge (340 unit tests and 12 end-to-end suites at the en
   through the store (210-243 a run, against 1,026-1,658), and each takes at least the link's 6 s
   give-up, against 3 s before. Frames dropped at an offline peer are now counted (`offline`, about
   40,000 a run).
-- **Still open:** the workload's own held-update store in place of student 3's `peer::pending`
-  (`docs/p2-integration-notes.md`).
+- **The workload's held updates in student 3's store** (`peer::pending`, D121), in place of the
+  workload's own (D152).
+  - **Who holds.** Each sending peer has a `PendingStore` of its own, as the design says: the peer that
+    could not reach another keeps the update. The old store was one map for the whole world, per
+    receiver. The store's limits are student 3's (`Retention::default()`); its key is
+    `(incident, kind)`, and its version is a summary's `changed_at` (with a plan above without one at
+    the same `changed_at`) or an acknowledgement's version. The TTL is the incident's; an
+    acknowledgement has none, so the age limit drops it.
+  - **A hand-over is the store's two steps.** `collect` gives what is held for the receiver, and each
+    envelope is sent again. `ack` removes them only once the link delivered every one of that
+    hand-over. If one gives up, they all stay held and go again on the next try. A pair with a
+    hand-over under way waits for it, a holder that stops ends its hand-overs, and a hand-over is tried
+    when the receiver or the holder comes back and every `retry_held_ms`.
+  - **Tests.** The four store tests now run on it, and `a_hand_over_that_fails_keeps_its_updates_held`
+    is new. Two mutation entries changed (the version rule; acknowledging a failed hand-over), and the
+    five store-related entries are caught.
+  - **Checked before and after** (`docs/p2-measurements/pending-store-check/`): the Phase 2 experiment
+    over TCP, 3 runs on each side, all OK. Every summary is delivered on both sides, at the same P2P
+    times, and nothing is left held. Updates counted as obsolete went from 1-11 a run to 0: the old
+    store's one slot per receiver made two listeners' acknowledgements to one reporter collide.
+- **One command for every test.**
+  - `scripts/test-all.sh` runs by level: `quick` (the suite), `ci` (all of GitHub CI), `phase2`
+    (Windows type-check, the sweep, the examples, the demo, the bench, a short campaign, the offline
+    measurement), `full` (every Phase 2 mutation group) and `everything` (the Phase 1 mutation check,
+    the full campaign). It prints a summary with PASS, FAIL or SKIP per step.
+  - `scripts/test-all.ps1` runs the same suite on Windows.
+  - `scripts/lab-all.sh` runs from a laptop on the six lab PCs: deploy, the cloud, student 2's T1-T7,
+    student 1's bench across two PCs, student 3's offline measurement, the campaign, the fetch, and
+    the results sheet filled in from the runs' summaries (`tools/lab_sheet.py`).
+  - The `phase2` steps all passed on this machine before the change above. `lab-all.sh` was checked
+    with `--dry-run` only: the lab PCs were not reachable from here.

@@ -4,6 +4,10 @@ Each rule has a test that fails when the rule is broken. The mutation check prov
 rule on purpose and runs the test (`python tools/mutation_check.py --group p2-integration`, design log
 D157). Run every test with `cargo test --release`, on Linux and on Windows.
 
+**All of it in one command:** `scripts/test-all.sh` (Linux; by level, from `quick` to `everything`,
+`--list` for the steps), `scripts\test-all.ps1` (Windows) and `scripts/lab-all.sh` (the six lab PCs,
+from a laptop). Each prints PASS, FAIL or SKIP per step and exits 1 if one failed.
+
 ## Unit tests (no I/O, virtual time)
 
 | Rule | Where | Test |
@@ -32,7 +36,8 @@ D157). Run every test with `cargo test --release`, on Linux and on Windows.
 | Expired incidents are dropped and not taken back | `peer::state` | `expired_incidents_are_dropped_and_not_taken_back` |
 | Speculative reports that disagree converge; an unconfirmed incident whose plan was refused is open | `peer::state` | `speculative_reports_that_disagree_still_converge` |
 | Every zone converges under loss and offline periods (randomized, 30 seeds) | `peer::workload` | `every_zone_converges_under_loss_and_offline_periods` |
-| The store holds for an offline peer, keeps the newest (in either order), delivers on return | `peer::workload` | `an_offline_listener_gets_the_held_summary_when_it_returns`, `a_newer_version_held_for_a_receiver_makes_the_older_obsolete`, `the_store_keeps_the_newest_held_envelope_in_either_order` |
+| The sender holds for an offline peer in role 3's store, keeps the newest (in either order), delivers on return | `peer::workload` | `an_offline_listener_gets_the_held_summary_when_it_returns`, `a_newer_version_held_for_a_receiver_makes_the_older_obsolete`, `the_store_keeps_the_newest_held_envelope_in_either_order` |
+| A hand-over leaves the store only once every envelope of it was delivered; a failed one stays held for the next try | `peer::workload` | `a_hand_over_that_fails_keeps_its_updates_held` |
 
 ## End to end (three real nodes on loopback, `tests/direct.rs`)
 

@@ -1,5 +1,11 @@
 # Lab test plan: zone dissemination (student 2) on the six PCs
 
+> **Note from role 6 (integration), 2026-12-01.** `p2-gossip` is merged into `p2-integration`, so test
+> that branch: it has every role's work. `scripts/lab-all.sh` runs T1 to T7 below from the laptop in one
+> command, together with the other roles' lab steps, and fills in the results sheet of section 4 from
+> the runs' `summary.json` files (`tools/lab_sheet.py`). The steps below stay the reference for what each
+> test checks.
+
 This plan tests the zone dissemination of student 2 (design log D110-D115) on the six lab PCs: three cloud
 PCs and three client PCs. It covers the build to test, the setup, seven tests in order, and what to send back.
 Plan for about two hours. Every test says what to run, what to look for, and what counts as a pass.

@@ -101,7 +101,8 @@ read brought).
   resends. From D159 the campaign runs P2P over the TCP link by default (`P2P=tcp`).
 - **Dissemination was a stand-in in the first three campaigns** (D152): one hop, no forwarding, so
   zone agreement was low by design when the fanout was smaller than a zone. Since 2026-12-01 the
-  workload tells a zone with role 2's split list (`--gossip`, D113). The pending store is still a
-  stand-in: a simple store of its own.
+  workload tells a zone with role 2's split list (`--gossip`, D113), and the sender of what the link
+  gave up on keeps it in role 3's pending store (`peer::pending`, D159); before, that store was a
+  simple one of the workload's own.
 - **One machine.** Locally, the three nodes, the users and the peers share one host. Check the load
   average in `log.txt` before reading anything into small differences.

@@ -13,18 +13,23 @@
 //!   `Query::Listening`): split list by default, random push for the comparison (`WorldConfig::mode`).
 //!   Each receiver takes the summary in as `Source::Peer`, forwards its part and acknowledges to the
 //!   reporter with a `Body::IncidentAck`.
-//! - **Offline and back** (`set_online`): what the link gave up on is held for its receiver, and sent
-//!   again when it is back, then taken in as `Source::Held`.
+//! - **Offline and back** (`set_online`): what the link gave up on is held by its sender for its
+//!   receiver, and handed over when both are online, then taken in as `Source::Held`.
 //!
-//! **Stand-in.** One part belongs to another role; this module has the simplest version of it:
-//! - *the pending store* (student 3, `peer::pending`): per receiver, the newest envelope per incident
-//!   and kind, at most `max_held`, the oldest dropped first; sent again when the receiver comes back,
-//!   and every `retry_held_ms` while it is online.
+//! **The held updates** are student 3's store (`peer::pending`, D121; here since 2026-12-01, D159).
+//! Each sending peer has a `PendingStore` of its own, as a peer that could not reach another keeps
+//! the update itself, under the store's limits (`WorldConfig::retention`). A hand-over is the store's
+//! two steps: `collect` gives what is held for the receiver, and it is sent again; `ack` removes it
+//! only once the link delivered every envelope of that hand-over. If one gives up, all stay held for
+//! the next try. A hand-over is tried when the receiver or the holder comes back, and every
+//! `retry_held_ms` while both are online.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::gossip::{GossipConfig, GossipCore, GossipStats, Mode};
+use super::link::deliver_len;
 use super::msg::{Body, Envelope, IncidentAck, Member, MsgId, MsgIds, PeerId};
+use super::pending::{Held, PendingStore, Retention};
 use super::state::{Applied, IncidentView, Source};
 use super::{LinkEvent, Outgoing, PeerLink};
 use crate::types::{IncidentChange, NodeId, RequestId, ZoneId};
@@ -40,8 +45,8 @@ pub struct WorldConfig {
     pub ack_timeout_ms: u64,
     /// Dissemination: split list (the design) or random push (the comparison).
     pub mode: Mode,
-    /// Most envelopes held for one receiver.
-    pub max_held: usize,
+    /// What one peer holds for the others it could not reach: student 3's limits (D121).
+    pub retention: Retention,
     /// How often held envelopes for an online receiver are tried again.
     pub retry_held_ms: u64,
 }
@@ -63,7 +68,7 @@ impl WorldConfig {
 impl Default for WorldConfig {
     fn default() -> Self {
         let g = GossipConfig::default();
-        WorldConfig { fanout: 8, hop_limit: g.hop_limit, ack_timeout_ms: g.ack_timeout_ms, mode: g.mode, max_held: 256, retry_held_ms: 2_000 }
+        WorldConfig { fanout: 8, hop_limit: g.hop_limit, ack_timeout_ms: g.ack_timeout_ms, mode: g.mode, retention: Retention::default(), retry_held_ms: 2_000 }
     }
 }
 
@@ -81,13 +86,15 @@ pub struct WorldStats {
     pub acks_received: u64,
     pub delivered: u64,
     pub gave_up: u64,
-    /// Envelopes held for a receiver, replaced by a newer one (obsolete), dropped over `max_held`,
-    /// sent again, and received from the store.
+    /// Envelopes a holder kept; refused or replaced because the same or a newer version was held
+    /// (obsolete); dropped by the store's limits, age or TTL; sent again; received from the store;
+    /// and removed from the store after a hand-over the link delivered in full (`held_acked`).
     pub held: u64,
     pub held_obsolete: u64,
     pub held_dropped: u64,
     pub held_resent: u64,
     pub held_received: u64,
+    pub held_acked: u64,
     /// Sends a stopped peer had not seen end, moved to the store (`stop_peer`).
     pub stopped_sends: u64,
 }
@@ -120,22 +127,56 @@ fn as_held(env: Envelope) -> Envelope {
 }
 
 /// The kind of a held envelope: one summary and one acknowledgement per incident.
-fn held_key(env: &Envelope) -> Option<(RequestId, u8)> {
+fn held_key(env: &Envelope) -> (RequestId, u8) {
     match &env.body {
-        Body::Summary(_) | Body::Disseminate(_) => summary_of(&env.body).map(|c| (c.incident.id, 0)),
-        Body::IncidentAck(a) => Some((a.incident, 1)),
+        Body::IncidentAck(a) => (a.incident, 1),
+        b => (summary_of(b).map_or(RequestId { client: 0, seq: 0 }, |c| c.incident.id), 0),
     }
 }
 
-/// Whether `new` makes `old` obsolete.
-fn newer_or_same(new: &Envelope, old: &Envelope) -> bool {
-    match (&new.body, &old.body) {
-        (Body::IncidentAck(n), Body::IncidentAck(o)) => n.version >= o.version,
-        (n, o) => match (summary_of(n), summary_of(o)) {
-            (Some(n), Some(o)) => n.changed_at >= o.changed_at,
-            _ => true,
-        },
+/// An envelope held for its receiver in student 3's store (`peer::pending::Held`).
+#[derive(Clone, Debug)]
+struct HeldEnv(Envelope);
+
+impl Held for HeldEnv {
+    type Key = (RequestId, u8);
+    fn key(&self) -> (RequestId, u8) {
+        held_key(&self.0)
     }
+    /// A summary's `changed_at`, an acknowledgement's version. Of two summaries with the same
+    /// `changed_at`, the one with a plan is the newer.
+    fn version(&self) -> u64 {
+        match &self.0.body {
+            Body::IncidentAck(a) => a.version << 1,
+            b => summary_of(b).map_or(0, |c| (c.changed_at << 1) | c.outcome.is_some() as u64),
+        }
+    }
+    /// A summary is obsolete once its incident expires. An acknowledgement has no expiry of its own:
+    /// the store's age limit drops it.
+    fn expires_ms(&self) -> u64 {
+        summary_of(&self.0.body).map_or(u64::MAX, |c| c.incident.spec.created_ms.saturating_add(c.incident.spec.ttl_ms))
+    }
+    fn size(&self) -> usize {
+        deliver_len(&self.0)
+    }
+    /// A summary keeps its incident's severity; an acknowledgement matters less than any summary, as
+    /// in student 3's `PeerUpdate`.
+    fn priority(&self) -> u8 {
+        summary_of(&self.0.body).map_or(0, |c| c.incident.spec.severity)
+    }
+}
+
+/// Each holder's store has one epoch: a holder that stops keeps its store (`stop_peer`).
+const HELD_EPOCH: u64 = 1;
+
+/// A hand-over under way from a holder to a receiver.
+struct Handover {
+    /// The highest sequence number it collected: what `ack` removes.
+    upto: u64,
+    /// Its envelopes not yet ended.
+    waiting: BTreeSet<MsgId>,
+    /// One of them gave up.
+    failed: bool,
 }
 
 pub struct PeerWorld<L: PeerLink> {
@@ -143,10 +184,14 @@ pub struct PeerWorld<L: PeerLink> {
     cfg: WorldConfig,
     peers: BTreeMap<PeerId, Peer>,
     listeners: BTreeMap<ZoneId, Vec<(PeerId, String)>>,
-    /// Per receiver, by `(incident, kind)`.
-    held: BTreeMap<PeerId, BTreeMap<(RequestId, u8), Envelope>>,
+    /// What each peer holds for the others, by holder (student 3's store).
+    held: BTreeMap<PeerId, PendingStore<HeldEnv>>,
+    /// Hand-overs under way, by `(holder, receiver)`.
+    handing: BTreeMap<(PeerId, PeerId), Handover>,
     /// Held envelopes sent again and not yet received, by `(receiver, id)`.
     held_out: BTreeSet<(PeerId, MsgId)>,
+    /// The latest time the world was given (`poll`, `cloud`, `report`): the stores' clock.
+    now: u64,
     /// Every send not yet ended (`Delivered` or `GaveUp`), by `(from, to, id)`: a peer that stops
     /// (`stop_peer`) hands its own to the store, since its link drops them with no event (promise 6).
     outstanding: BTreeMap<(PeerId, PeerId, MsgId), Envelope>,
@@ -169,7 +214,9 @@ impl<L: PeerLink> PeerWorld<L> {
             peers: BTreeMap::new(),
             listeners: BTreeMap::new(),
             held: BTreeMap::new(),
+            handing: BTreeMap::new(),
             held_out: BTreeSet::new(),
+            now: 0,
             outstanding: BTreeMap::new(),
             next_held_retry: 0,
             stats: WorldStats::default(),
@@ -231,6 +278,8 @@ impl<L: PeerLink> PeerWorld<L> {
     /// client's local log keeps what it had not delivered, and sent again once it is back. Call it
     /// before the link forgets the peer; then `set_online(id, false)`.
     pub fn stop_peer(&mut self, id: PeerId) {
+        // Its hand-overs end with no event: what they sent is still in its store.
+        self.handing.retain(|(holder, _), _| *holder != id);
         let mine: Vec<(PeerId, PeerId, MsgId)> =
             self.outstanding.range((id, 0, MsgId { origin: 0, incarnation: 0, seq: 0 })..).take_while(|(k, _)| k.0 == id).map(|(k, _)| *k).collect();
         for k in mine {
@@ -280,6 +329,7 @@ impl<L: PeerLink> PeerWorld<L> {
     }
 
     fn take_in(&mut self, peer: PeerId, change: &IncidentChange, source: Source, now: u64) -> Applied {
+        self.now = self.now.max(now);
         let Some(p) = self.peers.get_mut(&peer) else { return Applied::Duplicate };
         let applied = p.view.apply(change, source, now);
         // Only the reporter starts a dissemination, and only for news of its own incident from its own
@@ -344,43 +394,57 @@ impl<L: PeerLink> PeerWorld<L> {
         self.link.send(Outgoing { addr: addr.to_string(), env });
     }
 
-    /// Hold an envelope the link gave up on, for its receiver.
+    /// Hold an envelope the link gave up on: its sender keeps it for its receiver.
     fn hold(&mut self, env: Envelope) {
-        let Some(key) = held_key(&env) else { return };
-        if !self.peers.contains_key(&env.to) {
+        if !self.peers.contains_key(&env.to) || !self.peers.contains_key(&env.from) {
             return;
         }
-        let store = self.held.entry(env.to).or_default();
-        if let Some(old) = store.get(&key) {
-            if !newer_or_same(&env, old) {
-                self.stats.held_obsolete += 1;
-                return;
+        let (holder, to, now, retention) = (env.from, env.to, self.now, self.cfg.retention);
+        self.held.entry(holder).or_insert_with(|| PendingStore::new(retention, HELD_EPOCH)).offer(to, HeldEnv(env), now);
+    }
+
+    /// Hand over what is held: for a peer that came back, as holder or as receiver, or (`None`) between
+    /// every two online peers. A pair with a hand-over under way waits for it to end.
+    fn resend_held(&mut self, only: Option<PeerId>) {
+        let now = self.now;
+        let holders: Vec<PeerId> = self.held.keys().copied().filter(|h| self.is_online(*h)).collect();
+        for holder in holders {
+            let receivers: Vec<PeerId> = self.held[&holder]
+                .peers()
+                .into_iter()
+                .filter(|to| only.map_or(true, |o| o == holder || o == *to) && self.is_online(*to) && !self.handing.contains_key(&(holder, *to)))
+                .collect();
+            for to in receivers {
+                let Some(addr) = self.peers.get(&to).map(|p| p.addr.clone()) else { continue };
+                let batch = self.held.get_mut(&holder).expect("a holder").collect(to, now);
+                let Some(upto) = batch.last().map(|(seq, _)| *seq) else { continue };
+                let mut waiting = BTreeSet::new();
+                for (_, HeldEnv(env)) in batch {
+                    self.stats.held_resent += 1;
+                    waiting.insert(env.id);
+                    self.held_out.insert((to, env.id));
+                    self.outstanding.insert((env.from, env.to, env.id), env.clone());
+                    self.link.send(Outgoing { addr: addr.clone(), env });
+                }
+                self.handing.insert((holder, to), Handover { upto, waiting, failed: false });
             }
-            self.stats.held_obsolete += 1;
-        }
-        store.insert(key, env);
-        self.stats.held += 1;
-        while store.len() > self.cfg.max_held {
-            let oldest = store.iter().min_by_key(|(_, e)| (e.created_ms, e.id)).map(|(k, _)| *k).expect("not empty");
-            store.remove(&oldest);
-            self.stats.held_dropped += 1;
         }
     }
 
-    /// Send held envelopes again: to one receiver that came back, or (`None`) to every online one.
-    fn resend_held(&mut self, only: Option<PeerId>) {
-        let receivers: Vec<PeerId> = match only {
-            Some(id) => vec![id],
-            None => self.held.keys().copied().filter(|id| self.is_online(*id)).collect(),
-        };
-        for to in receivers {
-            let Some(store) = self.held.remove(&to) else { continue };
-            let Some(addr) = self.peers.get(&to).map(|p| p.addr.clone()) else { continue };
-            for (_, env) in store {
-                self.stats.held_resent += 1;
-                self.held_out.insert((to, env.id));
-                self.outstanding.insert((env.from, env.to, env.id), env.clone());
-                self.link.send(Outgoing { addr: addr.clone(), env });
+    /// One envelope of a hand-over ended. Once all have, the store removes them if every one was
+    /// delivered; otherwise they stay held for the next try.
+    fn handed(&mut self, holder: PeerId, to: PeerId, id: MsgId, delivered: bool) {
+        let Some(h) = self.handing.get_mut(&(holder, to)) else { return };
+        if !h.waiting.remove(&id) {
+            return;
+        }
+        h.failed |= !delivered;
+        if h.waiting.is_empty() {
+            let h = self.handing.remove(&(holder, to)).expect("under way");
+            if !h.failed {
+                if let Some(store) = self.held.get_mut(&holder) {
+                    self.stats.held_acked += store.ack(to, HELD_EPOCH, h.upto) as u64;
+                }
             }
         }
     }
@@ -388,17 +452,23 @@ impl<L: PeerLink> PeerWorld<L> {
     /// Advance to `now`: take in what arrived, hold what the link gave up on, and try held envelopes
     /// again now and then.
     pub fn poll(&mut self, now: u64) {
+        self.now = self.now.max(now);
         for ev in self.link.poll(now) {
             match ev {
                 LinkEvent::Received(env) => self.on_received(env, now),
                 LinkEvent::Delivered { from, to, id } => {
                     self.stats.delivered += 1;
                     self.outstanding.remove(&(from, to, id));
+                    self.handed(from, to, id, true);
                 }
                 LinkEvent::GaveUp(env) => {
                     self.outstanding.remove(&(env.from, env.to, env.id));
                     self.stats.gave_up += 1;
-                    self.held_out.remove(&(env.to, env.id));
+                    if self.held_out.remove(&(env.to, env.id)) {
+                        // Sent from the store, and still held there.
+                        self.handed(env.from, env.to, env.id, false);
+                        continue;
+                    }
                     // Dissemination first: the failed member's job goes to the next member of its
                     // part, and its own copy comes back as a plain summary to hold.
                     let (out, hold) = match self.peers.get_mut(&env.from) {
@@ -503,6 +573,9 @@ impl<L: PeerLink> PeerWorld<L> {
         for p in self.peers.values_mut() {
             p.view.expire(now);
         }
+        for store in self.held.values_mut() {
+            store.expire(now);
+        }
         self.targets.retain(|_, (expires, _)| *expires > now);
     }
 
@@ -524,8 +597,15 @@ impl<L: PeerLink> PeerWorld<L> {
         (got, sent)
     }
 
+    /// The world's counters, with the stores' (summed over the holders).
     pub fn stats(&self) -> WorldStats {
-        self.stats
+        let mut s = self.stats;
+        for st in self.held.values().map(|h| h.stats()) {
+            s.held += st.held;
+            s.held_obsolete += st.superseded + st.duplicates + st.stale;
+            s.held_dropped += st.evicted + st.aged + st.ttl_ended + st.refused_obsolete + st.refused_too_big;
+        }
+        s
     }
 
     /// Summary delivery times since the last call, in ms: straight from the sender, and from the store.
@@ -535,7 +615,7 @@ impl<L: PeerLink> PeerWorld<L> {
 
     /// Envelopes held now.
     pub fn held_now(&self) -> usize {
-        self.held.values().map(|s| s.len()).sum()
+        self.held.values().map(|s| s.stats().items_now as usize).sum()
     }
 
     /// How far the zones agree: over every incident and every online peer of the incident's zone that
@@ -707,10 +787,42 @@ mod tests {
                 w.hold(old);
                 w.hold(new);
             }
-            let held: Vec<u64> = w.held[&2].values().filter_map(|e| if let Body::Summary(c) = &e.body { Some(c.changed_at) } else { None }).collect();
+            // Peer 1 holds them for peer 2.
+            let held: Vec<u64> = w
+                .held
+                .get_mut(&1)
+                .unwrap()
+                .collect(2, 0)
+                .into_iter()
+                .filter_map(|(_, HeldEnv(e))| if let Body::Summary(c) = &e.body { Some(c.changed_at) } else { None })
+                .collect();
             assert_eq!(held, vec![9], "newer first: {newer_first}");
             assert_eq!(w.stats().held_obsolete, 1);
         }
+    }
+
+    /// A hand-over is removed from the store only once the link delivered every envelope of it: one
+    /// that gives up leaves the update held, and a later try delivers it (student 3's collect and ack).
+    #[test]
+    fn a_hand_over_that_fails_keeps_its_updates_held() {
+        let mut w = world(3, 1, SimFaults::default(), 7);
+        // Peer 2 is unreachable: peer 1's summary to it ends in peer 1's store.
+        w.link_mut().set_online(2, false);
+        w.set_online(2, false);
+        w.cloud(1, &change(1, 1, 0, 5, None), 0);
+        run(&mut w, 0, 7_000);
+        assert!(w.held_now() >= 1, "{:?}", w.stats());
+        // The world takes peer 2 back, but its link still drops everything: the hand-over fails.
+        w.set_online(2, true);
+        run(&mut w, 7_000, 14_000);
+        assert!(w.stats().held_resent >= 1 && w.stats().held_acked == 0, "{:?}", w.stats());
+        assert!(w.held_now() >= 1, "a failed hand-over keeps the update: {:?}", w.stats());
+        // Really back: a later try delivers it, and the store forgets it.
+        w.link_mut().set_online(2, true);
+        run(&mut w, 14_000, 18_000);
+        assert_eq!(w.view(2).unwrap().get(RequestId { client: 1, seq: 1 }).map(|s| s.version), Some(5));
+        assert!(w.stats().held_acked >= 1);
+        assert_eq!(w.held_now(), 0, "{:?}", w.stats());
     }
 
     #[test]

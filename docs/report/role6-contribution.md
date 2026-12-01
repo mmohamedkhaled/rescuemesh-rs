@@ -14,15 +14,17 @@ commits are its history after `bdeda12`. The work was done with an AI coding ass
 | The Phase 2 workload: peers over any `PeerLink`, with stand-ins for dissemination and the pending store; `rm-load --peers N`; `rm-load crash` | `src/peer/workload.rs`, `src/bin/rm-load.rs`, `src/bin/rm-load/peers.rs`, `src/bin/rm-load/crash.rs` | D152 |
 | The campaign, the check of each run against its raw data, the report and figures | `tools/p2_campaign.sh`, `tools/p2_check.py`, `tools/p2_summary.py`, `tools/p2_figures.py`, `docs/p2-campaign.md` | D153 |
 | The demonstration's frame, with scenario 6 | `scripts/demo-phase2.sh` | D154 |
-| Tests: 5 state-machine, 10 node, 2 client, 11 incident-view (one randomized), 7 workload (one randomized), 3 end to end, the cross-test of role 1's link on `SimLinks` and on TCP; 34 mutation-check entries (`--group p2-integration`) | as above, `tests/direct.rs`, `tests/p2_link_cross.rs`, `tests/p2_integration.rs`, `tools/mutation_check.py` | D150-D159 |
+| Tests: 5 state-machine, 10 node, 2 client, 11 incident-view (one randomized), 8 workload (one randomized), 3 end to end, the cross-test of role 1's link on `SimLinks` and on TCP; 35 mutation-check entries (`--group p2-integration`) | as above, `tests/direct.rs`, `tests/p2_link_cross.rs`, `tests/p2_integration.rs`, `tools/mutation_check.py` | D150-D159 |
 | Integration: students 1's, 3's and 4's branches merged into `p2-integration` (conflicts resolved, one order for new variants, the old-snapshot fallback redone); the offline client feeds the incident view; the workload over the TCP link (`--p2p tcp`), with a stopped peer's sends kept; the demo runs the owners' scenarios. On 2026-12-01: `p2-claims` merged (offline claims joined to reconciliation, D139); the workload's TCP peers moved into role 1's `PeerHost`, one listener per process, offline as out of coverage (D103's two questions to this role) | `src/sm.rs`, `src/types.rs`, `src/node.rs`, `src/peer/state.rs`, `src/peer/workload.rs`, `src/bin/rm-load/peers.rs`, `scripts/demo-phase2.sh`, `tests/p2_integration.rs` | D159 |
+| The workload's held updates in role 3's pending store: one store per sending peer, hand-overs with its collect and ack, a failed hand-over kept for the next try; checked before and after | `src/peer/workload.rs`, `tools/mutation_check.py` | D159 |
+| One command for every test: `scripts/test-all.sh` (Linux, by level, with a summary), `scripts/test-all.ps1` (Windows), `scripts/lab-all.sh` and `tools/lab_sheet.py` (the six lab PCs from a laptop, with the results sheet filled in) | `scripts/`, `tools/lab_sheet.py` | D159 |
 | Report sections: in-flight requests, D92 and the incident view; architecture, process model, experimental method and raw data; this role's test plan | `docs/report/role6-*.md` | — |
 
 ## What this role ran
 
 - `cargo test --release` on Linux after every change and every merge. The suite passes (340 unit tests
-  and 12 end-to-end suites after the merges of D159; 370 library unit tests and 16 end-to-end suites
-  after those of 2026-12-01). The Windows run is still to do
+  and 12 end-to-end suites after the merges of D159; 371 library unit tests and 16 end-to-end suites
+  after the merges and changes of 2026-12-01). The Windows run is still to do
   (`docs/phase2-work-distribution.md`, "Tests on both sides").
 - The mutation check of this role's group. 30 of 32 were caught at first; two gaps were closed with new
   tests, and all 32 are now caught (D157). Two more for D159 make 34, all caught. After the merges,

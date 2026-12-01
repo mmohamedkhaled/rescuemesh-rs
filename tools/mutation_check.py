@@ -375,7 +375,8 @@ P2_INTEGRATION = [
     ("src/peer/state.rs", "        if expires(&change.incident) <= now_ms {\n            return Applied::Expired;\n        }", "", "expired_incidents_are_dropped_and_not_taken_back", ["--lib"]),
     ("src/peer/state.rs", "                    if key(&change.incident) > key(r) {", "                    if true {", "speculative_reports_that_disagree_still_converge", ["--lib"]),
     # The workload's stand-ins (peer/workload.rs, D152).
-    ("src/peer/workload.rs", "            if !newer_or_same(&env, old) {", "            if false {", "the_store_keeps_the_newest_held_envelope_in_either_order", ["--lib"]),
+    ("src/peer/workload.rs", "            b => summary_of(b).map_or(0, |c| (c.changed_at << 1) | c.outcome.is_some() as u64),", "            b => summary_of(b).map_or(0, |_| 0),", "the_store_keeps_the_newest_held_envelope_in_either_order", ["--lib"]),
+    ("src/peer/workload.rs", "            if !h.failed {", "            if true {", "a_hand_over_that_fails_keeps_its_updates_held", ["--lib"]),
     ("src/peer/workload.rs", "        if back {\n            self.resend_held(Some(id));", "        if false {\n            self.resend_held(Some(id));", "an_offline_listener_gets_the_held_summary_when_it_returns", ["--lib"]),
     ("src/peer/workload.rs", "                    if let Some(h) = hold {\n                        self.hold(h);", "                    if let Some(h) = hold {\n                        let _ = h;", "every_zone_converges_under_loss_and_offline_periods", ["--lib"]),
     # Integration (D159): a stopped peer's unfinished sends are kept; held updates reach the view as held.

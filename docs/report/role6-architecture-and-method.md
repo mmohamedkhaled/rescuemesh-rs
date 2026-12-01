@@ -52,7 +52,7 @@ state machine, nothing revealed before it is on disk, and every replicated comma
 | receipt protocol: resend, `Ack`, at most once | `peer::link::LinkCore` | role 1 |
 | transport: fake network / TCP | `peer::sim::SimLinks` / `peer::net::TcpLinks`, in `peer::host::PeerHost` with the rows (D102-D103) | role 1 |
 | dissemination: seen set, hops, fanout, zone | `peer::gossip`: the split list, random push as the comparison (D110-D115) | role 2 |
-| pending store, local log, reconnection | `peer::pending`, `peer::offline` (the workload keeps its own stand-in store) | role 3 |
+| pending store, local log, reconnection | `peer::pending` (the workload's held updates too, one store per sender), `peer::offline` | role 3 |
 | claims and reconciliation | `peer::reconcile`, claim commands in `sm.rs` | role 4 |
 | discovery: subscriptions, listening, changes since | `directory::watch`, `node::changes`, `client` | role 5 |
 | incident view; presumed abort; workload | `peer::state`, `node::direct`, `peer::workload`, `rm-load --peers` | role 6 |
@@ -123,9 +123,9 @@ Phase 2 columns are at the end (`docs/p2-campaign.md`). The campaign's `log.txt`
   loopback.
 - **One process carries every peer.** Its world thread falls behind at 2,000 peers and under stress
   (campaign 3, D155), so those P2P numbers measure the harness as much as the system.
-- **Dissemination was a stand-in in the three campaigns** (one hop, no forwarding). Role 2's split
-  list replaced it on 2026-12-01 (D113), after them. The workload also keeps its own simple pending
-  store; role 3's is tested on its own (D159).
+- **Two stand-ins in the three campaigns.** Dissemination was one hop with no forwarding, and the
+  held updates were a simple store of the workload's own. On 2026-12-01, after those campaigns, role
+  2's split list (D113) and role 3's pending store (D159) replaced them.
 - **One machine.** In a local campaign the three nodes and every client share one host, and in these
   campaigns other jobs were running on it too (the load average is in `log.txt`).
 
