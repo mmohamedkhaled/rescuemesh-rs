@@ -289,6 +289,22 @@ P2_PEER = [
     ("src/bin/rm-p2pbench.rs", "if args.flag(\"echo\") || remote {", "if remote {", "the_two_pc_modes_refuse_an_address_the_other_pc_cannot_reach", ["--test", "peer_bench"]),
     ("src/bin/rm-p2pbench.rs", "if args.flag(\"echo\") && remote {", "if false {", "the_tool_refuses_both_ends_at_once", ["--test", "peer_bench"]),
     ("src/bin/rm-p2pbench.rs", "&to_json(&cfg, &servers, remote, &report)", "&report", "the_tool_runs_against_three_real_nodes", ["--test", "peer_bench"]),
+    # The lab checker (peer/check.rs, D105): each of its four rules, what excuses a send, and the run's
+    # own bookkeeping.
+    ("src/peer/check.rs", "if !p.allow_duplicates {", "if false {", "a_copy_received_twice_by_one_incarnation_breaks_rule_1", ["--lib"]),
+    ("src/peer/check.rs", "if ends.len() != 1 {", "if ends.len() > 1 {", "a_send_of_a_clean_process_ends_exactly_once", ["--lib"]),
+    ("src/peer/check.rs", "} else if ends.len() > 1 {", "} else if false {", "a_killed_process_may_leave_sends_without_an_ending", ["--lib"]),
+    ("src/peer/check.rs", "if inc.clean() && receiver_up && !excused(from_host, a, b) && !excused(to_host, a, b) {", "if inc.clean() && receiver_up && !excused(to_host, a, b) {", "a_cut_of_either_host_excuses_a_give_up_near_it_and_loss_does_not", ["--lib"]),
+    ("src/peer/check.rs", "if inc.clean() && receiver_up && !excused(from_host, a, b) && !excused(to_host, a, b) {", "if inc.clean() && receiver_up && false {", "a_give_up_while_both_ends_were_reachable_breaks_rule_3", ["--lib"]),
+    ("src/peer/check.rs", "up <= s.t_ms && down >= s.t_ms + p.give_up_ms + p.margin_ms", "up <= s.t_ms", "a_send_to_an_incarnation_that_was_not_running_is_not_required", ["--lib"]),
+    ("src/peer/check.rs", "matches!(self.kind.as_str(), \"cut\" | \"app_cut\" | \"stop\" | \"kill\" | \"stall\")", "matches!(self.kind.as_str(), \"cut\" | \"app_cut\" | \"stop\" | \"kill\" | \"stall\" | \"loss\")", "a_cut_of_either_host_excuses_a_give_up_near_it_and_loss_does_not", ["--lib"]),
+    ("src/peer/check.rs", "matches!(self.kind.as_str(), \"cut\" | \"app_cut\" | \"stop\" | \"kill\" | \"stall\")", "matches!(self.kind.as_str(), \"cut\" | \"app_cut\" | \"stop\" | \"kill\")", "a_cut_of_either_host_excuses_a_give_up_near_it_and_loss_does_not", ["--lib"]),
+    ("src/peer/check.rs", "(self.host == host || self.host == 0) && self.start_ms < to_ms && from_ms < self.end_ms", "self.start_ms < to_ms && from_ms < self.end_ms", "a_cut_of_either_host_excuses_a_give_up_near_it_and_loss_does_not", ["--lib"]),
+    ("src/peer/check.rs", "for (s, e) in &inc.meta.app_cuts {", "for (s, e) in inc.meta.app_cuts.iter().take(0) {", "a_cut_of_either_host_excuses_a_give_up_near_it_and_loss_does_not", ["--lib"]),
+    ("src/peer/check.rs", "&& receiver.is_some_and(|i| i.clean()) {", "&& false {", "an_acknowledged_send_missing_from_a_clean_receivers_log_breaks_rule_4", ["--lib"]),
+    ("src/peer/check.rs", "if inc.clean() && m.found_ms.is_none() {", "if false {", "a_clean_process_that_never_found_its_partners_fails", ["--lib"]),
+    ("src/peer/check.rs", "r.pass = r.violation_counts.is_empty() && r.required > 0;", "r.pass = r.violation_counts.is_empty();", "a_run_where_every_send_was_excused_does_not_pass", ["--lib"]),
+    ("src/peer/check.rs", "let inc = host.host().row(id).map_or(incarnation, |r| r.incarnation);", "let inc = incarnation;", "three_hosts_with_no_fault_deliver_everything_once", ["--test", "peer_check"]),
     ("src/peer/net.rs", "list.drain(..=pos);\n            }\n        }\n        if !to_inbox(Inbound { frame, reply: reply.clone(), at: Instant::now() }, &ctx) {\n            return;\n        }", "list.drain(..=pos);\n            }\n        }\n        if ctx.inbox.send(Inbound { frame, reply: reply.clone(), at: Instant::now() }).await.is_err() {\n            return;\n        }\n        ctx.wake.notify_one();", "a_copy_held_back_by_a_full_inbox_is_not_received_twice", ["--test", "peer_tcp"]),
 ]
 MUT += P2_PEER

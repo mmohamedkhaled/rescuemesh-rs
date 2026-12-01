@@ -2274,6 +2274,84 @@ one machine were p50 0.59 ms direct against 1.69 ms through the servers.
   A figure in the report can then be traced to the run that made it.
 - Each rule has a mutation-check entry (`--group p2-peer`).
 
+### D105. The lab tests of the link: one package that someone else runs (2026-12-01)
+**Problem.** The team changed how the lab is used. Instead of every student running their own
+experiments, each student hands over the complete tests of their part, and one person runs every
+package on the six PCs. Role 1's invariant had only been tested on one machine: on the fake network,
+and on loopback through a proxy. Its measurements (latency against the cloud path, server bytes during
+an exchange) had run on one PC only.
+
+**Decision.** One script, `scripts/p2-peer-lab.sh`, run on -04, in the style of the Phase 1 runs
+(`scripts/outage-20s.sh`):
+- **Setup.** It checks that nothing else runs and its ports are free, copies and builds the sources
+  on all six PCs, and starts a fresh cluster for every run. The servers are on the three cloud PCs and
+  one peer process on each client PC.
+- **Checking.** It checks each run as it ends, and writes one results folder with a README of tables.
+- **Scenarios.** 0.1 (the tests on every PC), 2 and 3.1–3.2 (`rm-p2pbench` per client-PC pair and at
+  16× the rate), and 3.3–6.2 (a new tool, below). The list and the pass criteria are in
+  `docs/p2-peer-lab.md`.
+- **A new tool, `rm-p2pcheck`** (core in `peer::check`).
+  - `run`: each client PC's process hosts its peers behind a `PeerHost` and finds the other hosts'
+    peers by zone queries every 500 ms, so a restarted partner is found again. From a common `t0` it
+    sends numbered messages to them in turn, and logs every send, ending and receipt with its epoch
+    time.
+  - `verify`: reads every PC's log and `faults.csv`, and checks four rules: at most once per receiver
+    incarnation; one ending per send of a process that ended cleanly; delivered while reachable; and an
+    acknowledged message is in a receiver's log.
+  - Rule 3 applies to a send when no cut, freeze or kill touched either PC from 1 s before it until
+    the give-up time plus 1 s after it, and the receiver incarnation it aimed at was running. Loss,
+    delay and server faults excuse nothing.
+- **Faults.** On a client PC, a cut uses `tc netem` (`scripts/ssh-cluster.sh link`) when `sudo -n`
+  works there. Otherwise the process cuts itself off (`PeerHost::set_online`), and loss and delay are
+  skipped. Server faults use `rm-ctl silence` and the cluster script; a killed peer process starts
+  again on another port.
+
+**Alternatives.**
+- A mode of `rm-p2pbench` was rejected: the bench keeps one ping in flight per pair, which is the wrong
+  traffic for the invariant, and the bench would do two jobs.
+- `rm-load --peers` with faults added was rejected: it counts messages, so it cannot show that no
+  message arrived twice across machines.
+- Checking inside each process was rejected: the rules need every PC's log at once.
+
+**Found while building it.** `ClientHost::add` gives each row its own incarnation (its clock when the
+peer is added), not the one in the row it is given. So a sender's view of a partner's incarnation and
+the partner process's start time differ by a few ms. The tool records each peer's row incarnation in
+`meta.json` and uses it for the message IDs and the receipts. The first version of the check had
+matched only a third of the sends to their receiver this way, and the no-fault test caught it
+(`three_hosts_with_no_fault_deliver_everything_once` requires every send to be checked).
+
+Also found while building it: **stalls.** The laptop's Linux virtual machine (WSL) now and then
+stands still for 1–6 s. In the tool's tests that showed up two ways:
+- the sends were paced on the wall clock, which then jumped, so the send window shrank;
+- a sender that did not run past the give-up time had its sends give up, and rule 3 called that a
+  failure.
+
+So the schedule now runs on each process's monotonic clock, with `t0` converted once; event times stay
+on the wall clock. Each process also records every gap of over 500 ms between turns of its loop as a
+stall. The checker treats a stall like a freeze of that host, and reports how many there were and how
+long they lasted. A lab PC can stall too, so a run with stalls is shown as such rather than as a
+false failure.
+
+Excusing stalls opened a hole, which the laptop dry run then showed. With the logs and the servers'
+data on the Windows disk (`/mnt/c`, which WSL reaches through a slow file share), two runs stalled
+for most of their length. Every send was excused, and they passed with nothing checked. So a run now
+passes only if rule 3 applied to at least one send. The README lists every run's stalls. The lab PCs
+write to their own disks.
+
+**Why.**
+- **Tests:** 15 unit tests of the checker, each rule broken on hand-written logs, and 4 tool tests.
+  Two of those run three hosts on three in-process servers: no fault, and a 1.5 s cut plus a host
+  killed and restarted on a new port. Fourteen mutation entries (`--group p2-peer`).
+- **Dry run.** `LOCAL=1 QUICK=1` runs the whole procedure on one machine. In a first try, all three
+  servers stopped mid-run and all 8,178 messages were still delivered. After a killed process
+  restarted, its partners found it in 11 ms and it received again after 336 ms.
+
+**Known limits.**
+- An app-mode cut drops traffic in the process: connections stay open, so their resets and the
+  reconnection backoff are tested only on loopback (`tests/peer_tcp.rs`).
+- The clocks of four PCs are compared; the 1 s margin covers NTP's ~35 ms.
+- Delivery latency is the time to the acknowledgement, on the sender's clock.
+
 ### D120. Offline clients: the problem, the options, and what was built on (2026-11-27)
 **Problem.** The project text asks for three things about clients that go offline: a peer may keep a
 best-effort pending update for an offline peer, with retention limits and a rule for obsolete updates;
