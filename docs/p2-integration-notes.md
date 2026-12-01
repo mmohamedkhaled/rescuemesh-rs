@@ -42,6 +42,18 @@ Its process keeps running, as on the fake network.
      them before);
    - student 3's offline measurement.
 4. **The Windows test run** (`scripts\test-all.ps1`).
+5. **Student 1's two open pull requests, tried on this branch** (2026-12-01, at `9f1a8e0`, a local merge
+   that was not pushed): #9, the lab tests of the link (`p2-peer-lab`, D105), and #10, the gossip
+   cross-test over TCP (`p2-gossip-cross-tcp`).
+   - They merge with one conflict: two lines added side by side to the module list in
+     `src/peer/mod.rs` (`check` and `gossip`). Keep both.
+   - The whole suite passes on the merge: 546 tests, 387 of them library unit tests.
+   - 17 of their 18 new mutation entries are caught. The other one,
+     `three_hosts_with_no_fault_deliver_everything_once` (a stale incarnation in `peer/check.rs`), was
+     caught in 1 of 3 runs on the merge, and in 0 of 2 on student 1's own branch. So the cause is the
+     test, not the merge: on this busy machine it rarely notices the mutation. Why is for student 1 to
+     find, as with student 5's test (`docs/known-issues.md`, item 18).
+   - Once both are merged into their bases, `p2-integration` takes them with that one resolution.
 
 ## Running every test
 
