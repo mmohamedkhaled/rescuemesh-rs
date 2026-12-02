@@ -357,7 +357,8 @@ filter, is final for that key and every older one. The price, and why this was c
      collected incident from one that did not change.
 3. **The tuning test from the work distribution:** under client-link loss, no online client is expired
    while its heartbeats keep getting through.
-4. **Measurements on the lab PCs:**
+4. **Measurements on the lab PCs** (ready to run since 2026-12-02: `scripts/p2-dir-lab.sh all`, the plan in
+   `docs/p2-directory-lab-test-plan.md`, D146; the tuning test of item 3 is one of its steps):
    - discovery query latency and presence convergence;
    - push cost with one connection per peer;
    - heartbeat and expiry with independent client connections;

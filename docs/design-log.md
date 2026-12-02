@@ -3393,6 +3393,40 @@ the team to decide, because each is a change the other roles would have to follo
   (Decision 1).
 - **`NodeStatus` gained fields in D140-D142.** See "The status reply" above.
 
+### D146. The lab tests of student 5's part, ready for someone else to run (2026-12-02)
+**Decision.** Someone other than student 5 runs the tests on the six lab PCs. So they are one command,
+`scripts/p2-dir-lab.sh all`, run from a laptop over SSH. It deploys and builds on the six PCs, runs
+twelve steps in order, prints PASS or FAIL where a step has a pass rule, and puts everything to send back
+in one folder. The plan for the tester is `docs/p2-directory-lab-test-plan.md`.
+
+**What it covers.** The open measurements of `docs/student5-work.md`, section 8:
+- discovery query time and presence convergence;
+- push latency with one connection per subscriber;
+- false expiries under client-link loss for three heartbeat settings;
+- the tuning test (pass rule: no false expiry at 1% and 5% loss, at 2,000 / 6,000 ms);
+- `ssh-cluster.sh link` on a real PC;
+- the option A/B comparison (D94).
+
+It also runs the unit and end-to-end tests and the mutation group on a lab PC.
+
+**Two changes it needed.**
+- **`rm-dirbench expiry --hosts H`** spreads the clients over H hosts, each with its own connection to
+  every server. The script uses 100 hosts of 10 clients. In campaign 1 all 1,000 clients shared one
+  connection per server, so one stalled connection counted as about a third of all clients expiring
+  (D144, "What limits these numbers"). The alternative, one process per host, needs many processes on
+  one PC; 100 hosts in one process is enough to make the connections independent.
+- **`ssh-cluster.sh start` raises each node's open-file limit to the machine's maximum.** 3,000
+  subscribers with a connection each need more than the usual default of 1,024 descriptors on every
+  server.
+
+**Checked.** A full dry run on one WSL machine passed every step: a fake `ssh` played the six PCs (one
+home folder each), the nodes ran on loopback, and the loss went on a dummy interface, so it had no
+effect. The tuning rule was also fed a made-up failing table: it reports FAIL, and it reports FAIL
+when a run printed no table.
+
+**Not checked.** The real PCs: SSH, `sudo -n tc`, the network interface, and the times. The plan says
+what to do if a step fails or hangs.
+
 ### D150. A plan that is never taken: presumed abort, built (student 6, 2026-11-28)
 **Decision.** D143's choice (presumed abort), built in `src/node/direct.rs` and `src/sm.rs`:
 - **Where it runs.** On the server whose plan was sent, the only one that holds the plan's claims, in

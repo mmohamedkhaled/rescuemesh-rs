@@ -37,10 +37,12 @@ rm-dirbench [--nodes a:p,b:p,c:p] <command> [options]
            [--pids p1,p2,p3]                         a row changes; how long until each subscriber of
                                                      its zone has it, and what each change costs a server
                                                      (design log D140, D144)
-  expiry   --clients 1000 --seconds 60 [--during CMD --after CMD]
+  expiry   --clients 1000 --seconds 60 [--hosts H] [--during CMD --after CMD]
                                                      clients that never stop: every expiry counted is a
                                                      false one. CMD (sh -c) starts and ends a fault for
-                                                     the window, e.g. sim6.sh link u1 loss 10 / heal
+                                                     the window, e.g. sim6.sh link u1 loss 10 / heal.
+                                                     --hosts H: the clients on H hosts, each with its own
+                                                     connections (default 1: all share one per server)
 
 common: --runs R (default 5)  --heartbeat-ms MS (default 2000, as the nodes)  --out DIR (raw CSV)
         --seed S
@@ -111,6 +113,30 @@ impl Bench {
         }
         self.wait_copies("every copy to hold the clients", |s| s.dir_rows >= n as u64).await;
         host
+    }
+
+    /// `n` clients spread over `count` hosts, each with its own listener and its own connection to
+    /// every server, so that a stalled connection takes only its own clients (design log D145; with one
+    /// host, as in campaign 1, a stall took a third of all clients). Rows are added in 20 rounds over
+    /// one heartbeat period, as `host` does.
+    async fn hosts(&self, n: usize, count: usize, salt: u64) -> Vec<ClientHost> {
+        let cfg = HostConfig { heartbeat_ms: self.heartbeat_ms, ..HostConfig::default() };
+        let mut hosts = Vec::new();
+        for _ in 0..count {
+            hosts.push(ClientHost::start("127.0.0.1:0", None, self.servers(), cfg.clone()).await.expect("listener"));
+        }
+        let base = (SplitMix64::new(self.seed ^ salt ^ now_ms()).next_u64() & 0xFFFF_FFFF) << 32;
+        let mut rng = SplitMix64::new(self.seed ^ salt);
+        let rows: Vec<Row> = (0..n as u64).map(|i| population_row(base | i, i, &mut rng)).collect();
+        let size = n.div_ceil(20).max(1);
+        for (round, chunk) in rows.chunks(size).enumerate() {
+            for (j, r) in chunk.iter().enumerate() {
+                hosts[(round * size + j) % count].add(r.clone());
+            }
+            tokio::time::sleep(Duration::from_millis(self.heartbeat_ms / 20)).await;
+        }
+        self.wait_copies("every copy to hold the clients", |s| s.dir_rows >= n as u64).await;
+        hosts
     }
 
     /// The clients leave, and the copies are empty again.
@@ -654,7 +680,11 @@ async fn push(b: &Bench, args: &Args) {
 async fn expiry(b: &Bench, args: &Args) {
     let n: usize = args.num("clients", 1_000);
     let seconds: f64 = args.num("seconds", 60.0);
-    let host = b.host(n, 8).await;
+    let count: usize = args.num::<usize>("hosts", 1).clamp(1, n.max(1));
+    let hosts = b.hosts(n, count, 8).await;
+    if count > 1 {
+        println!("{n} clients on {count} hosts, each with its own connection to every server");
+    }
     println!("| clients | seconds | false expiries per server | per server per minute | rows back per server | ms until every copy holds every client | runs that got there |");
     println!("|---|---|---|---|---|---|---|");
     let mut res: Vec<[f64; 4]> = Vec::new();
@@ -712,7 +742,10 @@ async fn expiry(b: &Bench, args: &Args) {
     }
     let col = |i: usize| res.iter().map(|x| x[i]).collect::<Vec<f64>>();
     println!("| {n} | {} x {seconds} | {} | {} | {} | {} | {agreed} of {} |", b.runs, pm(&col(0)), pm(&col(1)), pm(&col(2)), pm(&col(3)), b.runs);
-    b.drop_host(host).await;
+    for h in hosts {
+        h.shutdown();
+    }
+    b.wait_copies("the clients to leave", |s| s.dir_rows == 0).await;
 }
 
 #[tokio::main]

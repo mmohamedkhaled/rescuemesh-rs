@@ -10,7 +10,11 @@ already merged into `main`. `ipc-rpc-tests` (15 commits, D99) was not merged; it
 is to be merged first. The local `main` on the `E:` checkout was fast-forwarded to `origin/main`
 (`a4ed442`).
 
-**Update of 2026-11-20: the review of `p2-directory` is fixed (D145), not yet committed.** The branch
+**Update of 2026-12-02: student 5's lab tests are ready to run, not yet run (D146).** One command from a
+laptop, `scripts/p2-dir-lab.sh all`, with the plan for the tester in
+`docs/p2-directory-lab-test-plan.md`. A dry run on one WSL machine passed every step.
+
+**Update of 2026-11-20: the review of `p2-directory` is fixed (D145; committed since).** The branch
 holds student 5's work in 9 commits after `a4ed442`. A review on 2026-11-17 found twelve problems
 (`docs/student5-work.md`, section 7). Each now has a test that failed before its fix, and the
 fixes are in the working tree, uncommitted:
