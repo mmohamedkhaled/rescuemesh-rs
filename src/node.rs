@@ -45,9 +45,7 @@ use crate::util::{now_ms, now_us, Clock, FirstSeen, SplitMix64};
 
 mod changes;
 mod direct;
-<<<<<<< HEAD
 mod trace;
-=======
 
 use changes::ChangeIndex;
 
@@ -58,7 +56,6 @@ struct ClientSub {
     reply: ReplyTx,
     conn: Arc<ClientConn>,
 }
->>>>>>> p2-directory
 use direct::{Confirmed, DReq};
 
 /// How often an unapplied command is sent again, and how many times.
