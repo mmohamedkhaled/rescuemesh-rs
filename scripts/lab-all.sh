@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Every Phase 2 test on the six lab PCs, from the laptop, in one command (about two hours, and 2.5 more
-# for student 1's lab tests: `--skip peer-lab` leaves them out).
+# Every Phase 2 test on the six lab PCs, from the laptop, in one command (about two hours, 2.5 more for
+# student 1's lab tests and 3 more for student 5's: `--skip peer-lab,dir-lab` leaves them out).
 #
 #   export CLOUD_HOSTS=CLOUD1,CLOUD2,CLOUD3                # SSH targets, node 1, 2, 3 in order
 #   export CLIENT_HOSTS=CLIENT1,CLIENT2,CLIENT3            # SSH targets of the client PCs
@@ -22,11 +22,16 @@
 #   p2pbench         student 1's bench across CLIENT1 and CLIENT2: the servers carry no P2P (D104)
 #   offline          student 3's offline measurement on CLIENT1 (tools/p2_offline_measure.sh)
 #   campaign         student 6's campaign from CLIENT1 against the three nodes (tools/p2_campaign.sh)
+#   conflict         student 4's deliberate conflict from CLIENT1, 20 resource and 3 task runs, each checked
+#                    and timed on all three servers (scripts/p2-conflict-lab.sh, D139)
 #   stop             the three nodes stop
 #   peer-lab         student 1's lab tests of the P2P link (D105, docs/p2-peer-lab.md), run on CLIENT1 as
 #                    their script runs: its own deploy to ~/rm-p2-peer, its own servers on ports
 #                    18701-18732. It refuses to start while any of our programs runs, hence after `stop`.
 #                    FAIL if a scenario is FAIL or ERROR; SKIP if this checkout does not have the script.
+#   dir-lab          student 5's lab tests (scripts/p2-dir-lab.sh all, D146): its own deploy and clusters,
+#                    about 3 hours, run from this laptop; needs passwordless sudo on CLIENT1 for the loss
+#                    tests. FAIL if its summary has a FAIL; `--skip dir-lab` leaves it out.
 #   fetch            every client PC's results to results/lab/<run>/clientN on this laptop
 #   sheet            the results sheet, filled in from the runs' summaries (tools/lab_sheet.py)
 #
@@ -42,7 +47,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-STEPS=(preflight deploy clocks suite mutation-gossip cloud t3 t4 t5 t6 t7 p2pbench offline campaign stop peer-lab fetch sheet)
+STEPS=(preflight deploy clocks suite mutation-gossip cloud t3 t4 t5 t6 t7 p2pbench offline campaign conflict stop peer-lab dir-lab fetch sheet)
 ONLY=""
 SKIP=""
 DRY=0
@@ -217,6 +222,17 @@ step_p2pbench() {
 step_offline() { long 1 offline "NODES=$NODES LISTEN=${ADDR[1]}:0 tools/p2_offline_measure.sh $REMOTE/offline"; }
 step_campaign() {
   long 1 campaign "NODES=$NODES CLAIMS_LISTEN=0.0.0.0:7400 CLAIMS_ADVERTISE=${ADDR[1]}:7400 P2P_LISTEN=0.0.0.0:7500 P2P_ADVERTISE=${ADDR[1]}:7500 RM_BIN_READY=1 tools/p2_campaign.sh $REMOTE/campaign"
+}
+step_conflict() {
+  remote 1 "NODES=$NODES ADVERTISE=${ADDR[1]} BIN=target/release scripts/p2-conflict-lab.sh $REMOTE/conflict > $REMOTE/conflict.txt 2>&1; rc=\$?; cat $REMOTE/conflict/summary.txt 2>/dev/null || tail -n 3 $REMOTE/conflict.txt; exit \$rc"
+}
+step_dir_lab() {
+  if [[ ! -f scripts/p2-dir-lab.sh ]]; then echo "  SKIP: scripts/p2-dir-lab.sh is not in this checkout"; return 0; fi
+  [[ $DRY == 1 ]] && { echo "  [laptop] OUT=$LOCAL/dir-lab scripts/p2-dir-lab.sh all"; return 0; }
+  OUT=$LOCAL/dir-lab CLOUD_HOSTS=$CLOUD_HOSTS CLIENT_HOSTS=$CLIENT_HOSTS NODES=$NODES bash scripts/p2-dir-lab.sh all > "$LOCAL/dir-lab.txt" 2>&1
+  [[ -f $LOCAL/dir-lab/summary.md ]] || { echo "  no summary: the script stopped early (see dir-lab.txt)"; return 1; }
+  grep -E "PASS|FAIL|SKIP" "$LOCAL/dir-lab/summary.md" | sed 's/^/    /' | tail -n 20
+  ! grep -q "FAIL" "$LOCAL/dir-lab/summary.md"
 }
 step_peer_lab() {
   if [[ ! -f scripts/p2-peer-lab.sh ]]; then echo "  SKIP: scripts/p2-peer-lab.sh is not in this checkout (student 1's PR #9)"; return 0; fi

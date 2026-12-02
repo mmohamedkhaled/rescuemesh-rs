@@ -120,6 +120,9 @@ def main(root):
     print(f"- rm-p2pbench across CLIENT1 and CLIENT2: {text(os.path.join(root, 'client1', 'p2pbench.txt'), 2)}")
     print(f"- offline measurement: {text(os.path.join(root, 'client1', 'offline', 'summary.txt'), 8)}")
     print(f"- campaign: {text(os.path.join(root, 'client1', 'campaign', 'log.txt'), 3)}")
+    print(f"- student 4's conflicting claim (time shown and cleared on all three servers): "
+          f"{text(os.path.join(root, 'client1', 'conflict', 'summary.txt'), 5)}")
+    print(f"- student 5's lab tests (D146, in dir-lab/): {text(os.path.join(root, 'dir-lab', 'summary.md'), 20)}")
     print(f"- student 1's lab tests of the P2P link (D105, in client1/peer-lab/): "
           f"{tally(os.path.join(root, 'client1', 'peer-lab', 'summary.tsv'))}")
     print(f"- clock offsets: {text(os.path.join(root, 'clocks.txt'), 8)}")

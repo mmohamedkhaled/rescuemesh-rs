@@ -2991,6 +2991,14 @@ Student 3's own tests pass with the contract's claim. The mutation group `p2-cla
 `p2-offline` still finds every one of its 22. Three entries of earlier groups that no longer found their
 code (`client.rs`, `node/direct.rs`, after D150) point at the current code again and are caught.
 
+**The lab test.** `rm-conflict --check` waits until all three servers show the contest, then until all
+three have closed it, times both from the moment the loser's claim (then its `Withdraw`) leaves the peer,
+and exits with status 1 if a server does not within 10 s. `scripts/p2-conflict-lab.sh` repeats it (20
+resource and 3 task conflicts) and writes the medians; `scripts/lab-all.sh` runs it as its `conflict`
+step, and student 5's `scripts/p2-dir-lab.sh` as its `dir-lab` step, so one command runs every role's lab
+tests (`testing/README.md`). On one machine under load: shown on all three after a median of about 230
+ms, closed after about 180 ms.
+
 **Left to the team.**
 - **Student 3:** review the changes to `offline.rs` (the claim, `act`, `Acted`, `Handed`, `Expired`, the
   log's version 2). The application calls `act` to act on a claim, and passes a `LiveReconciler` to

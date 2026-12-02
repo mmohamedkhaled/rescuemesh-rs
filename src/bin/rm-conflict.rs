@@ -6,17 +6,20 @@ use std::time::Duration;
 use rescuemesh::client::{admin, Client, ClientConfig};
 use rescuemesh::directory::msg::{Caps, ClaimMsg, Claimer, ResourceItem, ResourceRef, Role, Row};
 use rescuemesh::directory::net::{ClientHost, HostConfig};
-use rescuemesh::peer::reconcile::{OfflineClaim, OwnerLinks, ReconcileConfig, Reconciler};
+use rescuemesh::peer::reconcile::{Effect, OfflineClaim, OwnerLinks, ReconcileConfig, Reconciler};
 use rescuemesh::types::*;
 use rescuemesh::util::{now_ms, Args};
 
 const USAGE: &str = "\
-rm-conflict [--nodes a:p,b:p,c:p] [--listen 0.0.0.0:0] [--advertise host:port] [--pause-ms 5000] [--task]
+rm-conflict [--nodes a:p,b:p,c:p] [--listen 0.0.0.0:0] [--advertise host:port] [--pause-ms 5000] [--task] [--check]
 
 Two peers claim the same pump while offline, both act on it, and reconnect: the pump is Reconciling on
 all three servers until the loser withdraws. With --task, three volunteers claim one response task.
 The cluster must run in directory mode (rm-node --resources directory). At each pause, run
-`rm-ctl reconciling` elsewhere to see every server's view.
+`rm-ctl reconciling` elsewhere to see every server's view. With --check, it waits until all three servers
+show the contest and then until all three have closed it, prints how long each took (a RESULT line),
+and exits with status 1 if a server does not within 10 s. The RESULT line's times run from the loser's
+claim leaving to all three showing the contest, and from its Withdraw to all three closing it.
 ";
 
 fn nodes(args: &Args) -> Vec<String> {
@@ -37,6 +40,33 @@ async fn views(addrs: &[String]) {
     }
 }
 
+/// `--check`: wait until every server's view satisfies `cond`, for up to 10 s. Returns how long that
+/// took, or exits with status 1, so that a lab run can tell a pass from a fail (design log D139).
+async fn every_server(addrs: &[String], what: &str, cond: impl Fn(&ReconcileView) -> bool) -> u64 {
+    let start = std::time::Instant::now();
+    loop {
+        let mut ok = 0;
+        for a in addrs {
+            if let Ok(AdminResp::Reconciling(v)) = admin(a, AdminReq::Reconciling).await {
+                if cond(&v) {
+                    ok += 1;
+                }
+            }
+        }
+        if ok == addrs.len() {
+            let ms = start.elapsed().as_millis() as u64;
+            println!("CHECK PASS: {what} on all {} servers after {ms} ms", addrs.len());
+            return ms;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            println!("CHECK FAIL: {what}: only {ok} of {} servers within 10 s", addrs.len());
+            views(addrs).await;
+            std::process::exit(1);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 async fn pause(ms: u64, what: &str) {
     println!("--- pause {ms} ms: {what}");
     tokio::time::sleep(Duration::from_millis(ms)).await;
@@ -50,12 +80,17 @@ async fn incident(client: &Client, id: RequestId, category: Category) -> Plan {
     }
 }
 
+/// Send `msgs` to the owner and take its answers: up to 500 ms, and no longer than until every claim
+/// has its answer (a `Withdraw` has none).
 async fn exchange(rec: &mut Reconciler, links: &mut OwnerLinks, owner: &str, msgs: Vec<ClaimMsg>) {
     let addr = owner.to_string();
+    let mut waiting = msgs.iter().filter(|m| matches!(m, ClaimMsg::Speculative { .. })).count();
     links.send_all(msgs, |_| Some(addr.clone())).await;
     let until = tokio::time::Instant::now() + Duration::from_millis(500);
-    while let Ok(Some(m)) = tokio::time::timeout_at(until, links.answers.recv()).await {
+    while waiting > 0 {
+        let Ok(Some(m)) = tokio::time::timeout_at(until, links.answers.recv()).await else { break };
         rec.on_answer(&m, now_ms());
+        waiting -= 1;
     }
 }
 
@@ -68,6 +103,7 @@ async fn main() {
     }
     let addrs = nodes(&args);
     let pause_ms = args.num("pause-ms", 5_000);
+    let check = args.flag("check");
     let client = Client::connect(&addrs, ClientConfig { timeout_ms: 500, max_timeout_ms: 2_000, deadline_ms: 30_000 });
     // IDs from the clock, so that every run is new to the cluster.
     let run = now_ms() % 1_000_000;
@@ -75,6 +111,7 @@ async fn main() {
         let r = RequestId { client: 5_000 + run, seq: 1 };
         incident(&client, r, Category::Flooding).await;
         let task = TaskRef { incident: r, index: 0 };
+        let inc = r;
         println!("1. incident {r} has a plan; its first action is a task volunteers can claim");
         let ask = |c: u64, acted: bool| {
             let client = client.clone();
@@ -84,11 +121,20 @@ async fn main() {
         println!("2. volunteer {v1} claims it online: {:?}", ask(v1, false).await);
         println!("3. volunteer {v2} claims it, had not acted: {:?}", ask(v2, false).await);
         println!("4. volunteer {v3} had claimed it offline and already started: {:?}", ask(v3, true).await);
+        if check {
+            let item = Contested::Task(task);
+            every_server(&addrs, "the task and its incident Reconciling", |v| v.open.iter().any(|o| o.item == item) && v.incidents.contains(&inc)).await;
+        }
         views(&addrs).await;
         pause(pause_ms, "the task and its incident are Reconciling on every server").await;
         let r = client.request(RequestId { client: v3, seq: 2 }, ClientOp::ReleaseTask { task, claimer: v3, claim: RequestId { client: v3, seq: 1 } }).await.map(|r| r.result);
         println!("5. volunteer {v3} stops and withdraws: {r:?}");
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        if check {
+            let item = Contested::Task(task);
+            every_server(&addrs, "the task contest closed", |v| !v.open.iter().any(|o| o.item == item) && !v.incidents.contains(&inc)).await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
         views(&addrs).await;
         return;
     }
@@ -116,18 +162,47 @@ async fn main() {
     exchange(&mut p7, &mut l7, host.addr(), out).await;
     println!("4. user {} reconnects first: {:?}", u7.client, p7.take_effects());
     let out = p9.on_reconnect(Vec::new(), now_ms());
+    // `--check` times from here: the loser's claim leaves, the owner answers, reports to the log, and
+    // the log's three copies show it.
+    let sent = std::time::Instant::now();
     exchange(&mut p9, &mut l9, host.addr(), out).await;
-    println!("5. user {} reconnects: {:?} (it lost after acting, so it must recall its responder)", u9.client, p9.take_effects());
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let effects = p9.take_effects();
+    println!("5. user {} reconnects: {:?} (it lost after acting, so it must recall its responder)", u9.client, effects);
+    let mut shown_ms = None;
+    if check {
+        if effects != vec![Effect::Undo(pump)] {
+            println!("CHECK FAIL: the second claimer was told {effects:?}, not to undo");
+            std::process::exit(1);
+        }
+        let item = Contested::Resource(pump);
+        every_server(&addrs, "the pump and both incidents Reconciling", |v| v.open.iter().any(|o| o.item == item) && v.incidents.contains(&u7) && v.incidents.contains(&u9)).await;
+        shown_ms = Some(sent.elapsed().as_millis() as u64);
+    } else {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     views(&addrs).await;
     pause(pause_ms, "the pump and both incidents are Reconciling on every server").await;
+    let withdrawn = std::time::Instant::now();
     if let Some(w) = p9.undone(pump, now_ms()) {
         exchange(&mut p9, &mut l9, host.addr(), vec![w]).await;
     }
     println!("6. user {} recalls its responder and withdraws", u9.client);
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    let mut cleared_ms = None;
+    if check {
+        let item = Contested::Resource(pump);
+        every_server(&addrs, "the contest closed and both incidents back", |v| !v.open.iter().any(|o| o.item == item) && !v.incidents.contains(&u7) && !v.incidents.contains(&u9)).await;
+        cleared_ms = Some(withdrawn.elapsed().as_millis() as u64);
+    } else {
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+    }
     views(&addrs).await;
     let s = host.conflict_stats();
     println!("owner's counts: granted {}, contests {}, closed by withdrawal {}, time Reconciling {} ms", s.spec_granted, s.contests_opened, s.closed_withdrawn, s.reconciling_ms);
+    if let (Some(a), Some(b)) = (shown_ms, cleared_ms) {
+        // One line per run, for the lab sheet. shown: from the loser's claim leaving to all three servers
+        // showing the contest; cleared: from its Withdraw to all three closing it; reconciling: the owner's
+        // count, which includes the pause (the time the loser took to undo).
+        println!("RESULT shown_on_all_ms={a} cleared_on_all_ms={b} reconciling_ms={} pause_ms={pause_ms}", s.reconciling_ms);
+    }
     host.shutdown();
 }

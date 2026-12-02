@@ -1,0 +1,66 @@
+# Phase 2 testing: every test in one place
+
+Every Phase 2 test of the six roles, where it is, and the two commands that run them. The test files stay
+where Cargo and the scripts expect them (`tests/`, `src/**`, `scripts/`, `tools/`); this page is the index.
+Branch: `p2-final`, which holds every role's work.
+
+## 1. On one machine: one command
+
+```bash
+scripts/test-all.sh quick       # the Rust suite, as CI runs it                       about 6 min
+scripts/test-all.sh phase2      # + every Phase 2 check: examples, the whole demo,    about 30 min
+                                #   the no-P2P bench, a short campaign, Windows type-check
+scripts/test-all.sh full        # + the mutation check of every Phase 2 group         about 2 h
+scripts/test-all.sh --list      # the steps
+```
+
+Results: `results/test-all/<date-time>/summary.txt` (PASS, FAIL or SKIP per step) and one log per step.
+On Windows: `scripts/test-all.ps1`.
+
+## 2. On the six lab PCs: one command, from a laptop on the lab network
+
+```bash
+git fetch && git checkout p2-final && cargo build --release
+export CLOUD_HOSTS=cse1@<S1-IP>,cse1@<S2-IP>,cse1@<S3-IP>        # node 1, 2, 3 in order
+export CLIENT_HOSTS=cse1@<PC4-IP>,cse1@<PC5-IP>,cse1@<PC6-IP>
+export NODES=<S1-IP>:7001,<S2-IP>:7001,<S3-IP>:7001
+export REMOTE_DIR=rescuemesh-p2final                              # a folder of our own on the PCs
+scripts/lab-all.sh --dry-run    # first: prints every command, touches nothing
+scripts/lab-all.sh              # everything, about 7.5 h; the long steps survive a dropped SSH session
+```
+
+- The laptop needs passwordless SSH (keys) to all six PCs. Student 5's loss tests also need passwordless
+  `sudo` on PC4; without it they are skipped, not failed.
+- Shorter: `--skip peer-lab,dir-lab` (about 2 h), or `--only conflict` for one step (start the cloud
+  first: `--only cloud,conflict,stop`). `--list` prints the steps.
+- **What to send back:** the whole folder `results/lab/<run>/`. Its `steps.txt` says PASS or FAIL per
+  step, and `sheet.md` is the filled-in results sheet.
+
+| Step | Whose | What it checks |
+|---|---|---|
+| `preflight`, `deploy`, `clocks` | all | every PC answers; this checkout built on all six; clock offsets |
+| `suite`, `mutation-gossip` | all, 2 | the Rust suite on PC4; student 2's mutation group |
+| `cloud` | all | three fresh nodes in directory mode |
+| `t3` .. `t7` | 2 | zone dissemination on real PCs (`docs/p2-gossip-lab-test-plan.md`) |
+| `p2pbench` | 1 | the servers carry no P2P payload while peers talk directly (D104) |
+| `offline` | 3 | reconciliation delay against time offline (`tools/p2_offline_measure.sh`) |
+| `campaign` | 6 | scale and stress with every part on (`tools/p2_campaign.sh`) |
+| `conflict` | 4 | the deliberate conflict, 20 + 3 runs: shown and closed on all three servers, timed (`scripts/p2-conflict-lab.sh`) |
+| `peer-lab` | 1 | the P2P link's promises across the PCs (`docs/p2-peer-lab.md`) |
+| `dir-lab` | 5 | discovery latency, presence convergence, push latency, expiry and the tuning test (`docs/p2-directory-lab-test-plan.md`) |
+| `fetch`, `sheet` | all | every PC's results to the laptop, and the sheet |
+
+## 3. Each role's tests
+
+| Role | Unit and randomized tests | End to end (three real nodes) | Cross-test (of the next role) | Mutation group | Lab |
+|---|---|---|---|---|---|
+| 1. P2P link | `src/peer/{msg,link,sim,net,host,bench,check}.rs`; `tests/peer_sim.rs` (randomized delivery invariant) | `tests/peer_tcp.rs`, `peer_host.rs`, `peer_bench.rs`, `peer_check.rs`, `peer_contract.rs` | `tests/gossip_cross_tcp.rs` (of 2) | `p2-peer` (92) | `p2pbench`, `peer-lab` |
+| 2. Dissemination | `src/peer/gossip.rs` (storm of 1,000 peers) | through the workload and the demo | `tests/gossip_cross_pending.rs` (of 3) | `p2-gossip` (14) | `t3` .. `t7` |
+| 3. Offline clients | `src/peer/{pending,offline}.rs`, `src/peer/offline/tests.rs` (randomized) | `tests/offline.rs` | not yet (of 4) | `p2-offline` (22) | `offline` |
+| 4. Claims and Reconciling | `src/directory/claim.rs`, `src/peer/reconcile.rs`, `src/peer/reconcile_sim.rs` (randomized invariant), `src/sm.rs` | `tests/claims.rs` | `tests/cross_subscriptions.rs` (of 5) | `p2-claims` (27) | `conflict` |
+| 5. Discovery | `src/directory/` (incl. `watch.rs`), `src/node/changes.rs` | `tests/directory.rs`, `directory_roles.rs` | not yet (of 6) | `p2-directory` (39) | `dir-lab` |
+| 6. Integration | `src/peer/{state,workload}.rs`, `src/node/direct.rs` | `tests/direct.rs`, `p2_integration.rs` | `tests/p2_link_cross.rs` (of 1) | `p2-integration` (35) | `campaign` |
+
+Mutation check of one group: `python3 tools/mutation_check.py --group p2-claims` (each entry breaks one
+rule on purpose; a test must fail). It edits source files while it runs, so run it on a copy of the
+checkout, or let `scripts/test-all.sh full` run it.
