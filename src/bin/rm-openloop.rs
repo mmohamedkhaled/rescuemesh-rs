@@ -165,6 +165,7 @@ async fn directory(p: &Params, nonce: u64) -> Option<rescuemesh::directory::net:
             zone,
             caps: Caps::kind(kind),
             addr: String::new(),
+            subscribed: Vec::new(),
             resources: vec![ResourceItem { item: 0, kind, quantity: 1 + rng.below(4) as u32, available: true }],
         });
     }
@@ -177,6 +178,7 @@ async fn directory(p: &Params, nonce: u64) -> Option<rescuemesh::directory::net:
             zone: rng.below(ZONES as u64) as ZoneId,
             caps: Caps::NONE,
             addr: String::new(),
+            subscribed: Vec::new(),
             resources: Vec::new(),
         });
     }

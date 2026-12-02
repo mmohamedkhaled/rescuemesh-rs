@@ -17,7 +17,14 @@
 #
 # Commands: deploy | deploy-bin | clocks | start [rm-node options] | stop | kill N |
 #           restart N [rm-node options] | clean | status | collect DIR |
-#           ctl COMMAND | load LABEL [rm-load options] | fetch DIR
+#           ctl COMMAND | load LABEL [rm-load options] | fetch DIR |
+#           link client|cloud N cut|heal|loss PCT|delay MS|show [FOR_MS]
+#
+# link (design log D144) puts a fault on one machine's outgoing traffic with tc netem, so it needs
+# passwordless sudo there (sudo -n) and the interface toward the cloud, found by itself or set in
+# LINK_IFACE. Outgoing only: a cut stops the machine's packets and its TCP acknowledgements, which
+# stalls its connections in both directions; loss and delay act on one direction. Without sudo, use
+# the clients' own switch instead (rm-load --cut-at, Client::set_cut).
 #
 # Environment: CLOUD_HOSTS, NODES (required); CLIENT_HOSTS (for ctl, load and fetch; deploy and
 # clocks include them); REMOTE_DIR (default rescuemesh, relative to the remote home); RM_DATA
@@ -61,8 +68,9 @@ now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 
 start_node() {
   local i=$1; shift
-  # setsid and the redirections let the SSH session end while the node keeps running.
-  on "$i" "mkdir -p $DATA/node$i && { setsid target/release/rm-node --id $i --cluster $CL --data $DATA/node$i $FLAGS $* >>$DATA/node$i/stderr.log 2>&1 </dev/null & echo \$! >$DATA/node$i/pid; }"
+  # setsid and the redirections let the SSH session end while the node keeps running. The file limit
+  # is raised to the machine's maximum: thousands of subscribers each hold a connection (D145).
+  on "$i" "mkdir -p $DATA/node$i && { ulimit -n \$(ulimit -Hn) 2>/dev/null; setsid target/release/rm-node --id $i --cluster $CL --data $DATA/node$i $FLAGS $* >>$DATA/node$i/stderr.log 2>&1 </dev/null & echo \$! >$DATA/node$i/pid; }"
 }
 
 stop_node() {
@@ -185,5 +193,39 @@ case "$cmd" in
       rsync -az -e "$SSH" "${CLIENTS[$i]}:$DIR/results/physical/client$n/" "$out/client$n/" || true
     done
     echo "results in $out/client1..${#CLIENTS[@]}; recomputed from the raw data by: python3 tools/verify_run.py --all $out" ;;
-  *) sed -n '2,27p' "$0"; exit 2 ;;
+  link)
+    # link client|cloud N cut|heal|loss PCT|delay MS|show [FOR_MS]   (design log D144)
+    kind=${1:?link client|cloud N ...}; n=${2:?link client|cloud N ...}; what=${3:-show}; arg=${4:-}; for_ms=${5:-}
+    case $kind in
+      client) need_clients; h=${CLIENTS[$((n - 1))]:?no client machine $n} ;;
+      cloud) h=${HOSTS[$((n - 1))]:?no cloud machine $n} ;;
+      *) echo "link client|cloud N ..."; exit 2 ;;
+    esac
+    [[ $what == cut ]] && for_ms=$arg
+    case $what in
+      cut) spec="loss 100%" ;;
+      loss) spec="loss ${arg:?loss PCT}%" ;;
+      delay) spec="delay ${arg:?delay MS}ms limit 100000" ;;
+      heal|show) spec="" ;;
+      *) echo "link client|cloud N cut|heal|loss PCT|delay MS|show [FOR_MS]"; exit 2 ;;
+    esac
+    # The interface that carries traffic toward node 1.
+    iface="${LINK_IFACE:-\$(ip route get ${ADDRS[0]%:*} | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)}"
+    # A heal timer left on the machine by an earlier FOR_MS fault is cancelled first, so it cannot end
+    # this fault early (design log D145). Its PID is kept in /tmp/rm-link-heal.pid there.
+    cancel="kill \$(cat /tmp/rm-link-heal.pid 2>/dev/null) 2>/dev/null; rm -f /tmp/rm-link-heal.pid"
+    case $what in
+      show) remote="tc qdisc show dev $iface" ;;
+      heal) remote="$cancel; sudo -n tc qdisc del dev $iface root 2>/dev/null; true" ;;
+      *) remote="$cancel; sudo -n tc qdisc replace dev $iface root netem $spec" ;;
+    esac
+    if [[ -n $for_ms && $what != heal && $what != show ]]; then
+      # Heal on the machine itself, so the fault ends on time even if this connection drops.
+      secs=$(awk -v ms="$for_ms" 'BEGIN { printf "%.3f", ms / 1000 }')
+      remote="$remote && (nohup sh -c \"sleep $secs; rm -f /tmp/rm-link-heal.pid; sudo -n tc qdisc del dev $iface root\" >/dev/null 2>&1 & echo \$! >/tmp/rm-link-heal.pid)"
+    fi
+    run_on "$h" "$remote" || { echo "link on $h failed: it needs passwordless sudo for tc (or use rm-load --cut-at)"; exit 1; }
+    echo "$(now_ms) link $kind $n $what $arg $for_ms" >>link-faults.log
+    echo "$h: $what $arg${for_ms:+ for $for_ms ms}" ;;
+  *) sed -n '2,34p' "$0"; exit 2 ;;
 esac

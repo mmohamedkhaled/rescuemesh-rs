@@ -179,8 +179,17 @@ class DashboardTests(unittest.TestCase):
     def test_engine_settings_have_no_coordinator_timers(self):
         # The shared log has no coordinator; Raft's election timers and switches are gone.
         settings=server.startup({'election_min':400,'heartbeat':150,'pre_vote':False})
-        self.assertEqual(sorted(settings),['bid_window','fsync','suspect_ms','workers'])
+        self.assertEqual(sorted(settings),['bid_window','fsync','resources','suspect_ms','workers'])
         with self.assertRaises(ValueError): server.startup({'fsync':'yes'})
+
+    def test_directory_mode_is_a_startup_setting_and_resource_clients_a_workload_one(self):
+        # Design log D82, D144: the peers plan from the cloud (default) or from the directory.
+        self.assertEqual(server.startup({})['resources'],'cloud')
+        self.assertEqual(server.startup({'resources':'directory'})['resources'],'directory')
+        with self.assertRaises(ValueError): server.startup({'resources':'elsewhere'})
+        self.assertEqual(server.workload({})['resource_clients'],0)
+        self.assertEqual(server.workload({'resource_clients':300})['resource_clients'],300)
+        with self.assertRaises(ValueError): server.workload({'resource_clients':-1})
 
     def test_confidence_interval_uses_runs_not_request_count(self):
         mean, half=server.confidence([2,4,6,8])

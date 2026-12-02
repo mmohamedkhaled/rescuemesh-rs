@@ -56,14 +56,20 @@ def startup(data):
         if not isinstance(data.get(key, True), bool):
             raise ValueError(f'{key} must be true or false')
         out[key] = data.get(key, True)
+    # Where the peers plan from (design log D82): the cloud's own resource table, or the directory,
+    # whose resources are simulated clients that decide their own claims.
+    out['resources'] = choose(data, 'resources', 'cloud', ['cloud', 'directory'])
     return out
 
 
 def workload(data):
+    # resource_clients: directory mode only; that many simulated resource clients, each with a
+    # directory row, hosted by the workload process (rm-load --resource-clients).
     return {key: number(data, key, default, low, high, integer) for key, default, low, high, integer in [
         ('users', 8, 1, 256, True), ('duration', 15, 3, 600, False), ('warmup', 2, 0, 30, False),
         ('think_ms', 0, 0, 5000, False), ('offer_ratio', .05, 0, 1, False),
-        ('resources', 400, 10, 10000, True), ('seed', 1, 1, 2**31-1, True), ('requests', 0, 0, 100000, True)]}
+        ('resources', 400, 10, 10000, True), ('seed', 1, 1, 2**31-1, True), ('requests', 0, 0, 100000, True),
+        ('resource_clients', 0, 0, 5000, True)]}
 
 
 def validate_scenario(settings, scenario, fault_ms):
@@ -234,6 +240,8 @@ class Engine:
                     for key, flag in [('fsync','no-fsync')]:
                         if not settings[key]:
                             args.append('--'+flag)
+                    if settings.get('resources') == 'directory':
+                        args += ['--resources', 'directory']
                     with (directory / 'console.log').open('w', encoding='utf-8') as out:
                         self.nodes.append(subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, creationflags=FLAGS, cwd=ROOT, env=self.trace_env(f"node{i}")))
                 for _ in range(30):
@@ -356,6 +364,8 @@ class Engine:
         if not self.nodes or not all(p.poll() is None for p in self.nodes):
             raise ValueError('Start the cluster first')
         params = workload(settings)
+        if params['resource_clients'] and self.config.get('resources') != 'directory':
+            raise ValueError('Simulated resource clients need the engine in directory mode (Engine configuration)')
         run_id = uuid.uuid4().hex
         directory = RUNTIME / 'runs' / run_id
         directory.mkdir()
@@ -371,6 +381,8 @@ class Engine:
             args += ['--'+key.replace('_','-'),str(params[key])]
         if params['requests']:
             args += ['--requests',str(params['requests'])]
+        if params['resource_clients']:
+            args += ['--resource-clients',str(params['resource_clients'])]
         at = min(3, max(1, params['duration']/4))
         if scenario in ['failure','recovery']:
             args += ['--silence-at',str(at),'--silence-node','worker','--silence-ms',str(fault_ms)]

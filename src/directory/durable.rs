@@ -11,12 +11,41 @@ use super::claim::ClaimTable;
 use super::msg::Row;
 use crate::util::fnv64;
 
-const MAGIC: &[u8; 8] = b"RMOWNR01";
+/// Version 2 added `Row::subscribed` (design log D141). Version 1 checkpoints are still read.
+const MAGIC: &[u8; 8] = b"RMOWNR02";
+const MAGIC_V1: &[u8; 8] = b"RMOWNR01";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct SavedOwner {
     pub row: Row,
     pub table: ClaimTable,
+}
+
+/// A row as version 1 wrote it: without `subscribed`.
+#[derive(Deserialize)]
+struct RowV1 {
+    id: super::msg::ClientId,
+    incarnation: u64,
+    version: u64,
+    role: super::msg::Role,
+    zone: crate::types::ZoneId,
+    caps: super::msg::Caps,
+    addr: String,
+    resources: Vec<super::msg::ResourceItem>,
+}
+
+#[derive(Deserialize)]
+struct SavedOwnerV1 {
+    row: RowV1,
+    table: ClaimTable,
+}
+
+impl From<SavedOwnerV1> for SavedOwner {
+    fn from(o: SavedOwnerV1) -> Self {
+        let r = o.row;
+        let row = Row { id: r.id, incarnation: r.incarnation, version: r.version, role: r.role, zone: r.zone, caps: r.caps, addr: r.addr, resources: r.resources, subscribed: Vec::new() };
+        SavedOwner { row, table: o.table }
+    }
 }
 
 pub(crate) struct DurableStore {
@@ -59,7 +88,7 @@ impl DurableStore {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "resource-owner checkpoint is corrupt; refusing to forget grants");
-        if bytes.len() < 24 || &bytes[..8] != MAGIC {
+        if bytes.len() < 24 || (&bytes[..8] != MAGIC && &bytes[..8] != MAGIC_V1) {
             return Err(invalid());
         }
         let len = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
@@ -67,7 +96,12 @@ impl DurableStore {
         if len != (bytes.len() - 24) as u64 || checksum != fnv64(&bytes[24..]) {
             return Err(invalid());
         }
-        let owners: Vec<SavedOwner> = bincode::deserialize(&bytes[24..]).map_err(|_| invalid())?;
+        let owners: Vec<SavedOwner> = if &bytes[..8] == MAGIC_V1 {
+            let old: Vec<SavedOwnerV1> = bincode::deserialize(&bytes[24..]).map_err(|_| invalid())?;
+            old.into_iter().map(SavedOwner::from).collect()
+        } else {
+            bincode::deserialize(&bytes[24..]).map_err(|_| invalid())?
+        };
         for owner in &owners {
             owner.row.check().map_err(|_| invalid())?;
         }
@@ -107,7 +141,7 @@ mod tests {
     }
     fn owner(id: u64) -> SavedOwner {
         SavedOwner {
-            row: Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: 0, caps: Caps::default(), addr: String::new(), resources: vec![] },
+            row: Row { id, incarnation: 1, version: 1, role: Role::Resource, zone: 0, caps: Caps::default(), addr: String::new(), resources: vec![], subscribed: vec![] },
             table: ClaimTable::new(1000, 60000),
         }
     }
@@ -150,6 +184,38 @@ mod tests {
         fs::create_dir(path.join("owners.next")).unwrap();
         assert!(store.save(&[owner(8)]).is_err());
         assert_eq!(store.load().unwrap()[0].row.id, 7);
+        drop(store);
+        fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn a_version_1_checkpoint_is_still_read() {
+        #[derive(Serialize)]
+        struct OldRow {
+            id: u64,
+            incarnation: u64,
+            version: u64,
+            role: Role,
+            zone: u16,
+            caps: Caps,
+            addr: String,
+            resources: Vec<crate::directory::msg::ResourceItem>,
+        }
+        #[derive(Serialize)]
+        struct OldOwner {
+            row: OldRow,
+            table: ClaimTable,
+        }
+        let path = fixture();
+        let store = DurableStore::open(&path).unwrap();
+        let old = vec![OldOwner { row: OldRow { id: 9, incarnation: 3, version: 4, role: Role::Resource, zone: 2, caps: Caps(1), addr: "h:1".into(), resources: vec![] }, table: ClaimTable::new(1000, 60000) }];
+        let payload = bincode::serialize(&old).unwrap();
+        let mut bytes = MAGIC_V1.to_vec();
+        bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(&fnv64(&payload).to_le_bytes());
+        bytes.extend_from_slice(&payload);
+        fs::write(path.join("owners.bin"), bytes).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!((loaded[0].row.id, loaded[0].row.key(), loaded[0].row.zone, loaded[0].row.subscribed.len()), (9, (3, 4), 2, 0));
         drop(store);
         fs::remove_dir_all(path).unwrap();
     }

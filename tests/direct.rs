@@ -137,7 +137,7 @@ fn plan_hash(plan: &Plan) -> u64 {
 
 fn resource(id: ClientId, kind: ResourceKind, zone: ZoneId) -> Row {
     let item = ResourceItem { item: 0, kind, quantity: 2, available: true };
-    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item] }
+    Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(kind), addr: String::new(), resources: vec![item], subscribed: vec![] }
 }
 
 fn incident(seq: u64) -> ClientOp {

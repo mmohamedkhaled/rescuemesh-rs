@@ -95,6 +95,9 @@ pub enum IncidentStatus {
     Open,
     /// A response plan has been committed.
     Planned,
+    /// Two claims could not be settled safely; the item waits, visible to all, until it is resolved
+    /// (student 4).
+    Reconciling,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -438,6 +441,8 @@ pub enum Frame {
     Reply(NodeReply),
     /// To and from a resource client's own listener: claims and their answers (design log D78).
     Claim(ClaimMsg),
+    /// Between peers (clients), never through a server (Phase 2, design log D100).
+    P2p(crate::peer::msg::P2pFrame),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -484,6 +489,31 @@ pub enum ClientOp {
     OfferResource(ResourceSpec),
     /// Authoritative status of an earlier request.
     GetStatus(RequestId),
+    /// Incidents that changed in the shared log after index `since`, for a client catching up after
+    /// being offline (design log D142). `zones` empty means every zone. At most about `limit` come back;
+    /// `OpResult::Changes::more` then says to ask again from its `upto`. Added last, so older encodings
+    /// still read.
+    ChangesSince {
+        since: Index,
+        zones: Vec<ZoneId>,
+        limit: u32,
+    },
+}
+
+/// One incident in a `ChangesSince` answer: its record, where it last changed in the log, and the plan
+/// that was taken for it, if one was (the assignment of responders and resources).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncidentChange {
+    pub incident: Incident,
+    pub changed_at: Index,
+    pub outcome: Option<IncidentOutcome>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncidentOutcome {
+    pub worker: NodeId,
+    pub attempt: u32,
+    pub plan: Plan,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -540,6 +570,9 @@ pub enum OpResult {
     Plan { plan: Plan, worker: NodeId, attempt: u32 },
     ResourceOffered { resource: ResourceId },
     Status(RequestState),
+    /// The answer to `ChangesSince`, oldest change first. Ask again with `since = upto` to continue.
+    /// `upto` is never lower than the `since` that was asked (design log D142).
+    Changes { changes: Vec<IncidentChange>, upto: Index, more: bool },
 }
 
 /// Control-plane requests. These are answered even while a node is "silent",
@@ -814,6 +847,13 @@ pub struct NodeStatus {
     pub working: Vec<NodeId>,
     /// "background" or "off" (`rm-node --record`).
     pub record: String,
+    /// Client subscriptions held by this server, and the `Subscribed` and `Notify` messages it has
+    /// pushed to them (design log D140).
+    pub dir_subscribers: u64,
+    pub dir_lists_sent: u64,
+    pub dir_notifies_sent: u64,
+    /// `ChangesSince` reads answered (design log D142).
+    pub changes_answered: u64,
 }
 
 #[cfg(test)]
