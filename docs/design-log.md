@@ -3019,6 +3019,18 @@ after one falls back to the lease end.
 - *More seeds:* `reconcile_sim::soak` (ignored by default) ran 2,000 seeds with short, long and very long
   leases: about 298 million checks, 51,073 contests, and no item ever held silently by two.
 
+**Tests written for the team on 2026-12-02.**
+- *Student 5's cross-test of student 6, written by student 4 in that slot* (`tests/cross_abort_and_view.rs`):
+  a client that never takes its plan while the plan's worker goes silent ends with exactly one plan
+  recorded, the same on every server, and the abandoned plan's resources freed (in these runs the other
+  servers bid again after suspecting the worker, so no abort was needed); and the incident view, fed with
+  each server's own `changes_since` (one of them silenced and caught up), a stale answer and repeats, in
+  any order and from any source, is the same and holds the newest versions. A mutation entry checks that
+  an older version replacing a newer one in the view is caught.
+- *Extra tests of this role's rules through student 3's client* (`tests/cross_offline_reconcile.rs`, not
+  student 3's cross-test): two peers that acted reconnect at once (exactly one holds); a crash in step 5
+  (the same answer, one loser); a failed write of "acted" (never counted, nothing Reconciling).
+
 **The lab test.** `rm-conflict --check` waits until all three servers show the contest, then until all
 three have closed it, times both from the moment the loser's claim (then its `Withdraw`) leaves the peer,
 and exits with status 1 if a server does not within 10 s. `scripts/p2-conflict-lab.sh` repeats it (20

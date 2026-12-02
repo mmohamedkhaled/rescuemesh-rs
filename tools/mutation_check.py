@@ -202,6 +202,9 @@ P2_CLAIMS = [
     # Cross-test of student 5's subscriptions under client-link faults (tests/cross_subscriptions.rs, D139).
     ("src/client.rs", "            held.push(self.sid);\n            return;", "            let _ = self.sid;\n            return;", "subscriptions_under_flapping_client_links", ["--test", "cross_subscriptions"]),
     ("src/client.rs", "            for (sid, filter) in subs {", "            for (sid, filter) in subs.into_iter().take(0) {", "a_long_cut_on_both_sides", ["--test", "cross_subscriptions"]),
+    # Cross-test of student 6's presumed abort and incident view (student 5's slot, written by student 4;
+    # tests/cross_abort_and_view.rs, D139).
+    ("src/peer/state.rs", "Some(c) if change.changed_at > c.changed_at => self.confirmed = Some(change.clone()),", "Some(c) if change.changed_at != c.changed_at => self.confirmed = Some(change.clone()),", "the_incident_view_from_every_servers_changes_since", ["--test", "cross_abort_and_view"]),
     # The log's record of contests and tasks (sm.rs, D133, D134).
     ("src/sm.rs", "            None => {\n                self.reconciled.insert(item, id);\n                Outcome::Ok\n            }", "            None => Outcome::Ok,", "contest_reports_in_any_order", ["--lib"]),
     ("src/sm.rs", "|| matches!(item, Contested::Task(t) if t.incident == request)", "|| false", "task_claims_and_their_contests", ["--lib"]),
