@@ -410,3 +410,79 @@ async fn a_task_claimed_before_its_plan_is_recorded_waits_for_the_plan_and_is_gr
     cluster.same_state().await;
     cluster.stop().await;
 }
+
+/// Found by student 3's cross-test (design log D139): a peer that lost a contest and restarted before
+/// undoing could not withdraw, because the contest was only in the memory of the process that ended,
+/// so the pump stayed Reconciling for the loser's whole lease. The offline log keeps the claim, so the
+/// restarted peer withdraws from it (`OfflineClient::reconciling`, `LiveReconciler::undone_logged`), and
+/// the contest closes at the undo, long before the 300 s lease. Then the same for a response task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_loser_that_restarts_before_undoing_withdraws_from_its_offline_log() {
+    let cluster = Cluster::start("restart-undo").await;
+    let host = Arc::new(ClientHost::start("127.0.0.1:0", None, cluster.client(), HostConfig { heartbeat_ms: HEARTBEAT_MS, ..HostConfig::default() }).await.unwrap());
+    host.add(pump_owner(40));
+    host.add(user(7));
+    let pump = ResourceRef { owner: 40, item: 0 };
+    cluster.wait_status(|st| st.iter().all(|s| s.dir_rows == 2), "every copy to hold the owner and the peer").await;
+    let users = cluster.client();
+    let (r7, r9) = (RequestId { client: 7, seq: 1 }, RequestId { client: 9, seq: 1 });
+    incident(&users, r7, Category::Medical).await;
+    incident(&users, r9, Category::Medical).await;
+    // Medical: its plan has actions to volunteer for, and does not take the pump.
+    let plan = incident(&users, RequestId { client: 5, seq: 1 }, Category::Medical).await;
+    assert!(!plan.actions.is_empty());
+    cluster.wait_status(|st| st.iter().all(|s| s.requests_open == 0 && s.completed_by_node.iter().map(|x| x.1).sum::<u64>() == 3), "the plans recorded").await;
+    let row = host.row(40).unwrap();
+    let seen = (row.incarnation, row.version);
+    let online = DirectClaim::run(9, r9, 1, &[(pump, host.addr().to_string())], RoundConfig::default()).await;
+    assert_eq!(online.round.state(), RoundState::Held, "peer 9 holds the pump");
+    let task = TaskRef { incident: RequestId { client: 5, seq: 1 }, index: 0 };
+    let first = users.request(RequestId { client: 1, seq: 100 }, ClientOp::ClaimTask { task, claimer: 1, acted: false }).await.unwrap().result;
+    assert!(matches!(first, OpResult::Task { outcome: TaskOutcome::Granted, .. }), "volunteer 1 holds the task");
+
+    // Peer 7 claims both offline with a 300 s lease, acts on both, reconnects, and loses both.
+    let dir = std::env::temp_dir().join(format!("rescuemesh-claims-restart7-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cfg = ReconnectConfig { retry_ms: 200, holder_timeout_ms: 1_000, send_timeout_ms: 5_000 };
+    let open = || OfflineClient::open(7, 7_000, FileStore::open(&dir, true).unwrap(), cfg).unwrap();
+    let mut p7 = open();
+    p7.go_offline(now_ms()).unwrap();
+    let s1 = p7.claim(pump, seen, r7, 300_000, now_ms()).unwrap();
+    let s2 = p7.claim_task(task, RequestId { client: 7, seq: 2 }, 300_000, now_ms()).unwrap();
+    assert!(p7.act(s1).unwrap() && p7.act(s2).unwrap());
+    let w = Wiring {
+        cloud: cluster.client(),
+        registrar: Arc::new(HostRegistrar::new(host.clone(), 7, cluster.addrs.clone())),
+        holders: Vec::new(),
+        zones: vec![3],
+        changes_client: 7_100,
+        changes_seq: Arc::new(AtomicU64::new(1)),
+        hold_call_ms: 500,
+        tick_ms: 20,
+    };
+    let owner_addr = host.addr().to_string();
+    let live = |addr: String| LiveReconciler::new(7, cluster.client(), Box::new(move |id| (id == 40).then(|| addr.clone())), ReconcileConfig::default());
+    let mut before = live(owner_addr.clone());
+    let r = reconnect(&mut p7, &w, &mut before, &mut AllNew::default(), &mut KeepOutbox::default()).await.unwrap();
+    assert_eq!((r.claims, r.claims_reconciling), (2, 2), "{r:?}");
+    cluster.wait_views(|v| v.open.len() == 2, "the pump and the task Reconciling on every server").await;
+
+    // The process restarts before the application undoes anything.
+    drop((p7, before));
+    let p7 = open();
+    let mut after = live(owner_addr);
+    assert!(!after.undone(pump).await, "the new process never saw the contest");
+    let lost = p7.reconciling();
+    assert_eq!(lost.iter().map(|(s, _)| *s).collect::<Vec<_>>(), vec![s1, s2], "the log still knows both");
+    let undone = std::time::Instant::now();
+    for (_, c) in &lost {
+        assert!(after.undone_logged(c).await, "{c:?}");
+    }
+    cluster.wait_views(|v| v.open.is_empty() && v.incidents.is_empty(), "both contests closed on every server").await;
+    assert!(undone.elapsed() < Duration::from_secs(10), "closed at the undo, not at the end of the 300 s lease");
+    assert!(host.contest(pump).is_none());
+    cluster.same_state().await;
+    drop((p7, online, host));
+    let _ = std::fs::remove_dir_all(&dir);
+    cluster.stop().await;
+}

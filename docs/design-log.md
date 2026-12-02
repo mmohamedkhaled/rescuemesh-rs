@@ -2991,6 +2991,17 @@ Student 3's own tests pass with the contract's claim. The mutation group `p2-cla
 `p2-offline` still finds every one of its 22. Three entries of earlier groups that no longer found their
 code (`client.rs`, `node/direct.rs`, after D150) point at the current code again and are caught.
 
+**Found by student 3's cross-test (2026-12-02): a loser that restarts before undoing could not withdraw.**
+The contest lived only in the memory of `LiveReconciler`, so after a restart `undone` found nothing and the
+item stayed `Reconciling` for the loser's whole lease (300 s in the lab scenario). Safety held (nobody else
+could take the item), but the undo no longer ended the contest. The offline log holds everything a
+withdrawal needs, so `OfflineClient::reconciling` lists the claims it recorded as `Reconciling`, and
+`LiveReconciler::undone_logged` withdraws from such a claim (a resource through
+`Reconciler::undone_restored`, a task through `ReleaseTask`). Test:
+`a_loser_that_restarts_before_undoing_withdraws_from_its_offline_log` (a 300 s lease; both contests close
+at the undo). Limit: a compaction of the offline log drops settled actions, so a client that restarts
+after one falls back to the lease end.
+
 **The lab test.** `rm-conflict --check` waits until all three servers show the contest, then until all
 three have closed it, times both from the moment the loser's claim (then its `Withdraw`) leaves the peer,
 and exits with status 1 if a server does not within 10 s. `scripts/p2-conflict-lab.sh` repeats it (20

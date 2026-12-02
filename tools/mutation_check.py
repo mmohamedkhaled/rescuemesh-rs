@@ -192,6 +192,8 @@ P2_CLAIMS = [
     ("src/peer/offline.rs", "            recs.push(Record::Handed { seqs: handed });", "            let _ = handed;", "a_claim_is_acted_on_only_before_it_is_handed_over", ["--lib"]),
     ("src/peer/reconcile.rs", "Effect::Undo(i) => (i, ClaimOutcome::Reconciling),", "Effect::Undo(i) => (i, ClaimOutcome::Refused),", "an_offline_peer_claims_restarts_reconnects_and_reconciles", ["--test", "claims"]),
     ("src/peer/reconcile.rs", "TaskOutcome::Contested if c.acted => {", "TaskOutcome::Contested if false => {", "an_offline_peer_claims_restarts_reconnects_and_reconciles", ["--test", "claims"]),
+    # A loser that restarted before undoing withdraws from its offline log (peer/reconcile.rs, D139).
+    ("src/peer/reconcile.rs", "        if !claim.acted {\n            return None;\n        }\n        let (item, request) = (claim.item, claim.request);", "        if true {\n            return None;\n        }\n        let (item, request) = (claim.item, claim.request);", "a_loser_that_restarts_before_undoing", ["--test", "claims"]),
     # A task claimed before its plan is recorded (sm.rs, node.rs, D139; found by the demonstration).
     ("src/sm.rs", "            self.task_settled.insert((task, party));\n            return Outcome::Rejected;", "            return Outcome::Rejected;", "a_claim_before_its_plan_is_never_granted_by_a_later_copy", ["--lib"]),
     ("src/node.rs", "if !self.task_exists(task) && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "if false && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>", "a_task_claimed_before_its_plan_is_recorded", ["--test", "claims"]),

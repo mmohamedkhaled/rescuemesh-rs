@@ -955,6 +955,20 @@ impl<S: LogStore> OfflineClient<S> {
         self.log.mark_acted(seq)
     }
 
+    /// the claims reconciliation answered `Reconciling`: the client acted on them and lost, so it must
+    /// undo what it did and withdraw. kept here so that a restarted client can still withdraw
+    /// (`reconcile::LiveReconciler::undone_logged`, d139), until a compaction drops settled actions.
+    pub fn reconciling(&self) -> Vec<(u64, OfflineClaim)> {
+        self.log
+            .actions()
+            .filter(|l| l.settled == Some(Settle::Claim(ClaimOutcome::Reconciling)))
+            .filter_map(|l| match &l.action {
+                SpecAction::Claim(c) => Some((l.seq, c.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// the unsettled claim on `target`, if there is one.
     pub fn claim_on(&self, target: ClaimTarget) -> Option<&Logged> {
         self.log.unsettled().find(|l| matches!(&l.action, SpecAction::Claim(c) if c.target == target))

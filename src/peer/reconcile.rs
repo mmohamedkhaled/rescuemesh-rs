@@ -275,6 +275,23 @@ impl Reconciler {
         Some(ClaimMsg::Withdraw { item, request: e.claim.request, claimer: self.claimer })
     }
 
+    /// `undone` for a contested claim this claimer knows only from its local log: the process that saw
+    /// the contest ended before the application undid its action (design log D139). The claim must have
+    /// been acted on; the `Withdraw` is sent again by `tick` like any other, and an owner that does not
+    /// count the claim as a loser ignores it.
+    pub fn undone_restored(&mut self, claim: OfflineClaim, now_ms: u64) -> Option<ClaimMsg> {
+        if self.claims.contains_key(&claim.item) {
+            return self.undone(claim.item, now_ms);
+        }
+        if !claim.acted {
+            return None;
+        }
+        let (item, request) = (claim.item, claim.request);
+        self.claims.insert(item, Entry { claim, state: SpecState::Withdrawing { sends: 1, last_ms: now_ms }, sent: true, first_send_ms: 0 });
+        self.stats.withdrawn += 1;
+        Some(ClaimMsg::Withdraw { item, request, claimer: self.claimer })
+    }
+
     /// Re-send claims and withdrawals with no answer; end claims whose lease ran out.
     pub fn tick(&mut self, now_ms: u64) -> Vec<ClaimMsg> {
         self.expire(now_ms);
@@ -535,13 +552,40 @@ impl LiveReconciler {
     /// `Withdraw` goes to the owner, and is sent again a few times, as the core's `tick` says.
     pub async fn undone(&mut self, item: ResourceRef) -> bool {
         let Some(w) = self.core.undone(item, now_ms()) else { return false };
+        self.withdraw(item, w).await;
+        true
+    }
+
+    /// Send `Withdraw` for `item`, and again as the core's `tick` says, until it is done.
+    async fn withdraw(&mut self, item: ResourceRef, w: ClaimMsg) {
         self.send(vec![w]).await;
         while matches!(self.core.state(item), Some(SpecState::Withdrawing { .. })) {
             tokio::time::sleep(Duration::from_millis(self.core.cfg.retry_ms)).await;
             let again = self.core.tick(now_ms());
             self.send(again).await;
         }
-        true
+    }
+
+    /// `undone` and `task_undone` for a claim read back from the offline log
+    /// (`OfflineClient::reconciling`) after the process restarted: the contest was only in the memory
+    /// of the process that ended, but the log holds everything the withdrawal needs (design log D139).
+    pub async fn undone_logged(&mut self, claim: &crate::peer::msg::OfflineClaim) -> bool {
+        use crate::peer::msg::ClaimTarget;
+        if claim.claimer != self.me || !claim.acted {
+            return false;
+        }
+        match claim.target {
+            ClaimTarget::Resource(item) => {
+                let Some(c) = OfflineClaim::from_contract(claim) else { return false };
+                let Some(w) = self.core.undone_restored(c, now_ms()) else { return false };
+                self.withdraw(item, w).await;
+                true
+            }
+            ClaimTarget::Task(task) => {
+                self.tasks.insert(task, claim.request);
+                self.task_undone(task).await
+            }
+        }
     }
 
     /// The application stopped working on a contested task: `ReleaseTask` goes to the shared log,

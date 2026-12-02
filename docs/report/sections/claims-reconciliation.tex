@@ -258,6 +258,13 @@ for want of a plan, so a later copy of it is refused as well, and a server holds
 task. A new end-to-end test sends each claim together with its incident's report, so that it always
 arrives first, and fails every time without the fix.
 
+\paragraph{A bug the cross-test found.} The offline-support member's cross-test of these rules found that a
+peer which lost a contest and restarted before undoing its action could not withdraw: the contest was only
+in the memory of the process that ended, so the item stayed \code{Reconciling} until the loser's lease ran
+out, 300~s in the lab scenario, although nobody else could take it meanwhile. The offline log keeps the
+claim and its outcome, so the restarted peer now withdraws from the logged claim and the contest closes at
+the undo; a test with a 300~s lease checks that it does.
+
 % ------------------------------------------------------------------------------------------
 \subsection{Measurements}
 \label{sec:claims-measure}
