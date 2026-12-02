@@ -187,10 +187,14 @@ async fn an_offline_peer_comes_back_with_every_update_meant_for_it() {
     let mut peer = OfflineClient::open(PEER, REPORTS, FileStore::open(&log_dir, true).unwrap(), cfg).unwrap();
     let w = wiring(&c, &peer_link, &host, vec![holder.addr().to_string()]);
 
-    // online: four incidents; the peer catches up once (a reconnection with nothing missed)
+    // online: four incidents; the peer catches up once (a reconnection with nothing missed). A plan is
+    // answered before the log records it (D90), so wait until every copy of the log has all four, or the
+    // read can come before the last one under load (seen under load on 2026-12-02: 3 of 4).
+    let mut first_four = Vec::new();
     for n in 1..=4 {
-        report(&reporter, n).await;
+        first_four.push(report(&reporter, n).await);
     }
+    c.every_log_has(&first_four).await;
     let (mut rec, mut view, mut out) = (AcceptAll::default(), AllNew::default(), KeepOutbox::default());
     let first = reconnect(&mut peer, &w, &mut rec, &mut view, &mut out).await.unwrap();
     assert!(first.changes_new >= 4 && first.upto_after > 0, "{first:?}");

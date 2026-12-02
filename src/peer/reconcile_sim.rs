@@ -540,6 +540,45 @@ fn an_item_is_held_by_one_party_or_is_reconciling_never_silently_by_two() {
     assert!(visible * 2 > opened, "most contests must show in the log: {visible} of {opened}");
 }
 
+/// The same rule over many more seeds than the suite runs, with short, long and very long offline
+/// leases (design log D139's review). `RM_SOAK_SEEDS=2000 cargo test --release --lib reconcile_sim::soak
+/// -- --ignored --nocapture`. The rule is checked after every simulated millisecond, inside `run`.
+#[test]
+#[ignore]
+fn soak() {
+    let n: u64 = std::env::var("RM_SOAK_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(500);
+    let (mut checks, mut doubles, mut opened) = (0u64, 0u64, 0usize);
+    for seed in 10_000..10_000 + n {
+        let mut sim = Sim::new(seed);
+        let (lo, span, ms) = match seed % 3 {
+            0 => (250, 250, 8_000),
+            1 => (1_000, 1_000, 20_000),
+            _ => (4_000, 4_000, 30_000),
+        };
+        sim.lease_lo = lo;
+        sim.lease_span = span;
+        sim.run(ms);
+        sim.settle();
+        for (id, o) in &sim.owners {
+            for item in 0..2 {
+                assert!(o.table.contest(item).is_none(), "seed {seed}: owner {id} item {item} still Reconciling after everything settled");
+            }
+            assert!(o.table.contests.reports.is_empty(), "seed {seed}: owner {id} has reports the log never recorded");
+        }
+        let r0 = &sim.replicas[0];
+        assert!(r0.reconciling.is_empty(), "seed {seed}: the log still shows {:?}", r0.reconciling);
+        assert!(sim.replicas.iter().all(|r| r.hash() == r0.hash()), "seed {seed}: the log's replicas diverged");
+        for (item, id) in &sim.opened {
+            let closed = r0.reconciled.get(item).map(|c| (c.epoch, c.n));
+            assert!(closed.is_some_and(|c| c >= *id), "seed {seed}: {item:?} contest {id:?} never closed in the log");
+        }
+        checks += sim.checks;
+        doubles += sim.double_checks;
+        opened += sim.opened.len();
+    }
+    eprintln!("soak: {n} seeds, {checks} checks, {doubles} with two or more acting, {opened} contests: no item ever held silently by two");
+}
+
 /// The measurements of design log D135: conflicts by type, and how long items stay `Reconciling`, for
 /// offline leases of different lengths. `cargo test --release --lib reconcile_sim::measure -- --ignored --nocapture`
 #[test]

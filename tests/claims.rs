@@ -486,3 +486,78 @@ async fn a_loser_that_restarts_before_undoing_withdraws_from_its_offline_log() {
     let _ = std::fs::remove_dir_all(&dir);
     cluster.stop().await;
 }
+
+/// Found by reviewing D139: a claim made offline that its owner (or the log) granted could not be given
+/// back, so the item stayed taken until the claim's lease ended (300 s here). After a restart, the peer
+/// releases both from its offline log (`OfflineClient::held`, `LiveReconciler::release_logged`), and both
+/// are free at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_claim_granted_offline_is_given_back_before_its_lease_ends_also_after_a_restart() {
+    let cluster = Cluster::start("release").await;
+    let host = Arc::new(ClientHost::start("127.0.0.1:0", None, cluster.client(), HostConfig { heartbeat_ms: HEARTBEAT_MS, ..HostConfig::default() }).await.unwrap());
+    host.add(pump_owner(40));
+    host.add(user(7));
+    let pump = ResourceRef { owner: 40, item: 0 };
+    cluster.wait_status(|st| st.iter().all(|s| s.dir_rows == 2), "every copy to hold the owner and the peer").await;
+    let users = cluster.client();
+    let r5 = RequestId { client: 5, seq: 1 };
+    let plan = incident(&users, r5, Category::Medical).await;
+    assert!(!plan.actions.is_empty());
+    cluster.wait_status(|st| st.iter().all(|s| s.requests_open == 0 && s.completed_by_node.iter().map(|x| x.1).sum::<u64>() == 1), "the plan recorded").await;
+    let row = host.row(40).unwrap();
+    let seen = (row.incarnation, row.version);
+    let task = TaskRef { incident: r5, index: 0 };
+
+    let dir = std::env::temp_dir().join(format!("rescuemesh-claims-release7-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cfg = ReconnectConfig { retry_ms: 200, holder_timeout_ms: 1_000, send_timeout_ms: 5_000 };
+    let open = || OfflineClient::open(7, 7_000, FileStore::open(&dir, true).unwrap(), cfg).unwrap();
+    let mut p7 = open();
+    p7.go_offline(now_ms()).unwrap();
+    p7.claim(pump, seen, RequestId { client: 7, seq: 1 }, 300_000, now_ms()).unwrap();
+    p7.claim_task(task, RequestId { client: 7, seq: 2 }, 300_000, now_ms()).unwrap();
+    let w = Wiring {
+        cloud: cluster.client(),
+        registrar: Arc::new(HostRegistrar::new(host.clone(), 7, cluster.addrs.clone())),
+        holders: Vec::new(),
+        zones: vec![3],
+        changes_client: 7_100,
+        changes_seq: Arc::new(AtomicU64::new(1)),
+        hold_call_ms: 500,
+        tick_ms: 20,
+    };
+    let owner_addr = host.addr().to_string();
+    let live = |addr: String| LiveReconciler::new(7, cluster.client(), Box::new(move |id| (id == 40).then(|| addr.clone())), ReconcileConfig::default());
+    let mut before = live(owner_addr.clone());
+    let r = reconnect(&mut p7, &w, &mut before, &mut AllNew::default(), &mut KeepOutbox::default()).await.unwrap();
+    assert_eq!((r.claims, r.claims_held), (2, 2), "{r:?}");
+    assert!(host.holder(pump).is_some(), "the pump is held for peer 7");
+    cluster.wait_views(|v| v.tasks_held == 1, "the task held for peer 7").await;
+
+    // The process restarts; the log still knows what it holds, and gives both back.
+    drop((p7, before));
+    let p7 = open();
+    let mut after = live(owner_addr);
+    let held = p7.held();
+    assert_eq!(held.len(), 2);
+    let started = std::time::Instant::now();
+    for (_, c) in &held {
+        assert!(after.release_logged(c).await, "{c:?}");
+    }
+    for _ in 0..100 {
+        if host.holder(pump).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(host.holder(pump).is_none(), "the pump is free");
+    cluster.wait_views(|v| v.tasks_held == 0, "the task free on every server").await;
+    assert!(started.elapsed() < Duration::from_secs(10), "given back at once, not at the end of the 300 s lease");
+    // Anyone may take them now.
+    let next = DirectClaim::run(9, RequestId { client: 9, seq: 1 }, 1, &[(pump, host.addr().to_string())], RoundConfig::default()).await;
+    assert_eq!(next.round.state(), RoundState::Held, "peer 9 gets the pump");
+    cluster.same_state().await;
+    drop((p7, next, host));
+    let _ = std::fs::remove_dir_all(&dir);
+    cluster.stop().await;
+}

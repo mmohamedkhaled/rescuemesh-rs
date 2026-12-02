@@ -258,6 +258,13 @@ for want of a plan, so a later copy of it is refused as well, and a server holds
 task. A new end-to-end test sends each claim together with its incident's report, so that it always
 arrives first, and fails every time without the fix.
 
+\paragraph{Found by a second review.} A claim granted after being made offline could not be given back
+before its lease ended, so the item stayed taken after the volunteer was done; the peer now releases it,
+also from its offline log after a restart. And a clean-up of the shared log could forget a task claim
+refused because its plan was not recorded yet, so that a later copy could still grant it; that memory is
+now kept as long as the incident is known. A longer run of the randomized test, 2{,}000 seeds and about
+300 million checks, found no item held silently by two.
+
 \paragraph{A bug the cross-test found.} The offline-support member's cross-test of these rules found that a
 peer which lost a contest and restarted before undoing its action could not withdraw: the contest was only
 in the memory of the process that ended, so the item stayed \code{Reconciling} until the loser's lease ran

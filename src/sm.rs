@@ -534,7 +534,11 @@ impl StateMachine {
         let planned: BTreeSet<RequestId> = self.requests.iter().filter(|(_, r)| r.done.is_some()).map(|(id, _)| *id).collect();
         let gone = |t: &TaskRef| !planned.contains(&t.incident);
         self.tasks.retain(|t, _| !gone(t));
-        self.task_settled.retain(|(t, _)| !gone(t));
+        // A claim refused because its plan was not recorded yet is remembered for as long as its
+        // incident is known (`Started` comes before the plan): a copy applied after the plan must agree
+        // with the first answer (design log D139). A claim on an incident nobody knows goes.
+        let (requests, incidents) = (&self.requests, &self.incidents);
+        self.task_settled.retain(|(t, _)| !gone(t) || requests.contains_key(&t.incident) || incidents.contains_key(&t.incident));
         let collected: Vec<(Contested, ContestId)> =
             self.reconciling.iter().filter_map(|(item, r)| matches!(item, Contested::Task(t) if gone(t)).then_some((*item, r.id))).collect();
         for (item, id) in collected {
@@ -1232,6 +1236,29 @@ mod tests {
         assert_eq!(sm.apply(4, &cmd(120, claim)), Outcome::Stale, "the second copy agrees with the first");
         assert!(sm.tasks.is_empty(), "nobody holds the task");
         assert_eq!(sm.apply(5, &cmd(130, CmdKind::ClaimTask { task: t0, party: party(1, 11), acted: false })), Outcome::Ok, "a new claim gets it");
+    }
+
+    /// The memory of a claim refused before its plan survives a `Gc` that runs before the plan is
+    /// recorded (found by reviewing D139): otherwise the later copy would grant the task after all.
+    #[test]
+    fn a_claim_refused_before_its_plan_is_remembered_across_a_gc() {
+        let mut sm = machine();
+        let t0 = TaskRef { incident: R1, index: 0 };
+        let a = party(1, 10);
+        let claim = CmdKind::ClaimTask { task: t0, party: a, acted: false };
+        sm.apply(1, &cmd(100, started(1, 2)));
+        assert_eq!(sm.apply(2, &cmd(105, claim.clone())), Outcome::Rejected, "no plan yet");
+        sm.apply(3, &cmd(1_000_000, CmdKind::Gc { before_ms: 999_999 }));
+        assert!(sm.task_settled.contains(&(t0, a)), "the incident is known: remembered");
+        let plan = Plan { actions: vec![Action::Dispatch, Action::PumpWater], ..Plan::default() };
+        assert_eq!(sm.apply(4, &cmd(1_000_010, taken(1, 2, &plan, vec![]))), Outcome::Ok);
+        assert_eq!(sm.apply(5, &cmd(1_000_020, claim)), Outcome::Stale, "the later copy agrees with the first answer");
+        assert!(sm.tasks.is_empty());
+        // A claim on an incident nobody knows is not kept.
+        let ghost = TaskRef { incident: RequestId { client: 99, seq: 9 }, index: 0 };
+        assert_eq!(sm.apply(6, &cmd(1_000_030, CmdKind::ClaimTask { task: ghost, party: a, acted: false })), Outcome::Rejected);
+        sm.apply(7, &cmd(2_000_000, CmdKind::Gc { before_ms: 1_999_999 }));
+        assert!(!sm.task_settled.contains(&(ghost, a)), "collected");
     }
 
     /// A contest names the incidents of its parties: they show `Reconciling` on every replica until it is

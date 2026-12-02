@@ -279,6 +279,17 @@ impl Reconciler {
     /// the contest ended before the application undid its action (design log D139). The claim must have
     /// been acted on; the `Withdraw` is sent again by `tick` like any other, and an owner that does not
     /// count the claim as a loser ignores it.
+    /// The claimer is done with an item its owner granted it (`Held`): the `Release` to send, so that
+    /// the item is free before the claim's lease ends (design log D139). The claim is over from now on.
+    pub fn release(&mut self, item: ResourceRef) -> Option<ClaimMsg> {
+        let e = self.claims.get_mut(&item)?;
+        if e.state != SpecState::Held {
+            return None;
+        }
+        e.state = SpecState::Ended;
+        Some(release_of(self.claimer, &e.claim))
+    }
+
     pub fn undone_restored(&mut self, claim: OfflineClaim, now_ms: u64) -> Option<ClaimMsg> {
         if self.claims.contains_key(&claim.item) {
             return self.undone(claim.item, now_ms);
@@ -374,6 +385,12 @@ impl Reconciler {
     pub fn items(&self) -> impl Iterator<Item = &ResourceRef> {
         self.claims.keys()
     }
+}
+
+/// The `Release` of a claim the owner granted when it was sent offline: attempt 0 and plan 0, as the
+/// owner's grant of a `Speculative` claim records it.
+fn release_of(claimer: Claimer, c: &OfflineClaim) -> ClaimMsg {
+    ClaimMsg::Release { item: c.item, request: c.request, attempt: 0, plan: 0, claimer }
 }
 
 fn speculative(claimer: Claimer, c: &OfflineClaim, now_ms: u64) -> ClaimMsg {
@@ -563,6 +580,35 @@ impl LiveReconciler {
             tokio::time::sleep(Duration::from_millis(self.core.cfg.retry_ms)).await;
             let again = self.core.tick(now_ms());
             self.send(again).await;
+        }
+    }
+
+    /// The application is done with a claim the owner or the log granted it (`ClaimOutcome::Held`): the
+    /// item or task is given back before the claim's lease ends. Works for a claim read back from the
+    /// offline log after a restart (`OfflineClient::held`) as well (design log D139). A release is
+    /// idempotent; the owner ignores one that does not name its holder.
+    pub async fn release_logged(&mut self, claim: &crate::peer::msg::OfflineClaim) -> bool {
+        use crate::peer::msg::ClaimTarget;
+        if claim.claimer != self.me {
+            return false;
+        }
+        match claim.target {
+            ClaimTarget::Resource(_) => {
+                let Some(c) = OfflineClaim::from_contract(claim) else { return false };
+                let _ = self.core.release(c.item);
+                let m = release_of(self.core.claimer(), &c);
+                // No answer comes back: sent twice, a retry apart, in case the first is lost.
+                self.send(vec![m.clone()]).await;
+                tokio::time::sleep(Duration::from_millis(self.core.cfg.retry_ms)).await;
+                self.send(vec![m]).await;
+                true
+            }
+            ClaimTarget::Task(task) => {
+                let claim_id = claim.request;
+                let by = RequestId { client: claim_id.client, seq: claim_id.seq.wrapping_add(1 << 32) };
+                let op = ClientOp::ReleaseTask { task, claimer: self.me, claim: claim_id };
+                matches!(self.cloud.request(by, op).await.map(|r| r.result), Ok(OpResult::Task { .. }))
+            }
         }
     }
 

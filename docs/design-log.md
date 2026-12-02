@@ -3002,6 +3002,23 @@ withdrawal needs, so `OfflineClient::reconciling` lists the claims it recorded a
 at the undo). Limit: a compaction of the offline log drops settled actions, so a client that restarts
 after one falls back to the lease end.
 
+**Found by reviewing the claim path again after that (2026-12-02).**
+- *A claim granted offline could not be given back.* The item stayed taken until the claim's lease ended
+  (300 s in the lab scenario), also after the volunteer was done with it, and after a restart nothing knew
+  of the grant. The owner already accepts a release for such a claim (attempt 0, plan 0), so
+  `Reconciler::release` and `LiveReconciler::release_logged` send it, for a resource or a task, also from
+  the offline log after a restart (`OfflineClient::held`). Test:
+  `a_claim_granted_offline_is_given_back_before_its_lease_ends_also_after_a_restart`.
+- *A `Gc` could forget a claim refused before its plan.* The log collected that memory at any `Gc` while
+  the plan was not recorded, so a later copy of the claim could still be granted. It is now kept while the
+  incident is known (`Started` comes before the plan). Test:
+  `a_claim_refused_before_its_plan_is_remembered_across_a_gc`.
+- *A race in a test of student 3's:* `an_offline_peer_comes_back_with_every_update_meant_for_it` read
+  "changes since" before the log held its fourth incident, and failed 3 times in 10 under load; it now
+  waits for every copy of the log first (10 of 10).
+- *More seeds:* `reconcile_sim::soak` (ignored by default) ran 2,000 seeds with short, long and very long
+  leases: about 298 million checks, 51,073 contests, and no item ever held silently by two.
+
 **The lab test.** `rm-conflict --check` waits until all three servers show the contest, then until all
 three have closed it, times both from the moment the loser's claim (then its `Withdraw`) leaves the peer,
 and exits with status 1 if a server does not within 10 s. `scripts/p2-conflict-lab.sh` repeats it (20
