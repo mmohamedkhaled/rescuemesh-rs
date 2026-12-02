@@ -61,7 +61,7 @@ with a fake that exists from day 2.
 
 | Student | Own files | Branch | Design log |
 |---|---|---|---|
-| 1 | `src/peer/mod.rs`, `msg.rs`, `link.rs`, `net.rs`, `sim.rs`, `host.rs`, `bench.rs`, `src/bin/rm-p2pbench.rs` | `p2-peer` (then `p2-peer-sim`, `p2-peer-tcp`, `p2-peer-host`, `p2-peer-bench`) | D100-D109 |
+| 1 | `src/peer/mod.rs`, `msg.rs`, `link.rs`, `net.rs`, `sim.rs`, `host.rs`, `bench.rs`, `check.rs`, `src/bin/rm-p2pbench.rs`, `rm-p2pcheck.rs`, the lab tests (`scripts/p2-peer-lab.sh`, `tools/p2_peer_report.py`, `docs/p2-peer-lab.md`) | `p2-peer` (then `p2-peer-sim`, `p2-peer-tcp`, `p2-peer-host`, `p2-peer-bench`, `p2-peer-bench-fixes`, `p2-peer-lab`) | D100-D109 |
 | 2 | `src/peer/gossip.rs`, P2P dashboard panel | `p2-gossip` | D110-D119 |
 | 3 | `src/peer/pending.rs`, `src/peer/offline.rs` | `p2-offline` | D120-D129 |
 | 4 | `src/peer/reconcile.rs`, the claim commands in `src/sm.rs` | `p2-claims` | D130-D139 |
