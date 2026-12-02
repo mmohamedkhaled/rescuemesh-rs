@@ -68,8 +68,9 @@ now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 
 start_node() {
   local i=$1; shift
-  # setsid and the redirections let the SSH session end while the node keeps running.
-  on "$i" "mkdir -p $DATA/node$i && { setsid target/release/rm-node --id $i --cluster $CL --data $DATA/node$i $FLAGS $* >>$DATA/node$i/stderr.log 2>&1 </dev/null & echo \$! >$DATA/node$i/pid; }"
+  # setsid and the redirections let the SSH session end while the node keeps running. The file limit
+  # is raised to the machine's maximum: thousands of subscribers each hold a connection (D145).
+  on "$i" "mkdir -p $DATA/node$i && { ulimit -n \$(ulimit -Hn) 2>/dev/null; setsid target/release/rm-node --id $i --cluster $CL --data $DATA/node$i $FLAGS $* >>$DATA/node$i/stderr.log 2>&1 </dev/null & echo \$! >$DATA/node$i/pid; }"
 }
 
 stop_node() {
