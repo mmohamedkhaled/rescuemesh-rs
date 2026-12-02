@@ -42,8 +42,9 @@ scripts/lab-all.sh              # everything, about 7.5 h; the long steps surviv
 | `preflight`, `deploy`, `clocks` | all | every PC answers; this checkout built on all six; clock offsets |
 | `suite`, `mutation-gossip` | all, 2 | the Rust suite on PC4; student 2's mutation group |
 | `cloud` | all | three fresh nodes in directory mode |
-| `t3` .. `t7` | 2 | zone dissemination on real PCs (`docs/p2-gossip-lab-test-plan.md`) |
+| `t3` .. `t8` | 2 | zone dissemination on real PCs (`docs/p2-gossip-lab-test-plan.md`); `t8` is 1,000 peers over the three client PCs |
 | `p2pbench` | 1 | the servers carry no P2P payload while peers talk directly (D104) |
+| `resource-offers` | all | one peer per client PC: resource offers sent straight between peers, and claims made from them across PCs (D160) |
 | `offline` | 3 | reconciliation delay against time offline (`tools/p2_offline_measure.sh`) |
 | `campaign` | 6 | scale and stress with every part on (`tools/p2_campaign.sh`) |
 | `conflict` | 4 | the deliberate conflict, 20 + 3 runs: shown and closed on all three servers, timed (`scripts/p2-conflict-lab.sh`) |
@@ -56,11 +57,11 @@ scripts/lab-all.sh              # everything, about 7.5 h; the long steps surviv
 | Role | Unit and randomized tests | End to end (three real nodes) | Cross-test (of the next role) | Mutation group | Lab |
 |---|---|---|---|---|---|
 | 1. P2P link | `src/peer/{msg,link,sim,net,host,bench,check}.rs`; `tests/peer_sim.rs` (randomized delivery invariant) | `tests/peer_tcp.rs`, `peer_host.rs`, `peer_bench.rs`, `peer_check.rs`, `peer_contract.rs` | `tests/gossip_cross_tcp.rs` (of 2) | `p2-peer` (92) | `p2pbench`, `peer-lab` |
-| 2. Dissemination | `src/peer/gossip.rs` (storm of 1,000 peers) | through the workload and the demo | `tests/gossip_cross_pending.rs` (of 3) | `p2-gossip` (14) | `t3` .. `t7` |
+| 2. Dissemination | `src/peer/gossip.rs` (storm of 1,000 peers) | through the workload and the demo | `tests/gossip_cross_pending.rs` (of 3) | `p2-gossip` (14) | `t3` .. `t8` |
 | 3. Offline clients | `src/peer/{pending,offline}.rs`, `src/peer/offline/tests.rs` (randomized) | `tests/offline.rs` | `tests/cross_offline_reconcile.rs` (of 4; written by student 4 in this slot, at the team's request) | `p2-offline` (22) | `offline` |
 | 4. Claims and Reconciling | `src/directory/claim.rs`, `src/peer/reconcile.rs`, `src/peer/reconcile_sim.rs` (randomized invariant; `soak` for thousands of seeds), `src/sm.rs` | `tests/claims.rs` | `tests/cross_subscriptions.rs` (of 5) | `p2-claims` (31) | `conflict` |
 | 5. Discovery | `src/directory/` (incl. `watch.rs`), `src/node/changes.rs` | `tests/directory.rs`, `directory_roles.rs` | `tests/cross_abort_and_view.rs` (of 6; written by student 4 in this slot, at the team's request) | `p2-directory` (39) | `dir-lab` |
-| 6. Integration | `src/peer/{state,workload}.rs`, `src/node/direct.rs` | `tests/direct.rs`, `p2_integration.rs` | `tests/p2_link_cross.rs` (of 1) | `p2-integration` (35) | `campaign` |
+| 6. Integration | `src/peer/{state,workload}.rs`, `src/node/direct.rs` | `tests/direct.rs`, `p2_integration.rs` | `tests/p2_link_cross.rs` (of 1) | `p2-integration` (53) | `campaign`, `resource-offers` |
 
 The randomized claim test over many seeds (not in the suite: about 5 minutes per 1,000 seeds):
 `RM_SOAK_SEEDS=2000 cargo test --release --lib reconcile_sim::soak -- --ignored --nocapture`.

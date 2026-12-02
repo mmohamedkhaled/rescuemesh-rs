@@ -96,7 +96,7 @@ All on the fake network (\code{SimLinks}), on virtual time, in \code{src/peer/go
         part repaired; a give-up passed to the next member before the repair is due; a second copy
         counted and not forwarded; the hop limit sending directly; a held message stripped to a summary;
         the seen set's limits; one origin per change, in the workload.
-  \item \textbf{Mutation check:} each of the ten rules removed in turn; a test fails every time
+  \item \textbf{Mutation check:} each of fourteen rules (four of them of the cross-test over TCP) removed in turn; a test fails every time
         (\code{python tools/mutation\_check.py --group p2-gossip}).
   \item \textbf{Cross-test of the pending store} (student 3): a randomized run of 300 seeds against the
         store's own five promises, in the order a busy zone produces.

@@ -167,6 +167,16 @@ P2P p50 and p99 and the cloud's report p99 for each run. If the cloud's report p
 the cloud is overloaded: note it, because the P2P times are then not the protocol's (design log D114 saw this
 on one machine).
 
+### T8. A thousand peers over three client PCs (2 min)
+
+T6 with 1,000 peers puts all of them in one process, whose one world thread does not keep up with a report
+every 2 s in zones of 250 (`docs/known-issues.md`, item 19). T8 runs the same 1,000 peers as three processes,
+so that the protocol is measured rather than the harness: as T4 (split list), with `--peers 334`, label
+`t8-spread`, on the three client PCs at once, seeds 1-3.
+
+**Pass, on every PC:** as T4. About 2.00 envelopes per listener, 0 duplicates, 0 repairs, 0 unacknowledged. The
+delivery ratio is not judged, for the reason given under T4.
+
 ### T7. The demonstration, as it will be shown (5 min)
 
 On CLIENT1, with the cloud from step 2.5 still running:
@@ -200,6 +210,7 @@ dissemination line.
 | T5 crash | CLIENT2 | (not judged) | | | | | | |
 | T6 split 100 / 500 / 1000 | CLIENT1 | | | | | | | |
 | T6 random 100 / 500 / 1000 | CLIENT1 | | | | — | — | | record |
+| T8 1,000 over three PCs | CLIENT1-3 | (not judged) | | | | | | |
 
 Also: T1 (tests passed, mutation check 10/10 caught), T2 (IDENTICAL or not), T7 (pass, and remarks), the
 largest clock offset from step 2.4, the PCs used for each role, and the date.

@@ -1,0 +1,42 @@
+\section{Experimental Method and Raw Data}
+\label{sec:method}
+
+\subsection{Method}
+
+\paragraph{Machines.} Unless it says otherwise, a result is from six lab PCs on one wired LAN: three cloud servers (one \code{rm-node} each) and three client PCs. Each PC has 24 logical CPUs and
+about 16\,GB of memory; the round trip between PCs is about 0.7\,ms. ``One machine'' results name the machine. Durable log writes (\code{fsync}) are on everywhere.
+
+\paragraph{Workload.} Phase~1 users are closed-loop: send, wait, think, send. The Phase~2 campaign uses 16 users with a 50\,ms think time (a fixed load below saturation), \num{2000} resource owners over 256 zones, and 1{,}000 peers
+that each act about every 5\,s: report, claim, move, or go offline for 3\,s; 2\% of reports crash before \msg{Take}. The stress runs use twice the users and no think time, a 300\,ms peer think time, 10\% crashes and 5\% simulated P2P loss where the link is simulated.
+
+\paragraph{Controls.} Every run has a fixed seed and starts with a warm-up that is left out. Conditions alternate run by run, so that a slow period of the machines falls on all of them. One run is one sample: every $\pm$ is the 95\% half-width over
+runs (Student's $t$); the number of runs is given with each result.
+
+\paragraph{The rule fixed before the Phase~2 runs.} Phase~1 is ``not worse'' with Phase~2 traffic for a metric if its mean is within 10\% of the mean without, or the two intervals overlap, or it is better.
+
+\paragraph{Verification.} \path{tools/verify_run.py} recomputes throughput, percentiles, worker shares, failures and gaps from the raw rows; \path{tools/p2_check.py} does the same for the peers and checks the invariants (replicas agree, one taken plan per request, one content per version, every summary delivered,
+every crashed client's retry served). A number the raw data does not give is a DIFF; a broken rule is a FINDING. Both are reported.
+
+\subsection{Raw data}
+
+\begin{table}[H]
+\centering\small
+\caption{The files of a run.}
+\label{tab:method-files}
+\begin{tabularx}{\textwidth}{@{}L{3.8cm}Y@{}}
+\toprule
+File & Content \\
+\midrule
+\code{requests.csv} & one row per request: start, latency, outcome, retries, worker, attempt, the server that replied, kind, unmet needs \\
+\code{peers.csv} & one row per peer operation: time, peer, operation, outcome, latency, attempt \\
+\code{timeline.csv} & per second: completions, mean, p99, completions by worker, retries \\
+\code{injections.csv} & every injected fault and its time \\
+\code{summary.json} & the settings and the results, with a \code{peers} section \\
+\code{nodes\_after.json} & every server's status and counters at the end \\
+\code{runs.csv} (per experiment) & one line of 100 columns per run \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+What the figures and tables here are drawn from is in the repository under \path{docs/} (\path{docs/physical-audit-2026-11-03/}, \path{docs/physical-audit-2026-11-05/}, \path{docs/p2-measurements/}, \path{docs/gossip-measurements/}, \path{docs/offline-measurements/}); \path{docs/report/figures.py} draws the
+figures from there. The complete raw rows of the Phase~1 campaigns are published as GitHub releases, with their hashes.

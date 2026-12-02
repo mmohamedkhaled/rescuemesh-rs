@@ -1,0 +1,62 @@
+\section{Plans That Are Never Taken, and the Incident View}
+\label{sec:inflight}
+
+\subsection{Presumed abort}
+
+A worker holds resources for a plan that only the client can confirm. This has the shape of two-phase commit: the worker is
+\emph{prepared} (it holds the claims and has sent its plan), and the client's \msg{Take} is the commit. If
+the client crashes between the two, the worker must not wait for ever, and must not decide alone either. We chose \textbf{presumed
+abort} \dl{D143, D150}:
+
+\begin{Verbatim}[fontsize=\small]
+client          worker (server 3)                 shared log              owners
+  | plan <--------| claims held                       |                      |
+  X crash         |                                   |                      |
+                  | 2 s, no Take: propose Aborted --->| chosen, no Taken yet |
+                  |<--- applied: accepted ------------|                      |
+                  | release every claim ------------------------------------>| free
+  | retry (same request ID) -----> all servers bid: attempt 2                |
+\end{Verbatim}
+
+The worker does not release at the timeout. It proposes \msg{Aborted(request, attempt, worker)} and keeps its claims until the
+log has applied it. Of \msg{Taken} and \msg{Aborted} for one plan, the state machine accepts the first in the log and refuses the other. This is the only place where the log decides
+anything for a request, and it is on the rare path; in the normal path nobody waits for it.
+
+\begin{itemize}
+  \item \textbf{Safety.} Claims are released only after \msg{Aborted} is accepted. From then on every replica refuses the plan's
+        \msg{Taken}, so no two plans ever count on one resource because of an abort. A \msg{Take} that wins the race finds the
+        claims still held.
+  \item \textbf{Liveness.} A plan never taken frees its resources within the timeout plus one lease: the abort follows the
+        timeout by the log's delay, and the owner's lease ends by itself if the release is lost.
+  \item \textbf{A late \msg{Take}} gets \msg{TakeRefused}; a server that had acknowledged it before it learnt of the abort undoes its confirmation. The client's retry, with
+        the same request ID, starts the next attempt.
+\end{itemize}
+
+In the lab campaign's stress runs, about 836 clients crashed per run on purpose; 701 of their plans were given up, every crashed client's retry
+got a new plan, and no live client's \msg{Take} was refused.
+
+\subsection{The incident view}
+\label{sec:inflight-view}
+
+A peer hears of an incident from the cloud, from other peers, and from updates held for it while it was away, in any order and in any number of copies. Its
+\emph{incident view} merges them so that the result does not depend on the order \dl{D151}:
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L{6.3cm}Y@{}}
+\toprule
+Rule & Example \\
+\midrule
+A higher version wins; an equal one is a duplicate & index 9 replaces 5; a second copy of 9 changes nothing \\
+What the cloud has not confirmed is labelled speculative & a plan straight from the worker is shown, marked \\
+\ldots and shown over a confirmed version without a plan & \msg{Started} arrives before \msg{Taken}: the plan stays visible \\
+A refused plan is never shown & after \msg{TakeRefused}, a peer repeating the plan is ignored \\
+Acknowledgements are kept per peer & the highest version each acknowledged, also before the incident arrives \\
+Expired incidents are dropped & past creation plus TTL; a late copy does not bring one back \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The state behind an entry is a set combined only by union and maximum, which are commutative, associative and idempotent, so any order gives the same state (the structure of a
+state-based CRDT, used here inside one peer). A randomized test applies the same updates in four orders, with copies and expiry, over
+1{,}000 seeds.

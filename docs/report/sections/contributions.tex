@@ -1,0 +1,55 @@
+\section{Individual contributions}
+\label{sec:contrib}
+
+Phase~2 was divided into six roles (\path{docs/phase2-work-distribution.md}). Each role owned code, the test of one invariant, the cross-test of another role, measurements, report sections and a scenario of the demonstration. The design log names the role that made each decision, and \code{git log} holds the history. Where a member wrote something in another role's slot, it is stated at the member who wrote it.
+
+\subsection{Role 1: P2P transport and the peer runtime --- \nameOne}
+\phaseOneOfRoleOne
+\begin{itemize}
+\item \emph{Built:} the peer contract with its seven promises; the receipt protocol \code{LinkCore}, written once and used by the fake network (\code{SimLinks}) and by TCP (\code{TcpLinks}, with the wire budget); \code{PeerHost}, one listener per process for claims and P2P; the servers' P2P counters, \code{rm-p2pbench} and \code{rm-p2pcheck}. \dl{D100--D105}
+\item \emph{Tested:} at most once, and delivered while reachable, in randomized tests on the fake network and over TCP; the \code{p2-peer} mutation group; the lab package \path{scripts/p2-peer-lab.sh}. Cross-test of role~2: dissemination over TCP with a host cut off (\path{tests/gossip_cross_tcp.rs}).
+\item \emph{Measured and wrote:} latency direct and through the cloud, bytes at the servers; the protocol and its part of the test plan (\cref{sec:transport}); the cloud's fault model.
+\end{itemize}
+
+\subsection{Role 2: zone dissemination --- \nameTwo}
+\phaseOneOfRoleTwo
+\begin{itemize}
+\item \emph{Built:} \code{GossipCore}: the split list with acknowledgements to the origin, repair, seen set and hop limit, and random push as the comparison; its place in the workload. \dl{D110--D115}
+\item \emph{Tested:} bounded messages and full delivery in a storm of 1{,}000 peers; the \code{p2-gossip} mutation group. Cross-test of role~3: 300 seeds against the pending store (\path{tests/gossip_cross_pending.rs}).
+\item \emph{Measured and wrote:} the sweep over mode, fanout, hop limit, zone size and loss; the lab plan T1--T7; \cref{sec:dissemination} and the worker-election rationale (\cref{sec:election}).
+\end{itemize}
+
+\subsection{Role 3: offline clients --- \nameThree}
+\phaseOneOfRoleThree
+\begin{itemize}
+\item \emph{Built:} the pending store with its retention limits; the durable local log, written before anything is shown; the five steps of reconnection. \dl{D120--D126}
+\item \emph{Tested:} nothing shown that is not on disk and nothing missed after reconnection, over 150 random seeds with loss and crashes; a torn write at every byte; two end-to-end tests on three nodes; the \code{p2-offline} mutation group.
+\item \emph{Measured and wrote:} reconciliation delay against time offline (\code{rm-offbench}); the offline policy and the consistency of offline changes (\cref{sec:offline}).
+\end{itemize}
+
+\subsection{Role 4: claims, conflicts and reconciliation --- \nameFour}
+\phaseOneOfRoleFour
+\begin{itemize}
+\item \emph{Built:} claims made offline and settled by the owner; contests, withdrawal and leases; \code{Reconciling} in the shared log with its conditional commands; claims on response tasks; the hand-off from the offline client; \code{rm-conflict}. \dl{D130--D139}
+\item \emph{Tested:} an item is held by one party or is \code{Reconciling}, in a randomized test and a soak; the \code{p2-claims} mutation group; \path{testing/README.md}. Cross-test of role~5 (\path{tests/cross_subscriptions.rs}). At the team's request, this member also wrote the cross-tests in the slots of roles~3 and~5 (\path{tests/cross_offline_reconcile.rs}, \path{tests/cross_abort_and_view.rs}).
+\item \emph{Measured and wrote:} conflicts by type and the time \code{Reconciling}; the lab test of the conflict; \cref{sec:claims}.
+\end{itemize}
+
+\subsection{Role 5: discovery, presence and the cloud side --- \nameFive}
+\phaseOneOfRoleFive
+\begin{itemize}
+\item \emph{Built:} subscriptions on all three servers with the merged view; subscribed zones and \code{Query::Listening}; the changes-since read; client-side fault injection; the directory panel of the dashboard; the fixes of the review of 17~November. \dl{D140--D146}
+\item \emph{Tested:} the subscription view equals the servers' copies (1{,}000 random seeds); no false expiry while heartbeats arrive; the API as the other roles use it (\path{tests/directory_roles.rs}); the \code{p2-directory} mutation group; the lab package \path{scripts/p2-dir-lab.sh}.
+\item \emph{Measured and wrote:} push and query latency, presence convergence, and the heartbeat and expiry tuning; the design on which \cref{sec:discovery} and the presence part of \cref{sec:consistency} are based.
+\end{itemize}
+
+\subsection{Role 6: workload, campaign and integration --- \nameSix}
+\phaseOneOfRoleSix
+\begin{itemize}
+\item \emph{Built:} presumed abort for a plan that is never taken; the peer's incident view; the Phase~2 workload (\code{rm-load --peers}, \code{rm-load crash}); the campaign and the check of each run against its raw data; the frame of the demonstration; the merges of the other roles' branches and their hand-offs; \path{scripts/test-all.sh} and \path{scripts/lab-all.sh}. \dl{D150--D159}
+\item \emph{Tested:} the incident view is the same in whatever order its updates arrive; an abandoned plan frees its resources; the \code{p2-integration} mutation group. Cross-test of role~1: the workload over the TCP link (\path{tests/p2_link_cross.rs}).
+\item \emph{Measured and wrote:} four one-machine campaigns, scale and stress, and what Phase~2 traffic does to Phase~1 (\cref{sec:res-phase2}); \cref{sec:inflight}, \cref{sec:arch} and \cref{sec:method}.
+\end{itemize}
+
+\subsection{Shared work at the end}
+The final audit of the integrated branch \dl{D160}---direct resource offers, the fixes it lists, the returning-server fix, the lab runs of 2--3~December and the assembly of this report---was done once for the whole group, with AI assistance (\cref{sec:attribution}). It is not part of the roles above.

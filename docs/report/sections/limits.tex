@@ -1,0 +1,27 @@
+\section{Limitations and Threats to Validity}
+\label{sec:limits}
+
+\paragraph{The system.}
+\begin{itemize}
+  \item Three fixed servers; no membership change; the log needs two of them.
+  \item Nothing is authenticated: messages are checked for size, range and consistency, but a client can publish a row under another client's ID, or a summary for any zone.
+  \item In direct mode a client has its plan before the log has recorded it. If two servers were lost at that moment, the plan would stand with the client and its owners only. A server's background record can also be dropped after 6\,s without a majority \dl{D145}.
+  \item There is no explicit overload rejection: beyond capacity, requests queue and then time out at the client.
+  \item A lease starts at the owner's grant. A disk pause longer than the lease can let a plan be recorded after its leases ended; this is counted, not prevented (5 cases in one run of ten).
+  \item An owner that does not save its leases forgets them when it restarts; the saving owner exists and is tested \dl{persistent owners}, the campaigns use the volatile one.
+  \item Dissemination: if the reporter itself stops within 7\,s, listeners under a crashed forwarder are not repaired; they learn from the cloud or a held update. All acknowledgements go to the reporter.
+  \item A peer that joins a zone hears of offers when they are next advertised; until then it uses the directory.
+  \item Undoing an action is the application's job; the protocol tells the loser and waits.
+\end{itemize}
+
+\paragraph{The measurements.}
+\begin{itemize}
+  \item \textbf{One process runs all its peers on one thread.} At 1{,}000 peers in four zones, and under stress, the P2P numbers measure the load generator (\cref{sec:res-dissem,sec:res-phase2}).
+  \item \textbf{Silence is simulated in the transport}: a silent server ignores all traffic, and keeps its memory and its disk. Kill-and-restart was tested separately; power loss was not.
+  \item \textbf{Packet loss and delay on the lab network were not tested.} They need \code{tc} with administrator rights on the shared PCs, which we do not have. Loss was injected in the link, in the clients, and on emulated machines instead.
+  \item \textbf{Short windows, few runs} (3 or 5 per point); the intervals are given, and some are wide. Closed-loop users reduce the offered load during a stall.
+  \item \textbf{P2P latency across PCs} contains the clock offset between them, which the results sheet records.
+  \item \textbf{Different campaigns use different settings} (planner effort, think time, zones). We compare only within one.
+  \item \textbf{Windows} is type-checked in the test command; the last native Windows run of the suite predates the final merges.
+  \item A finite number of schedules, simulated or physical, is evidence and not a proof.
+\end{itemize}

@@ -1,0 +1,81 @@
+\section{Election Survey and Why We Chose Bidding}
+\label{sec:survey}
+
+\subsection{Two different elections}
+
+The Phase~0 survey's first result was that ``election'' means two things here, and that they need different
+answers \dl{D1}:
+\begin{itemize}
+  \item \textbf{Who plans this request?} Decided for every request, so it must be cheap and must follow the load. A wrong
+        answer costs duplicate work only.
+  \item \textbf{Who orders the shared records?} Decided rarely; a wrong answer (two coordinators at once) can corrupt
+        state.
+\end{itemize}
+The survey compared the classic algorithms for both. \Cref{tab:survey} summarises it, with what we measured later.
+
+\begin{table}[H]
+\centering\small
+\caption{The surveyed algorithms, judged for the worker election and for ordering.}
+\label{tab:survey}
+\begin{tabularx}{\textwidth}{@{}L{2.5cm}L{4.1cm}YL{2.6cm}@{}}
+\toprule
+Algorithm & Assumes & Fit & Used as \\
+\midrule
+Bully & synchronous delivery, known IDs, a reliable failure detector; up to $O(n^2)$ messages & Elects the highest ID whatever its
+  load; a leader that returns from a 20\,s silence takes over with stale data; a false suspicion can give two leaders & simulated baseline \dl{D56} \\
+Chang--Roberts ring & reliable FIFO delivery on a ring; $O(n^2)$ messages at worst & Also by ID; one silent server breaks the ring until it is repaired &
+  simulated baseline \dl{D56} \\
+Raft & a majority; randomised timeouts & Orders records safely and replaces a lost leader, but it \emph{is} a coordinator & built, measured, replaced
+  \dl{D73} \\
+Paxos, one instance per log slot & a majority & Orders records with no leader at all; pays a second round trip & the shared log \dl{D73} \\
+Fixed server & --- & No messages, no balance & baseline \\
+Uniform random & the list of working servers & Even shares, blind to load & baseline \\
+Bidding on measured load & the list of working servers & One parallel round; every server computes the same winner; uses current load & \textbf{the worker
+  election} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Our simulations of Bully and the ring reproduce the survey's hand-worked cases (2 and 5 messages for Bully, 5 for
+the ring's worst case with three servers) and show Bully's stale takeover and its two leaders under a false
+suspicion. They are not part of the running cloud, because neither replicates any state.
+
+\subsection{From Raft to no coordinator}
+\label{sec:survey-raft}
+
+The survey chose metric bidding for the worker and Raft for ordering, and that is what we built first. On 31~October
+the instructor's requirement became clear: the three servers may have no coordinator of any kind, not even one that
+only orders updates. Raft has one by construction, so we replaced it by a shared log in which every slot is
+its own Paxos instance and any server proposes \dl{D73--D76}. We kept Raft compiled (and tagged) to measure what the change cost
+(\cref{tab:survey-raft}).
+
+\begin{table}[H]
+\centering\small
+\caption{The same workload on Raft and on the leaderless log, both in the request path: one laptop, five runs per point, mean $\pm$ 95\% CI (\protect\path{docs/raft-vs-shared-log.md}).}
+\label{tab:survey-raft}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Requests/s} & \multicolumn{2}{c}{p50 (ms)} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Users & Raft & shared log & Raft & shared log \\
+\midrule
+1  & 27 $\pm$ 1 & 11 $\pm$ 0 & 33 $\pm$ 2 & 84 $\pm$ 2 \\
+8  & 155 $\pm$ 23 & 37 $\pm$ 6 & 48 $\pm$ 7 & 187 $\pm$ 11 \\
+32 & 558 $\pm$ 106 & 145 $\pm$ 26 & 53 $\pm$ 10 & 177 $\pm$ 16 \\
+64 & 784 $\pm$ 145 & 279 $\pm$ 94 & 72 $\pm$ 16 & 191 $\pm$ 56 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Removing the coordinator cost a factor of 2.5 to 4 in speed and nothing in correctness: no request failed and the replicas agreed
+in all 100 runs. The longest gap when any server failed was 251--288\,ms with a narrow interval, against $392\pm416$\,ms when Raft's coordinator failed.
+
+\subsection{Taking the log out of the request path}
+\label{sec:survey-direct}
+
+The cost was in waiting for two log rounds per request. The answer was to ask what a request actually needs agreed. With
+resources owned by clients (\cref{sec:discovery}), nothing: the owner decides who gets the resource, and the client decides which plan it takes. So the
+cheapest bidder plans at once and sends its plan straight to the client, and the log only records the outcome
+in the background \dl{D84--D94}. One user then waits 8.1 instead of 62\,ms, and 8 users get 491 instead of 38 requests per second (one
+laptop, five runs per point, \path{docs/direct-bidding-measurements.md}). On the six lab PCs the direct
+system carries at least as much as the Raft build did (\cref{tab:res-engines}), with no coordinator.

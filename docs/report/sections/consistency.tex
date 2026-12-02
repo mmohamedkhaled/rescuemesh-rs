@@ -1,0 +1,47 @@
+\section{Consistency Model}
+\label{sec:consistency}
+
+\subsection{One authority for each kind of state}
+
+\begin{table}[H]
+\centering\small
+\caption{Who decides, and how far the others can lag.}
+\label{tab:consistency}
+\begin{tabularx}{\textwidth}{@{}L{3.0cm}L{3.3cm}YL{3.4cm}@{}}
+\toprule
+State & Authority & Guarantee & How far a copy may lag \\
+\midrule
+Incidents and taken plans & the client (which plan it takes), recorded in the shared log & At most one plan per request is recorded as taken; all replicas apply the same
+  log in the same order & a replica: the log's delay, up to about 0.7\,s under load; a silent server: until it has caught up \\
+Contests and response tasks & the shared log & Linearizable: conditional commands in log order & as above \\
+Discovery rows & the client that owns the row & Single writer, versioned; copies converge without agreement & one heartbeat (2\,s); a dead client is listed up to 6\,s \\
+Resource items and leases & the resource's owner & At any time one holder, or a contest that names everyone else & the row's \code{available}: one heartbeat \\
+Resource offers between peers & the owner, by its grant & An offer promises nothing & at most 30\,s; a stale one costs a refused claim \\
+Changes made offline & the owner, the log or the cloud, once the peer is back & Speculative and labelled until decided; never lost by a crash & until the reconnection \\
+A peer's incident view & the cloud's versions & Eventually the newest version it received; order does not matter & until the next update, or \msg{ChangesSince} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Why eventual consistency is enough for discovery.} The table only finds candidates. Whoever wants a resource claims it
+from its owner, and the owner decides. A stale row costs a refused claim; it can never give one resource to two requests. Keeping the rows in the shared log
+instead would cost about 500 Paxos rounds a second for 1{,}000 clients.
+
+\paragraph{Why leases need no synchronised clocks.} A lease is a length of time, not a time of day. The owner counts it from when the claim arrived, the claimer from
+when it sent the claim, which is earlier; so the claimer always stops first. Only the clocks' speeds must agree.
+
+\paragraph{Why one number per item is enough.} Each change to an item is ordered by its owner, so a counter (the owner's row key) says whether
+anything happened since a peer last looked. Vector clocks would also order changes that the owner never saw, which nobody needs.
+
+\subsection{What a client may rely on}
+
+\begin{itemize}
+  \item \textbf{A plan it took and that was acknowledged} stays recorded, and its resources stay held until their leases end, whatever server
+        fails.
+  \item \textbf{A read of \msg{ChangesSince}} returns everything that changed in its zones up to the index it names; the newest second may
+        come with the next read.
+  \item \textbf{A speculative entry} (an unconfirmed report, an offline claim) is always labelled as such, and is either confirmed, refused, or shown as
+        \code{Reconciling}.
+  \item \textbf{No item is held silently by two.} If two parties counted on one item, the item and the incidents it concerns are \code{Reconciling} on
+        all three servers until the loser has withdrawn or its lease has ended (\cref{sec:claims}).
+\end{itemize}

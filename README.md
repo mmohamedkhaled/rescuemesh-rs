@@ -1,8 +1,19 @@
-# RescueMesh — Phase 1
+# RescueMesh — integrated cloud and P2P submission
 
 A three-peer cloud for simulated smart-campus emergency coordination (CSCE 4411, Fall 2026).
-Phase 1 covers the Incident Processing and Coordination Service: election-based load
-balancing, fault tolerance, recovery, and the tools to measure them.
+The cloud elects workers, maintains incident state and publishes a replicated presence directory.
+Clients use the directory to exchange incident plans and resource offers over TCP. Resource owners
+grant leases directly. Offline clients reconcile their logged actions when they reconnect.
+
+The [integrated report](docs/report/rescuemesh.pdf) covers design, experiments, limitations and the six roles.
+Its [LaTeX source](docs/report/rescuemesh.tex) builds with XeLaTeX from `docs/report/`.
+The [course requirements audit](testing/submission-audit.md) maps the course PDF to implementation and evidence.
+Run `cargo build --release`, then `scripts/test-all.sh phase2`. The [test index](testing/README.md) documents
+the six-PC lab command. Lab output is under `results/lab/<run>/`.
+
+For direct resource exchange use demo scenario 1 or `rm-load run` with directory mode,
+`--p2p tcp --peers 10 --peer-zones 1 --peer-mix 40,30,0,0,30`. The fifth weight enables
+advertisements. The summary counts advertisements sent, received and successful leases from P2P offers.
 
 Educational system only. All incidents, zones and resources are synthetic.
 

@@ -3968,3 +3968,76 @@ suite passes after each merge (340 unit tests and 12 end-to-end suites at the en
     Phase 2 groups, and 309 of the whole list's 310 (Phase 1's 99 and the Phase 2 entries again).
     Proposed to student 5: `docs/known-issues.md`, item 18. The step `mutation-phase1` now runs only
     Phase 1's 99 (`tools/mutation_check.py --group phase1`), not the Phase 2 groups a second time.
+
+### D160. Resource offers straight between peers, and the audit of the final branch (2026-12-02)
+**Problem.** The project text asks that peers exchange incident summaries, assignments *and resource
+offers* directly once discovery gave them an address. On `p2-final` the first two went peer to peer, but
+a resource offer was only a row in the cloud's directory: a peer that wanted a resource read the
+directory, and only then spoke to the owner. With the cloud down, a peer could reach an owner it already
+knew but could learn of no new offer.
+
+**Options considered.**
+- **(A) The directory row is the offer** (as it was). No new message, but it is the cloud that carries
+  offers, which is what the text asks peers to do without.
+- **(B) The owner sends its row to every listener of its zone, one hop (chosen).** `Body::ResourceOffer`
+  carries the same `Row` that the directory holds, so there is one format and one version rule. One
+  envelope and one receipt per listener and advertisement.
+- **(C) Spread offers with the split list**, as summaries are. It would cost the owner fewer sends, but an
+  offer is true only until its first claim: a longer path makes it staler, and an acknowledgement tree
+  and a repair for information that expires in seconds buys nothing. Not built.
+
+**Decision (B), and its rules** (`peer::msg`, `peer::workload`):
+- **Only the owner speaks for its items.** The link refuses an offer whose sender, origin or incarnation
+  is not the row's, or that was forwarded (`Envelope::check`).
+- **An offer is never a grant.** The peer that picks an item claims it from the owner, who answers as for
+  any other claim (D78). A stale offer costs a refused claim.
+- **Thirty seconds at most** (`OFFER_TTL_MS`), and no longer whatever the owner's clock says: the
+  receiver takes the earlier of the owner's time and its own arrival time. A newer row replaces an older
+  one by `(incarnation, version)`, never the other way round.
+- **Only for the zone one is in.** A peer keeps offers of its own zone; after a move the old ones are
+  not used.
+- **A refused item is not asked for again** until its owner advertises it in a newer row.
+- **An offer that cannot be delivered is held** like a summary (D121), and is not handed over once its 30 s
+  are over.
+- Off by default: the optional fifth weight of `rm-load --peer-mix`. The earlier campaigns are unchanged.
+  Scenario 1 of the demonstration and the lab step `resource-offers` use it.
+
+**Why one variant at the end of `Body`.** bincode numbers variants by position, so the earlier three keep
+their numbers; a process of an earlier build drops an offer as a frame it cannot read.
+
+**Found by the audit of the final branch, and fixed here.**
+- The first version trusted the sender's clock for an offer's end: an owner whose clock was an hour ahead
+  had an offer used for an hour. Now bounded by the receiver's clock.
+- A refused item stayed a candidate, so peers asked for it again at every turn.
+- Held updates for a peer *of another process* were never handed over: the workload looked only among
+  its own peers. They now go to the address the directory lists, and wait while the receiver is not
+  listed.
+- A held summary handed over from another process was not acknowledged to its reporter, because the
+  reporter's address was looked up among the process's own peers only.
+- `scripts/lab-all.sh` stopped fetching at the first PC that did not answer, and left the others'
+  results on the PCs. It now fetches from every PC and fails at the end.
+- `three_hosts_with_no_fault_deliver_everything_once` did not catch its own mutation on a fast machine:
+  the process and the host it started could get the same millisecond as incarnation. The host now starts
+  2 ms later.
+- **A returning server was a candidate before it could work** (found in the timeline of the lab's failover
+  runs). In directory mode a server that comes back catches up with the log at once, but bids only when
+  its directory copy has settled, one heartbeat (2 s) later (D82). Its `Alive` said "ready" from the
+  first moment, so every request of those 2 s waited the whole 20 ms bid window for a bid that could not
+  come: the mean rose from 4.7 to 24 ms, and the p95 of every failover run to about 24 ms. `Alive` now
+  says whether the server can take work (`Paxos::set_can_work`, set from `can_serve()`); agreement on
+  the log is not affected (`set_active` as before). Ten alternating runs on one machine: the mean of
+  the 2 s after the return fell from 26.5 ± 2.5 to 5.1 ± 0.9 ms, the run's p95 from 26.2 ± 1.9 to
+  10.1 ± 5.7 ms, and the requests of 20 ms or more after the return from 368-442 to 2-7 per run
+  (`docs/p2-measurements/returning-server-ab/`). The p99 is unchanged: it comes from the 0.4 s before the
+  suspicion.
+
+**Tests.** Ten unit tests (`peer::workload`, `peer::msg`, `node::direct`), one on three real nodes: a peer discovers an
+owner, all three servers stop, and it claims from a direct offer
+(`a_discovered_peer_claims_from_a_direct_offer_after_the_cloud_stops`, `tests/peer_host.rs`). Eighteen
+mutation entries in `p2-integration`, all caught.
+
+**Limits.**
+- A peer that joins a zone hears of its offers when they are next advertised, not at once; until then it
+  uses the directory.
+- An owner's cost is one envelope per listener and advertisement: n sends for n listeners, with no tree.
+- As for every peer message, there is no authentication beyond the checks above.

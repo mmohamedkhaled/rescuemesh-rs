@@ -1,0 +1,62 @@
+\section{Discovery and Presence}
+\label{sec:discovery}
+
+\subsection{The replicated directory}
+
+Each server keeps the whole table in memory: one row per online client, with its role, zone, the zones it listens to, its
+capabilities, its endpoint and, for an owner, its items and whether they are free \dl{D77, D141}. Six rules keep the three copies the same without any agreement:
+\begin{enumerate}
+  \item Only the client changes its own row.
+  \item Each change adds 1 to the row's version.
+  \item The client sends every change to all three servers.
+  \item A server applies an update only if its key \code{(incarnation, version)} is higher than the one it has. The incarnation is the client's start time, so a
+        restarted client replaces its old row, and a late message of the old process is ignored.
+  \item The client re-sends its whole row every 2\,s. A server that missed an update has it within a heartbeat.
+  \item A server deletes a row it has not heard of for 6\,s, on its own clock, and remembers its key for 30\,s, so that a delayed
+        older update cannot bring it back.
+\end{enumerate}
+
+\begin{table}[H]
+\centering\small
+\caption{The awkward cases.}
+\begin{tabularx}{\textwidth}{@{}L{4.4cm}Y@{}}
+\toprule
+Case & What happens \\
+\midrule
+A heartbeat is delayed or lost & the row stays until 6\,s without one; the same key brings it back later \\
+A heartbeat is duplicated & same key: only ``last heard'' changes \\
+Two processes with one ID & the higher incarnation stays; every update of the lower one is counted and reported \\
+A client moves to another zone & a new version of its row; subscribers of the old zone are told it left, those of the new one that it came \\
+A client leaves & \msg{Leave} with a higher version; a late heartbeat does not bring it back \\
+A server returns after a silence & it copies both others' tables (with ages, not times), merges them by key, and answers queries after one heartbeat \\
+All servers restart & the heartbeats rebuild the table within 2\,s; it is soft state and never written to disk \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Queries, subscriptions, and what a returning client missed}
+
+\paragraph{Queries.} Who is online; who is in zone $z$; who has capability $c$ (in zone $z$); who listens to zone $z$. The client asks all three servers
+and uses the first answer. The answer holds the endpoints.
+
+\paragraph{Subscriptions} \dl{D140, D145}. A client subscribes to a filter on all three servers. Each sends the matching rows, then every change. The client
+merges the three streams by the rows' keys, so the application sees each change once; a row stays in the view while at least one server
+holds it. A server that cannot vouch for what it pushed (it was silent, or the subscriber's queue overflowed) sends the whole list again. Merging at the client keeps the servers equal; subscribing at one server
+would have made it special.
+
+\paragraph{Changes since} \dl{D142}. A client that was away asks for every incident in its zones that changed after the last log index it knew. The answer carries the
+incident, the index of its last change, and the plan taken for it, and the index to ask from next time.
+
+\subsection{The discovery flow}
+
+\begin{enumerate}
+  \item A peer registers its row with its zone, the zones it listens to, and its endpoint.
+  \item It subscribes to ``listening to zone $z$'' for each zone it reports in. It now holds the endpoints of everyone to tell.
+  \item It sends summaries and offers to those endpoints directly (\cref{sec:transport}). The servers carry none of it.
+  \item When it moves, its row and its subscriptions change together; what is on its way to it is delivered or held.
+  \item If the servers fail, the peer goes on with the endpoints it knows. An automatic test stops all three servers after discovery, and the peer still receives a resource offer and claims
+        the resource over TCP.
+\end{enumerate}
+
+Expiry was tuned by measurement: at 2\,s/6\,s no live client was expired at up to 5\% loss on its link, and the fewest at 15\%, at the price of noticing a silent
+departure after about 6\,s \dl{D144}. The measurements are in \cref{sec:res-discovery}.

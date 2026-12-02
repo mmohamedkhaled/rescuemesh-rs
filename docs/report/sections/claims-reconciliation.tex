@@ -65,7 +65,7 @@ show it as such until the owner confirms it. The peer keeps the claim locally wi
 saw, how long it may count on the item, and whether it has already acted on it, for example by sending a
 responder. A claim that was not acted on may not be acted on until the owner confirms it. When the peer
 reconnects, each claim goes to its owner as \msg{Speculative}, with the time it has left
-(\code{src/peer/reconcile.rs}, \code{Reconciler::on_reconnect}). The owner decides as in
+(\code{src/peer/reconcile.rs}, \code{Reconciler::on\_reconnect}). The owner decides as in
 \cref{tab:claims-rule} (\code{src/directory/claim.rs}).
 
 \begin{table}[H]
@@ -111,7 +111,7 @@ servers for a task, and returns one outcome per claim for the log to record: hel
 \code{Reconciling}, or expired. A claim with no answer stays in the log for the next reconnection.
 
 \paragraph{From an online claim to an offline one.} A peer does not have to know in advance that an owner
-is unreachable. \code{claim_or_offline} first claims from the owner directly; a grant or a refusal is an
+is unreachable. \code{claim\_or\_offline} first claims from the owner directly; a grant or a refusal is an
 ordinary claim. If no answer comes, the same claim goes into the offline log, under the same request. If
 the online claim did reach the owner and only the answer was lost, the owner already holds that request, so
 the claim sent on reconnect is granted again rather than contested.
@@ -218,12 +218,12 @@ End to end, three real nodes over TCP & A resource conflict shown on all three s
   recorded \\
 Cross-test of discovery & Another member's subscriptions while client links are cut and healed many times
   (below) \\
-Mutation check & Twenty-seven rules broken on purpose, one at a time; a test fails for each \\
+Mutation check & Thirty-one rules broken on purpose, one at a time; a test fails for each \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\paragraph{The randomized test} (\code{src/peer/reconcile_sim.rs}) runs 6 peers and 3 owners of 2 items
+\paragraph{The randomized test} (\code{src/peer/reconcile\_sim.rs}) runs 6 peers and 3 owners of 2 items
 each, on a network that loses 8\% and duplicates 6\% of messages, with delays of 1--25~ms and any order.
 Peers go offline and come back, claim online and offline, act on their claims or not, and undo late or
 never. Owners go down, and half the time restart from their saved state. Contest reports reach a
@@ -307,8 +307,7 @@ A contest that its loser resolves lasts about 130~ms, whatever the lease: the ti
 lease. The lease therefore bounds how long a crashed or careless peer can keep an item \code{Reconciling}:
 a longer offline lease lets a peer stay offline longer, at the price of a longer worst case.
 
-\todo{Lab PCs: the same scenario with real owners and peers on the client machines (rm-conflict), and the
-time Reconciling measured there.}
+\paragraph{On the lab PCs} (commit \code{61b5c37}, \path{docs/p2-measurements/lab-61b5c37/conflict/}) the deliberate conflict ran 20 times on a resource and three times on a task, with the owner and the peers on a client PC. Each contest appeared on all three servers and closed on all three. For the resource: shown everywhere after a median of 24\,ms (at most 25), cleared everywhere a median of 27\,ms (at most 31) after the withdrawal. It was \code{Reconciling} for 1{,}027\,ms, of which 1{,}000\,ms are the time that the test gives the loser to undo.
 
 % ------------------------------------------------------------------------------------------
 \subsection{Demonstration}

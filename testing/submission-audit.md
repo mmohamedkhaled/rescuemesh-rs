@@ -1,0 +1,40 @@
+# CSCE 4411 course requirements audit
+
+Source: Group 205's supplied eight-page *RescueMesh: A Cloud-P2P Environment for Smart-Campus Emergency Response and Resource Coordination*, Fall 2026. Baseline `61b5c37`. The candidate changes the resource-advertisement path, remote pending handovers, the demo and the lab verification. Use the patch and lab run name to identify the tested implementation.
+
+| Course pages and requirement | Implementation and verification |
+|---|---|
+| 2–3. Synthetic data, incident, resource and assignment records, idempotent identifiers | `src/types.rs`, `src/sm.rs` and `src/directory/{msg,claim}.rs` hold reporter, zone, category, severity, timestamps, TTL, status, kind, quantity, availability, holder and lease interval. `RequestId`, owner row incarnation/version and peer message sequence serve different retry scopes. Tests cover conditional commands, late completions and lease expiry. |
+| 2–5. Three cloud peers, transparent dispatch, useful planning, distributed election, measured load and parallelism | Client middleware multicasts. Metric bidding elects workers. The planner combines severity/age, route costs, compatible available resources and matching. The replicated log records outcomes. See `src/{client,select,planner,node}.rs`, report sections on architecture and worker election, and `tests/{cluster,direct}.rs`. Client tasks, connection tasks, planner threads and durable log writer are distinguished in the report. |
+| 3–5. Failure election, random silence up to 20 seconds, in-flight work, duplicate suppression, rejoin and convergence | `src/node.rs`, `src/node/direct.rs`, `src/paxos/`, and the direct-mode demo. Historical physical evidence includes the 20-second outage; the Phase 2 campaign includes a five-second active-worker silence. |
+| 4–5. Replicated discovery, three query types, registration, delayed/duplicate/expired heartbeat, reconstruction and zone moves | `src/directory/`, `tests/directory.rs`, `tests/directory_roles.rs`; demo 5 and physical dir-lab query, converge, recovery and expiry. Consistency is eventual. |
+| 2–5. Direct incident and assignment payloads, resource offers, owner grants | IncidentChange carries optional plan. ResourceOffer carries a current resource catalogue. Scenario 1 exercises offers, receipts and claims. The new peer-host integration test obtains a real lease after cloud shutdown. The resource-offers lab case uses a single peer on each client PC, so a peer-sourced claim crosses machines. |
+| 4–5. Multiple zones, deduplication, bounded forwarding, acknowledgments | `Query::Listening`, subscribed zones, split lists, seen IDs, hop bound and one repair. Tests cover real TCP and pending-store interaction. Compare T3–T7 and the sweep. Offers fan out once per distinct destination with zero receiver forwards. |
+| 3–5. Offline behavior, limits, obsolescence, speculative state, reconciliation | `src/peer/{pending,offline,state,workload}.rs`, `tests/offline.rs`, demo 3. Age, byte/item limits, overwrite rules and restart protocol appear in the report. Cross-host retries use the receiver's current discovery endpoint. |
+| 3–5. Time-limited resource and task claims, deliberate conflict, visible reconciliation | `tests/claims.rs`, `tests/cross_offline_reconcile.rs`, demo 4, 20 physical resource and three task runs. An acted-on conflict stays visible until withdrawal or lease end. The soak checks silent double ownership. |
+| 4–5. Physical topology, increasing clients and nine demo scenarios | `scripts/demo-direct.sh` 1–4, `scripts/demo-phase2.sh` 1–6, and `scripts/lab-all.sh`. Six physical hosts and separate roles are verified by SSH. Each workload process multiplexes simulated users as tasks; several instances can run with distinct listener ports. A live presentation and each student's oral defense remain team activities. |
+| 5–6. Repeated data, request mean/median/p95/p99, throughput, election overhead, fairness, failover, recovery, CPU/RSS/queues/network | Historical Phase 1 campaigns and `docs/phase1-status.md`; Phase 2 campaigns include repeated comparisons with raw request rows and independent recomputation. Report figures and cited tables identify the workload and machine layout. |
+| 5. Discovery latency/convergence; P2P latency, duplicate rate and forwarding cost; offline delay and conflict counts by type | `docs/directory-measurements.md`, `docs/gossip-measurements/`, `docs/offline-measurements/`, `docs/report/sections/claims-reconciliation.tex` and physical lab outputs. Each report identifies simulated, loopback and physical evidence. |
+| 4, 6–8. Survey, shared design log, git history, protocols, error handling, timeouts/retries, ownership, changed decisions, Rust and library attribution | Phase 0 survey and Phase 1 report submission attachments were located separately. The branch intentionally excludes those private files. The integrated report summarizes the survey choice, alternatives, protocol decisions and technology attribution. Detailed decisions are in `docs/design-log.md`. |
+| 6–8. Final report, methodology, raw-data description, charts, analysis and contributions | `docs/report/rescuemesh.pdf` and reproducible LaTeX include separate descriptions for six roles using the code history and repository contributions. The course cover permits 4–6 members; page 6 asks for every member. Identity-to-role confirmation belongs to the team. |
+| 7. In-class grading details | The supplied description says additional details are given in class. Comparison covers the written requirements. |
+
+## Findings of the audit (D160)
+
+| Finding | State |
+|---|---|
+| Resource offers went through the directory only, not directly between peers | Built: `Body::ResourceOffer`, demo scenario 1, lab step `resource-offers` |
+| Offers trusted the sender's clock; a refused item was asked for again at every turn | Fixed, with tests and mutation entries |
+| Held updates and their acknowledgements did not reach a peer of another process | Fixed, with tests and mutation entries |
+| A returning server was expected to bid 2 s before it could: every request waited 20 ms | Fixed; before and after in `docs/p2-measurements/returning-server-ab/` |
+| `lab-all.sh` stopped fetching at the first PC that did not answer | Fixed |
+| One `p2-peer` mutation entry was missed on a fast machine (`three_hosts_with_no_fault...`) | Fixed |
+| T6: one process does not keep up with 1,000 peers in four zones (9% delivered) | Open, a limit of the load generator (`docs/known-issues.md`, item 19). Lab step `t8` runs the same 1,000 peers as three processes |
+| Stress in the lab campaign: 2 to 99 of about 438,000 summaries per run not delivered at the end | Reported as a FINDING by the checker, in the report's results and limits |
+| Packet loss and delay on the lab PCs (`tc`) | Not run: needs passwordless `sudo` on the shared PCs, which the tests must not configure |
+
+Evidence: `docs/p2-measurements/lab-61b5c37/` (the baseline on the six PCs) and
+`docs/p2-measurements/returning-server-ab/`. The baseline and the candidate have separate results; a number
+of the one is not quoted for the other.
+
+The baseline and candidate require separate result summaries. A shell stage can finish successfully despite a measured finding. Inspect the lab sheet, conflict summary, campaign checks, peer summary.tsv and directory summary before declaring a pass. Directory false expiry under injected packet loss and physical peer loss/delay require approved noninteractive traffic control on the client PCs. Application-level disconnection exercises a different fault.
