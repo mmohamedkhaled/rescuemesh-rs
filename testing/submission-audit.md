@@ -33,8 +33,11 @@ Source: Group 205's supplied eight-page *RescueMesh: A Cloud-P2P Environment for
 | Stress in the lab campaign: 2 to 99 of about 438,000 summaries per run not delivered at the end | Reported as a FINDING by the checker, in the report's results and limits |
 | Packet loss and delay on the lab PCs (`tc`) | Not run: needs passwordless `sudo` on the shared PCs, which the tests must not configure |
 
-Evidence: `docs/p2-measurements/lab-61b5c37/` (the baseline on the six PCs) and
-`docs/p2-measurements/returning-server-ab/`. The baseline and the candidate have separate results; a number
+Evidence: `docs/p2-measurements/lab-61b5c37/` (the baseline on the six PCs),
+`docs/p2-measurements/returning-server-ab/`, and `docs/p2-measurements/final-d101ff6/`: the `phase2` level of
+`scripts/test-all.sh` on the final code, 18 of 18 steps passed, 565 Rust tests passed and 2 ignored (the tree
+was marked dirty because documents were being edited; `src`, `tests`, `scripts` and `tools` were those of
+`d101ff6`). The baseline and the candidate have separate results; a number
 of the one is not quoted for the other.
 
 The baseline and candidate require separate result summaries. A shell stage can finish successfully despite a measured finding. Inspect the lab sheet, conflict summary, campaign checks, peer summary.tsv and directory summary before declaring a pass. Directory false expiry under injected packet loss and physical peer loss/delay require approved noninteractive traffic control on the client PCs. Application-level disconnection exercises a different fault.
