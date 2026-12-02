@@ -8,8 +8,9 @@ Branch: `p2-final`, which holds every role's work.
 
 ```bash
 scripts/test-all.sh quick       # the Rust suite, as CI runs it                       about 6 min
-scripts/test-all.sh phase2      # + every Phase 2 check: examples, the whole demo,    about 30 min
-                                #   the no-P2P bench, a short campaign, Windows type-check
+scripts/test-all.sh phase2      # + every Phase 2 check: examples, the whole demo,    about 35 min
+                                #   the no-P2P bench, a short campaign, the claims soak,
+                                #   Windows type-check
 scripts/test-all.sh full        # + the mutation check of every Phase 2 group         about 2 h
 scripts/test-all.sh --list      # the steps
 ```
@@ -56,8 +57,8 @@ scripts/lab-all.sh              # everything, about 7.5 h; the long steps surviv
 |---|---|---|---|---|---|
 | 1. P2P link | `src/peer/{msg,link,sim,net,host,bench,check}.rs`; `tests/peer_sim.rs` (randomized delivery invariant) | `tests/peer_tcp.rs`, `peer_host.rs`, `peer_bench.rs`, `peer_check.rs`, `peer_contract.rs` | `tests/gossip_cross_tcp.rs` (of 2) | `p2-peer` (92) | `p2pbench`, `peer-lab` |
 | 2. Dissemination | `src/peer/gossip.rs` (storm of 1,000 peers) | through the workload and the demo | `tests/gossip_cross_pending.rs` (of 3) | `p2-gossip` (14) | `t3` .. `t7` |
-| 3. Offline clients | `src/peer/{pending,offline}.rs`, `src/peer/offline/tests.rs` (randomized) | `tests/offline.rs` | student 3's own, to be pushed (of 4) | `p2-offline` (22) | `offline` |
-| 4. Claims and Reconciling | `src/directory/claim.rs`, `src/peer/reconcile.rs`, `src/peer/reconcile_sim.rs` (randomized invariant; `soak` for thousands of seeds), `src/sm.rs` | `tests/claims.rs`, `tests/cross_offline_reconcile.rs` (extra, through student 3's client) | `tests/cross_subscriptions.rs` (of 5) | `p2-claims` (31) | `conflict` |
+| 3. Offline clients | `src/peer/{pending,offline}.rs`, `src/peer/offline/tests.rs` (randomized) | `tests/offline.rs` | `tests/cross_offline_reconcile.rs` (of 4; written by student 4 in this slot, at the team's request) | `p2-offline` (22) | `offline` |
+| 4. Claims and Reconciling | `src/directory/claim.rs`, `src/peer/reconcile.rs`, `src/peer/reconcile_sim.rs` (randomized invariant; `soak` for thousands of seeds), `src/sm.rs` | `tests/claims.rs` | `tests/cross_subscriptions.rs` (of 5) | `p2-claims` (31) | `conflict` |
 | 5. Discovery | `src/directory/` (incl. `watch.rs`), `src/node/changes.rs` | `tests/directory.rs`, `directory_roles.rs` | `tests/cross_abort_and_view.rs` (of 6; written by student 4 in this slot, at the team's request) | `p2-directory` (39) | `dir-lab` |
 | 6. Integration | `src/peer/{state,workload}.rs`, `src/node/direct.rs` | `tests/direct.rs`, `p2_integration.rs` | `tests/p2_link_cross.rs` (of 1) | `p2-integration` (35) | `campaign` |
 

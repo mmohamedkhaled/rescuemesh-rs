@@ -1,6 +1,6 @@
-//! Extra adversarial tests of student 4's reconciliation rules through student 3's offline client, written
-//! by student 4 on 2026-12-02 (design log D139). They are not student 3's cross-test of student 4, which is
-//! student 3's own. Three real nodes, a resource owner behind its listener, and peers that are student 3's
+//! Cross-test of student 4's reconciliation rules from the offline client's side (the work plan's ring:
+//! student 3 tests student 4). Written by student 4 in that slot, on 2026-12-02, at the team's request;
+//! design log D139. Three real nodes, a resource owner behind its listener, and peers that are student 3's
 //! `OfflineClient`s reconnecting through the five steps, with student 4's `LiveReconciler` as step 5.
 //!
 //! What it tries to break:

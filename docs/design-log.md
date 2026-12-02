@@ -3027,8 +3027,8 @@ after one falls back to the lease end.
   each server's own `changes_since` (one of them silenced and caught up), a stale answer and repeats, in
   any order and from any source, is the same and holds the newest versions. A mutation entry checks that
   an older version replacing a newer one in the view is caught.
-- *Extra tests of this role's rules through student 3's client* (`tests/cross_offline_reconcile.rs`, not
-  student 3's cross-test): two peers that acted reconnect at once (exactly one holds); a crash in step 5
+- *Student 3's cross-test of student 4, written by student 4 in that slot at the team's request*
+  (`tests/cross_offline_reconcile.rs`): two peers that acted reconnect at once (exactly one holds); a crash in step 5
   (the same answer, one loser); a failed write of "acted" (never counted, nothing Reconciling).
 
 **The lab test.** `rm-conflict --check` waits until all three servers show the contest, then until all

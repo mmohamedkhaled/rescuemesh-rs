@@ -46,6 +46,7 @@ STEPS=(
   "p2pbench:3:rm-p2pbench: the servers carry no P2P (student 1, D104)"
   "campaign-smoke:3:every campaign experiment once, short, each run checked against its raw data"
   "offline-measure:3:student 3's offline measurement, one short run per offline time"
+  "claims-soak:3:student 4's randomized claim test over 500 more seeds (SOAK_SEEDS; never held silently by two)"
   "mutation-p2:4:mutation check of the six Phase 2 groups (every rule's test must catch its removal)"
   "mutation-phase1:5:mutation check of the Phase 1 entries (those of no Phase 2 group)"
   "campaign:5:the full local Phase 2 campaign (tools/p2_campaign.sh, 50 runs)"
@@ -188,6 +189,11 @@ step_campaign_smoke() {
 step_offline_measure() {
   bins || return 1
   RUNS=1 PEERS=10 OFFLINE=1000,5000 tools/p2_offline_measure.sh "$OUT/offline-measure"
+}
+
+step_claims_soak() {
+  RM_SOAK_SEEDS=${SOAK_SEEDS:-500} cargo test --locked --release --lib reconcile_sim::soak -- --ignored --nocapture 2>&1 | tee "$OUT/claims-soak.txt" | grep -E "^soak:|panicked" || true
+  grep -q "^test result: ok. 1 passed" "$OUT/claims-soak.txt" && note "$(grep '^soak:' "$OUT/claims-soak.txt" | cut -c1-120)"
 }
 
 step_mutation_p2() {
