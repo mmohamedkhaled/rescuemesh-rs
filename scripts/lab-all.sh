@@ -19,6 +19,9 @@
 #   mutation-gossip  T1: student 2's mutation group on CLIENT1, then a rebuild
 #   cloud            the three nodes, fresh, in directory mode; waits until they answer
 #   t3 .. t7         student 2's dissemination tests (docs/p2-gossip-lab-test-plan.md, section 3)
+#   t8               1,000 peers again, spread over the three client PCs: T6 at 1,000 measures how much one
+#                    process can carry, this one the protocol at that size
+#   resource-offers  one peer per client PC: direct resource offers, and claims made from them (D160)
 #   p2pbench         student 1's bench across CLIENT1 and CLIENT2: the servers carry no P2P (D104)
 #   offline          student 3's offline measurement on CLIENT1 (tools/p2_offline_measure.sh)
 #   campaign         student 6's campaign from CLIENT1 against the three nodes (tools/p2_campaign.sh)
@@ -47,7 +50,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-STEPS=(preflight deploy clocks suite mutation-gossip cloud t3 t4 t5 t6 t7 p2pbench offline campaign conflict stop peer-lab dir-lab fetch sheet)
+STEPS=(preflight deploy clocks suite mutation-gossip cloud t3 t4 t5 t6 t7 t8 p2pbench resource-offers offline campaign conflict stop peer-lab dir-lab fetch sheet)
 ONLY=""
 SKIP=""
 DRY=0
@@ -179,7 +182,7 @@ three() { # three LABEL [options]: the same run on the three client PCs at once,
   local label=$1; shift
   local n p pids=() ok=0
   for n in 1 2 3; do
-    one "$n" "$label" --peers 200 --resource-clients 300 --seed "$n" "$@" &
+    one "$n" "$label" --peers "${PEERS_PER_PC:-200}" --resource-clients 300 --seed "$n" "$@" &
     pids+=($!)
   done
   for p in "${pids[@]}"; do wait "$p" || ok=1; done
@@ -210,6 +213,7 @@ step_t6() {
     done
   done
 }
+step_t8() { PEERS_PER_PC=334 three t8-spread --gossip split --duration 40; }
 step_t7() { remote 1 "NODES=$NODES CLAIMS_ADVERTISE=${ADDR[1]}:7400 CLAIMS_LISTEN=0.0.0.0:7400 PAUSE=0 OUT=$REMOTE/t7-demo scripts/demo-phase2.sh 2 > $REMOTE/t7-demo.txt 2>&1; rc=\$?; tail -n 4 $REMOTE/t7-demo.txt; exit \$rc"; }
 step_p2pbench() {
   detached 2 p2pbench-echo "target/release/rm-p2pbench --servers $NODES --echo --listen 0.0.0.0:7401 --advertise ${ADDR[2]}:7401"
@@ -218,6 +222,20 @@ step_p2pbench() {
   local rc=$?
   remote 2 "pkill -f 'rm-p2pbench.*--echo' || true"
   return $rc
+}
+# One peer per client machine makes each advertised offer and each resulting claim cross machines.
+step_resource_offers() {
+  local n pid pids=() rc=0
+  for n in 1 2 3; do
+    one "$n" resource-offers --peers 1 --peer-zones 1 --resource-clients 1 --peer-mix 0,1,0,0,1 --peer-think-ms 100 --duration 25 --seed "$n" &
+    pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+  [[ $rc == 0 && $DRY == 0 ]] || return "$rc"
+  for n in 1 2 3; do
+    remote "$n" "python3 -c 'import json,sys; p=json.load(open(\"$REMOTE/resource-offers/summary.json\"))[\"peers\"]; counts=[p[k] for k in (\"resource_offers_sent\",\"resource_offers_received\",\"claims_from_peer_offers\")]; print(counts); sys.exit(min(counts)<=0)'" || rc=1
+  done
+  return "$rc"
 }
 step_offline() { long 1 offline "NODES=$NODES LISTEN=${ADDR[1]}:0 tools/p2_offline_measure.sh $REMOTE/offline"; }
 step_campaign() {
@@ -229,10 +247,11 @@ step_conflict() {
 step_dir_lab() {
   if [[ ! -f scripts/p2-dir-lab.sh ]]; then echo "  SKIP: scripts/p2-dir-lab.sh is not in this checkout"; return 0; fi
   [[ $DRY == 1 ]] && { echo "  [laptop] OUT=$LOCAL/dir-lab scripts/p2-dir-lab.sh all"; return 0; }
-  OUT=$LOCAL/dir-lab CLOUD_HOSTS=$CLOUD_HOSTS CLIENT_HOSTS=$CLIENT_HOSTS NODES=$NODES bash scripts/p2-dir-lab.sh all > "$LOCAL/dir-lab.txt" 2>&1
+  local rc=0
+  OUT=$LOCAL/dir-lab CLOUD_HOSTS=$CLOUD_HOSTS CLIENT_HOSTS=$CLIENT_HOSTS NODES=$NODES bash scripts/p2-dir-lab.sh all > "$LOCAL/dir-lab.txt" 2>&1 || rc=$?
   [[ -f $LOCAL/dir-lab/summary.md ]] || { echo "  no summary: the script stopped early (see dir-lab.txt)"; return 1; }
   grep -E "PASS|FAIL|SKIP" "$LOCAL/dir-lab/summary.md" | sed 's/^/    /' | tail -n 20
-  ! grep -q "FAIL" "$LOCAL/dir-lab/summary.md"
+  [[ $rc == 0 ]] && ! grep -q "FAIL" "$LOCAL/dir-lab/summary.md"
 }
 step_peer_lab() {
   if [[ ! -f scripts/p2-peer-lab.sh ]]; then echo "  SKIP: scripts/p2-peer-lab.sh is not in this checkout (student 1's PR #9)"; return 0; fi
@@ -245,15 +264,20 @@ awk -F'\t' 'NR > 1 { n[\$3]++ } END { for (k in n) printf \"%s %d  \", k, n[k]; 
 ! awk -F'\t' 'NR > 1 && (\$3 == \"FAIL\" || \$3 == \"ERROR\")' \$t | grep -q ."
 }
 step_fetch() {
-  local n
+  local n rc=0
   for n in 1 2 3; do
     mkdir -p "$LOCAL/client$n"
     if [[ $DRY == 1 ]]; then echo "  [${CLIENTS[$((n - 1))]}] tar the folder $REMOTE, to $LOCAL/client$n"; continue; fi
-    $SSH "${CLIENTS[$((n - 1))]}" "cd $DIR/$REMOTE 2>/dev/null && tar czf - ." </dev/null | tar xzf - -C "$LOCAL/client$n" || echo "  nothing from CLIENT$n"
+    $SSH "${CLIENTS[$((n - 1))]}" "cd $DIR/$REMOTE && tar czf - ." </dev/null | tar xzf - -C "$LOCAL/client$n" ||
+      { echo "  nothing fetched from ${CLIENTS[$((n - 1))]}: run again with RUN=$RUN --only fetch,sheet"; rc=1; }
   done
   echo "  in $LOCAL/client1..3"
+  return $rc
 }
-step_sheet() { python3 tools/lab_sheet.py "$LOCAL" | tee "$LOCAL/sheet.md"; }
+step_sheet() {
+  python3 tools/lab_sheet.py "$LOCAL" | tee "$LOCAL/sheet.md" || return 1
+  ! grep -Eq '^[|].*[|] (FAIL[^|]*|missing) [|]$' "$LOCAL/sheet.md"
+}
 step_stop() { cluster stop; }
 
 # --- the run ----------------------------------------------------------------------------------------

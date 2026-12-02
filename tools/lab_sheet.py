@@ -60,6 +60,8 @@ def crash_ok(p):
     why = []
     if p["gossip_repairs"] == 0:
         why.append("no repair")
+    if p["gossip_unreached"] == 0:
+        why.append("no unacknowledged listener after the crash")
     if per_listener(p) > 4:
         why.append(f"{per_listener(p):.2f} per listener, above the bound")
     return "PASS" if not why else "FAIL: " + ", ".join(why)
@@ -112,6 +114,9 @@ def main(root):
             verdict += " (cloud overloaded: report p99 above 1 s)"
         out.append(row(f"T6 split {size}", "CLIENT1", p, True, verdict))
         out.append(row(f"T6 random {size}", "CLIENT1", c(1, f"t6-random-{size}"), True, "record"))
+    for n in (1, 2, 3):
+        p = c(n, "t8-spread")
+        out.append(row("T8 1,000 over three PCs", f"CLIENT{n}", p, False, split_ok(p, ratio=False)))
     print("\n".join(out))
     print()
     print(f"- T1 suite on CLIENT1: {text(os.path.join(root, 'client1', 'suite.txt'), 6)}")

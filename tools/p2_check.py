@@ -59,7 +59,7 @@ def check_peers(run_dir, s):
         "crash_retry_p99": pct(ok(retries), 99),
         "crash_retry_attempt_max": max([int(r["attempt"]) for r in retries] or [0]),
         "crash_retries_failed": sum(1 for r in retries if r["ok"] != "1"),
-        "claims_granted": len(of("claim")),
+        "claims_granted": len(of("claim")) + len(of("claim_from_offer")),
         "claims_refused": len(of("claim_refused")),
         "claims_no_resource": len(of("claim_none")),
         "moves": len(of("move")),
@@ -85,6 +85,9 @@ def check_peers(run_dir, s):
         "reconnect_p99": p["reconnect_ms"]["p99"],
         "changes_received": p["changes_received"],
     }
+    if "claims_from_peer_offers" in p:
+        mine["claims_from_peer_offers"] = len(ok(of("claim_from_offer")))
+        theirs["claims_from_peer_offers"] = p["claims_from_peer_offers"]
     diffs = [f"{k}: mine {mine[k]:.3f} summary {theirs[k]:.3f}" for k in mine if not close(mine[k], theirs[k])]
     # Ratios the summary derives from its own counters.
     if "delivery_ratio" in p and not close(p["delivery_ratio"], p["delivered_to"] / max(p["sent_to"], 1)):

@@ -48,8 +48,8 @@ pub struct Ballot {
     pub node: NodeId,
 }
 
-/// `Alive.ready`: the sender is caught up and not silent (its `active`). Directory mode counts a peer
-/// as a candidate for work only once it says so (design log D88).
+/// `Alive.ready`: the sender can take work (`set_can_work`). Directory mode counts a peer as a candidate
+/// only once it says so (design log D88, D160).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PaxosMsg {
     Prepare { slot: Slot, ballot: Ballot },
@@ -234,6 +234,7 @@ pub struct Paxos {
     inflight: BTreeMap<Slot, Proposal>,
     last_proposed: Slot,
     active: bool,
+    can_work: bool,
     rng: SplitMix64,
     /// When each slot was first seen as a gap.
     gap_since: BTreeMap<Slot, u64>,
@@ -295,6 +296,7 @@ impl Paxos {
             inflight: BTreeMap::new(),
             last_proposed: 0,
             active: true,
+            can_work: true,
             rng: SplitMix64::new(seed ^ ((cfg_id as u64) << 56)),
             gap_since: BTreeMap::new(),
             next_alive: 0,
@@ -563,6 +565,18 @@ impl Paxos {
         self.active = active;
     }
 
+    #[cfg(test)]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// What `Alive` says to the peers: whether this node can take work. A node that is active but cannot
+    /// work yet (its directory copy is still filling) takes part in the log and is no candidate: a peer that
+    /// counted it would wait the whole bid window for a bid that does not come (design log D160).
+    pub fn set_can_work(&mut self, can_work: bool) {
+        self.can_work = can_work;
+    }
+
     fn broadcast(&mut self, msg: PaxosMsg, out: &mut Out) {
         for i in 0..self.cfg.peers.len() {
             let p = self.cfg.peers[i];
@@ -789,7 +803,7 @@ impl Paxos {
         }
         if now >= self.next_alive {
             self.next_alive = now + self.cfg.alive_ms;
-            let msg = PaxosMsg::Alive { chosen_upto: self.chosen_upto, applied: self.applied, max_slot: self.max_slot, max_round: self.max_round, ready: self.active };
+            let msg = PaxosMsg::Alive { chosen_upto: self.chosen_upto, applied: self.applied, max_slot: self.max_slot, max_round: self.max_round, ready: self.can_work };
             for i in 0..self.cfg.peers.len() {
                 let p = self.cfg.peers[i];
                 self.send(p, msg.clone(), out);

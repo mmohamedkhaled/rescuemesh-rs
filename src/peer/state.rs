@@ -359,6 +359,7 @@ impl IncidentView {
     /// incident (the other roles' variants).
     pub fn apply_body(&mut self, from: PeerId, body: &Body, now_ms: u64) -> Option<Applied> {
         match body {
+            Body::ResourceOffer(_) => None,
             Body::Summary(change) => Some(self.apply(change, Source::Peer(from), now_ms)),
             // A summary on its way through the zone (student 2): taken in like a summary.
             Body::Disseminate(d) => Some(self.apply(&d.summary, Source::Peer(from), now_ms)),

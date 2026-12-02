@@ -405,6 +405,27 @@ P2_INTEGRATION = [
     # Integration (D159): a stopped peer's unfinished sends are kept; held updates reach the view as held.
     ("src/peer/workload.rs", "                self.held_out.remove(&(env.to, env.id));\n                self.hold(as_held(env));", "                self.held_out.remove(&(env.to, env.id));\n                let _ = env;", "a_peer_that_stops_keeps_its_unfinished_sends_for_later", ["--lib"]),
     ("src/peer/state.rs", "let source = if update.from == 0 { Source::Cloud } else { Source::Held };", "let source = Source::Cloud;", "an_offline_clients_returning_updates_go_into_the_view", ["--lib"]),
+    # A returning server is no candidate until its directory copy has settled (D160).
+    ("src/node.rs", "self.paxos.set_can_work(if self.direct() { self.can_serve() } else { active });", "self.paxos.set_can_work(active);", "a_returning_server_is_no_candidate_until", ["--lib"]),
+    # Resource offers straight between peers (D160): what is accepted, for how long, and in which order.
+    ("src/peer/msg.rs", "            row.check()?;\n", "", "check_refuses_an_offer_that_is_not_its_owners", ["--lib"]),
+    ("src/peer/msg.rs", "if row.id != self.from || ", "if ", "check_refuses_an_offer_that_is_not_its_owners", ["--lib"]),
+    ("src/peer/msg.rs", "|| self.id.incarnation != row.incarnation ", "", "check_refuses_an_offer_that_is_not_its_owners", ["--lib"]),
+    ("src/peer/msg.rs", "|| self.hops != 0 || row.addr.is_empty() {", "|| row.addr.is_empty() {", "check_refuses_an_offer_that_is_not_its_owners", ["--lib"]),
+    ("src/peer/workload.rs", "row.addr != owner.addr || row.zone != owner.zone {", "false {", "an_offer_goes_once_to_each_subscriber_of_its_zone", ["--lib"]),
+    ("src/peer/workload.rs", "env.created_ms.min(now).saturating_add(OFFER_TTL_MS)", "env.created_ms.saturating_add(OFFER_TTL_MS)", "an_offer_ends_with_its_lifetime", ["--lib"]),
+    ("src/peer/workload.rs", "            p.offers.retain(|_, (_, until)| *until > now);\n", "", "an_offer_ends_with_its_lifetime", ["--lib"]),
+    ("src/peer/workload.rs", "(old.key(), *expiry) >= (row.key(), until)", "false && (old.key(), *expiry) >= (row.key(), until)", "an_older_offer_never_replaces_a_newer_one", ["--lib"]),
+    ("src/peer/workload.rs", "            it.available = false;", "            let _ = it;", "a_refused_offer_is_no_candidate", ["--lib"]),
+    ("src/peer/workload.rs", "            if row.zone == p.zone && *until > now {", "            if *until > now {", "a_peer_that_moves_does_not_use_its_old_zones_offers", ["--lib"]),
+    ("src/peer/workload.rs", "|| row.zone != p.zone || env.check().is_err() {", "|| env.check().is_err() {", "a_peer_that_moves_does_not_use_its_old_zones_offers", ["--lib"]),
+    ("src/peer/workload.rs", "return self.0.created_ms.saturating_add(OFFER_TTL_MS);", "return u64::MAX;", "a_held_offer_is_handed_over_only_within_its_lifetime", ["--lib"]),
+    ("src/peer/workload.rs", "            Body::ResourceOffer(_) => self.0.id.seq,", "            Body::ResourceOffer(_) => 0,", "a_held_offer_is_handed_over_only_within_its_lifetime", ["--lib"]),
+    # Held updates and acknowledgements for peers of other hosts (D160).
+    ("src/peer/workload.rs", "        if !self.peers.contains_key(&env.from) {", "        if !self.peers.contains_key(&env.from) || !self.peers.contains_key(&env.to) {", "an_update_for_a_peer_of_another_host_is_held", ["--lib"]),
+    ("src/peer/workload.rs", "                        match book.get(&to) {\n                            Some(addr) => *addr,", "                        match book.get(&to).filter(|_| false) {\n                            Some(addr) => *addr,", "an_update_for_a_peer_of_another_host_is_held", ["--lib"]),
+    ("src/peer/workload.rs", "is_some_and(|h| h.waiting.contains(&env.id))", "is_some_and(|_| false)", "a_hand_over_that_fails_keeps_its_updates_held", ["--lib"]),
+    ("src/peer/workload.rs", ".or_else(elsewhere)", ".or_else(|| elsewhere().filter(|_| false))", "a_held_summary_from_another_host_is_acknowledged", ["--lib"]),
 ]
 MUT += P2_INTEGRATION
 # Student 2's work in Phase 2 (design log D110-D119): `python tools/mutation_check.py --group p2-gossip`

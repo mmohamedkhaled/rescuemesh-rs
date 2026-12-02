@@ -58,8 +58,18 @@ mkdir -p "$OUT"
 # ---------------------------------------------------------------------------------------------------
 scenario1() {
   say "1. Direct P2P exchange (student 1): peers over the TCP link, the cloud only for discovery"
-  load --users 0 --peers 60 --peer-zones 4 --peer-mix 100,0,0,0 --peer-think-ms 300 --p2p tcp --duration 8 \
-    --label p2p-tcp --out "$OUT/p2p-tcp" | tail -2
+  load --users 0 --peers 60 --peer-zones 4 --peer-mix 50,25,0,0,25 --peer-think-ms 300 --p2p tcp --duration 8 \
+    --label p2p-tcp --out "$OUT/p2p-tcp" | tail -4
+  python3 - "$OUT/p2p-tcp/summary.json" <<'PY'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    peers = json.load(f)["peers"]
+for key in ("resource_offers_sent", "resource_offers_received", "claims_from_peer_offers"):
+    if peers[key] == 0:
+        sys.exit(f"Direct resource exchange failed at {key}")
+print(f"{peers['claims_from_peer_offers']} direct claims granted using offers learned from peers")
+PY
   look "'over tcp': the summaries went peer to peer on real sockets; 'P2P p50' a few ms; 'delivered to X/X'."
   look "The peers found each other through the directory (their rows' address is their P2P listener, D141)."
 }

@@ -541,3 +541,51 @@ async fn discovery_then_p2p_on_three_real_nodes() {
     p2.shutdown();
     cluster.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_discovered_peer_claims_from_a_direct_offer_after_the_cloud_stops() {
+    use rescuemesh::peer::workload::{PeerWorld, WorldConfig, OFFER_TTL_MS};
+    let cluster = Cluster::start("resource-offer").await;
+    let clock = Clock::new();
+    let mut hosts = Vec::new();
+    for row in [resource(101, 2), user(202, 2, vec![2])] {
+        let mut link = PeerHost::start("127.0.0.1:0", None, cluster.client(), host_cfg(), fast()).await.unwrap();
+        let id = link.add(row);
+        let row = link.host().row(id).unwrap();
+        let mut world = PeerWorld::new(link, WorldConfig::default());
+        world.add_peer(id, row.incarnation, row.zone, &row.addr);
+        hosts.push(world);
+    }
+    let listener = cluster.client();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let audience = loop {
+        if let Ok(answer) = listener.dir_query(Query::Listening(2)).await {
+            if answer.rows.iter().any(|row| row.id == 202) {
+                break answer.rows.into_iter().map(|row| (row.id, row.addr)).collect();
+            }
+        }
+        assert!(Instant::now() < deadline, "subscription failed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    hosts[0].set_listeners(2, audience);
+    cluster.stop().await;
+    let row = hosts[0].link().host().row(101).unwrap();
+    let start = clock.ms();
+    for host in &mut hosts { host.poll(start); }
+    assert_eq!(hosts[0].publish_resources(&row, start), 1);
+    let candidates = loop {
+        let now = clock.ms();
+        for host in &mut hosts { host.poll(now); }
+        let items = hosts[1].offered_resources(202, now);
+        if !items.is_empty() { break items; }
+        assert!(now < start + 3000, "offer failed to reach its subscriber");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    };
+    assert_eq!(candidates, vec![(ResourceRef { owner: 101, item: 0 }, row.addr)]);
+    let mut claim = DirectClaim::run(202, RequestId { client: 202, seq: 1 }, 1, &candidates, RoundConfig::default()).await;
+    assert!(claim.holds_all());
+    assert!(!hosts[0].link().host().row(101).unwrap().resources[0].available);
+    claim.release().await;
+    assert!(hosts[1].offered_resources(202, start + OFFER_TTL_MS).is_empty());
+    for host in hosts { host.into_link().shutdown(); }
+}

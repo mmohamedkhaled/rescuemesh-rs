@@ -821,6 +821,33 @@ mod tests {
         (node, jobs, dir)
     }
 
+    /// Found in the lab campaign (D160): for the heartbeat after a silence a returning server told its peers
+    /// that it was ready while its directory copy was still filling. It bid on nothing, so every request
+    /// of those two seconds waited the whole bid window for it.
+    #[tokio::test]
+    async fn a_returning_server_is_no_candidate_until_its_directory_copy_has_settled() {
+        let (mut node, _jobs, dir) = direct_node("serving", 1);
+        let alive = |node: &mut Node| {
+            node.out.msgs.clear();
+            std::thread::sleep(Duration::from_millis(60));
+            node.on_tick();
+            let said: Vec<bool> = node.out.msgs.iter().filter_map(|(_, m)| if let PaxosMsg::Alive { ready, .. } = m { Some(*ready) } else { None }).collect();
+            assert!(!said.is_empty(), "an Alive is due every 50 ms");
+            said
+        };
+        assert!(alive(&mut node).into_iter().all(|r| r));
+        // Caught up with the log at once, and its copy of the directory behind for one heartbeat.
+        node.begin_silence(0);
+        node.on_tick();
+        node.ready = true;
+        node.dir.mark_behind(node.clock.ms() + 400);
+        assert!(!alive(&mut node).into_iter().any(|r| r), "it can take no work yet, and says so");
+        assert!(node.paxos.is_active(), "it takes part in the log all the same");
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(alive(&mut node).into_iter().all(|r| r), "settled: a candidate again");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn submit(node: &mut Node, id: RequestId) -> UnboundedReceiver<NodeReply> {
         let (tx, rx) = mpsc::unbounded_channel();
         node.on_event(Event::Client { id, op: ClientOp::SubmitIncident(incident()), reply: tx });

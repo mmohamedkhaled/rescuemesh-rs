@@ -2283,7 +2283,9 @@ impl Node {
         }
         // Only a caught-up node that is not silent proposes its own commands or fills gaps; any
         // node votes.
-        self.paxos.set_active(self.ready && !self.is_silent());
+        let active = self.ready && !self.is_silent();
+        self.paxos.set_active(active);
+        self.paxos.set_can_work(if self.direct() { self.can_serve() } else { active });
         self.paxos.tick(now, &mut self.out);
         self.check_ready(now);
         self.retry_pending(now);

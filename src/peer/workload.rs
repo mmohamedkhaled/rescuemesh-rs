@@ -32,6 +32,7 @@ use super::msg::{Body, Envelope, IncidentAck, Member, MsgId, MsgIds, PeerId};
 use super::pending::{Held, PendingStore, Retention};
 use super::state::{Applied, IncidentView, Source};
 use super::{LinkEvent, Outgoing, PeerLink};
+use crate::directory::msg::{ResourceRef, Row};
 use crate::types::{IncidentChange, NodeId, RequestId, ZoneId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +77,8 @@ impl Default for WorldConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorldStats {
     pub summaries_sent: u64,
+    pub resource_offers_sent: u64,
+    pub resource_offers_received: u64,
     pub acks_sent: u64,
     /// Envelopes received (the link's first copy from each sender).
     pub received: u64,
@@ -106,14 +109,18 @@ struct Peer {
     ids: MsgIds,
     view: IncidentView,
     gossip: GossipCore,
+    offers: BTreeMap<PeerId, (Row, u64)>,
 }
+
+/// Maximum age of a directly advertised catalogue, including time in a pending store.
+pub const OFFER_TTL_MS: u64 = 30_000;
 
 /// The summary an envelope carries, plain or on its way through the zone.
 fn summary_of(body: &Body) -> Option<&IncidentChange> {
     match body {
         Body::Summary(c) => Some(c),
         Body::Disseminate(d) => Some(&d.summary),
-        Body::IncidentAck(_) => None,
+        Body::IncidentAck(_) | Body::ResourceOffer(_) => None,
     }
 }
 
@@ -126,12 +133,11 @@ fn as_held(env: Envelope) -> Envelope {
     }
 }
 
-/// The kind of a held envelope: one summary and one acknowledgement per incident.
-fn held_key(env: &Envelope) -> (RequestId, u8) {
-    match &env.body {
-        Body::IncidentAck(a) => (a.incident, 1),
-        b => (summary_of(b).map_or(RequestId { client: 0, seq: 0 }, |c| c.incident.id), 0),
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum HeldKey {
+    Summary(RequestId),
+    Ack(RequestId),
+    Offer(PeerId, u64),
 }
 
 /// An envelope held for its receiver in student 3's store (`peer::pending::Held`).
@@ -139,14 +145,20 @@ fn held_key(env: &Envelope) -> (RequestId, u8) {
 struct HeldEnv(Envelope);
 
 impl Held for HeldEnv {
-    type Key = (RequestId, u8);
-    fn key(&self) -> (RequestId, u8) {
-        held_key(&self.0)
+    type Key = HeldKey;
+    fn key(&self) -> HeldKey {
+        match &self.0.body {
+            Body::Summary(c) => HeldKey::Summary(c.incident.id),
+            Body::Disseminate(d) => HeldKey::Summary(d.summary.incident.id),
+            Body::IncidentAck(a) => HeldKey::Ack(a.incident),
+            Body::ResourceOffer(row) => HeldKey::Offer(row.id, row.incarnation),
+        }
     }
     /// A summary's `changed_at`, an acknowledgement's version. Of two summaries with the same
     /// `changed_at`, the one with a plan is the newer.
     fn version(&self) -> u64 {
         match &self.0.body {
+            Body::ResourceOffer(_) => self.0.id.seq,
             Body::IncidentAck(a) => a.version << 1,
             b => summary_of(b).map_or(0, |c| (c.changed_at << 1) | c.outcome.is_some() as u64),
         }
@@ -154,6 +166,9 @@ impl Held for HeldEnv {
     /// A summary is obsolete once its incident expires. An acknowledgement has no expiry of its own:
     /// the store's age limit drops it.
     fn expires_ms(&self) -> u64 {
+        if matches!(self.0.body, Body::ResourceOffer(_)) {
+            return self.0.created_ms.saturating_add(OFFER_TTL_MS);
+        }
         summary_of(&self.0.body).map_or(u64::MAX, |c| c.incident.spec.created_ms.saturating_add(c.incident.spec.ttl_ms))
     }
     fn size(&self) -> usize {
@@ -244,7 +259,11 @@ impl<L: PeerLink> PeerWorld<L> {
     /// (message IDs start again with each one).
     pub fn add_peer(&mut self, id: PeerId, incarnation: u64, zone: ZoneId, addr: &str) {
         let gossip = GossipCore::new(id, addr, self.cfg.gossip());
-        self.peers.insert(id, Peer { zone, online: true, addr: addr.to_string(), ids: MsgIds::new(id, incarnation.max(1)), view: IncidentView::new(), gossip });
+        let peer = Peer {
+            zone, online: true, addr: addr.to_string(), ids: MsgIds::new(id, incarnation.max(1)),
+            view: IncidentView::new(), gossip, offers: BTreeMap::new(),
+        };
+        self.peers.insert(id, peer);
     }
 
     pub fn peer_ids(&self) -> Vec<PeerId> {
@@ -269,6 +288,7 @@ impl<L: PeerLink> PeerWorld<L> {
     /// Who listens to `zone` now, with their addresses (from the directory).
     pub fn set_listeners(&mut self, zone: ZoneId, mut who: Vec<(PeerId, String)>) {
         who.sort();
+        who.dedup_by_key(|m| m.0);
         self.listeners.insert(zone, who);
     }
 
@@ -361,6 +381,52 @@ impl<L: PeerLink> PeerWorld<L> {
         }
     }
 
+    /// Publish an owner's catalogue once to each subscriber discovered in its zone. Recipients do
+    /// not forward resource advertisements. A successful claim still requires the owner's grant.
+    pub fn publish_resources(&mut self, row: &Row, now: u64) -> usize {
+        let Some(owner) = self.peers.get_mut(&row.id) else { return 0 };
+        if !owner.online || row.check().is_err() || row.addr != owner.addr || row.zone != owner.zone {
+            return 0;
+        }
+        // Refused by every receiver (`Envelope::check`) if the row is of another incarnation.
+        let id = owner.ids.fresh();
+        if id.incarnation != row.incarnation {
+            return 0;
+        }
+        let audience = self.listeners.get(&row.zone).cloned().unwrap_or_default();
+        let mut sent = 0;
+        for (to, addr) in audience {
+            if to != row.id {
+                let env = Envelope { id, from: row.id, to, hops: 0, created_ms: now, body: Body::ResourceOffer(row.clone()) };
+                self.send_out(Outgoing { addr, env });
+                sent += 1;
+            }
+        }
+        self.stats.resource_offers_sent += sent as u64;
+        sent
+    }
+
+    /// Available candidates this peer learned over its P2P link.
+    pub fn offered_resources(&self, peer: PeerId, now: u64) -> Vec<(ResourceRef, String)> {
+        let Some(p) = self.peers.get(&peer) else { return Vec::new() };
+        let mut free = Vec::new();
+        for (row, until) in p.offers.values() {
+            if row.zone == p.zone && *until > now {
+                free.extend(row.resources.iter().filter(|it| it.available).map(|it| (ResourceRef { owner: row.id, item: it.item }, row.addr.clone())));
+            }
+        }
+        free
+    }
+
+    /// The owner refused a claim on an item `peer` knew from an offer: the item is not a candidate any
+    /// more, until the owner advertises it again.
+    pub fn offer_refused(&mut self, peer: PeerId, item: ResourceRef) {
+        let Some((row, _)) = self.peers.get_mut(&peer).and_then(|p| p.offers.get_mut(&item.owner)) else { return };
+        for it in row.resources.iter_mut().filter(|it| it.item == item.item) {
+            it.available = false;
+        }
+    }
+
     /// Send an envelope a core built, and remember it until it ends.
     fn send_out(&mut self, o: Outgoing) {
         self.outstanding.insert((o.env.from, o.env.to, o.env.id), o.env.clone());
@@ -396,7 +462,7 @@ impl<L: PeerLink> PeerWorld<L> {
 
     /// Hold an envelope the link gave up on: its sender keeps it for its receiver.
     fn hold(&mut self, env: Envelope) {
-        if !self.peers.contains_key(&env.to) || !self.peers.contains_key(&env.from) {
+        if !self.peers.contains_key(&env.from) {
             return;
         }
         let (holder, to, now, retention) = (env.from, env.to, self.now, self.cfg.retention);
@@ -407,22 +473,40 @@ impl<L: PeerLink> PeerWorld<L> {
     /// every two online peers. A pair with a hand-over under way waits for it to end.
     fn resend_held(&mut self, only: Option<PeerId>) {
         let now = self.now;
+        if self.held.is_empty() {
+            return;
+        }
+        // The addresses the directory gives for peers of other hosts, read only if one is needed.
+        let mut discovered: Option<BTreeMap<PeerId, &String>> = None;
         let holders: Vec<PeerId> = self.held.keys().copied().filter(|h| self.is_online(*h)).collect();
         for holder in holders {
             let receivers: Vec<PeerId> = self.held[&holder]
                 .peers()
                 .into_iter()
-                .filter(|to| only.map_or(true, |o| o == holder || o == *to) && self.is_online(*to) && !self.handing.contains_key(&(holder, *to)))
+                .filter(|to| only.map_or(true, |o| o == holder || o == *to) && !self.handing.contains_key(&(holder, *to)))
                 .collect();
             for to in receivers {
-                let Some(addr) = self.peers.get(&to).map(|p| p.addr.clone()) else { continue };
+                let addr = match self.peers.get(&to) {
+                    Some(p) if p.online => &p.addr,
+                    Some(_) => continue,
+                    // On another host: the address it is listed with now, while it is listed.
+                    None => {
+                        let book = discovered.get_or_insert_with(|| self.listeners.values().flatten().map(|(id, addr)| (*id, addr)).collect());
+                        match book.get(&to) {
+                            Some(addr) => *addr,
+                            None => continue,
+                        }
+                    }
+                };
                 let batch = self.held.get_mut(&holder).expect("a holder").collect(to, now);
                 let Some(upto) = batch.last().map(|(seq, _)| *seq) else { continue };
                 let mut waiting = BTreeSet::new();
                 for (_, HeldEnv(env)) in batch {
                     self.stats.held_resent += 1;
                     waiting.insert(env.id);
-                    self.held_out.insert((to, env.id));
+                    if self.peers.contains_key(&to) {
+                        self.held_out.insert((to, env.id));
+                    }
                     self.outstanding.insert((env.from, env.to, env.id), env.clone());
                     self.link.send(Outgoing { addr: addr.clone(), env });
                 }
@@ -464,7 +548,8 @@ impl<L: PeerLink> PeerWorld<L> {
                 LinkEvent::GaveUp(env) => {
                     self.outstanding.remove(&(env.from, env.to, env.id));
                     self.stats.gave_up += 1;
-                    if self.held_out.remove(&(env.to, env.id)) {
+                    if self.handing.get(&(env.from, env.to)).is_some_and(|h| h.waiting.contains(&env.id)) {
+                        self.held_out.remove(&(env.to, env.id));
                         // Sent from the store, and still held there.
                         self.handed(env.from, env.to, env.id, false);
                         continue;
@@ -511,6 +596,19 @@ impl<L: PeerLink> PeerWorld<L> {
         };
         let Some(p) = self.peers.get_mut(&env.to) else { return };
         match &env.body {
+            Body::ResourceOffer(row) => {
+                // At most the lifetime from now: an owner whose clock is ahead must not make an offer
+                // that outlives it.
+                let until = env.created_ms.min(now).saturating_add(OFFER_TTL_MS);
+                if until <= now || row.zone != p.zone || env.check().is_err() {
+                    return;
+                }
+                if p.offers.get(&row.id).is_some_and(|(old, expiry)| (old.key(), *expiry) >= (row.key(), until)) {
+                    return;
+                }
+                p.offers.insert(row.id, (row.clone(), until));
+                self.stats.resource_offers_received += 1;
+            }
             Body::Summary(change) => {
                 let took = now.saturating_sub(env.created_ms);
                 if source == Source::Held {
@@ -521,13 +619,18 @@ impl<L: PeerLink> PeerWorld<L> {
                 let applied = p.view.apply(change, source, now);
                 if applied.is_news() {
                     self.stats.news += 1;
-                    // Acknowledge to the incident's reporter, if it is one of this world's peers.
+                    // Acknowledge to the incident's reporter: one of this world's peers, or one on another
+                    // host that still listens to the zone (the directory has its address then).
                     let id = change.incident.id;
                     let version = p.view.version(id);
                     let reporter = change.incident.spec.reporter;
                     let to = env.to;
                     if reporter != to {
-                        if let Some(addr) = self.peers.get(&reporter).map(|r| r.addr.clone()) {
+                        let elsewhere = || {
+                            let zone = self.listeners.get(&change.incident.spec.zone)?;
+                            zone.iter().find(|(p, _)| *p == reporter).map(|(_, addr)| addr.clone())
+                        };
+                        if let Some(addr) = self.peers.get(&reporter).map(|r| r.addr.clone()).or_else(elsewhere) {
                             self.send(to, reporter, &addr, Body::IncidentAck(IncidentAck { incident: id, by: to, version }), now);
                             self.stats.acks_sent += 1;
                         }
@@ -572,6 +675,7 @@ impl<L: PeerLink> PeerWorld<L> {
     pub fn expire(&mut self, now: u64) {
         for p in self.peers.values_mut() {
             p.view.expire(now);
+            p.offers.retain(|_, (_, until)| *until > now);
         }
         for store in self.held.values_mut() {
             store.expire(now);
@@ -656,9 +760,10 @@ impl<L: PeerLink> PeerWorld<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directory::msg::{Caps, ResourceItem, Role};
     use crate::peer::link::LinkTimers;
     use crate::peer::sim::{SimFaults, SimLinks};
-    use crate::types::{Category, Incident, IncidentOutcome, IncidentSpec, IncidentStatus, Plan};
+    use crate::types::{Category, Incident, IncidentOutcome, IncidentSpec, IncidentStatus, Plan, ResourceKind};
     use crate::util::SplitMix64;
 
     const ADDR: &str = "host:1";
@@ -823,6 +928,161 @@ mod tests {
         assert_eq!(w.view(2).unwrap().get(RequestId { client: 1, seq: 1 }).map(|s| s.version), Some(5));
         assert!(w.stats().held_acked >= 1);
         assert_eq!(w.held_now(), 0, "{:?}", w.stats());
+    }
+
+    /// The catalogue of `owner`: item 0, one pump, at `version`.
+    fn catalogue(owner: PeerId, zone: ZoneId, version: u64, available: bool) -> Row {
+        let item = ResourceItem { item: 0, kind: ResourceKind::Pump, quantity: 1, available };
+        Row { id: owner, incarnation: 1, version, role: Role::Resource, zone, caps: Caps::NONE, addr: ADDR.to_string(), resources: vec![item], subscribed: Vec::new() }
+    }
+
+    fn offer(row: Row, to: PeerId, seq: u64, created_ms: u64) -> Envelope {
+        Envelope { id: MsgId { origin: row.id, incarnation: row.incarnation, seq }, from: row.id, to, hops: 0, created_ms, body: Body::ResourceOffer(row) }
+    }
+
+    fn item_of(owner: PeerId) -> Vec<(ResourceRef, String)> {
+        vec![(ResourceRef { owner, item: 0 }, ADDR.to_string())]
+    }
+
+    /// An owner's offer goes once to each subscriber of its zone, straight from the owner, and nobody
+    /// forwards it (design log D160).
+    #[test]
+    fn an_offer_goes_once_to_each_subscriber_of_its_zone_and_is_not_forwarded() {
+        let mut w = world(12, 3, SimFaults::default(), 21);
+        // Zone 0 is peers 3, 6, 9 and 12.
+        assert_eq!(w.publish_resources(&catalogue(3, 0, 1, true), 0), 3);
+        run(&mut w, 0, 1_000);
+        for id in w.peer_ids() {
+            let want = if [6, 9, 12].contains(&id) { item_of(3) } else { Vec::new() };
+            assert_eq!(w.offered_resources(id, 1_000), want, "peer {id}");
+        }
+        let s = w.stats();
+        assert_eq!((s.resource_offers_sent, s.resource_offers_received, s.received), (3, 3, 3), "no forwarding: {s:?}");
+        // A row that is not the owner's own, or not where it is now, is not published.
+        assert_eq!(w.publish_resources(&Row { addr: "elsewhere:1".into(), ..catalogue(3, 0, 2, true) }, 1_000), 0);
+        assert_eq!(w.publish_resources(&catalogue(3, 1, 2, true), 1_000), 0);
+        w.set_online(3, false);
+        assert_eq!(w.publish_resources(&catalogue(3, 0, 2, true), 1_000), 0);
+    }
+
+    /// An offer is a candidate for its lifetime and no longer, whatever the owner's clock says.
+    #[test]
+    fn an_offer_ends_with_its_lifetime_also_when_the_owners_clock_is_ahead() {
+        let mut w = world(2, 1, SimFaults::default(), 22);
+        w.on_received(offer(catalogue(1, 0, 1, true), 2, 1, 50_000), 10_000);
+        assert_eq!(w.offered_resources(2, 10_000 + OFFER_TTL_MS - 1), item_of(1));
+        assert!(w.offered_resources(2, 10_000 + OFFER_TTL_MS).is_empty(), "40 s of clock offset do not lengthen it");
+        w.expire(10_000 + OFFER_TTL_MS);
+        assert!(w.peers[&2].offers.is_empty(), "and it is forgotten");
+        // One that spent its lifetime on the way, or in a store, is not taken in.
+        w.on_received(offer(catalogue(1, 0, 2, true), 2, 2, 100_000), 100_000 + OFFER_TTL_MS);
+        assert!(w.peers[&2].offers.is_empty());
+    }
+
+    /// Of two offers of an owner the newer row wins, in either order; the same row again only lives longer.
+    #[test]
+    fn an_older_offer_never_replaces_a_newer_one() {
+        for newer_first in [true, false] {
+            let mut w = world(2, 1, SimFaults::default(), 23);
+            let (new, old) = (offer(catalogue(1, 0, 5, false), 2, 1, 0), offer(catalogue(1, 0, 4, true), 2, 2, 1_000));
+            let (first, second) = if newer_first { (new, old) } else { (old, new) };
+            w.on_received(first, 1_000);
+            w.on_received(second, 1_000);
+            assert!(w.offered_resources(2, 1_000).is_empty(), "version 5 says the pump is taken; newer first: {newer_first}");
+        }
+        let mut w = world(2, 1, SimFaults::default(), 23);
+        w.on_received(offer(catalogue(1, 0, 4, true), 2, 1, 0), 0);
+        w.on_received(offer(catalogue(1, 0, 4, true), 2, 2, 20_000), 20_000);
+        assert_eq!(w.offered_resources(2, OFFER_TTL_MS + 10_000), item_of(1), "advertised again at 20 s");
+    }
+
+    /// A claim the owner refused is not tried again from the same offer.
+    #[test]
+    fn a_refused_offer_is_no_candidate_until_it_is_advertised_again() {
+        let mut w = world(3, 1, SimFaults::default(), 24);
+        w.publish_resources(&catalogue(1, 0, 1, true), 0);
+        run(&mut w, 0, 500);
+        w.offer_refused(2, ResourceRef { owner: 1, item: 0 });
+        assert!(w.offered_resources(2, 500).is_empty());
+        assert_eq!(w.offered_resources(3, 500), item_of(1), "another peer's copy is its own");
+        w.publish_resources(&catalogue(1, 0, 1, true), 1_000);
+        run(&mut w, 1_000, 1_500);
+        assert_eq!(w.offered_resources(2, 1_500), item_of(1), "the owner offers it again");
+    }
+
+    /// Offers are of the peer's own zone: one that moves drops what it knew of the old one.
+    #[test]
+    fn a_peer_that_moves_does_not_use_its_old_zones_offers() {
+        let mut w = world(4, 2, SimFaults::default(), 25);
+        w.publish_resources(&catalogue(2, 0, 1, true), 0);
+        run(&mut w, 0, 500);
+        assert_eq!(w.offered_resources(4, 500), item_of(2));
+        w.set_zone(4, 1);
+        assert!(w.offered_resources(4, 500).is_empty());
+        w.on_received(offer(catalogue(2, 0, 2, true), 4, 9, 500), 500);
+        assert_eq!(w.stats().resource_offers_received, 1, "a late one of the old zone is not taken in");
+    }
+
+    /// An offer for a subscriber that is away is held like a summary, and is worthless after its lifetime:
+    /// a subscriber back in time gets it, one back later does not.
+    #[test]
+    fn a_held_offer_is_handed_over_only_within_its_lifetime() {
+        for (back, got) in [(12_000, true), (OFFER_TTL_MS + 5_000, false)] {
+            let mut w = world(2, 1, SimFaults::default(), 26);
+            w.link_mut().set_online(2, false);
+            w.set_online(2, false);
+            w.publish_resources(&catalogue(1, 0, 1, true), 0);
+            w.publish_resources(&catalogue(1, 0, 2, true), 100);
+            run(&mut w, 0, back);
+            assert_eq!(w.stats().held_obsolete, 1, "the newer offer replaced the older: {:?}", w.stats());
+            w.expire(back);
+            w.link_mut().set_online(2, true);
+            w.set_online(2, true);
+            run(&mut w, back, back + 1_000);
+            assert_eq!(!w.offered_resources(2, back + 1_000).is_empty(), got, "back at {back} ms: {:?}", w.stats());
+            assert_eq!(w.stats().held_resent > 0, got, "one past its lifetime is not even sent: {:?}", w.stats());
+            assert_eq!(w.peers[&2].offers.get(&1).map(|(row, _)| row.version), got.then_some(2), "the newer one");
+            assert_eq!(w.held_now(), 0, "{:?}", w.stats());
+        }
+    }
+
+    /// A receiver of another host (on the link, not in this world): its update is held too, and goes to
+    /// the address the directory lists it with, once it is listed.
+    #[test]
+    fn an_update_for_a_peer_of_another_host_is_held_until_it_is_listed_again() {
+        let mut w = world(2, 1, SimFaults::default(), 27);
+        w.link_mut().add_peer(9, ADDR);
+        w.link_mut().set_online(9, false);
+        w.set_listeners(0, vec![(1, ADDR.into()), (2, ADDR.into()), (9, ADDR.into())]);
+        w.cloud(1, &change(1, 1, 0, 5, None), 0);
+        // Its row expires before the link gives up: nobody knows where it is, so nothing is tried.
+        run(&mut w, 0, 3_000);
+        w.set_listeners(0, vec![(1, ADDR.into()), (2, ADDR.into())]);
+        run(&mut w, 3_000, 10_000);
+        w.link_mut().set_online(9, true);
+        run(&mut w, 10_000, 20_000);
+        assert_eq!((w.held_now(), w.stats().held_resent), (1, 0), "held, and not sent blindly: {:?}", w.stats());
+        // Listed again: the next try reaches it.
+        w.set_listeners(0, vec![(1, ADDR.into()), (2, ADDR.into()), (9, ADDR.into())]);
+        run(&mut w, 20_000, 25_000);
+        assert_eq!((w.held_now(), w.stats().held_resent, w.stats().held_acked), (0, 1, 1), "{:?}", w.stats());
+    }
+
+    /// A held summary that reaches a peer of another host is acknowledged to its reporter there.
+    #[test]
+    fn a_held_summary_from_another_host_is_acknowledged_to_its_reporter() {
+        for listed in [true, false] {
+            let mut w = world(2, 1, SimFaults::default(), 28);
+            w.link_mut().add_peer(9, ADDR);
+            let mut who = vec![(1, ADDR.to_string()), (2, ADDR.to_string())];
+            if listed {
+                who.push((9, ADDR.to_string()));
+            }
+            w.set_listeners(0, who);
+            let body = Body::Summary(change(9, 1, 0, 5, None));
+            w.on_received(Envelope { id: MsgId { origin: 9, incarnation: 1, seq: 1 }, from: 9, to: 2, hops: 0, created_ms: 0, body }, 10);
+            assert_eq!(w.stats().acks_sent, listed as u64, "listed: {listed}");
+        }
     }
 
     #[test]

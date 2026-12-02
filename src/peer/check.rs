@@ -630,6 +630,9 @@ pub async fn run_host(cfg: &CheckConfig, servers: &[String]) -> io::Result<PathB
     std::fs::create_dir_all(&dir)?;
     let mut log = EventLog::create(&dir.join("events.csv"))?;
     let client = Client::connect(servers, ClientConfig::default());
+    // The host gives each peer its own clock as incarnation, not the process's above: a later
+    // millisecond, so that a log that confuses the two never agrees by chance.
+    tokio::time::sleep(Duration::from_millis(2)).await;
     let mut host = PeerHost::start(&cfg.listen, cfg.advertise.as_deref(), client.clone(), cfg.host_cfg.clone(), cfg.link).await?;
     let clock = Clock::new();
     // A send counts from the last poll: poll once before the first (D103).

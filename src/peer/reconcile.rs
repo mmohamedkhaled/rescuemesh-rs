@@ -275,10 +275,6 @@ impl Reconciler {
         Some(ClaimMsg::Withdraw { item, request: e.claim.request, claimer: self.claimer })
     }
 
-    /// `undone` for a contested claim this claimer knows only from its local log: the process that saw
-    /// the contest ended before the application undid its action (design log D139). The claim must have
-    /// been acted on; the `Withdraw` is sent again by `tick` like any other, and an owner that does not
-    /// count the claim as a loser ignores it.
     /// The claimer is done with an item its owner granted it (`Held`): the `Release` to send, so that
     /// the item is free before the claim's lease ends (design log D139). The claim is over from now on.
     pub fn release(&mut self, item: ResourceRef) -> Option<ClaimMsg> {
@@ -290,6 +286,10 @@ impl Reconciler {
         Some(release_of(self.claimer, &e.claim))
     }
 
+    /// `undone` for a contested claim this claimer knows only from its local log: the process that saw
+    /// the contest ended before the application undid its action (design log D139). The claim must have
+    /// been acted on; the `Withdraw` is sent again by `tick` like any other, and an owner that does not
+    /// count the claim as a loser ignores it.
     pub fn undone_restored(&mut self, claim: OfflineClaim, now_ms: u64) -> Option<ClaimMsg> {
         if self.claims.contains_key(&claim.item) {
             return self.undone(claim.item, now_ms);

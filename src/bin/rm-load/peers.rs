@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use rescuemesh::client::{Client, ClientConfig, Subscription};
 use rescuemesh::directory::claim::{RoundConfig, RoundState};
-use rescuemesh::directory::msg::{Caps, Query, ResourceRef, Role, Row};
+use rescuemesh::directory::msg::{Caps, Query, ResourceItem, ResourceRef, Role, Row};
 use rescuemesh::directory::net::{ClientHost, DirectClaim, HostConfig};
 use rescuemesh::directory::Filter;
 use rescuemesh::peer::host::PeerHost;
@@ -42,7 +42,7 @@ use rescuemesh::types::*;
 use rescuemesh::util::{mix, now_ms, SplitMix64};
 
 /// The operations, in `--peer-mix` order.
-const OPS: [&str; 4] = ["report", "claim", "move", "offline"];
+const OPS: [&str; 5] = ["report", "claim", "move", "offline", "offer"];
 
 #[derive(Clone, Debug)]
 pub struct PeerLoad {
@@ -50,8 +50,8 @@ pub struct PeerLoad {
     /// Peers are spread over the first `zones` zones, so that each zone has several.
     pub zones: u16,
     pub think_ms: f64,
-    /// Weights of report, claim, move, offline.
-    pub mix: [u64; 4],
+    /// The optional fifth weight enables peer-owned resource advertisements.
+    pub mix: [u64; 5],
     pub offline_ms: u64,
     pub crash_share: f64,
     pub crash_retry_ms: u64,
@@ -93,7 +93,8 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
                        incidents, claims, moves zones and goes offline and back
   --peer-zones K       peers live in the first K zones (default 16)
   --peer-think-ms MS   mean think time between a peer's operations (default 500)
-  --peer-mix R,C,M,O   weights of report, claim, move, offline (default 70,10,10,10)
+  --peer-mix R,C,M,O[,A]   weights of report, claim, move, offline, advertise a resource
+                       (default 70,10,10,10,0; e.g. 40,30,0,0,30 exercises offers and direct claims)
   --peer-offline-ms MS how long a peer stays offline (default 3000)
   --crash-before-take F  share of reports whose client crashes before Take and retries (default 0)
   --crash-retry-ms MS  when that client retries (default 4000: after the servers' 2 s take timeout)
@@ -113,8 +114,20 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
         if peers == 0 {
             return None;
         }
-        let mix: Vec<u64> = args.list("peer-mix").iter().filter_map(|x| x.parse().ok()).collect();
-        let mix = if mix.len() == 4 { [mix[0], mix[1], mix[2], mix[3]] } else { [70, 10, 10, 10] };
+        let weights = args.list("peer-mix");
+        let mut mix = [70, 10, 10, 10, 0];
+        if !weights.is_empty() {
+            let parsed: Option<Vec<u64>> = weights.iter().map(|v| v.parse().ok()).collect();
+            match parsed.as_deref() {
+                Some(v) if (4..=5).contains(&v.len()) && v.iter().try_fold(0u64, |sum, w| sum.checked_add(*w)).is_some_and(|sum| sum > 0) => {
+                    mix[..v.len()].copy_from_slice(v);
+                }
+                _ => {
+                    eprintln!("--peer-mix requires four or five nonnegative weights with a positive total that fits in u64");
+                    std::process::exit(2);
+                }
+            }
+        }
         Some(PeerLoad {
             peers,
             zones: args.num::<u16>("peer-zones", 16).clamp(1, rescuemesh::planner::ZONES),
@@ -162,6 +175,9 @@ struct Rec {
 /// What the peers did in one run, in `summary.json` (`peers`) and at the end of `runs.csv`.
 #[derive(serde::Serialize, Default, Clone, Debug)]
 pub struct PeerSummary {
+    pub resource_offers_sent: u64,
+    pub resource_offers_received: u64,
+    pub claims_from_peer_offers: u64,
     /// "sim" or "tcp".
     pub transport: String,
     pub peers: usize,
@@ -273,6 +289,9 @@ pub fn run_columns(p: Option<&PeerSummary>) -> String {
 /// behind a mutex; a task waiting for it blocked a runtime thread, and with enough of them the resource
 /// owners answered claims 47 times slower.)
 enum Cmd {
+    Advertise(u64, tokio::sync::oneshot::Sender<usize>),
+    Offers(u64, tokio::sync::oneshot::Sender<Vec<(ResourceRef, String)>>),
+    OfferRefused(u64, ResourceRef),
     Cloud(u64, IncidentChange),
     Refuse(u64, RequestId, NodeId, u32),
     Zone(u64, ZoneId),
@@ -310,6 +329,7 @@ impl World {
 /// What the workload needs of a P2P link beyond the contract: the peers' rows too, so that a peer's row
 /// and its place on the link change together (D103), in the world's thread.
 trait Net: PeerLink + Send + 'static {
+    fn owner_row(&self, id: u64) -> Option<Row>;
     /// Host the peer of `row`: its row goes to the servers and the link serves it. Returns the row's
     /// incarnation and address (the peer's P2P endpoint, D141).
     fn admit(&mut self, row: Row) -> (u64, String);
@@ -350,6 +370,9 @@ impl PeerLink for SimNet {
 }
 
 impl Net for SimNet {
+    fn owner_row(&self, id: u64) -> Option<Row> {
+        self.rows.row(id)
+    }
     fn admit(&mut self, row: Row) -> (u64, String) {
         let id = self.rows.add(row);
         let addr = self.rows.addr().to_string();
@@ -383,6 +406,9 @@ impl Net for SimNet {
 /// offline is out of coverage on both (`set_online`), as on the fake network: its own sends end in
 /// `GaveUp` and the store holds them, so `PeerWorld::stop_peer` is no longer needed here.
 impl Net for PeerHost {
+    fn owner_row(&self, id: u64) -> Option<Row> {
+        self.host().row(id)
+    }
     fn admit(&mut self, row: Row) -> (u64, String) {
         let id = self.add(row);
         (self.host().row(id).map_or(1, |r| r.incarnation), self.addr().to_string())
@@ -444,6 +470,14 @@ fn world_thread<L: Net>(mut w: PeerWorld<L>, rx: std::sync::mpsc::Receiver<Cmd>)
         };
         for c in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())) {
             match c {
+                Cmd::Advertise(peer, reply) => {
+                    let sent = w.link().owner_row(peer).map_or(0, |row| w.publish_resources(&row, now_ms()));
+                    let _ = reply.send(sent);
+                }
+                Cmd::Offers(peer, reply) => {
+                    let _ = reply.send(w.offered_resources(peer, now_ms()));
+                }
+                Cmd::OfferRefused(peer, item) => w.offer_refused(peer, item),
                 Cmd::Cloud(peer, change) => {
                     w.cloud(peer, &change, now_ms());
                 }
@@ -526,7 +560,13 @@ fn add_peers<L: Net>(world: &mut PeerWorld<L>, p: &PeerLoad, run_nonce: u64, rng
         let id = peer_id(run_nonce, i);
         let zone = rng.below(p.zones as u64) as ZoneId;
         zone_of.push(zone);
-        let row = Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new(), subscribed: vec![zone] };
+        let mut row = Row { id, incarnation: 1, version: 1, role: Role::User, zone, caps: Caps::NONE, addr: String::new(), resources: Vec::new(), subscribed: vec![zone] };
+        if p.mix[4] > 0 {
+            let kind = ResourceKind::ALL[i % ResourceKind::ALL.len()];
+            row.role = Role::Resource;
+            row.caps = Caps::kind(kind);
+            row.resources.push(ResourceItem { item: 0, kind, quantity: 1, available: true });
+        }
         let (incarnation, addr) = world.link_mut().admit(row);
         world.add_peer(id, incarnation, zone, &addr);
     }
@@ -550,8 +590,7 @@ pub async fn register(p: &PeerLoad, nodes: &[String], host: Arc<ClientHost>, hea
             (AnyWorld::Sim(world), zone_of)
         }
         Transport::Tcp { listen, advertise } => {
-            // The peers own no resources, so no claim comes to this host's address: it is theirs for
-            // P2P, which a claimer's address would share (D141).
+            // Claims and peer envelopes reach the same advertised listener.
             let hc = HostConfig { heartbeat_ms, lease_ms: SharedConfig::default().lease_ms, retain_ms: 60_000, record_grants: false };
             let servers = Client::connect(nodes, ClientConfig::default());
             let mut peers = PeerHost::start(listen, advertise.as_deref(), servers, hc, TcpConfig::default()).await.unwrap_or_else(|e| {
@@ -700,7 +739,7 @@ async fn peer_loop(
         }
         let mut pick = rng.below(total);
         let mut op = 0;
-        while op < 3 && pick >= p.mix[op] {
+        while op + 1 < OPS.len() && pick >= p.mix[op] {
             pick -= p.mix[op];
             op += 1;
         }
@@ -747,25 +786,42 @@ async fn peer_loop(
                     out.push(Rec { t_ms: at, peer: id, op: "report", ok, latency_ms: started.elapsed().as_secs_f64() * 1e3, attempt });
                 }
             }
+            "offer" => {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                world.send(Cmd::Advertise(id, tx));
+                let sent = rx.await.unwrap_or(0);
+                out.push(Rec { t_ms: at, peer: id, op: "offer", ok: sent > 0, latency_ms: started.elapsed().as_secs_f64() * 1e3, attempt: 0 });
+            }
             "claim" => {
-                // A free item of this zone, straight from its owner.
-                let rows = client.dir_query(Query::InZone(zone)).await.map(|a| a.rows).unwrap_or_default();
-                let free: Vec<(ResourceRef, String)> = rows
-                    .iter()
-                    .filter(|r| r.role == Role::Resource)
-                    .flat_map(|r| r.resources.iter().filter(|it| it.available).map(move |it| (ResourceRef { owner: r.id, item: it.item }, r.addr.clone())))
-                    .collect();
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                world.send(Cmd::Offers(id, tx));
+                let mut free = rx.await.unwrap_or_default();
+                let from_offer = !free.is_empty();
+                if !from_offer {
+                    let rows = client.dir_query(Query::InZone(zone)).await.map(|a| a.rows).unwrap_or_default();
+                    free = rows.iter().filter(|r| r.id != id && r.role == Role::Resource)
+                        .flat_map(|r| r.resources.iter().filter(|it| it.available).map(move |it| (ResourceRef { owner: r.id, item: it.item }, r.addr.clone())))
+                        .collect();
+                }
                 if free.is_empty() {
                     out.push(Rec { t_ms: at, peer: id, op: "claim_none", ok: true, latency_ms: started.elapsed().as_secs_f64() * 1e3, attempt: 0 });
                 } else {
                     seq += 1;
                     let item = free[rng.below(free.len() as u64) as usize].clone();
+                    let wanted = item.0;
                     let mut c = DirectClaim::run(id, RequestId { client: id, seq }, 1, &[item], RoundConfig::default()).await;
                     let granted = c.round.state() == RoundState::Held;
+                    if from_offer && !granted {
+                        world.send(Cmd::OfferRefused(id, wanted));
+                    }
                     out.push(Rec {
                         t_ms: at,
                         peer: id,
-                        op: if granted { "claim" } else { "claim_refused" },
+                        op: match (granted, from_offer) {
+                            (true, true) => "claim_from_offer",
+                            (true, false) => "claim",
+                            (false, _) => "claim_refused",
+                        },
                         ok: granted,
                         latency_ms: started.elapsed().as_secs_f64() * 1e3,
                         attempt: 1,
@@ -837,6 +893,9 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
         *ops.entry(r.op.to_string()).or_default() += 1;
     }
     let s = PeerSummary {
+        resource_offers_sent: st.resource_offers_sent,
+        resource_offers_received: st.resource_offers_received,
+        claims_from_peer_offers: count("claim_from_offer"),
         transport: run.load.transport.name().to_string(),
         peers: run.load.peers,
         zones: run.load.zones,
@@ -853,8 +912,8 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
         crash_retries_failed: recs.iter().filter(|r| r.op == "crash_retry" && !r.ok).count() as u64,
         takes_refused: run.refused.load(Ordering::Relaxed),
         refused_retried: run.refused_retried.load(Ordering::Relaxed),
-        claims: count("claim") + count("claim_refused") + count("claim_none"),
-        claims_granted: count("claim"),
+        claims: count("claim") + count("claim_from_offer") + count("claim_refused") + count("claim_none"),
+        claims_granted: count("claim") + count("claim_from_offer"),
         claims_refused: count("claim_refused"),
         claims_no_resource: count("claim_none"),
         moves: count("move"),
@@ -905,6 +964,9 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
 }
 
 pub fn print(s: &PeerSummary) {
+    if s.resource_offers_sent > 0 || s.resource_offers_received > 0 {
+        println!("P2P resource offers: {} sent, {} received, {} claims granted from peer offers", s.resource_offers_sent, s.resource_offers_received, s.claims_from_peer_offers);
+    }
     println!(
         "peers: {} in {} zones over {}; {} reports (p99 {:.1} ms through the cloud), P2P p50 {:.1} / p99 {:.1} ms (held p50 {:.0} ms); delivered to {}/{} ({:.4}); zone agreement {:.3}; duplicates {:.3} of received, {:.2} frames per news; held {} (obsolete {}, dropped {}, received {}); {} offline (changes_since p99 {:.1} ms, {} incidents); {} moves; claims {} granted / {} refused / {} none free",
         s.peers,
