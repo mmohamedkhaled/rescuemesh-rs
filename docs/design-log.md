@@ -4016,6 +4016,10 @@ their numbers; a process of an earlier build drops an offer as a frame it cannot
   reporter's address was looked up among the process's own peers only.
 - `scripts/lab-all.sh` stopped fetching at the first PC that did not answer, and left the others'
   results on the PCs. It now fetches from every PC and fails at the end.
+- `scripts/p2-dir-lab.sh` could not work after its own `mutation` step: the mutation check removes the
+  release binaries, so `rm-ctl` was missing on CLIENT1, and all six measuring steps of the baseline's lab
+  run failed with "nodes did not start" although the nodes ran (`docs/p2-measurements/lab-61b5c37/dir-lab/`).
+  The step now rebuilds them.
 - `three_hosts_with_no_fault_deliver_everything_once` did not catch its own mutation on a fast machine:
   the process and the host it started could get the same millisecond as incarnation. The host now starts
   2 ms later.

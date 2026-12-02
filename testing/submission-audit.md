@@ -28,6 +28,7 @@ Source: Group 205's supplied eight-page *RescueMesh: A Cloud-P2P Environment for
 | Held updates and their acknowledgements did not reach a peer of another process | Fixed, with tests and mutation entries |
 | A returning server was expected to bid 2 s before it could: every request waited 20 ms | Fixed; before and after in `docs/p2-measurements/returning-server-ab/` |
 | `lab-all.sh` stopped fetching at the first PC that did not answer | Fixed |
+| `p2-dir-lab.sh` removed `rm-ctl` in its mutation step; its six measuring steps failed in the baseline's lab run | Fixed (a rebuild after that step); the lab run of the final code repeats them |
 | One `p2-peer` mutation entry was missed on a fast machine (`three_hosts_with_no_fault...`) | Fixed |
 | T6: one process does not keep up with 1,000 peers in four zones (9% delivered) | Open, a limit of the load generator (`docs/known-issues.md`, item 19). Lab step `t8` runs the same 1,000 peers as three processes |
 | Stress in the lab campaign: 2 to 99 of about 438,000 summaries per run not delivered at the end | Reported as a FINDING by the checker, in the report's results and limits |

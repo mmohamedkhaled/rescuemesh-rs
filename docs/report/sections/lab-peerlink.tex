@@ -1,1 +1,33 @@
-% filled in from the lab run
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{The link's promises between the three client PCs, under faults (\protect\path{scripts/p2-peer-lab.sh}; commit \code{61b5c37}; three runs per scenario, one of the soak; \protect\path{docs/p2-measurements/lab-61b5c37/peer-lab/}). ``Owed'' are the sends that must arrive: no fault touched either end from 1\,s before the send to 1\,s after its give-up time.}
+\label{tab:res-peerlab}
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Scenario & Sends & Owed and delivered & Gave up & Duplicates & Result \\
+\midrule
+No fault & 36\,000 & 36\,000 of 36\,000 & 0 & 0 & pass \\
+A PC's peers cut off for 3\,s & 36\,000 & 29\,394 of 29\,394 & 0 & 0 & pass \\
+... for 15\,s & 36\,000 & 22\,198 of 22\,198 & 6\,240 & 0 & pass \\
+A peer process killed and restarted & 34\,975 & 28\,236 of 28\,236 & 1\,039 & 0 & pass \\
+40\,s without traffic & 18\,000 & 18\,000 of 18\,000 & 0 & 0 & pass \\
+A peer process frozen for 5\,s & 34\,454 & 27\,961 of 27\,961 & 193 & 0 & known limit \\
+One server silent 20\,s & 36\,000 & 36\,000 of 36\,000 & 0 & 0 & pass \\
+One server killed and restarted & 36\,000 & 36\,000 of 36\,000 & 0 & 0 & pass \\
+All three servers stopped & 36\,000 & 36\,000 of 36\,000 & 0 & 0 & pass \\
+A peer restarts while a server is silent & 35\,271 & 28\,254 of 28\,254 & 711 & 0 & pass \\
+300 peers on each PC & 108\,000 & 108\,000 of 108\,000 & 0 & 0 & pass \\
+30\,min with a random fault every minute & 540\,000 & 429\,781 of 429\,781 & 37\,552 & 0 & pass \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Every send that was owed arrived, once}: 835{,}824 of 835{,}824, with no duplicate and none out of order. A send that gave up had a cut, a frozen or a killed process at one end; it is the sender's pending store that keeps it.
+  \item \textbf{The cloud may fail.} With all three servers stopped, peers that knew each other lost nothing and were not slower (p99 1\,ms).
+  \item \textbf{No P2P frame reached a server} in the 52 runs whose servers were read afterwards. Over the three pairs of client PCs, the direct traffic adds 0.35--0.40\% of its bytes to the servers; the share does not grow when the rate grows 16 times.
+  \item \textbf{Restart.} A peer process restarted on another port had its first own message delivered 202--204\,ms after it was listening.
+  \item \textbf{Frozen process: known limit.} Frames that wait in a frozen receiver's kernel buffer may be received twice \dl{D102}. These runs saw no duplicate, but the link does not promise it.
+  \item \textbf{Not run:} 5 and 20\% packet loss, 100\,ms and 1\,s delay (12 runs skipped; they need administrator rights on the shared PCs). Cuts were made by the process itself.
+\end{itemize}
