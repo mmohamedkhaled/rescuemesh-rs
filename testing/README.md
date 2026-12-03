@@ -62,6 +62,10 @@ probes before and after it; `tools/overload_report.py` recomputes its tables fro
 `scripts/netem-lab.sh [scenario ...]` (D167; needs Docker, no root): real packet loss, delay, cuts, splits, kills and
 a random mix between four containers; `tools/netem_report.py` makes its table. It does not touch the host's network.
 
+`scripts/failover-ids.sh` (D174; `LOCAL=1` likewise): the project's fault model (every 30 s an agreed victim, silent for a
+random time of up to 20 s) under load; `tools/failover_ids.py` names each request an outage interrupted, and the plan it was
+answered with.
+
 ## 3. Each role's tests
 
 | Role | Unit and randomized tests | End to end (three real nodes) | Cross-test (of the next role) | Mutation group | Lab |
@@ -72,7 +76,7 @@ a random mix between four containers; `tools/netem_report.py` makes its table. I
 | 4. Claims and Reconciling | `src/directory/claim.rs`, `src/peer/reconcile.rs`, `src/peer/reconcile_sim.rs` (randomized invariant; `soak` for thousands of seeds), `src/sm.rs` | `tests/claims.rs` | `tests/cross_subscriptions.rs` (of 5) | `p2-claims` (31) | `conflict` |
 | 5. Discovery | `src/directory/` (incl. `watch.rs`), `src/node/changes.rs` | `tests/directory.rs`, `directory_roles.rs` | `tests/cross_abort_and_view.rs` (of 6; written by student 4 in this slot, at the team's request) | `p2-directory` (39) | `dir-lab` |
 | 6. Integration | `src/peer/{state,workload}.rs`, `src/node/direct.rs` | `tests/direct.rs`, `p2_integration.rs` | `tests/p2_link_cross.rs` (of 1) | `p2-integration` (53) | `campaign`, `resource-offers` |
-| Hardening (D162-D170) | `src/paxos/tests.rs` (resends, contention), `src/node/direct.rs` (overload, bid window), `src/node.rs` | `tests/hostile.rs`, `tests/direct.rs` | — | `p2-hardening` (47) | `overload-lab.sh`; `netem-lab.sh` on one machine |
+| Hardening (D162-D174) | `src/paxos/tests.rs` (resends, contention), `src/node/direct.rs` (overload, bid window), `src/node.rs` | `tests/hostile.rs`, `tests/direct.rs` | — | `p2-hardening` (52) | `overload-lab.sh`; `netem-lab.sh` on one machine; `failover-ids.sh` |
 
 The randomized claim test over many seeds (not in the suite: about 5 minutes per 1,000 seeds):
 `RM_SOAK_SEEDS=2000 cargo test --release --lib reconcile_sim::soak -- --ignored --nocapture`.
