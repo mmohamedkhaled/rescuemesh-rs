@@ -1,0 +1,27 @@
+{
+  "anchor_written_unix_ms": 1796315721275,
+  "client_index": 0,
+  "explicit_server_rejections_observable": true,
+  "native_deadline_ms": 60000,
+  "observer_timeout_ms": 70000,
+  "rate_semantics": "unique application RPC starts; middleware multicasts to three peers and retries. Not a server-acceptance or wire-delivery count.",
+  "scheduled_start_unix_ms": 1796315725068,
+  "stages": [
+    {
+      "duration_ms": 5000,
+      "name": "baseline",
+      "rate_rps": 100
+    },
+    {
+      "duration_ms": 20000,
+      "name": "target",
+      "rate_rps": 2000
+    },
+    {
+      "duration_ms": 60000,
+      "name": "recovery",
+      "rate_rps": 100
+    }
+  ],
+  "total_scheduled_ms": 85000
+}

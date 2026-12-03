@@ -1,0 +1,710 @@
+[
+  {
+    "id": 1,
+    "chosen_upto": 18412,
+    "applied": 18412,
+    "max_slot_seen": 18412,
+    "base_index": 0,
+    "silent": false,
+    "ready": true,
+    "eligible": [
+      1,
+      2,
+      3
+    ],
+    "queue_len": 0,
+    "state_hash": 3205590949971863755,
+    "config": {
+      "version": 1,
+      "policy": "Metric",
+      "bucket_micros": 50000,
+      "weights": [
+        250,
+        100,
+        50,
+        500,
+        50,
+        50
+      ],
+      "max_queue": 16,
+      "rtt_limit_us": 20000,
+      "service_limit_us": 200000,
+      "io_limit_us": 20000,
+      "lease_ms": 1000,
+      "plan_effort": 300,
+      "work_timeout_ms": 5000,
+      "fault_period_ms": 0,
+      "fault_max_ms": 20000,
+      "retain_ms": 60000
+    },
+    "cost": 16180,
+    "components": [
+      0,
+      4445,
+      31713,
+      0,
+      283010,
+      0
+    ],
+    "sent": {
+      "vote": [
+        30935,
+        1149556
+      ],
+      "append": [
+        33418,
+        8653182
+      ],
+      "snapshot": [
+        0,
+        0
+      ],
+      "bid": [
+        55516,
+        3062418
+      ],
+      "forward": [
+        0,
+        0
+      ],
+      "ping": [
+        8004,
+        372060
+      ],
+      "client_in": [
+        137406,
+        10713768
+      ],
+      "client_out": [
+        123349,
+        0
+      ],
+      "dir_in": [
+        227800,
+        24635643
+      ],
+      "dir_out": [
+        0,
+        0
+      ],
+      "claim": [
+        27236,
+        1443508
+      ],
+      "wire_in": [
+        519461,
+        52402793
+      ],
+      "wire_out": [
+        278618,
+        19791993
+      ],
+      "p2p_in": [
+        0,
+        0
+      ]
+    },
+    "proposals": 8038,
+    "slots_lost": 2949,
+    "paxos_rejects": 2952,
+    "gap_fills": 0,
+    "catchup_slots": 0,
+    "catchup_snapshots": 0,
+    "amnesic": false,
+    "jobs_done": 12483,
+    "jobs_stale": 186,
+    "jobs_conflict": 0,
+    "bid_rounds": 26113,
+    "bid_retries": 0,
+    "recoveries": 1,
+    "last_recovery_ms": 208,
+    "last_recovery_entries": 0,
+    "shed": 0,
+    "fsync_us": 5660,
+    "slow_fsyncs": 0,
+    "incidents": 0,
+    "resources": 0,
+    "requests_open": 0,
+    "assigned_by_node": [
+      [
+        1,
+        9944
+      ],
+      [
+        2,
+        10812
+      ],
+      [
+        3,
+        10804
+      ]
+    ],
+    "completed_by_node": [
+      [
+        1,
+        9744
+      ],
+      [
+        2,
+        10584
+      ],
+      [
+        3,
+        10578
+      ]
+    ],
+    "reassignments": 0,
+    "conflicts": 0,
+    "stale_completions": 0,
+    "rejected": 0,
+    "log_bytes": 18881999,
+    "bid_age_us": 922636025,
+    "bid_age_n": 9744,
+    "requests_kept": 0,
+    "cpu_centis": 7167,
+    "rss_kb": 55228,
+    "chaos_dropped": 0,
+    "chaos_duplicated": 0,
+    "dir_rows": 1912,
+    "dir_hash": 9082474630586353509,
+    "dir_settled": true,
+    "dir": {
+      "added": 1912,
+      "changed": 101896,
+      "refreshed": 123991,
+      "left": 0,
+      "expired": 0,
+      "old": 1,
+      "duplicates": 0,
+      "invalid": 0,
+      "restores": 0
+    },
+    "resource_source": "directory",
+    "claims": {
+      "rounds": 8233,
+      "held": 5435,
+      "failed": 2798,
+      "refused_held": 2798,
+      "refused_superseded": 0,
+      "refused_unknown": 0,
+      "refused_stale": 10,
+      "refused_contest": 2788,
+      "refused_reconciling": 0,
+      "too_late": 0,
+      "late_acceptances": 0,
+      "not_accepted": 0,
+      "replans": 2739,
+      "escalations": 59,
+      "releases": 6650,
+      "claim_us": 2673679
+    },
+    "late_bids": 410,
+    "late_bid_stops": 186,
+    "already_taken_replies": 0,
+    "rebids_after_suspicion": 0,
+    "wrong_suspicions": 1,
+    "jobs_cancelled": 0,
+    "accept_conflicts": 0,
+    "takes": 30906,
+    "not_taken_in": 0,
+    "confirmed": 0,
+    "log_backlog": 0,
+    "log_lag_ms": 0,
+    "suspected": [],
+    "working": [
+      1,
+      2,
+      3
+    ],
+    "record": "background",
+    "dir_subscribers": 0,
+    "dir_lists_sent": 0,
+    "dir_notifies_sent": 0,
+    "changes_answered": 0,
+    "reconciling_open": 0,
+    "reconciling_incidents": 0,
+    "presumed_aborts": 0,
+    "aborts_released": 0,
+    "aborts_overruled": 0,
+    "takes_refused": 0,
+    "retries_after_abort": 0,
+    "abort_release_ms": 0,
+    "aborts_deferred": 0,
+    "no_bids": 4631,
+    "busy_replies": 82699,
+    "busy_at_once": 80387,
+    "strangers": 0
+  },
+  {
+    "id": 2,
+    "chosen_upto": 18412,
+    "applied": 18412,
+    "max_slot_seen": 18412,
+    "base_index": 0,
+    "silent": false,
+    "ready": true,
+    "eligible": [
+      1,
+      2,
+      3
+    ],
+    "queue_len": 0,
+    "state_hash": 3205590949971863755,
+    "config": {
+      "version": 1,
+      "policy": "Metric",
+      "bucket_micros": 50000,
+      "weights": [
+        250,
+        100,
+        50,
+        500,
+        50,
+        50
+      ],
+      "max_queue": 16,
+      "rtt_limit_us": 20000,
+      "service_limit_us": 200000,
+      "io_limit_us": 20000,
+      "lease_ms": 1000,
+      "plan_effort": 300,
+      "work_timeout_ms": 5000,
+      "fault_period_ms": 0,
+      "fault_max_ms": 20000,
+      "retain_ms": 60000
+    },
+    "cost": 51451,
+    "components": [
+      0,
+      967,
+      27094,
+      0,
+      1000000,
+      0
+    ],
+    "sent": {
+      "vote": [
+        30409,
+        1256487
+      ],
+      "append": [
+        36678,
+        9838539
+      ],
+      "snapshot": [
+        0,
+        0
+      ],
+      "bid": [
+        58444,
+        3209180
+      ],
+      "forward": [
+        0,
+        0
+      ],
+      "ping": [
+        7980,
+        370881
+      ],
+      "client_in": [
+        137406,
+        10713768
+      ],
+      "client_out": [
+        123292,
+        0
+      ],
+      "dir_in": [
+        227800,
+        24635643
+      ],
+      "dir_out": [
+        0,
+        0
+      ],
+      "claim": [
+        27632,
+        1464496
+      ],
+      "wire_in": [
+        518117,
+        51200556
+      ],
+      "wire_out": [
+        284593,
+        21324079
+      ],
+      "p2p_in": [
+        0,
+        0
+      ]
+    },
+    "proposals": 7517,
+    "slots_lost": 1409,
+    "paxos_rejects": 1410,
+    "gap_fills": 0,
+    "catchup_slots": 0,
+    "catchup_snapshots": 0,
+    "amnesic": false,
+    "jobs_done": 13340,
+    "jobs_stale": 217,
+    "jobs_conflict": 0,
+    "bid_rounds": 27588,
+    "bid_retries": 0,
+    "recoveries": 1,
+    "last_recovery_ms": 98,
+    "last_recovery_entries": 0,
+    "shed": 0,
+    "fsync_us": 25790,
+    "slow_fsyncs": 0,
+    "incidents": 0,
+    "resources": 0,
+    "requests_open": 0,
+    "assigned_by_node": [
+      [
+        1,
+        9944
+      ],
+      [
+        2,
+        10812
+      ],
+      [
+        3,
+        10804
+      ]
+    ],
+    "completed_by_node": [
+      [
+        1,
+        9744
+      ],
+      [
+        2,
+        10584
+      ],
+      [
+        3,
+        10578
+      ]
+    ],
+    "reassignments": 0,
+    "conflicts": 0,
+    "stale_completions": 0,
+    "rejected": 0,
+    "log_bytes": 18837430,
+    "bid_age_us": 942660230,
+    "bid_age_n": 10584,
+    "requests_kept": 0,
+    "cpu_centis": 5760,
+    "rss_kb": 59320,
+    "chaos_dropped": 0,
+    "chaos_duplicated": 0,
+    "dir_rows": 1912,
+    "dir_hash": 9082474630586353509,
+    "dir_settled": true,
+    "dir": {
+      "added": 1912,
+      "changed": 101896,
+      "refreshed": 123991,
+      "left": 0,
+      "expired": 0,
+      "old": 1,
+      "duplicates": 0,
+      "invalid": 0,
+      "restores": 0
+    },
+    "resource_source": "directory",
+    "claims": {
+      "rounds": 8620,
+      "held": 5821,
+      "failed": 2799,
+      "refused_held": 2799,
+      "refused_superseded": 0,
+      "refused_unknown": 0,
+      "refused_stale": 98,
+      "refused_contest": 2701,
+      "refused_reconciling": 0,
+      "too_late": 0,
+      "late_acceptances": 0,
+      "not_accepted": 0,
+      "replans": 2756,
+      "escalations": 43,
+      "releases": 6413,
+      "claim_us": 2719045
+    },
+    "late_bids": 468,
+    "late_bid_stops": 217,
+    "already_taken_replies": 0,
+    "rebids_after_suspicion": 0,
+    "wrong_suspicions": 0,
+    "jobs_cancelled": 0,
+    "accept_conflicts": 0,
+    "takes": 30906,
+    "not_taken_in": 0,
+    "confirmed": 0,
+    "log_backlog": 0,
+    "log_lag_ms": 0,
+    "suspected": [],
+    "working": [
+      1,
+      2,
+      3
+    ],
+    "record": "background",
+    "dir_subscribers": 0,
+    "dir_lists_sent": 0,
+    "dir_notifies_sent": 0,
+    "changes_answered": 0,
+    "reconciling_open": 0,
+    "reconciling_incidents": 0,
+    "presumed_aborts": 0,
+    "aborts_released": 0,
+    "aborts_overruled": 0,
+    "takes_refused": 0,
+    "retries_after_abort": 0,
+    "abort_release_ms": 0,
+    "aborts_deferred": 0,
+    "no_bids": 5196,
+    "busy_replies": 81802,
+    "busy_at_once": 78912,
+    "strangers": 0
+  },
+  {
+    "id": 3,
+    "chosen_upto": 18412,
+    "applied": 18412,
+    "max_slot_seen": 18412,
+    "base_index": 0,
+    "silent": false,
+    "ready": true,
+    "eligible": [
+      1,
+      2,
+      3
+    ],
+    "queue_len": 0,
+    "state_hash": 3205590949971863755,
+    "config": {
+      "version": 1,
+      "policy": "Metric",
+      "bucket_micros": 50000,
+      "weights": [
+        250,
+        100,
+        50,
+        500,
+        50,
+        50
+      ],
+      "max_queue": 16,
+      "rtt_limit_us": 20000,
+      "service_limit_us": 200000,
+      "io_limit_us": 20000,
+      "lease_ms": 1000,
+      "plan_effort": 300,
+      "work_timeout_ms": 5000,
+      "fault_period_ms": 0,
+      "fault_max_ms": 20000,
+      "retain_ms": 60000
+    },
+    "cost": 16995,
+    "components": [
+      0,
+      11020,
+      27916,
+      0,
+      289944,
+      0
+    ],
+    "sent": {
+      "vote": [
+        30230,
+        1156192
+      ],
+      "append": [
+        40416,
+        10548822
+      ],
+      "snapshot": [
+        0,
+        0
+      ],
+      "bid": [
+        57084,
+        3168684
+      ],
+      "forward": [
+        0,
+        0
+      ],
+      "ping": [
+        7965,
+        370131
+      ],
+      "client_in": [
+        137406,
+        10713768
+      ],
+      "client_out": [
+        123462,
+        0
+      ],
+      "dir_in": [
+        227800,
+        24635643
+      ],
+      "dir_out": [
+        0,
+        0
+      ],
+      "claim": [
+        26996,
+        1430788
+      ],
+      "wire_in": [
+        518195,
+        49661484
+      ],
+      "wire_out": [
+        286311,
+        21860023
+      ],
+      "p2p_in": [
+        0,
+        0
+      ]
+    },
+    "proposals": 7344,
+    "slots_lost": 13,
+    "paxos_rejects": 13,
+    "gap_fills": 0,
+    "catchup_slots": 0,
+    "catchup_snapshots": 0,
+    "amnesic": false,
+    "jobs_done": 13252,
+    "jobs_stale": 226,
+    "jobs_conflict": 0,
+    "bid_rounds": 26769,
+    "bid_retries": 0,
+    "recoveries": 1,
+    "last_recovery_ms": 92,
+    "last_recovery_entries": 1,
+    "shed": 0,
+    "fsync_us": 5798,
+    "slow_fsyncs": 0,
+    "incidents": 0,
+    "resources": 0,
+    "requests_open": 0,
+    "assigned_by_node": [
+      [
+        1,
+        9944
+      ],
+      [
+        2,
+        10812
+      ],
+      [
+        3,
+        10804
+      ]
+    ],
+    "completed_by_node": [
+      [
+        1,
+        9744
+      ],
+      [
+        2,
+        10584
+      ],
+      [
+        3,
+        10578
+      ]
+    ],
+    "reassignments": 0,
+    "conflicts": 0,
+    "stale_completions": 0,
+    "rejected": 0,
+    "log_bytes": 18792907,
+    "bid_age_us": 944966920,
+    "bid_age_n": 10578,
+    "requests_kept": 0,
+    "cpu_centis": 5598,
+    "rss_kb": 53968,
+    "chaos_dropped": 0,
+    "chaos_duplicated": 0,
+    "dir_rows": 1912,
+    "dir_hash": 9082474630586353509,
+    "dir_settled": true,
+    "dir": {
+      "added": 1912,
+      "changed": 101896,
+      "refreshed": 123991,
+      "left": 0,
+      "expired": 0,
+      "old": 1,
+      "duplicates": 0,
+      "invalid": 0,
+      "restores": 0
+    },
+    "resource_source": "directory",
+    "claims": {
+      "rounds": 8498,
+      "held": 5771,
+      "failed": 2727,
+      "refused_held": 2727,
+      "refused_superseded": 0,
+      "refused_unknown": 0,
+      "refused_stale": 38,
+      "refused_contest": 2689,
+      "refused_reconciling": 0,
+      "too_late": 0,
+      "late_acceptances": 0,
+      "not_accepted": 0,
+      "replans": 2674,
+      "escalations": 53,
+      "releases": 6204,
+      "claim_us": 2246305
+    },
+    "late_bids": 483,
+    "late_bid_stops": 226,
+    "already_taken_replies": 0,
+    "rebids_after_suspicion": 0,
+    "wrong_suspicions": 0,
+    "jobs_cancelled": 0,
+    "accept_conflicts": 0,
+    "takes": 30906,
+    "not_taken_in": 0,
+    "confirmed": 0,
+    "log_backlog": 0,
+    "log_lag_ms": 0,
+    "suspected": [],
+    "working": [
+      1,
+      2,
+      3
+    ],
+    "record": "background",
+    "dir_subscribers": 0,
+    "dir_lists_sent": 0,
+    "dir_notifies_sent": 0,
+    "changes_answered": 0,
+    "reconciling_open": 0,
+    "reconciling_incidents": 0,
+    "presumed_aborts": 0,
+    "aborts_released": 0,
+    "aborts_overruled": 0,
+    "takes_refused": 0,
+    "retries_after_abort": 0,
+    "abort_release_ms": 0,
+    "aborts_deferred": 0,
+    "no_bids": 4332,
+    "busy_replies": 81978,
+    "busy_at_once": 79731,
+    "strangers": 0
+  }
+]

@@ -1,0 +1,276 @@
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-light-r1_client1 --out results/physical/client1/election-light-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-light-r1_client2 --out results/physical/client2/election-light-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+== cse1@10.7.57.215
+election-light-r1_client1 users=16      255.9 req/s  mean   11.32 ms  p50    4.80  p95   55.82  p99   89.63  fail 0  shares 0.28/0.37/0.35  fairness 0.987
+    directory: 716 clients; resources granted 10542 (repeated 0), refused 778 held / 0 same request / 0 superseded, released 891, expired 9122; workers: 8836 rounds, 7613 held (0.35 ms), 1223 failed (13 stale, 1210 contest), 0 too late, 1211 replans, 12 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 24 ms, conflicts 0
+== cse1@10.7.57.21
+election-light-r1_client2 users=16      255.6 req/s  mean   11.43 ms  p50    4.81  p95   55.33  p99   98.86  fail 0  shares 0.28/0.36/0.36  fairness 0.989
+    directory: 716 clients; resources granted 11157 (repeated 0), refused 910 held / 0 same request / 0 superseded, released 884, expired 9817; workers: 8629 rounds, 7431 held (0.35 ms), 1198 failed (12 stale, 1185 contest), 0 too late, 1186 replans, 12 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 28 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-4-r1_client1 --out results/physical/client1/election-4-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-4-r1_client2 --out results/physical/client2/election-4-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+== cse1@10.7.57.215
+election-4-r1_client1  users=4       316.4 req/s  mean   12.60 ms  p50    4.56  p95   62.38  p99  110.29  fail 0  shares 0.30/0.34/0.36  fairness 0.994
+    directory: 704 clients; resources granted 12504 (repeated 0), refused 1298 held / 0 same request / 0 superseded, released 1243, expired 10664; workers: 10183 rounds, 8282 held (0.35 ms), 1901 failed (31 stale, 1870 contest), 0 too late, 1880 replans, 21 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 24 ms, conflicts 0
+== cse1@10.7.57.21
+election-4-r1_client2  users=4       325.5 req/s  mean   12.25 ms  p50    4.61  p95   59.83  p99  108.96  fail 0  shares 0.31/0.36/0.33  fairness 0.997
+    directory: 704 clients; resources granted 12593 (repeated 0), refused 1349 held / 0 same request / 0 superseded, released 1248, expired 10723; workers: 10070 rounds, 8202 held (0.35 ms), 1868 failed (29 stale, 1836 contest), 0 too late, 1849 replans, 19 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-16-r1_client1 --out results/physical/client1/election-16-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-16-r1_client2 --out results/physical/client2/election-16-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+== cse1@10.7.57.215
+election-16-r1_client1 users=16      676.2 req/s  mean   23.61 ms  p50   17.47  p95   75.76  p99  131.94  fail 0  shares 0.31/0.35/0.34  fairness 0.998
+    directory: 716 clients; resources granted 14174 (repeated 0), refused 3243 held / 0 same request / 0 superseded, released 2528, expired 11020; workers: 12766 rounds, 8741 held (0.35 ms), 4024 failed (48 stale, 3976 contest), 0 too late, 3960 replans, 64 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+== cse1@10.7.57.21
+election-16-r1_client2 users=16      676.7 req/s  mean   23.57 ms  p50   17.29  p95   78.27  p99  133.23  fail 0  shares 0.32/0.34/0.34  fairness 0.999
+    directory: 716 clients; resources granted 14268 (repeated 0), refused 2919 held / 0 same request / 0 superseded, released 2368, expired 11200; workers: 12552 rounds, 8586 held (0.35 ms), 3966 failed (48 stale, 3912 contest), 0 too late, 3901 replans, 65 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 31 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-48-r1_client1 --out results/physical/client1/election-48-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-48-r1_client2 --out results/physical/client2/election-48-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+== cse1@10.7.57.215
+election-48-r1_client1 users=48      657.5 req/s  mean   72.53 ms  p50   52.77  p95  189.01  p99  291.56  fail 0  shares 0.32/0.35/0.33  fairness 0.998
+    directory: 748 clients; resources granted 14310 (repeated 0), refused 3278 held / 0 same request / 0 superseded, released 2502, expired 11136; workers: 13139 rounds, 8863 held (0.35 ms), 4276 failed (119 stale, 4157 contest), 0 too late, 4199 replans, 77 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 21 (stopped 4), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 23 ms, conflicts 0
+== cse1@10.7.57.21
+election-48-r1_client2 users=48      674.5 req/s  mean   70.73 ms  p50   50.88  p95  183.17  p99  291.33  fail 0  shares 0.31/0.35/0.34  fairness 0.998
+    directory: 748 clients; resources granted 14504 (repeated 0), refused 3086 held / 0 same request / 0 superseded, released 2604, expired 11200; workers: 12836 rounds, 8623 held (0.35 ms), 4214 failed (123 stale, 4086 contest), 0 too late, 4135 replans, 79 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 21 (stopped 4), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-128-r1_client1 --out results/physical/client1/election-128-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-128-r1_client2 --out results/physical/client2/election-128-r1 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 101 --sample-ms 200
+== cse1@10.7.57.215
+election-128-r1_client1 users=128     644.7 req/s  mean  190.01 ms  p50  115.95  p95  485.21  p99  975.57  fail 0  shares 0.32/0.36/0.32  fairness 0.997
+    directory: 828 clients; resources granted 14201 (repeated 0), refused 2723 held / 0 same request / 0 superseded, released 2293, expired 11870; workers: 13015 rounds, 8953 held (0.36 ms), 4062 failed (76 stale, 3986 contest), 0 too late, 4019 replans, 43 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7419 (stopped 2570), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+== cse1@10.7.57.21
+election-128-r1_client2 users=128     666.7 req/s  mean  187.57 ms  p50  115.49  p95  474.29  p99  943.70  fail 0  shares 0.32/0.35/0.32  fairness 0.998
+    directory: 828 clients; resources granted 14491 (repeated 0), refused 3247 held / 0 same request / 0 superseded, released 2588, expired 11901; workers: 12664 rounds, 8695 held (0.37 ms), 3971 failed (75 stale, 3896 contest), 0 too late, 3928 replans, 43 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7143 (stopped 2473), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 23 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-light-r2_client1 --out results/physical/client1/election-light-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-light-r2_client2 --out results/physical/client2/election-light-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+== cse1@10.7.57.215
+election-light-r2_client1 users=16      266.3 req/s  mean    9.85 ms  p50    4.72  p95   49.23  p99   77.17  fail 0  shares 0.28/0.37/0.35  fairness 0.987
+    directory: 716 clients; resources granted 11028 (repeated 0), refused 653 held / 0 same request / 0 superseded, released 657, expired 9781; workers: 8866 rounds, 7907 held (0.35 ms), 959 failed (6 stale, 953 contest), 0 too late, 955 replans, 4 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 24 ms, conflicts 0
+== cse1@10.7.57.21
+election-light-r2_client2 users=16      264.3 req/s  mean   10.36 ms  p50    4.76  p95   50.40  p99   82.12  fail 0  shares 0.29/0.36/0.35  fairness 0.990
+    directory: 716 clients; resources granted 10903 (repeated 0), refused 655 held / 0 same request / 0 superseded, released 682, expired 9719; workers: 8681 rounds, 7725 held (0.35 ms), 957 failed (5 stale, 950 contest), 0 too late, 953 replans, 4 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-4-r2_client1 --out results/physical/client1/election-4-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-4-r2_client2 --out results/physical/client2/election-4-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+== cse1@10.7.57.215
+election-4-r2_client1  users=4       307.0 req/s  mean   12.98 ms  p50    4.57  p95   62.28  p99  109.58  fail 0  shares 0.31/0.35/0.33  fairness 0.997
+    directory: 704 clients; resources granted 12375 (repeated 0), refused 1294 held / 0 same request / 0 superseded, released 1225, expired 10473; workers: 10627 rounds, 8676 held (0.35 ms), 1951 failed (33 stale, 1918 contest), 0 too late, 1928 replans, 23 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+== cse1@10.7.57.21
+election-4-r2_client2  users=4       331.6 req/s  mean   12.04 ms  p50    4.60  p95   58.63  p99   97.83  fail 0  shares 0.30/0.35/0.35  fairness 0.995
+    directory: 704 clients; resources granted 12993 (repeated 0), refused 1417 held / 0 same request / 0 superseded, released 1345, expired 11016; workers: 10432 rounds, 8532 held (0.35 ms), 1900 failed (33 stale, 1866 contest), 0 too late, 1880 replans, 20 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-16-r2_client1 --out results/physical/client1/election-16-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-16-r2_client2 --out results/physical/client2/election-16-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+== cse1@10.7.57.215
+election-16-r2_client1 users=16      666.2 req/s  mean   23.95 ms  p50   17.82  p95   76.30  p99  131.00  fail 0  shares 0.32/0.35/0.34  fairness 0.999
+    directory: 716 clients; resources granted 14163 (repeated 0), refused 2885 held / 0 same request / 0 superseded, released 2345, expired 11173; workers: 13141 rounds, 8962 held (0.35 ms), 4178 failed (72 stale, 4106 contest), 0 too late, 4106 replans, 72 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 38 ms, conflicts 0
+== cse1@10.7.57.21
+election-16-r2_client2 users=16      667.1 req/s  mean   23.92 ms  p50   17.70  p95   77.09  p99  135.92  fail 0  shares 0.32/0.35/0.33  fairness 0.999
+    directory: 716 clients; resources granted 14603 (repeated 0), refused 3354 held / 0 same request / 0 superseded, released 2703, expired 11200; workers: 12946 rounds, 8819 held (0.35 ms), 4127 failed (72 stale, 4049 contest), 0 too late, 4055 replans, 72 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 29 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-48-r2_client1 --out results/physical/client1/election-48-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-48-r2_client2 --out results/physical/client2/election-48-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+== cse1@10.7.57.215
+election-48-r2_client1 users=48      652.3 req/s  mean   73.03 ms  p50   60.16  p95  186.99  p99  297.63  fail 0  shares 0.33/0.35/0.32  fairness 0.998
+    directory: 748 clients; resources granted 14389 (repeated 0), refused 3249 held / 0 same request / 0 superseded, released 2526, expired 11200; workers: 13227 rounds, 9000 held (0.35 ms), 4227 failed (25 stale, 4202 contest), 0 too late, 4178 replans, 49 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 5 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 29 ms, conflicts 0
+== cse1@10.7.57.21
+election-48-r2_client2 users=48      664.9 req/s  mean   71.77 ms  p50   58.84  p95  183.25  p99  307.93  fail 0  shares 0.32/0.36/0.32  fairness 0.997
+    directory: 748 clients; resources granted 14471 (repeated 0), refused 3017 held / 0 same request / 0 superseded, released 2571, expired 11200; workers: 12936 rounds, 8793 held (0.35 ms), 4143 failed (25 stale, 4116 contest), 0 too late, 4095 replans, 48 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 5 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-128-r2_client1 --out results/physical/client1/election-128-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-128-r2_client2 --out results/physical/client2/election-128-r2 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 102 --sample-ms 200
+== cse1@10.7.57.215
+election-128-r2_client1 users=128     653.8 req/s  mean  188.53 ms  p50  115.29  p95  491.81  p99 1128.87  fail 0  shares 0.33/0.34/0.33  fairness 0.999
+    directory: 828 clients; resources granted 14292 (repeated 0), refused 3005 held / 0 same request / 0 superseded, released 2387, expired 11902; workers: 13112 rounds, 9049 held (0.36 ms), 4063 failed (81 stale, 3982 contest), 0 too late, 4026 replans, 37 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7299 (stopped 2567), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 28 ms, conflicts 0
+== cse1@10.7.57.21
+election-128-r2_client2 users=128     660.9 req/s  mean  188.10 ms  p50  115.05  p95  509.80  p99  867.73  fail 0  shares 0.33/0.36/0.32  fairness 0.997
+    directory: 828 clients; resources granted 14356 (repeated 0), refused 2905 held / 0 same request / 0 superseded, released 2442, expired 11911; workers: 12782 rounds, 8812 held (0.36 ms), 3971 failed (77 stale, 3894 contest), 0 too late, 3934 replans, 37 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7054 (stopped 2482), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-light-r3_client1 --out results/physical/client1/election-light-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-light-r3_client2 --out results/physical/client2/election-light-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+== cse1@10.7.57.215
+election-light-r3_client1 users=16      257.0 req/s  mean   10.28 ms  p50    4.73  p95   49.77  p99   85.71  fail 0  shares 0.27/0.37/0.36  fairness 0.983
+    directory: 716 clients; resources granted 10703 (repeated 0), refused 711 held / 0 same request / 0 superseded, released 657, expired 9470; workers: 8620 rounds, 7584 held (0.35 ms), 1036 failed (11 stale, 1025 contest), 0 too late, 1030 replans, 6 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 24 ms, conflicts 0
+== cse1@10.7.57.21
+election-light-r3_client2 users=16      255.3 req/s  mean   10.56 ms  p50    4.77  p95   52.62  p99   82.49  fail 0  shares 0.27/0.38/0.35  fairness 0.983
+    directory: 716 clients; resources granted 10571 (repeated 0), refused 640 held / 0 same request / 0 superseded, released 718, expired 9320; workers: 8445 rounds, 7442 held (0.35 ms), 1003 failed (9 stale, 990 contest), 0 too late, 998 replans, 5 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 24 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-4-r3_client1 --out results/physical/client1/election-4-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-4-r3_client2 --out results/physical/client2/election-4-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+== cse1@10.7.57.215
+election-4-r3_client1  users=4       328.0 req/s  mean   12.17 ms  p50    4.53  p95   59.67  p99  105.32  fail 0  shares 0.30/0.35/0.35  fairness 0.995
+    directory: 704 clients; resources granted 12559 (repeated 0), refused 1303 held / 0 same request / 0 superseded, released 1263, expired 10627; workers: 10292 rounds, 8389 held (0.35 ms), 1903 failed (28 stale, 1875 contest), 0 too late, 1884 replans, 19 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 23 ms, conflicts 0
+== cse1@10.7.57.21
+election-4-r3_client2  users=4       337.1 req/s  mean   11.84 ms  p50    4.58  p95   58.07  p99  103.36  fail 0  shares 0.32/0.33/0.36  fairness 0.998
+    directory: 704 clients; resources granted 12739 (repeated 0), refused 1355 held / 0 same request / 0 superseded, released 1355, expired 10835; workers: 10173 rounds, 8301 held (0.35 ms), 1872 failed (28 stale, 1843 contest), 0 too late, 1852 replans, 20 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-16-r3_client1 --out results/physical/client1/election-16-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-16-r3_client2 --out results/physical/client2/election-16-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+== cse1@10.7.57.215
+election-16-r3_client1 users=16      664.9 req/s  mean   24.01 ms  p50   17.81  p95   76.07  p99  130.07  fail 0  shares 0.31/0.35/0.34  fairness 0.998
+    directory: 716 clients; resources granted 14108 (repeated 0), refused 2716 held / 0 same request / 0 superseded, released 2280, expired 11176; workers: 12863 rounds, 8842 held (0.35 ms), 4021 failed (74 stale, 3947 contest), 0 too late, 3951 replans, 70 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+== cse1@10.7.57.21
+election-16-r3_client2 users=16      679.0 req/s  mean   23.50 ms  p50   17.57  p95   75.30  p99  132.94  fail 0  shares 0.32/0.35/0.33  fairness 0.999
+    directory: 716 clients; resources granted 14418 (repeated 0), refused 3156 held / 0 same request / 0 superseded, released 2518, expired 11200; workers: 12621 rounds, 8657 held (0.35 ms), 3966 failed (68 stale, 3893 contest), 0 too late, 3896 replans, 70 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 28 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-48-r3_client1 --out results/physical/client1/election-48-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-48-r3_client2 --out results/physical/client2/election-48-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+== cse1@10.7.57.215
+election-48-r3_client1 users=48      644.8 req/s  mean   73.94 ms  p50   55.59  p95  194.80  p99  320.35  fail 0  shares 0.32/0.36/0.32  fairness 0.997
+    directory: 748 clients; resources granted 14446 (repeated 0), refused 3146 held / 0 same request / 0 superseded, released 2589, expired 11163; workers: 13320 rounds, 8981 held (0.35 ms), 4338 failed (93 stale, 4245 contest), 0 too late, 4259 replans, 79 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 32 (stopped 5), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 31 ms, conflicts 0
+== cse1@10.7.57.21
+election-48-r3_client2 users=48      661.0 req/s  mean   72.18 ms  p50   53.95  p95  189.18  p99  297.00  fail 0  shares 0.32/0.36/0.32  fairness 0.998
+    directory: 748 clients; resources granted 14457 (repeated 0), refused 3257 held / 0 same request / 0 superseded, released 2557, expired 11200; workers: 13075 rounds, 8805 held (0.36 ms), 4270 failed (94 stale, 4175 contest), 0 too late, 4191 replans, 79 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 32 (stopped 5), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 28 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-128-r3_client1 --out results/physical/client1/election-128-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-128-r3_client2 --out results/physical/client2/election-128-r3 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 103 --sample-ms 200
+== cse1@10.7.57.215
+election-128-r3_client1 users=128     656.2 req/s  mean  189.49 ms  p50  115.52  p95  516.67  p99 1131.38  fail 0  shares 0.32/0.35/0.33  fairness 0.999
+    directory: 828 clients; resources granted 14388 (repeated 0), refused 3077 held / 0 same request / 0 superseded, released 2485, expired 11829; workers: 12986 rounds, 9012 held (0.36 ms), 3974 failed (76 stale, 3898 contest), 0 too late, 3943 replans, 31 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7668 (stopped 2696), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+== cse1@10.7.57.21
+election-128-r3_client2 users=128     658.4 req/s  mean  187.54 ms  p50  115.35  p95  523.01  p99  931.52  fail 0  shares 0.32/0.36/0.32  fairness 0.997
+    directory: 828 clients; resources granted 14320 (repeated 0), refused 2739 held / 0 same request / 0 superseded, released 2411, expired 11905; workers: 12664 rounds, 8781 held (0.36 ms), 3883 failed (75 stale, 3808 contest), 0 too late, 3852 replans, 31 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7409 (stopped 2608), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 28 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-light-r4_client1 --out results/physical/client1/election-light-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-light-r4_client2 --out results/physical/client2/election-light-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+== cse1@10.7.57.215
+election-light-r4_client1 users=16      256.2 req/s  mean   10.49 ms  p50    4.77  p95   50.68  p99   86.12  fail 0  shares 0.27/0.39/0.35  fairness 0.980
+    directory: 716 clients; resources granted 10404 (repeated 0), refused 655 held / 0 same request / 0 superseded, released 693, expired 9133; workers: 8581 rounds, 7638 held (0.35 ms), 944 failed (11 stale, 933 contest), 0 too late, 936 replans, 8 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 24 ms, conflicts 0
+== cse1@10.7.57.21
+election-light-r4_client2 users=16      258.1 req/s  mean   10.01 ms  p50    4.75  p95   47.70  p99   83.61  fail 0  shares 0.27/0.38/0.35  fairness 0.983
+    directory: 716 clients; resources granted 10962 (repeated 0), refused 619 held / 0 same request / 0 superseded, released 673, expired 9910; workers: 8399 rounds, 7473 held (0.35 ms), 926 failed (10 stale, 912 contest), 0 too late, 919 replans, 7 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 28 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-4-r4_client1 --out results/physical/client1/election-4-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-4-r4_client2 --out results/physical/client2/election-4-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+== cse1@10.7.57.215
+election-4-r4_client1  users=4       325.4 req/s  mean   12.25 ms  p50    4.54  p95   61.86  p99  103.10  fail 0  shares 0.30/0.35/0.35  fairness 0.996
+    directory: 704 clients; resources granted 12345 (repeated 0), refused 1342 held / 0 same request / 0 superseded, released 1244, expired 10442; workers: 10453 rounds, 8543 held (0.35 ms), 1911 failed (14 stale, 1897 contest), 0 too late, 1892 replans, 19 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 24 ms, conflicts 0
+== cse1@10.7.57.21
+election-4-r4_client2  users=4       320.5 req/s  mean   12.44 ms  p50    4.59  p95   60.31  p99  103.01  fail 0  shares 0.31/0.34/0.35  fairness 0.998
+    directory: 704 clients; resources granted 12867 (repeated 0), refused 1322 held / 0 same request / 0 superseded, released 1264, expired 11002; workers: 10274 rounds, 8402 held (0.35 ms), 1872 failed (15 stale, 1855 contest), 0 too late, 1854 replans, 18 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-16-r4_client1 --out results/physical/client1/election-16-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-16-r4_client2 --out results/physical/client2/election-16-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+== cse1@10.7.57.215
+election-16-r4_client1 users=16      656.8 req/s  mean   24.31 ms  p50   17.88  p95   76.51  p99  131.01  fail 0  shares 0.32/0.35/0.33  fairness 0.998
+    directory: 716 clients; resources granted 14232 (repeated 0), refused 3243 held / 0 same request / 0 superseded, released 2516, expired 11058; workers: 12938 rounds, 8889 held (0.35 ms), 4049 failed (59 stale, 3990 contest), 0 too late, 3986 replans, 63 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+== cse1@10.7.57.21
+election-16-r4_client2 users=16      680.9 req/s  mean   23.44 ms  p50   17.59  p95   75.00  p99  130.60  fail 0  shares 0.32/0.35/0.33  fairness 0.998
+    directory: 716 clients; resources granted 14192 (repeated 0), refused 2862 held / 0 same request / 0 superseded, released 2292, expired 11200; workers: 12723 rounds, 8728 held (0.35 ms), 3995 failed (59 stale, 3931 contest), 0 too late, 3930 replans, 65 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 1, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 23 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-48-r4_client1 --out results/physical/client1/election-48-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-48-r4_client2 --out results/physical/client2/election-48-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+== cse1@10.7.57.215
+election-48-r4_client1 users=48      653.9 req/s  mean   72.87 ms  p50   56.08  p95  189.69  p99  291.32  fail 0  shares 0.32/0.35/0.33  fairness 0.999
+    directory: 748 clients; resources granted 14339 (repeated 0), refused 3004 held / 0 same request / 0 superseded, released 2507, expired 11166; workers: 13151 rounds, 8959 held (0.35 ms), 4192 failed (129 stale, 4063 contest), 0 too late, 4124 replans, 68 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 10 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 29 ms, conflicts 0
+== cse1@10.7.57.21
+election-48-r4_client2 users=48      670.8 req/s  mean   71.11 ms  p50   54.80  p95  184.92  p99  286.61  fail 0  shares 0.32/0.36/0.32  fairness 0.998
+    directory: 748 clients; resources granted 14496 (repeated 0), refused 3110 held / 0 same request / 0 superseded, released 2596, expired 11200; workers: 12824 rounds, 8728 held (0.35 ms), 4096 failed (127 stale, 3965 contest), 0 too late, 4028 replans, 68 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 6 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-128-r4_client1 --out results/physical/client1/election-128-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-128-r4_client2 --out results/physical/client2/election-128-r4 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 104 --sample-ms 200
+== cse1@10.7.57.215
+election-128-r4_client1 users=128     646.3 req/s  mean  190.05 ms  p50  116.34  p95  511.57  p99  933.20  fail 0  shares 0.33/0.35/0.33  fairness 0.999
+    directory: 828 clients; resources granted 14358 (repeated 0), refused 2863 held / 0 same request / 0 superseded, released 2442, expired 11907; workers: 13428 rounds, 9067 held (0.36 ms), 4361 failed (133 stale, 4228 contest), 0 too late, 4319 replans, 42 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7173 (stopped 2522), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 28 ms, conflicts 0
+== cse1@10.7.57.21
+election-128-r4_client2 users=128     652.4 req/s  mean  190.38 ms  p50  116.10  p95  522.60  p99  836.12  fail 0  shares 0.32/0.36/0.32  fairness 0.996
+    directory: 828 clients; resources granted 14766 (repeated 0), refused 3466 held / 0 same request / 0 superseded, released 2865, expired 11900; workers: 13054 rounds, 8803 held (0.36 ms), 4251 failed (131 stale, 4120 contest), 0 too late, 4209 replans, 42 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 6927 (stopped 2438), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-light-r5_client1 --out results/physical/client1/election-light-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-light-r5_client2 --out results/physical/client2/election-light-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 50 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+== cse1@10.7.57.215
+election-light-r5_client1 users=16      259.5 req/s  mean   10.39 ms  p50    4.73  p95   53.49  p99   82.15  fail 0  shares 0.28/0.37/0.35  fairness 0.985
+    directory: 716 clients; resources granted 10646 (repeated 0), refused 688 held / 0 same request / 0 superseded, released 694, expired 9450; workers: 8818 rounds, 7813 held (0.35 ms), 1005 failed (9 stale, 996 contest), 0 too late, 1000 replans, 5 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 25 ms, conflicts 0
+== cse1@10.7.57.21
+election-light-r5_client2 users=16      259.9 req/s  mean   10.06 ms  p50    4.74  p95   50.12  p99   72.10  fail 0  shares 0.26/0.38/0.36  fairness 0.977
+    directory: 716 clients; resources granted 11131 (repeated 0), refused 635 held / 0 same request / 0 superseded, released 716, expired 10030; workers: 8565 rounds, 7615 held (0.35 ms), 951 failed (9 stale, 940 contest), 0 too late, 949 replans, 2 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 54 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-4-r5_client1 --out results/physical/client1/election-4-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-4-r5_client2 --out results/physical/client2/election-4-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 4 --think-ms 0 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+== cse1@10.7.57.215
+election-4-r5_client1  users=4       293.6 req/s  mean   13.59 ms  p50    4.60  p95   62.67  p99  116.76  fail 0  shares 0.30/0.36/0.34  fairness 0.995
+    directory: 704 clients; resources granted 12262 (repeated 0), refused 1301 held / 0 same request / 0 superseded, released 1253, expired 10391; workers: 10359 rounds, 8386 held (0.35 ms), 1974 failed (27 stale, 1947 contest), 0 too late, 1951 replans, 23 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+== cse1@10.7.57.21
+election-4-r5_client2  users=4       308.8 req/s  mean   12.89 ms  p50    4.62  p95   61.46  p99  108.80  fail 0  shares 0.30/0.36/0.34  fairness 0.996
+    directory: 704 clients; resources granted 12879 (repeated 0), refused 1463 held / 0 same request / 0 superseded, released 1376, expired 10905; workers: 10205 rounds, 8271 held (0.35 ms), 1934 failed (28 stale, 1905 contest), 0 too late, 1911 replans, 23 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-16-r5_client1 --out results/physical/client1/election-16-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-16-r5_client2 --out results/physical/client2/election-16-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 16 --think-ms 0 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+== cse1@10.7.57.215
+election-16-r5_client1 users=16      657.1 req/s  mean   24.27 ms  p50   17.81  p95   77.94  p99  138.64  fail 0  shares 0.32/0.35/0.33  fairness 0.998
+    directory: 716 clients; resources granted 14143 (repeated 0), refused 3032 held / 0 same request / 0 superseded, released 2443, expired 11074; workers: 12960 rounds, 8888 held (0.35 ms), 4072 failed (122 stale, 3950 contest), 0 too late, 3987 replans, 85 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 27 ms, conflicts 0
+== cse1@10.7.57.21
+election-16-r5_client2 users=16      688.1 req/s  mean   23.19 ms  p50   17.38  p95   74.20  p99  135.74  fail 0  shares 0.31/0.35/0.33  fairness 0.998
+    directory: 716 clients; resources granted 14479 (repeated 0), refused 3090 held / 0 same request / 0 superseded, released 2579, expired 11200; workers: 12725 rounds, 8702 held (0.35 ms), 4023 failed (124 stale, 3890 contest), 0 too late, 3939 replans, 84 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 25 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-48-r5_client1 --out results/physical/client1/election-48-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-48-r5_client2 --out results/physical/client2/election-48-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 48 --think-ms 0 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+== cse1@10.7.57.215
+election-48-r5_client1 users=48      648.5 req/s  mean   73.53 ms  p50   57.03  p95  187.93  p99  308.73  fail 0  shares 0.32/0.36/0.32  fairness 0.997
+    directory: 748 clients; resources granted 14255 (repeated 0), refused 2842 held / 0 same request / 0 superseded, released 2390, expired 11200; workers: 13286 rounds, 8951 held (0.35 ms), 4335 failed (110 stale, 4225 contest), 0 too late, 4253 replans, 82 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 13 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 29 ms, conflicts 0
+== cse1@10.7.57.21
+election-48-r5_client2 users=48      657.8 req/s  mean   72.64 ms  p50   56.64  p95  188.80  p99  313.53  fail 0  shares 0.32/0.36/0.32  fairness 0.998
+    directory: 748 clients; resources granted 14686 (repeated 0), refused 3466 held / 0 same request / 0 superseded, released 2786, expired 11200; workers: 12994 rounds, 8716 held (0.35 ms), 4278 failed (111 stale, 4163 contest), 0 too late, 4196 replans, 82 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 13 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 25 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label election-128-r5_client1 --out results/physical/client1/election-128-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+cse1@10.7.57.21 (directory mode): rm-load run --seed 202 --label election-128-r5_client2 --out results/physical/client2/election-128-r5 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.21:7101 --users 128 --think-ms 0 --duration 15 --warmup 3 --seed 105 --sample-ms 200
+== cse1@10.7.57.215
+election-128-r5_client1 users=128     644.5 req/s  mean  191.97 ms  p50  116.53  p95  525.03  p99 1038.46  fail 0  shares 0.33/0.36/0.32  fairness 0.998
+    directory: 828 clients; resources granted 14656 (repeated 0), refused 3109 held / 0 same request / 0 superseded, released 2756, expired 11900; workers: 13483 rounds, 9128 held (0.36 ms), 4355 failed (110 stale, 4245 contest), 0 too late, 4299 replans, 56 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7146 (stopped 2517), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 26 ms, conflicts 0
+== cse1@10.7.57.21
+election-128-r5_client2 users=128     645.4 req/s  mean  193.65 ms  p50  116.21  p95  524.35  p99 1146.69  fail 0  shares 0.32/0.35/0.33  fairness 0.998
+    directory: 828 clients; resources granted 14590 (repeated 0), refused 3122 held / 0 same request / 0 superseded, released 2682, expired 11906; workers: 13126 rounds, 8871 held (0.36 ms), 4256 failed (108 stale, 4148 contest), 0 too late, 4200 replans, 56 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 6954 (stopped 2445), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 25 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+results in results/election-lab/client1..2; recomputed from the raw data by: python3 tools/verify_run.py --all results/election-lab

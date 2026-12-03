@@ -1,0 +1,24 @@
+scenario	label	result	detail
+0.1	0.1-tests	PASS	every test on all six PCs
+2.1	2.1-pc1-pc2-r1	PASS	round trip p50/p95/p99 (ms) - 0.76/0.94/1.02 1.13/1.45/1.54
+2.1	2.1-pc2-pc3-r1	PASS	round trip p50/p95/p99 (ms) - 0.82/1.03/1.21 1.11/1.38/1.48
+2.1	2.1-pc3-pc1-r1	PASS	round trip p50/p95/p99 (ms) - 0.79/0.97/1.08 1.11/1.39/1.58
+2.2	2.2-rate20-r1	PASS	round trip p50/p95/p99 (ms) - 0.74/0.92/1.01 1.12/1.39/1.56
+2.2	2.2-rate80-r1	PASS	round trip p50/p95/p99 (ms) - 0.78/0.92/1.06 1.19/1.46/1.59
+2.2	2.2-rate320-r1	PASS	round trip p50/p95/p99 (ms) - 0.54/0.73/0.80 0.74/0.94/1.06
+4.1	4.1-nofault-r1	PASS	sends 36000, delivered 36000, gave up 0, no ending (killed) 0; received 36000, duplicates 0, out of order 0
+4.2	4.2-cut3s-r1	PASS	sends 36000, delivered 36000, gave up 0, no ending (killed) 0; received 36000, duplicates 0, out of order 0
+4.3	4.3-cut15s-r1	PASS	sends 36000, delivered 29759, gave up 6241, no ending (killed) 0; received 29759, duplicates 0, out of order 0
+4.4	4.4-loss5-r1	SKIPPED	loss and delay need tc (passwordless sudo on the client PCs)
+4.4	4.4-loss20-r1	SKIPPED	loss and delay need tc (passwordless sudo on the client PCs)
+4.5	4.5-delay100-r1	SKIPPED	loss and delay need tc (passwordless sudo on the client PCs)
+4.5	4.5-delay1000-r1	SKIPPED	loss and delay need tc (passwordless sudo on the client PCs)
+4.6	4.6-kill-r1	PASS	sends 34972, delivered 33930, gave up 1041, no ending (killed) 1; received 33951, duplicates 0, out of order 0
+4.7	4.7-idle-r1	PASS	sends 18000, delivered 18000, gave up 0, no ending (killed) 0; received 18000, duplicates 0, out of order 0
+4.8	4.8-freeze-r1	KNOWN-LIMIT	sends 34452, delivered 34260, gave up 192, no ending (killed) 0; received 34452, duplicates 0, out of order 0
+5.1	5.1-silence-r1	PASS	sends 36000, delivered 36000, gave up 0, no ending (killed) 0; received 36000, duplicates 0, out of order 0
+5.2	5.2-srvkill-r1	PASS	sends 36000, delivered 36000, gave up 0, no ending (killed) 0; received 36000, duplicates 0, out of order 0
+5.3	5.3-srvstop-r1	PASS	sends 36000, delivered 36000, gave up 0, no ending (killed) 0; received 36000, duplicates 0, out of order 0
+5.4	5.4-silence-restart-r1	PASS	sends 35280, delivered 34567, gave up 711, no ending (killed) 2; received 34565, duplicates 0, out of order 0
+6.1	6.1-many-r1	PASS	sends 108000, delivered 108000, gave up 0, no ending (killed) 0; received 108000, duplicates 0, out of order 0
+6.2	6.2-soak-10min	PASS	sends 180000, delivered 168723, gave up 11277, no ending (killed) 0; received 168723, duplicates 0, out of order 0
