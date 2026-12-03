@@ -124,7 +124,9 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `scripts/ssh-cluster.sh` | The same on three real cloud machines, over SSH; also deploys, compares clocks, collects event logs |
 | `scripts/demo.sh` | Normal operation, load imbalance, server failure, server recovery, agreed fault |
 | `scripts/demo-direct.sh` | The six demonstration scenarios in directory mode: normal operation, load imbalance, server failure, server recovery, peer discovery, scale and stress |
-| `scripts/demo-phase2.sh` | The Phase 2 demonstration's frame: one scenario per student (D154) |
+| `scripts/demo-phase2.sh` | The Phase 2 demonstration: one scenario per role (D154, D161) |
+| `scripts/lab-all.sh` | Every Phase 2 test on the six lab PCs, from a laptop (`--dry-run` first) |
+| `scripts/election-lab.sh` | Election duration and queues, the agreed periodic faults with peers, and both demonstrations, on one machine or the lab PCs (D161) |
 | `scripts/experiments.sh` | The measurement campaigns (`quick` or `full`) |
 | `scripts/plot.py` | Figures from the experiment results (and `figures/key_numbers.md`) |
 | `scripts/plot_demo.py` | One figure per demonstration scenario from `scripts/demo.sh` |

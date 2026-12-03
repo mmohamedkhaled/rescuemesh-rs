@@ -25,7 +25,7 @@ final build on one machine (\path{scripts/demo-direct.sh}, \path{scripts/demo-ph
 {(1) The number of users changes between 4 and 64. (2) Server 1, then 2, then 3 takes 60\,ms longer per plan for 4\,s each. (3) Each server's next bids carry its longer service time and queue, so the cheaper ones win.}
 {All servers slow: the least slow wins; nothing is rejected, requests wait.}
 {When a server is fast again its idle service time fades and it is elected again.}
-{in the two-second intervals that lie inside its slow period a server planned 4 of 650, 29 of 1{,}085 (server~1), 35 of 1{,}262 (server~2), 34 of 1{,}172 and 21 of 1{,}112 (server~3) requests; otherwise about a third. None of 10{,}138 failed; p50 27\,ms, p99 392\,ms, the longest 1{,}990\,ms (with the servers and the users on one machine).}
+{in the two-second intervals that lie inside its slow period a server planned 4 of 650, 29 of 1{,}085 (server~1), 35 of 1{,}262 (server~2), 34 of 1{,}172 and 21 of 1{,}112 (server~3) requests; otherwise about a third. None of 10{,}138 failed; p50 27\,ms, p99 392\,ms, the longest 1{,}990\,ms (servers and users on one machine that was busy with other work).}
 
 \uc{UC3. A server falls silent and returns (users, three servers).}
 {Work in progress on every server.}
