@@ -23,7 +23,8 @@
 # so 1000 peers report about 140 incidents/s), SCALE (100,500,1000,2000), RESOURCE_CLIENTS (2000),
 # CRASH (0.02, in phase2/scale), SEED (1), P2P (tcp: student 1's TCP link, D102; sim: the fake network,
 # as in the first two local campaigns), P2P_LISTEN and P2P_ADVERTISE (with tcp on the lab PCs: where this
-# machine's peers listen, e.g. 0.0.0.0:7500, and the address the other PCs reach it at). The stress experiment ignores THINK_MS and PEER_THINK_MS: it
+# machine's peers listen, e.g. 0.0.0.0:7500, and the address the other PCs reach it at), PEER_THREADS (unset: one; the threads of the
+# peers, with tcp, which listen on the ports after it, D164). The stress experiment ignores THINK_MS and PEER_THINK_MS: it
 # overloads the cloud on purpose (twice the users with no think time, peers every 300 ms).
 # Without NODES the script starts a fresh local cluster (scripts/cluster.sh, RM_BASE_PORT, default 7401)
 # for every run, in directory mode with fsync on. With NODES (the lab PCs, started by
@@ -45,6 +46,7 @@ P2P=${P2P:-tcp}
 P2P_OPTS=(--p2p "$P2P")
 [[ -n "${P2P_LISTEN:-}" ]] && P2P_OPTS+=(--p2p-listen "$P2P_LISTEN")
 [[ -n "${P2P_ADVERTISE:-}" ]] && P2P_OPTS+=(--p2p-advertise "$P2P_ADVERTISE")
+[[ -n "${PEER_THREADS:-}" ]] && P2P_OPTS+=(--peer-threads "$PEER_THREADS")
 PEER_THINK_MS=${PEER_THINK_MS:-5000}
 SEED=${SEED:-1}
 EXPERIMENTS=${EXPERIMENTS:-baseline,phase2,failover,scale,stress}
