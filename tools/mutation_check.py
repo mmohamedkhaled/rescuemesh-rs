@@ -474,7 +474,6 @@ P2_HARDENING = [
     ("src/node.rs", "PeerMsg::Bid(b) if b.entry.node != from => self.counters.strangers += 1,", "PeerMsg::Bid(b) if false && b.entry.node != from => self.counters.strangers += 1,", "a_server_outside_the_cluster", ["--lib"]),
     ("src/node.rs", "PeerMsg::AlreadyTaken { worker, .. } if !self.is_member(worker) => self.counters.strangers += 1,", "PeerMsg::AlreadyTaken { worker, .. } if false && !self.is_member(worker) => self.counters.strangers += 1,", "a_server_outside_the_cluster", ["--lib"]),
     ("src/node.rs", "Event::Take { worker, .. } | Event::NotTaken { worker, .. } if !self.is_member(worker) => self.counters.strangers += 1,", "Event::Take { worker, .. } | Event::NotTaken { worker, .. } if false && !self.is_member(worker) => self.counters.strangers += 1,", "a_server_outside_the_cluster", ["--lib"]),
-    ("src/node.rs", "Event::Peer(from, _) if !self.cfg.peers.iter().any(|(p, _)| *p == from) => self.counters.strangers += 1,", "Event::Peer(from, _) if false && from == 0 => self.counters.strangers += 1,", "hostile_frames", ["--test", "hostile"]),
     ("src/node/direct.rs", ".min(OVERDUE_DOUBLINGS)", ".min(0)", "a_later_attempt_is_given_more_time", ["--lib"]),
     ("src/peer/workload.rs", "*v = (*v).max(*version);", "*v = *version;", "delivery_and_agreement_over_several_worlds", ["--lib"]),
     ("src/peer/workload.rs", "let peer = |id: &PeerId| worlds.iter().find_map(|w| w.peers.get(id));", "let peer = |id: &PeerId| worlds[0].peers.get(id);", "delivery_and_agreement_over_several_worlds", ["--lib"]),

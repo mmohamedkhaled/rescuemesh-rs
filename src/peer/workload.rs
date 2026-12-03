@@ -1212,6 +1212,11 @@ mod tests {
                 let zone = w.zone_of(p).unwrap();
                 w.cloud(p, &change(p, seq, zone, seq, (seq % 2 == 0).then_some(1)), seq * 20);
                 run(&mut w, seq * 20, seq * 20 + 10);
+                if seq % 3 == 0 {
+                    // Told again at a higher version: whoever misses it holds the older one.
+                    w.cloud(p, &change(p, seq, zone, 100 + seq, Some(2)), seq * 20 + 10);
+                    run(&mut w, seq * 20 + 10, seq * 20 + 20);
+                }
             }
             w.set_online(7, false);
             let now = 1_000;
@@ -1227,7 +1232,7 @@ mod tests {
                     // Told again from another world, of an older version.
                     let again = rng.below(3) as usize;
                     if again != first {
-                        parts[again].targets.entry(id).or_insert_with(|| (expires, BTreeMap::new())).1.insert(p, version.saturating_sub(1));
+                        parts[again].targets.entry(id).or_insert_with(|| (expires, BTreeMap::new())).1.insert(p, version % 100);
                     }
                 }
             }
