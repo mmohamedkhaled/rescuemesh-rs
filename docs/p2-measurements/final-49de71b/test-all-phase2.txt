@@ -1,0 +1,24 @@
+test-all, level phase2
+started 2026-12-03 02:27:11, git 49de71b, Linux x86_64, 32 cpus, load 33.82 35.69 35.56
+
+STEP                 RESULT     TIME  NOTE
+rust-tests           PASS      390s  
+build                PASS        0s  
+client-history       PASS       25s  
+owner-crash          PASS        5s  
+storage-faults       PASS       22s  
+protocol-storage     PASS       30s  
+harness-syntax       PASS        0s  
+harness-tests        PASS        0s  
+history-checker      PASS        0s  
+openloop-generator   PASS       27s  
+windows-check        PASS       14s  
+gossip-sweep         PASS       51s  identical to docs/gossip-measurements/sweep.csv
+examples             PASS        8s  
+demo                 PASS      106s  
+p2pbench             PASS       92s  the servers carried no P2P
+campaign-smoke       PASS      153s  8 OK, 0 DIFF, 0 with a finding (see results/campaign-smoke/checks.txt)
+offline-measure      PASS        8s  
+claims-soak          PASS       19s  soak: 500 seeds, 74586000 checks, 2595816 with two or more acting, 12765 contests: no item ever held silently by two
+
+finished 2026-12-03 02:43:02: 0 failed. Logs: results

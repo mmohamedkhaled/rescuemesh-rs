@@ -30,15 +30,17 @@ Source: Group 205's supplied eight-page *RescueMesh: A Cloud-P2P Environment for
 | `lab-all.sh` stopped fetching at the first PC that did not answer | Fixed |
 | `p2-dir-lab.sh` removed `rm-ctl` in its mutation step; its six measuring steps failed in the baseline's lab run | Fixed (a rebuild after that step); the lab run of the final code repeats them |
 | One `p2-peer` mutation entry was missed on a fast machine (`three_hosts_with_no_fault...`) | Fixed |
+| One `p2-directory` mutation entry was caught only sometimes (known issue 18; missed in 8 of 8 runs on the final code) | Fixed in `49de71b`: a test that meets the race every time; caught in 7 of 7 runs |
 | T6: one process does not keep up with 1,000 peers in four zones (9% delivered) | Open, a limit of the load generator (`docs/known-issues.md`, item 19). Lab step `t8` runs the same 1,000 peers as three processes |
 | Stress in the lab campaign: 2 to 99 of about 438,000 summaries per run not delivered at the end | Reported as a FINDING by the checker, in the report's results and limits |
 | Packet loss and delay on the lab PCs (`tc`) | Not run: needs passwordless `sudo` on the shared PCs, which the tests must not configure |
 
 Evidence: `docs/p2-measurements/lab-61b5c37/` (the baseline on the six PCs),
-`docs/p2-measurements/returning-server-ab/`, and `docs/p2-measurements/final-d101ff6/`: the `phase2` level of
-`scripts/test-all.sh` on the final code, 18 of 18 steps passed, 565 Rust tests passed and 2 ignored (the tree
-was marked dirty because documents were being edited; `src`, `tests`, `scripts` and `tools` were those of
-`d101ff6`). The baseline and the candidate have separate results; a number
-of the one is not quoted for the other.
+`docs/p2-measurements/extended-61b5c37/` (its mutation check and its campaign on one machine),
+`docs/p2-measurements/returning-server-ab/`, and `docs/p2-measurements/final-49de71b/`: the `phase2` level of
+`scripts/test-all.sh` on the final code in a clean clone, 18 of 18 steps passed, 566 Rust tests passed, 0
+failed and 2 ignored; and every Phase 2 mutation entry, 250 of 251 caught on `d101ff6` and the last one on
+`49de71b` (those two differ in documents, one test with its `cfg(test)` hook, and one mutation entry). The
+baseline and the candidate have separate results; a number of the one is not quoted for the other.
 
 The baseline and candidate require separate result summaries. A shell stage can finish successfully despite a measured finding. Inspect the lab sheet, conflict summary, campaign checks, peer summary.tsv and directory summary before declaring a pass. Directory false expiry under injected packet loss and physical peer loss/delay require approved noninteractive traffic control on the client PCs. Application-level disconnection exercises a different fault.

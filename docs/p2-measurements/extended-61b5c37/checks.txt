@@ -1,0 +1,209 @@
+OK  campaign/baseline/baseline_r1: 5212 requests  failed_any_time=0 (summary 0)  answered_after_window=4  unmet_plans=0/5212
+  OK   campaign/baseline/baseline_r1: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2_r1: 4552 requests  failed_any_time=0 (summary 0)  answered_after_window=3  unmet_plans=1/4552
+  OK   campaign/phase2/phase2_r1: 3008 reports, 63 crashes, 461 offline, 411 moves; delivered 198611/198611, P2P p99 3018.0 ms; aborts 58 (released 58), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2-noreport_r1: 4996 requests  failed_any_time=0 (summary 0)  answered_after_window=1  unmet_plans=0/4996
+  OK   campaign/phase2/phase2-noreport_r1: 0 reports, 0 crashes, 1278 offline, 1284 moves; delivered 0/0, P2P p99 0.0 ms; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p1_r1: 4878 requests  failed_any_time=0 (summary 0)  answered_after_window=1  unmet_plans=0/4878
+  OK   campaign/failover/failover-p1_r1: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p2_r1: 4100 requests  failed_any_time=0 (summary 0)  answered_after_window=4  unmet_plans=0/4100
+  OK   campaign/failover/failover-p2_r1: 2967 reports, 71 crashes, 375 offline, 412 moves; delivered 194152/194152, P2P p99 3017.0 ms; aborts 59 (released 59), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers100_r1: 4870 requests  failed_any_time=0 (summary 0)  answered_after_window=5  unmet_plans=0/4870
+  OK   campaign/scale/peers100_r1: 287 reports, 4 crashes, 49 offline, 45 moves; delivered 1797/1797, P2P p99 3006.0 ms; aborts 4 (released 4), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers500_r1: 4236 requests  failed_any_time=0 (summary 0)  answered_after_window=9  unmet_plans=0/4236
+  OK   campaign/scale/peers500_r1: 1439 reports, 35 crashes, 221 offline, 218 moves; delivered 48177/48177, P2P p99 3015.0 ms; aborts 29 (released 29), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers1000_r1: 4758 requests  failed_any_time=0 (summary 0)  answered_after_window=9  unmet_plans=0/4758
+  OK   campaign/scale/peers1000_r1: 2834 reports, 66 crashes, 448 offline, 455 moves; delivered 186174/186174, P2P p99 3017.0 ms; aborts 60 (released 60), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers2000_r1: 3604 requests  failed_any_time=0 (summary 0)  answered_after_window=15  unmet_plans=5/3604
+  OK+FINDING campaign/scale/peers2000_r1: 5818 reports, 138 crashes, 835 offline, 837 moves; delivered 760428/760633, P2P p99 5780.4 ms; aborts 124 (released 124), refused Takes 0
+      finding: delivered to 760428 of 760633 (link drops: offline 171347, inbox_full 90896, queue_full 85730, reply 8890)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured
+OK  campaign/stress/stress_r1: 2214 requests  failed_any_time=0 (summary 0)  answered_after_window=32  unmet_plans=8/2214
+  OK+FINDING campaign/stress/stress_r1: 6656 reports, 718 crashes, 4407 offline, 1485 moves; delivered 223813/271710, P2P p99 30896.7 ms; aborts 613 (released 613), refused Takes 0
+      finding: delivered to 223813 of 271710 (link drops: inbox_full 2135909, offline 1748998, queue_full 607764, stale_inbox 68785, reply 62287, down 13141)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured
+OK  campaign/baseline/baseline_r2: 5079 requests  failed_any_time=0 (summary 0)  answered_after_window=3  unmet_plans=0/5079
+  OK   campaign/baseline/baseline_r2: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2_r2: 4321 requests  failed_any_time=0 (summary 0)  answered_after_window=1  unmet_plans=1/4321
+  OK   campaign/phase2/phase2_r2: 2972 reports, 71 crashes, 402 offline, 443 moves; delivered 196497/196497, P2P p99 3024.0 ms; aborts 53 (released 54), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2-noreport_r2: 4864 requests  failed_any_time=0 (summary 0)  answered_after_window=5  unmet_plans=0/4864
+  OK   campaign/phase2/phase2-noreport_r2: 0 reports, 0 crashes, 1266 offline, 1347 moves; delivered 0/0, P2P p99 0.0 ms; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p1_r2: 4770 requests  failed_any_time=0 (summary 0)  answered_after_window=7  unmet_plans=0/4770
+  OK   campaign/failover/failover-p1_r2: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p2_r2: 4577 requests  failed_any_time=0 (summary 0)  answered_after_window=1  unmet_plans=1/4577
+  OK   campaign/failover/failover-p2_r2: 2922 reports, 55 crashes, 424 offline, 387 moves; delivered 191439/191439, P2P p99 3018.0 ms; aborts 49 (released 49), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers100_r2: 5176 requests  failed_any_time=0 (summary 0)  answered_after_window=1  unmet_plans=0/5176
+  OK   campaign/scale/peers100_r2: 294 reports, 2 crashes, 47 offline, 44 moves; delivered 1881/1881, P2P p99 3003.0 ms; aborts 2 (released 2), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers500_r2: 5045 requests  failed_any_time=0 (summary 0)  answered_after_window=5  unmet_plans=0/5045
+  OK   campaign/scale/peers500_r2: 1471 reports, 23 crashes, 226 offline, 188 moves; delivered 47264/47264, P2P p99 3011.4 ms; aborts 18 (released 18), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers1000_r2: 4868 requests  failed_any_time=0 (summary 0)  answered_after_window=6  unmet_plans=0/4868
+  OK   campaign/scale/peers1000_r2: 2788 reports, 71 crashes, 409 offline, 430 moves; delivered 183677/183677, P2P p99 3014.0 ms; aborts 64 (released 64), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers2000_r2: 3492 requests  failed_any_time=0 (summary 0)  answered_after_window=3  unmet_plans=10/3492
+  OK+FINDING campaign/scale/peers2000_r2: 5888 reports, 111 crashes, 845 offline, 855 moves; delivered 751163/754202, P2P p99 7286.2 ms; aborts 89 (released 89), refused Takes 0
+      finding: delivered to 751163 of 754202 (link drops: offline 160036, inbox_full 154115, queue_full 79172, reply 5422)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured
+OK  campaign/stress/stress_r2: 2060 requests  failed_any_time=0 (summary 0)  answered_after_window=32  unmet_plans=6/2060
+  OK+FINDING campaign/stress/stress_r2: 6504 reports, 751 crashes, 4370 offline, 1463 moves; delivered 290208/347752, P2P p99 23191.0 ms; aborts 638 (released 642), refused Takes 0
+      finding: delivered to 290208 of 347752 (link drops: offline 1597325, inbox_full 1485118, queue_full 1124508, reply 65536, down 8527)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured
+OK  campaign/baseline/baseline_r3: 4927 requests  failed_any_time=0 (summary 0)  answered_after_window=3  unmet_plans=0/4927
+  OK   campaign/baseline/baseline_r3: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2_r3: 4275 requests  failed_any_time=0 (summary 0)  answered_after_window=5  unmet_plans=0/4275
+  OK   campaign/phase2/phase2_r3: 2881 reports, 58 crashes, 424 offline, 423 moves; delivered 188573/188573, P2P p99 3021.0 ms; aborts 48 (released 48), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2-noreport_r3: 4774 requests  failed_any_time=0 (summary 0)  answered_after_window=2  unmet_plans=0/4774
+  OK   campaign/phase2/phase2-noreport_r3: 0 reports, 0 crashes, 1260 offline, 1265 moves; delivered 0/0, P2P p99 0.0 ms; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p1_r3: 4652 requests  failed_any_time=0 (summary 0)  answered_after_window=2  unmet_plans=0/4652
+  OK   campaign/failover/failover-p1_r3: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p2_r3: 4502 requests  failed_any_time=0 (summary 0)  answered_after_window=0  unmet_plans=0/4502
+  OK   campaign/failover/failover-p2_r3: 2960 reports, 64 crashes, 440 offline, 442 moves; delivered 193529/193529, P2P p99 3018.0 ms; aborts 58 (released 58), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers100_r3: 5064 requests  failed_any_time=0 (summary 0)  answered_after_window=5  unmet_plans=0/5064
+  OK   campaign/scale/peers100_r3: 303 reports, 8 crashes, 32 offline, 36 moves; delivered 2092/2092, P2P p99 3003.4 ms; aborts 7 (released 7), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers500_r3: 4953 requests  failed_any_time=0 (summary 0)  answered_after_window=4  unmet_plans=0/4953
+  OK   campaign/scale/peers500_r3: 1420 reports, 25 crashes, 228 offline, 208 moves; delivered 46256/46256, P2P p99 3011.0 ms; aborts 21 (released 21), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers1000_r3: 4751 requests  failed_any_time=0 (summary 0)  answered_after_window=4  unmet_plans=0/4751
+  OK   campaign/scale/peers1000_r3: 2913 reports, 60 crashes, 424 offline, 460 moves; delivered 189181/189181, P2P p99 3016.0 ms; aborts 52 (released 52), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers2000_r3: 4059 requests  failed_any_time=0 (summary 0)  answered_after_window=5  unmet_plans=4/4059
+  OK   campaign/scale/peers2000_r3: 5720 reports, 125 crashes, 834 offline, 863 moves; delivered 746037/746037, P2P p99 4409.0 ms; aborts 110 (released 110), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/stress/stress_r3: 2504 requests  failed_any_time=0 (summary 0)  answered_after_window=32  unmet_plans=7/2504
+  OK+FINDING campaign/stress/stress_r3: 6550 reports, 710 crashes, 4536 offline, 1496 moves; delivered 301436/355232, P2P p99 22142.6 ms; aborts 635 (released 635), refused Takes 0
+      finding: delivered to 301436 of 355232 (link drops: offline 1850244, inbox_full 1488376, queue_full 698398, reply 468, down 4)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured
+OK  campaign/baseline/baseline_r4: 4996 requests  failed_any_time=0 (summary 0)  answered_after_window=3  unmet_plans=0/4996
+  OK   campaign/baseline/baseline_r4: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2_r4: 4412 requests  failed_any_time=0 (summary 0)  answered_after_window=4  unmet_plans=1/4412
+  OK   campaign/phase2/phase2_r4: 2898 reports, 68 crashes, 449 offline, 378 moves; delivered 190116/190116, P2P p99 3022.0 ms; aborts 62 (released 63), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2-noreport_r4: 4879 requests  failed_any_time=0 (summary 0)  answered_after_window=1  unmet_plans=0/4879
+  OK   campaign/phase2/phase2-noreport_r4: 0 reports, 0 crashes, 1294 offline, 1312 moves; delivered 0/0, P2P p99 0.0 ms; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p1_r4: 4890 requests  failed_any_time=0 (summary 0)  answered_after_window=9  unmet_plans=0/4890
+  OK   campaign/failover/failover-p1_r4: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p2_r4: 4626 requests  failed_any_time=0 (summary 0)  answered_after_window=7  unmet_plans=0/4626
+  OK   campaign/failover/failover-p2_r4: 2912 reports, 54 crashes, 407 offline, 457 moves; delivered 190367/190367, P2P p99 3015.0 ms; aborts 44 (released 42), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers100_r4: 5225 requests  failed_any_time=0 (summary 0)  answered_after_window=5  unmet_plans=0/5225
+  OK   campaign/scale/peers100_r4: 295 reports, 10 crashes, 42 offline, 43 moves; delivered 2099/2099, P2P p99 3006.0 ms; aborts 9 (released 9), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers500_r4: 5102 requests  failed_any_time=0 (summary 0)  answered_after_window=2  unmet_plans=1/5102
+  OK   campaign/scale/peers500_r4: 1447 reports, 27 crashes, 232 offline, 209 moves; delivered 46580/46580, P2P p99 3011.0 ms; aborts 24 (released 24), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers1000_r4: 4897 requests  failed_any_time=0 (summary 0)  answered_after_window=1  unmet_plans=0/4897
+  OK   campaign/scale/peers1000_r4: 2985 reports, 54 crashes, 429 offline, 384 moves; delivered 194965/194965, P2P p99 3014.0 ms; aborts 48 (released 49), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers2000_r4: 3859 requests  failed_any_time=0 (summary 0)  answered_after_window=6  unmet_plans=6/3859
+  OK+FINDING campaign/scale/peers2000_r4: 5823 reports, 132 crashes, 849 offline, 861 moves; delivered 733044/759488, P2P p99 8995.0 ms; aborts 115 (released 115), refused Takes 0
+      finding: delivered to 733044 of 759488 (link drops: queue_full 385540, inbox_full 310048, offline 198526, reply 10952)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured
+OK  campaign/stress/stress_r4: 2505 requests  failed_any_time=0 (summary 0)  answered_after_window=32  unmet_plans=8/2505
+  OK+FINDING campaign/stress/stress_r4: 6692 reports, 720 crashes, 4484 offline, 1538 moves; delivered 230782/270848, P2P p99 24743.0 ms; aborts 618 (released 617), refused Takes 0
+      finding: delivered to 230782 of 270848 (link drops: offline 1788242, inbox_full 1637384, queue_full 1241505, reply 196608, down 18377)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured
+OK  campaign/baseline/baseline_r5: 4847 requests  failed_any_time=0 (summary 0)  answered_after_window=4  unmet_plans=0/4847
+  OK   campaign/baseline/baseline_r5: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2_r5: 4616 requests  failed_any_time=0 (summary 0)  answered_after_window=2  unmet_plans=0/4616
+  OK   campaign/phase2/phase2_r5: 2894 reports, 69 crashes, 424 offline, 458 moves; delivered 190150/190150, P2P p99 3017.0 ms; aborts 58 (released 58), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/phase2/phase2-noreport_r5: 4972 requests  failed_any_time=0 (summary 0)  answered_after_window=10  unmet_plans=0/4972
+  OK   campaign/phase2/phase2-noreport_r5: 0 reports, 0 crashes, 1326 offline, 1314 moves; delivered 0/0, P2P p99 0.0 ms; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p1_r5: 4966 requests  failed_any_time=0 (summary 0)  answered_after_window=2  unmet_plans=0/4966
+  OK   campaign/failover/failover-p1_r5: no peers; aborts 0 (released 0), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/failover/failover-p2_r5: 4565 requests  failed_any_time=0 (summary 0)  answered_after_window=6  unmet_plans=1/4565
+  OK   campaign/failover/failover-p2_r5: 2985 reports, 72 crashes, 431 offline, 479 moves; delivered 196257/196257, P2P p99 3018.0 ms; aborts 60 (released 60), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers100_r5: 5151 requests  failed_any_time=0 (summary 0)  answered_after_window=0  unmet_plans=0/5151
+  OK   campaign/scale/peers100_r5: 287 reports, 4 crashes, 37 offline, 46 moves; delivered 1782/1782, P2P p99 3002.0 ms; aborts 4 (released 4), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers500_r5: 5161 requests  failed_any_time=0 (summary 0)  answered_after_window=5  unmet_plans=0/5161
+  OK   campaign/scale/peers500_r5: 1499 reports, 28 crashes, 201 offline, 227 moves; delivered 48868/48868, P2P p99 3010.0 ms; aborts 26 (released 26), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers1000_r5: 4669 requests  failed_any_time=0 (summary 0)  answered_after_window=1  unmet_plans=0/4669
+  OK   campaign/scale/peers1000_r5: 2879 reports, 85 crashes, 407 offline, 449 moves; delivered 189797/189797, P2P p99 3015.0 ms; aborts 71 (released 74), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+OK  campaign/scale/peers2000_r5: 1680 requests  failed_any_time=0 (summary 0)  answered_after_window=3  unmet_plans=2/1680
+  OK+FINDING campaign/scale/peers2000_r5: 5380 reports, 112 crashes, 829 offline, 818 moves; delivered 438133/629485, P2P p99 13323.0 ms; aborts 94 (released 96), refused Takes 0
+      finding: delivered to 438133 of 629485 (link drops: inbox_full 1474959, queue_full 1258444, offline 152458, reply 93190, down 8501)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured
+OK  campaign/stress/stress_r5: 2171 requests  failed_any_time=0 (summary 0)  answered_after_window=32  unmet_plans=10/2171
+  OK+FINDING campaign/stress/stress_r5: 6742 reports, 733 crashes, 4370 offline, 1467 moves; delivered 291111/349593, P2P p99 21208.0 ms; aborts 633 (released 632), refused Takes 0
+      finding: delivered to 291111 of 349593 (link drops: offline 1635041, inbox_full 1629918, queue_full 923576, reply 65595, down 8311)
+
+1 runs checked: 0 with a number its raw data does not give, 1 with a finding, 0 with a number not measured

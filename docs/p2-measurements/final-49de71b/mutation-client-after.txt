@@ -1,0 +1,47 @@
+# the entry missed by the first run, 7 runs before the new test (d101ff6), busy machine
+run 1, load 31.48
+MISSED reconnecting_after_a_cut_always_subscribes_again  (src/client.rs): the test passed with the fix removed
+run 2, load 32.96
+MISSED reconnecting_after_a_cut_always_subscribes_again  (src/client.rs): the test passed with the fix removed
+run 3, load 33.13
+MISSED reconnecting_after_a_cut_always_subscribes_again  (src/client.rs): the test passed with the fix removed
+run 4, load 34.42
+MISSED reconnecting_after_a_cut_always_subscribes_again  (src/client.rs): the test passed with the fix removed
+run 5, load 34.08
+MISSED reconnecting_after_a_cut_always_subscribes_again  (src/client.rs): the test passed with the fix removed
+run 6, load 33.79
+MISSED reconnecting_after_a_cut_always_subscribes_again  (src/client.rs): the test passed with the fix removed
+run 7, load 34.65
+MISSED reconnecting_after_a_cut_always_subscribes_again  (src/client.rs): the test passed with the fix removed
+
+# 7 runs with the new test
+run 1, load 31.11
+CAUGHT reconnecting_while_a_frame_is_being_dropped_subscribes_again  (src/client.rs)
+run 2, load 34.03
+CAUGHT reconnecting_while_a_frame_is_being_dropped_subscribes_again  (src/client.rs)
+run 3, load 34.28
+CAUGHT reconnecting_while_a_frame_is_being_dropped_subscribes_again  (src/client.rs)
+run 4, load 34.98
+CAUGHT reconnecting_while_a_frame_is_being_dropped_subscribes_again  (src/client.rs)
+run 5, load 34.58
+CAUGHT reconnecting_while_a_frame_is_being_dropped_subscribes_again  (src/client.rs)
+run 6, load 35.27
+CAUGHT reconnecting_while_a_frame_is_being_dropped_subscribes_again  (src/client.rs)
+run 7, load 34.18
+CAUGHT reconnecting_while_a_frame_is_being_dropped_subscribes_again  (src/client.rs)
+# every entry of src/client.rs with the new test
+CAUGHT leaves_nothing_behind  (src/client.rs)
+CAUGHT two_callers  (src/client.rs)
+CAUGHT the_first_plan_is_returned_and_take_sent_before_it  (src/client.rs)
+CAUGHT a_later_plan_gets_not_taken  (src/client.rs)
+CAUGHT take_is_resent_until_acknowledged  (src/client.rs)
+CAUGHT a_subscription_is_sent_again  (src/client.rs)
+CAUGHT a_cut_client_catches_up  (src/client.rs)
+CAUGHT a_row_held_only_by_a_server_that_went_away_leaves_the_view  (src/client.rs)
+CAUGHT reconnecting_while_a_frame_is_being_dropped_subscribes_again  (src/client.rs)
+CAUGHT a_subscription_dropped_while_cut_ends_on_every_server  (src/client.rs)
+CAUGHT a_push_for_a_dropped_subscription_is_answered_with_unsubscribe  (src/client.rs)
+CAUGHT subscriptions_under_flapping_client_links  (src/client.rs)
+CAUGHT a_long_cut_on_both_sides  (src/client.rs)
+CAUGHT a_refused_take_is_reported_once_and_ends_the_resends  (src/client.rs)
+CAUGHT a_request_without_take_sends_no_take  (src/client.rs)
