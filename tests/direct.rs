@@ -372,8 +372,18 @@ async fn a_server_that_was_slow_gets_work_again() {
     assert!(share(&slow) < 0.15, "a slowed node 3 loses most rounds: {:.2} of {}", share(&slow), slow.len());
     // The slowdown is over, and no work arrives for a while, as between two demo scenarios.
     tokio::time::sleep(Duration::from_millis(3_000)).await;
-    let after = load(&client, 6, Duration::from_millis(2_000), 6).await;
-    assert!(share(&after) > 0.2, "node 3 works again once it is fast: {:.2} of {}", share(&after), after.len());
+    // A server that kept its slow value would win nothing, however long one waits (D95). Its share of one
+    // window says less: with no CPU time to spare a window can be 40 requests, or node 3's thread may not run
+    // (12 of 100 runs at `nice 15` on a full machine failed here when only one window was asked for).
+    let mut shares = Vec::new();
+    for window in 0..10 {
+        let after = load(&client, 6, Duration::from_millis(2_000), 6 + window).await;
+        shares.push(format!("{:.2} of {}", share(&after), after.len()));
+        if share(&after) > 0.2 {
+            break;
+        }
+        assert!(window < 9, "node 3 works again once it is fast: {shares:?}");
+    }
     host.shutdown();
     c.stop().await;
 }

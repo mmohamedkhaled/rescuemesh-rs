@@ -687,18 +687,17 @@ impl<L: PeerLink> PeerWorld<L> {
     /// how many peers hold the incident at the version sent to them or a later one. Returns
     /// `(delivered, sent)`.
     pub fn delivery(&self, now: u64) -> (u64, u64) {
-        let (mut got, mut sent) = (0, 0);
-        for (id, (expires, to)) in &self.targets {
-            if *expires <= now {
-                continue;
-            }
-            for (peer, version) in to {
-                sent += 1;
-                let has = self.peers.get(peer).and_then(|p| p.view.get(*id)).is_some_and(|s| s.version >= *version);
-                got += has as u64;
-            }
-        }
-        (got, sent)
+        WorldSnapshot::delivery(std::slice::from_ref(&self.snapshot()), now)
+    }
+
+    /// What `delivery` and `agreement` are computed from, to compute them over several worlds (one per
+    /// thread of a load generator, `rm-load --peer-threads`) as if they were one.
+    pub fn snapshot(&self) -> WorldSnapshot {
+        let peers = self.peers.iter().map(|(id, p)| {
+            let states = p.view.states().into_iter().map(|(id, s)| (id, (s.incident.spec.zone, s.version, s.outcome.as_ref().map(|o| (o.attempt, o.worker))))).collect();
+            (*id, PeerSnapshot { zone: p.zone, online: p.online, states })
+        });
+        WorldSnapshot { targets: self.targets.clone(), peers: peers.collect() }
     }
 
     /// The world's counters, with the stores' (summed over the holders).
@@ -726,34 +725,89 @@ impl<L: PeerLink> PeerWorld<L> {
     /// listens to it, whether the peer shows what the zone's most advanced peer shows (the same
     /// version and plan). Returns `(agreeing, pairs)`.
     pub fn agreement(&self) -> (u64, u64) {
-        let mut by_zone: BTreeMap<ZoneId, Vec<&Peer>> = BTreeMap::new();
-        for p in self.peers.values().filter(|p| p.online) {
+        WorldSnapshot::agreement(std::slice::from_ref(&self.snapshot()))
+    }
+}
+
+/// What a peer shows of an incident: its zone, the version, and the plan (attempt and worker).
+type Shown = (ZoneId, u64, Option<(u32, NodeId)>);
+
+#[derive(Clone, Debug)]
+struct PeerSnapshot {
+    zone: ZoneId,
+    online: bool,
+    states: BTreeMap<RequestId, Shown>,
+}
+
+/// The end of a world (`PeerWorld::snapshot`).
+#[derive(Clone, Debug)]
+pub struct WorldSnapshot {
+    targets: BTreeMap<RequestId, (u64, BTreeMap<PeerId, u64>)>,
+    peers: BTreeMap<PeerId, PeerSnapshot>,
+}
+
+impl WorldSnapshot {
+    /// `PeerWorld::delivery` over several worlds: a peer told by one of them may live in another.
+    pub fn delivery(worlds: &[WorldSnapshot], now: u64) -> (u64, u64) {
+        let peer = |id: &PeerId| worlds.iter().find_map(|w| w.peers.get(id));
+        // An incident told from two worlds counts once for each peer, at the higher version.
+        let mut to: BTreeMap<(RequestId, PeerId), u64> = BTreeMap::new();
+        for (id, (expires, peers)) in worlds.iter().flat_map(|w| &w.targets) {
+            if *expires <= now {
+                continue;
+            }
+            for (p, version) in peers {
+                let v = to.entry((*id, *p)).or_default();
+                *v = (*v).max(*version);
+            }
+        }
+        let got = to.iter().filter(|((id, p), version)| peer(p).and_then(|p| p.states.get(id)).is_some_and(|s| s.1 >= **version)).count();
+        (got as u64, to.len() as u64)
+    }
+
+    /// `PeerWorld::agreement` over several worlds.
+    pub fn agreement(worlds: &[WorldSnapshot]) -> (u64, u64) {
+        let mut by_zone: BTreeMap<ZoneId, Vec<&PeerSnapshot>> = BTreeMap::new();
+        for p in worlds.iter().flat_map(|w| w.peers.values()).filter(|p| p.online) {
             by_zone.entry(p.zone).or_default().push(p);
         }
         let (mut agree, mut pairs) = (0, 0);
         for (zone, peers) in by_zone {
-            let mut best: BTreeMap<RequestId, (u64, Option<(u32, NodeId)>)> = BTreeMap::new();
-            for p in &peers {
-                for (id, s) in p.view.states() {
-                    if s.incident.spec.zone != zone {
-                        continue;
-                    }
-                    let key = (s.version, s.outcome.as_ref().map(|o| (o.attempt, o.worker)));
-                    let e = best.entry(id).or_insert(key);
-                    if key > *e {
-                        *e = key;
-                    }
-                }
+            let mut best: BTreeMap<RequestId, Shown> = BTreeMap::new();
+            for (id, s) in peers.iter().flat_map(|p| &p.states).filter(|(_, s)| s.0 == zone) {
+                let e = best.entry(*id).or_insert(*s);
+                *e = (*e).max(*s);
             }
             for (id, want) in &best {
                 for p in &peers {
                     pairs += 1;
-                    let got = p.view.get(*id).map(|s| (s.version, s.outcome.as_ref().map(|o| (o.attempt, o.worker))));
-                    agree += (got.as_ref() == Some(want)) as u64;
+                    agree += (p.states.get(id) == Some(want)) as u64;
                 }
             }
         }
         (agree, pairs)
+    }
+}
+
+impl WorldStats {
+    pub fn add(&mut self, o: &WorldStats) {
+        self.summaries_sent += o.summaries_sent;
+        self.resource_offers_sent += o.resource_offers_sent;
+        self.resource_offers_received += o.resource_offers_received;
+        self.acks_sent += o.acks_sent;
+        self.received += o.received;
+        self.news += o.news;
+        self.duplicates += o.duplicates;
+        self.acks_received += o.acks_received;
+        self.delivered += o.delivered;
+        self.gave_up += o.gave_up;
+        self.held += o.held;
+        self.held_obsolete += o.held_obsolete;
+        self.held_dropped += o.held_dropped;
+        self.held_resent += o.held_resent;
+        self.held_received += o.held_received;
+        self.held_acked += o.held_acked;
+        self.stopped_sends += o.stopped_sends;
     }
 }
 
@@ -1142,6 +1196,48 @@ mod tests {
             let (got, sent) = w.delivery(t);
             assert!(sent > 0);
             assert_eq!(got, sent, "seed {seed}: every peer a summary was sent to holds it");
+        }
+    }
+
+    /// The measurements at the end of a run are the same however many worlds hold the peers (`rm-load
+    /// --peer-threads`): one world's end, cut into three that each know a third of the peers and of the
+    /// sends, and some sends twice. Lossy on purpose, so that neither number is trivially perfect.
+    #[test]
+    fn delivery_and_agreement_over_several_worlds_are_those_of_one() {
+        for seed in 0..20 {
+            let mut rng = SplitMix64::new(seed ^ 0xD164);
+            let mut w = world(30, 3, SimFaults { loss_permille: 700, dup_permille: 0, delay_ms: (1, 900) }, seed);
+            for seq in 1..=40 {
+                let p = 1 + rng.below(30);
+                let zone = w.zone_of(p).unwrap();
+                w.cloud(p, &change(p, seq, zone, seq, (seq % 2 == 0).then_some(1)), seq * 20);
+                run(&mut w, seq * 20, seq * 20 + 10);
+            }
+            w.set_online(7, false);
+            let now = 1_000;
+            let all = w.snapshot();
+            let mut parts = vec![WorldSnapshot { targets: BTreeMap::new(), peers: BTreeMap::new() }; 3];
+            for (id, p) in all.peers.clone() {
+                parts[id as usize % 3].peers.insert(id, p);
+            }
+            for (id, (expires, to)) in all.targets.clone() {
+                for (p, version) in to {
+                    let first = rng.below(3) as usize;
+                    parts[first].targets.entry(id).or_insert_with(|| (expires, BTreeMap::new())).1.insert(p, version);
+                    // Told again from another world, of an older version.
+                    let again = rng.below(3) as usize;
+                    if again != first {
+                        parts[again].targets.entry(id).or_insert_with(|| (expires, BTreeMap::new())).1.insert(p, version.saturating_sub(1));
+                    }
+                }
+            }
+            let (got, sent) = w.delivery(now);
+            assert!(got > 0 && got < sent, "seed {seed}: {got} of {sent}");
+            assert_eq!(WorldSnapshot::delivery(&parts, now), (got, sent), "seed {seed}");
+            assert_eq!(WorldSnapshot::delivery(&parts, u64::MAX), (0, 0), "every incident has expired");
+            let (agree, pairs) = w.agreement();
+            assert!(agree > 0 && agree < pairs, "seed {seed}: {agree} of {pairs}");
+            assert_eq!(WorldSnapshot::agreement(&parts), (agree, pairs), "seed {seed}");
         }
     }
 

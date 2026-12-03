@@ -35,7 +35,7 @@ use rescuemesh::peer::host::PeerHost;
 use rescuemesh::peer::link::LinkTimers;
 use rescuemesh::peer::net::TcpConfig;
 use rescuemesh::peer::sim::{SimFaults, SimLinks};
-use rescuemesh::peer::workload::{PeerWorld, WorldConfig};
+use rescuemesh::peer::workload::{PeerWorld, WorldConfig, WorldSnapshot};
 use rescuemesh::peer::{LinkEvent, Outgoing, PeerLink};
 use rescuemesh::stats::{summarize, Summary};
 use rescuemesh::types::*;
@@ -63,6 +63,8 @@ pub struct PeerLoad {
     /// P2P frames lost on SimLinks, per mille.
     pub loss_permille: u32,
     pub transport: Transport,
+    /// Over TCP: how many worlds, each with its own thread and its own host (design log D164).
+    pub threads: usize,
 }
 
 /// Which P2P link the peers use.
@@ -106,6 +108,8 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
   --p2p sim|tcp        the P2P link: the fake network in this process (default), or the TCP link (D102)
   --p2p-listen ADDR    with tcp: where the peers' host listens, for claims and P2P (default 127.0.0.1:0)
   --p2p-advertise ADDR with tcp: the address other machines reach it at (default: the bound address)
+  --peer-threads K     with tcp: split the peers over K threads, each with its own host on the next port
+                       (default 1; one thread carries about 125,000 P2P envelopes a second, design log D164)
 "
     }
 
@@ -154,6 +158,14 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
                     eprintln!("--p2p is sim or tcp, not {other}");
                     std::process::exit(2);
                 }
+            },
+            threads: match args.num("peer-threads", 1usize) {
+                0 => 1,
+                k if k > 1 && args.string("p2p", "sim") != "tcp" => {
+                    eprintln!("--peer-threads needs --p2p tcp: the fake network is one thread's");
+                    std::process::exit(2);
+                }
+                k => k.min(peers),
             },
         })
     }
@@ -308,22 +320,33 @@ struct Finished {
     drops: BTreeMap<String, u64>,
     direct: Vec<u64>,
     held: Vec<u64>,
-    agree: (u64, u64),
-    delivery: (u64, u64),
+    snapshot: WorldSnapshot,
+    at_ms: u64,
     speculative: u64,
     conflicts: u64,
     held_left: u64,
     gossip: rescuemesh::peer::gossip::GossipStats,
 }
 
-/// A handle on the P2P world's thread.
+/// A handle on the P2P worlds' threads: a peer lives in the world of its number (`peer_id`).
 #[derive(Clone)]
-struct World(std::sync::mpsc::Sender<Cmd>);
+struct World(Vec<std::sync::mpsc::Sender<Cmd>>);
 
 impl World {
-    fn send(&self, c: Cmd) {
-        let _ = self.0.send(c);
+    /// To the world of peer `id`.
+    fn send(&self, id: u64, c: Cmd) {
+        let _ = self.0[world_of(id, self.0.len())].send(c);
     }
+    fn send_all(&self, c: impl Fn() -> Cmd) {
+        for tx in &self.0 {
+            let _ = tx.send(c());
+        }
+    }
+}
+
+/// The world of peer `id`, of `n`: the peer's number in this process, in turn.
+fn world_of(id: u64, n: usize) -> usize {
+    (id & 0x00FF_FFFF) as usize % n
 }
 
 /// What the workload needs of a P2P link beyond the contract: the peers' rows too, so that a peer's row
@@ -506,8 +529,8 @@ fn world_thread<L: Net>(mut w: PeerWorld<L>, rx: std::sync::mpsc::Receiver<Cmd>)
                         drops: w.link().drops(),
                         direct,
                         held,
-                        agree: w.agreement(),
-                        delivery: w.delivery(now),
+                        snapshot: w.snapshot(),
+                        at_ms: now,
                         speculative,
                         conflicts,
                         held_left: w.held_now() as u64,
@@ -529,7 +552,7 @@ fn world_thread<L: Net>(mut w: PeerWorld<L>, rx: std::sync::mpsc::Receiver<Cmd>)
 
 /// The peers, registered and subscribed, before the measured window starts.
 pub struct Prepared {
-    world: AnyWorld,
+    worlds: Vec<AnyWorld>,
     subs: Vec<(ZoneId, Subscription)>,
     zone_of: Vec<ZoneId>,
     watcher: Client,
@@ -538,7 +561,7 @@ pub struct Prepared {
 /// What runs during the measured window, and what `finish` collects.
 pub struct PeerRun {
     world: World,
-    thread: std::thread::JoinHandle<()>,
+    threads: Vec<std::thread::JoinHandle<()>>,
     tasks: Vec<tokio::task::JoinHandle<Vec<Rec>>>,
     helpers: Vec<tokio::task::JoinHandle<()>>,
     stop: Arc<AtomicBool>,
@@ -553,9 +576,10 @@ fn peer_id(run_nonce: u64, i: usize) -> u64 {
     run_nonce | 0x4000_0000 | i as u64
 }
 
-/// Add the peers to `world`, with their rows, whose address is their P2P endpoint.
-fn add_peers<L: Net>(world: &mut PeerWorld<L>, p: &PeerLoad, run_nonce: u64, rng: &mut SplitMix64) -> Vec<ZoneId> {
+/// Add the peers to their worlds, with their rows, whose address is their P2P endpoint.
+fn add_peers<L: Net>(worlds: &mut [PeerWorld<L>], p: &PeerLoad, run_nonce: u64, rng: &mut SplitMix64) -> Vec<ZoneId> {
     let mut zone_of = Vec::new();
+    let n = worlds.len();
     for i in 0..p.peers {
         let id = peer_id(run_nonce, i);
         let zone = rng.below(p.zones as u64) as ZoneId;
@@ -567,10 +591,19 @@ fn add_peers<L: Net>(world: &mut PeerWorld<L>, p: &PeerLoad, run_nonce: u64, rng
             row.caps = Caps::kind(kind);
             row.resources.push(ResourceItem { item: 0, kind, quantity: 1, available: true });
         }
+        let world = &mut worlds[world_of(id, n)];
         let (incarnation, addr) = world.link_mut().admit(row);
         world.add_peer(id, incarnation, zone, &addr);
     }
     zone_of
+}
+
+/// `addr` with its port `k` higher (port 0, any free one, stays).
+fn nth_port(addr: &str, k: usize) -> String {
+    match addr.rsplit_once(':').and_then(|(h, p)| Some((h, p.parse::<u16>().ok()?))) {
+        Some((host, port)) if port > 0 => format!("{host}:{}", port + k as u16),
+        _ => addr.to_string(),
+    }
 }
 
 /// Register the peers (their rows, each subscribed to its zone) and subscribe to every zone; returns
@@ -579,28 +612,32 @@ fn add_peers<L: Net>(world: &mut PeerWorld<L>, p: &PeerLoad, run_nonce: u64, rng
 pub async fn register(p: &PeerLoad, nodes: &[String], host: Arc<ClientHost>, heartbeat_ms: u64, run_nonce: u64, seed: u64) -> Prepared {
     let mut rng = SplitMix64::new(seed ^ 0x9EE3);
     let cfg = WorldConfig { fanout: p.fanout, hop_limit: p.hop_limit, ack_timeout_ms: p.ack_timeout_ms, mode: p.gossip, ..WorldConfig::default() };
-    let (world, zone_of) = match &p.transport {
+    let (worlds, zone_of) = match &p.transport {
         Transport::Sim => {
             let faults = SimFaults { loss_permille: p.loss_permille, ..SimFaults::default() };
             let mut links = SimLinks::with(seed ^ 0x9EE2, faults, LinkTimers::default());
             // A link on the wall clock polls once before its first send.
             links.poll(now_ms());
-            let mut world = PeerWorld::new(SimNet { links, rows: host }, cfg);
-            let zone_of = add_peers(&mut world, p, run_nonce, &mut rng);
-            (AnyWorld::Sim(world), zone_of)
+            let mut worlds = [PeerWorld::new(SimNet { links, rows: host }, cfg)];
+            let zone_of = add_peers(&mut worlds, p, run_nonce, &mut rng);
+            (worlds.into_iter().map(AnyWorld::Sim).collect::<Vec<_>>(), zone_of)
         }
         Transport::Tcp { listen, advertise } => {
             // Claims and peer envelopes reach the same advertised listener.
             let hc = HostConfig { heartbeat_ms, lease_ms: SharedConfig::default().lease_ms, retain_ms: 60_000, record_grants: false };
-            let servers = Client::connect(nodes, ClientConfig::default());
-            let mut peers = PeerHost::start(listen, advertise.as_deref(), servers, hc, TcpConfig::default()).await.unwrap_or_else(|e| {
-                eprintln!("cannot listen for peers on {listen}: {e}");
-                std::process::exit(1)
-            });
-            peers.poll(now_ms());
-            let mut world = PeerWorld::new(peers, cfg);
-            let zone_of = add_peers(&mut world, p, run_nonce, &mut rng);
-            (AnyWorld::Tcp(world), zone_of)
+            let mut worlds = Vec::new();
+            for k in 0..p.threads {
+                let (listen, advertise) = (nth_port(listen, k), advertise.as_deref().map(|a| nth_port(a, k)));
+                let servers = Client::connect(nodes, ClientConfig::default());
+                let mut peers = PeerHost::start(&listen, advertise.as_deref(), servers, hc.clone(), TcpConfig::default()).await.unwrap_or_else(|e| {
+                    eprintln!("cannot listen for peers on {listen}: {e}");
+                    std::process::exit(1)
+                });
+                peers.poll(now_ms());
+                worlds.push(PeerWorld::new(peers, cfg.clone()));
+            }
+            let zone_of = add_peers(&mut worlds, p, run_nonce, &mut rng);
+            (worlds.into_iter().map(AnyWorld::Tcp).collect(), zone_of)
         }
     };
     // One subscription per zone: its view is the zone's listeners.
@@ -620,21 +657,25 @@ pub async fn register(p: &PeerLoad, nodes: &[String], host: Arc<ClientHost>, hea
     if listed < p.peers {
         eprintln!("warning: the zone subscriptions list {listed} of {} peers", p.peers);
     }
-    Prepared { world, subs, zone_of, watcher }
+    Prepared { worlds, subs, zone_of, watcher }
 }
 
 /// Start the peers' loops and their helpers: the P2P clock, the listeners' refresh, and refusals.
 #[allow(clippy::too_many_arguments)]
 pub fn launch(prep: Prepared, p: &PeerLoad, clients: &[Client], run_nonce: u64, seed: u64, t0: Instant, warmup: Duration, stop: Arc<AtomicBool>) -> PeerRun {
-    let Prepared { world: w, subs, zone_of, watcher } = prep;
-    let (tx, rx) = std::sync::mpsc::channel();
-    let named = std::thread::Builder::new().name("p2p-world".into());
-    let thread = match w {
-        AnyWorld::Sim(w) => named.spawn(move || world_thread(w, rx)),
-        AnyWorld::Tcp(w) => named.spawn(move || world_thread(w, rx)),
+    let Prepared { worlds, subs, zone_of, watcher } = prep;
+    let (mut txs, mut threads) = (Vec::new(), Vec::new());
+    for w in worlds {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let named = std::thread::Builder::new().name("p2p-world".into());
+        let thread = match w {
+            AnyWorld::Sim(w) => named.spawn(move || world_thread(w, rx)),
+            AnyWorld::Tcp(w) => named.spawn(move || world_thread(w, rx)),
+        };
+        threads.push(thread.expect("start the P2P world's thread"));
+        txs.push(tx);
     }
-    .expect("start the P2P world's thread");
-    let world = World(tx);
+    let world = World(txs);
     let helpers_stop = Arc::new(AtomicBool::new(false));
     let mut helpers = Vec::new();
     // The listeners of each zone, from the subscriptions, every 250 ms (peers move). The events are
@@ -647,7 +688,8 @@ pub fn launch(prep: Prepared, p: &PeerLoad, clients: &[Client], run_nonce: u64, 
             while !halt.load(Ordering::Relaxed) {
                 for (z, s) in subs.iter_mut() {
                     while s.try_recv().is_some() {}
-                    world.send(Cmd::Listeners(*z, s.rows().into_iter().map(|r| (r.id, r.addr)).collect()));
+                    let who: Vec<(u64, String)> = s.rows().into_iter().map(|r| (r.id, r.addr)).collect();
+                    world.send_all(|| Cmd::Listeners(*z, who.clone()));
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
@@ -664,14 +706,14 @@ pub fn launch(prep: Prepared, p: &PeerLoad, clients: &[Client], run_nonce: u64, 
                 for c in &clients {
                     for (request, worker, attempt) in c.take_refusals() {
                         refused.fetch_add(1, Ordering::Relaxed);
-                        world.send(Cmd::Refuse(request.client, request, worker, attempt));
+                        world.send(request.client, Cmd::Refuse(request.client, request, worker, attempt));
                         let Some(spec) = specs.lock().unwrap().get(&request).cloned() else { continue };
                         let (c, world, retried) = (c.clone(), world.clone(), retried.clone());
                         tokio::spawn(async move {
                             if let Ok(r) = c.request(request, ClientOp::SubmitIncident(spec.clone())).await {
                                 if let OpResult::Plan { plan, worker, attempt } = r.result {
                                     retried.fetch_add(1, Ordering::Relaxed);
-                                    world.send(Cmd::Cloud(request.client, planned(request, spec, worker, attempt, plan)));
+                                    world.send(request.client, Cmd::Cloud(request.client, planned(request, spec, worker, attempt, plan)));
                                 }
                             }
                         });
@@ -688,7 +730,7 @@ pub fn launch(prep: Prepared, p: &PeerLoad, clients: &[Client], run_nonce: u64, 
         let (world, stop, specs, p) = (world.clone(), stop.clone(), specs.clone(), p.clone());
         tasks.push(tokio::spawn(async move { peer_loop(id, zone, client, world, specs, stop, p, seed, t0, warmup).await }));
     }
-    PeerRun { world, thread, tasks, helpers, stop, helpers_stop, refused, refused_retried, load: p.clone() }
+    PeerRun { world, threads, tasks, helpers, stop, helpers_stop, refused, refused_retried, load: p.clone() }
 }
 
 /// The incident with the plan the cloud answered, as the cloud reports it before the log has it
@@ -762,7 +804,7 @@ async fn peer_loop(
                     let (ok, attempt) = match retry {
                         Ok(r) => match r.result {
                             OpResult::Plan { plan, worker, attempt } => {
-                                world.send(Cmd::Cloud(id, planned(request, spec, worker, attempt, plan)));
+                                world.send(id, Cmd::Cloud(id, planned(request, spec, worker, attempt, plan)));
                                 (true, attempt)
                             }
                             _ => (false, 0),
@@ -776,7 +818,7 @@ async fn peer_loop(
                     let (ok, attempt) = match r {
                         Ok(r) => match r.result {
                             OpResult::Plan { plan, worker, attempt } => {
-                                world.send(Cmd::Cloud(id, planned(request, spec, worker, attempt, plan)));
+                                world.send(id, Cmd::Cloud(id, planned(request, spec, worker, attempt, plan)));
                                 (true, attempt)
                             }
                             _ => (false, 0),
@@ -788,13 +830,13 @@ async fn peer_loop(
             }
             "offer" => {
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                world.send(Cmd::Advertise(id, tx));
+                world.send(id, Cmd::Advertise(id, tx));
                 let sent = rx.await.unwrap_or(0);
                 out.push(Rec { t_ms: at, peer: id, op: "offer", ok: sent > 0, latency_ms: started.elapsed().as_secs_f64() * 1e3, attempt: 0 });
             }
             "claim" => {
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                world.send(Cmd::Offers(id, tx));
+                world.send(id, Cmd::Offers(id, tx));
                 let mut free = rx.await.unwrap_or_default();
                 let from_offer = !free.is_empty();
                 if !from_offer {
@@ -812,7 +854,7 @@ async fn peer_loop(
                     let mut c = DirectClaim::run(id, RequestId { client: id, seq }, 1, &[item], RoundConfig::default()).await;
                     let granted = c.round.state() == RoundState::Held;
                     if from_offer && !granted {
-                        world.send(Cmd::OfferRefused(id, wanted));
+                        world.send(id, Cmd::OfferRefused(id, wanted));
                     }
                     out.push(Rec {
                         t_ms: at,
@@ -834,21 +876,21 @@ async fn peer_loop(
                 let to = ((zone as u64 + 1 + rng.below(p.zones.max(2) as u64 - 1)) % p.zones.max(1) as u64) as ZoneId;
                 zone = to;
                 // The world's thread changes the row and the P2P layer together.
-                world.send(Cmd::Zone(id, to));
+                world.send(id, Cmd::Zone(id, to));
                 out.push(Rec { t_ms: at, peer: id, op: "move", ok: true, latency_ms: 0.0, attempt: 0 });
             }
             _ => {
                 // Offline and back: the row stops, the P2P link drops everything; on return the row comes
                 // back, the held updates are sent again, and the peer reads what changed meanwhile.
-                world.send(Cmd::Online(id, false));
+                world.send(id, Cmd::Online(id, false));
                 tokio::time::sleep(Duration::from_millis(p.offline_ms)).await;
-                world.send(Cmd::Online(id, true));
+                world.send(id, Cmd::Online(id, true));
                 let read = Instant::now();
                 match client.changes_since(changes_id, &changes_seq, upto, &[zone]).await {
                     Ok(a) => {
                         let n = a.changes.len();
                         for ch in a.changes {
-                            world.send(Cmd::Cloud(id, ch));
+                            world.send(id, Cmd::Cloud(id, ch));
                         }
                         upto = a.upto;
                         out.push(Rec { t_ms: at, peer: id, op: "offline", ok: true, latency_ms: read.elapsed().as_secs_f64() * 1e3, attempt: n as u32 });
@@ -878,12 +920,39 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
     for h in run.helpers {
         let _ = h.await;
     }
-    let (tx, rx) = std::sync::mpsc::channel();
-    run.world.send(Cmd::Finish(tx));
-    let Finished { stats: st, wire: (frames, bytes, lost), drops, direct, held, agree: (agree, pairs), delivery: (delivered_to, sent_to), speculative, conflicts, held_left, gossip } =
-        tokio::task::spawn_blocking(move || rx.recv().expect("the P2P world's results")).await.expect("join");
-    // The world's thread shuts the peers' host down (over TCP) before it ends.
-    let _ = tokio::task::spawn_blocking(move || run.thread.join()).await;
+    let mut waiting = Vec::new();
+    for tx in &run.world.0 {
+        let (done, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(Cmd::Finish(done));
+        waiting.push(rx);
+    }
+    let ends: Vec<Finished> = tokio::task::spawn_blocking(move || waiting.into_iter().map(|rx| rx.recv().expect("a P2P world's results")).collect()).await.expect("join");
+    // Each world's thread shuts its peers' host down (over TCP) before it ends.
+    let threads = run.threads;
+    let _ = tokio::task::spawn_blocking(move || threads.into_iter().for_each(|t| drop(t.join()))).await;
+    let mut st = rescuemesh::peer::workload::WorldStats::default();
+    let mut gossip = rescuemesh::peer::gossip::GossipStats::default();
+    let (mut frames, mut bytes, mut lost, mut speculative, mut conflicts, mut held_left) = (0, 0, 0, 0, 0, 0);
+    let (mut direct, mut held, mut drops, mut snapshots, mut now) = (Vec::new(), Vec::new(), BTreeMap::new(), Vec::new(), 0);
+    for e in ends {
+        st.add(&e.stats);
+        gossip.add(&e.gossip);
+        frames += e.wire.0;
+        bytes += e.wire.1;
+        lost += e.wire.2;
+        speculative += e.speculative;
+        conflicts += e.conflicts;
+        held_left += e.held_left;
+        direct.extend(e.direct);
+        held.extend(e.held);
+        for (why, n) in e.drops {
+            *drops.entry(why).or_default() += n;
+        }
+        snapshots.push(e.snapshot);
+        now = now.max(e.at_ms);
+    }
+    let (delivered_to, sent_to) = WorldSnapshot::delivery(&snapshots, now);
+    let (agree, pairs) = WorldSnapshot::agreement(&snapshots);
     let p2p: Vec<f64> = direct.into_iter().map(|x| x as f64).collect();
     let p2p_held: Vec<f64> = held.into_iter().map(|x| x as f64).collect();
     let lat = |op: &str| -> Vec<f64> { recs.iter().filter(|r| r.op == op && r.ok).map(|r| r.latency_ms).collect() };
@@ -1020,5 +1089,22 @@ pub fn print(s: &PeerSummary) {
             "presumed abort (D150): {} clients crashed before Take; their retries got a plan after p50 {:.0} / p99 {:.0} ms (highest attempt {}, {} failed); {} taken plans refused, {} asked again",
             s.crashes, s.crash_retry_ms.p50, s.crash_retry_ms.p99, s.crash_retry_attempt_max, s.crash_retries_failed, s.takes_refused, s.refused_retried
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_world_gets_its_share_of_the_peers_and_its_own_port() {
+        let mut n = [0; 4];
+        for i in 0..1_000 {
+            n[world_of(peer_id(0xABCD_0000_0000, i), 4)] += 1;
+        }
+        assert_eq!(n, [250; 4]);
+        assert_eq!(world_of(peer_id(7 << 32, 123), 1), 0);
+        assert_eq!((nth_port("0.0.0.0:7500", 0), nth_port("10.0.0.1:7500", 3)), ("0.0.0.0:7500".into(), "10.0.0.1:7503".into()));
+        assert_eq!(nth_port("127.0.0.1:0", 2), "127.0.0.1:0", "any free port stays any free port");
     }
 }

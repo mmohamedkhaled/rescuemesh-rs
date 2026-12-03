@@ -34,6 +34,9 @@ const CRITICAL_SEVERITY: u8 = 4;
 const FULL_HINT_MS: u64 = 50;
 const FULL_SAY_MS: u64 = 10;
 
+/// How often the time allowed for an attempt's work doubles, attempt by attempt (design log D165).
+const OVERDUE_DOUBLINGS: u32 = 3;
+
 /// A suspected peer heard from again within this long was suspected wrongly (counted, D88).
 const WRONG_SUSPICION_MS: u64 = 2_000;
 
@@ -913,8 +916,12 @@ impl Node {
     }
 
     /// Work that another server won and that is not confirmed after `work_timeout_ms` (on this server's
-    /// clock, from its decision) is bid again without that server. A round nobody could win (no bids at
-    /// all) is opened again after `assign_timeout_ms`.
+    /// clock, from its decision) is bid again without that server; twice that for the second attempt, and so
+    /// on up to eight times. Without the doubling a request whose client is gone and whose owners cannot be
+    /// reached is planned for ever: each attempt takes longer to be given up than the timeout, and the next
+    /// is opened before that (found in the demo on the lab PCs, design log D165). A crashed worker is not
+    /// waited for here: its silence is noticed first (D88). A round nobody could win (no bids at all) is
+    /// opened again after `assign_timeout_ms`.
     fn d_overdue(&mut self, now: u64) {
         let (timeout, nobody, me) = (self.sm.config.work_timeout_ms, self.cfg.assign_timeout_ms, self.id());
         let targets: Vec<(RequestId, u32, Option<NodeId>)> = self
@@ -929,7 +936,7 @@ impl Node {
                     return None;
                 }
                 match r.winner {
-                    Some(w) if w != me && age >= timeout => Some((*id, *a, Some(w))),
+                    Some(w) if w != me && age >= timeout << (a.saturating_sub(1)).min(OVERDUE_DOUBLINGS) => Some((*id, *a, Some(w))),
                     None if age >= nobody => Some((*id, *a, r.exclude)),
                     _ => None,
                 }
@@ -1812,6 +1819,28 @@ mod tests {
         assert_eq!(round(&node, 2).exclude, Some(2), "attempt 2 without node 2");
         assert!(node.suspected.is_empty(), "overdue, not suspected");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// D165: each attempt is given twice the time of the one before, so that a plan that will be given up
+    /// is given up before the next attempt starts.
+    #[tokio::test]
+    async fn a_later_attempt_is_given_more_time_before_it_is_overdue() {
+        for (attempt, factor) in [(1, 1), (2, 2), (3, 4), (4, 8), (5, 8), (9, 8)] {
+            let (mut node, _jobs, dir) = direct_node("overdue-later", 1);
+            let _rx = submit(&mut node, R);
+            // Attempt `attempt`, won by node 2, just decided.
+            node.d_open(R, attempt, None);
+            node.on_event(bid(2, attempt, 0, None));
+            node.d_try_decide(R, attempt, true);
+            assert_eq!(round(&node, attempt).winner, Some(2));
+            node.sm.config.work_timeout_ms = 1_000;
+            let decided = round(&node, attempt).decided_at.unwrap();
+            node.d_overdue(decided + 1_000 * factor - 1);
+            assert!(!node.dreqs[&R].attempts.contains_key(&(attempt + 1)), "attempt {attempt} has {factor} s");
+            node.d_overdue(decided + 1_000 * factor);
+            assert_eq!(round(&node, attempt + 1).exclude, Some(2), "attempt {attempt}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     // ----- D90: the log records -----
