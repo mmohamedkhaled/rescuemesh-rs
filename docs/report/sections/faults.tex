@@ -58,7 +58,7 @@ So a request may be \emph{executed} more than once but is \emph{accepted} once: 
 
 \begin{table}[H]
 \centering\small
-\caption{The agreed random silences, each request they interrupted followed by its ID (\protect\path{scripts/failover-ids.sh}): five lab PCs (three servers, one client PC), 32 users for 150\,s, final code (\protect\path{docs/p2-measurements/lab-final-992db72/failover-ids-de7d01c/}). Interrupted: the victim had won the request's newest attempt and its outcome was not known, so the others bid it again without the victim.}
+\caption{The agreed random silences, each request they interrupted followed by its ID (\protect\path{scripts/failover-ids.sh}): four lab PCs (three servers, one client PC), 32 users for 150\,s (1{,}266 requests a second, none failed), final code (\protect\path{docs/p2-measurements/lab-final-992db72/failover-ids-de7d01c/}). Interrupted: the victim had won the request's newest attempt and its outcome was not known, so the others bid it again without the victim.}
 \label{tab:failover-ids}
 \begin{tabular}{@{}rrrrrrr@{}}
 \toprule
