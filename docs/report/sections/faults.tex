@@ -15,12 +15,15 @@ One server silent for up to 20\,s (the project's model) & The servers agree on a
   ignores all traffic, and keeps its state. The other two go on; the clients notice nothing but latency. \\
 A server process killed and restarted & It replays its log from disk, or takes a snapshot, and catches up before it works again. \\
 Two servers silent & No majority: the log stops. Direct requests go on at the one server left, as long as owners answer; their outcomes are recorded when the majority returns. \\
-A lost disk & The server does not vote until it has caught up from both others and waited 2\,s. \\
+A lost disk & The server does not vote until it has caught up from both others and waited 2\,s, also if it restarts meanwhile. \\
 Messages lost, duplicated, delayed, reordered & Every protocol retries with the same identifier, and every receiver recognises copies. \\
+Servers farther apart than the timers & The bid window and the log's phases adapt to the round trip (\cref{sec:netem}). \\
+More load than capacity & What no server has room for is refused at once, critical incidents last (\cref{tab:overload}). \\
+Frames that no server sends & Ignored: unknown senders, bids in another's name, malformed or extreme fields \dl{D166}. \\
 A client that crashes & Before \msg{Take}: its plan is given up after 2\,s (\cref{sec:inflight}). An owner: its leases end on their own. A peer: \cref{sec:offline}. \\
 A peer offline, or cut off from the servers & \cref{sec:offline,sec:claims}. \\
 \midrule
-\emph{Not covered} & Byzantine servers or clients; clocks that run at different \emph{speeds} (different times are fine); changes of the set of servers while running;
+\emph{Not covered} & Byzantine servers (nothing is authenticated: a connection that says it is one of the three is believed) and clients; clocks that run at different \emph{speeds} (different times are fine); changes of the set of servers while running;
   losing the disk of an owner that does not save its leases. \\
 \bottomrule
 \end{tabularx}
@@ -41,7 +44,7 @@ When a server falls silent, its requests fall into four groups:
 \begin{enumerate}
   \item \textbf{Not yet decided:} the remaining servers hold the incident too (the client multicast it) and decide the round without the silent server's bid.
   \item \textbf{Won by the silent server:} after 400\,ms the others bid again, as the next attempt, leaving it out. Work that stays unconfirmed for
-        5\,s although its worker looks alive is bid again in the same way.
+        5\,s (10, 20, 40\,s for later attempts) although its worker looks alive is bid again in the same way.
   \item \textbf{Planned, and the plan reached the client:} the client's \msg{Take} goes to all three; the two that live
         acknowledge, and the silent one gets it when it returns.
   \item \textbf{Finished by the old worker after a new attempt started:} its plan is a second plan. The client takes the first

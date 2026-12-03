@@ -33,6 +33,11 @@ when it sent the claim, which is earlier; so the claimer always stops first. Onl
 \paragraph{Why one number per item is enough.} Each change to an item is ordered by its owner, so a counter (the owner's row key) says whether
 anything happened since a peer last looked. Vector clocks would also order changes that the owner never saw, which nobody needs.
 
+\paragraph{Why the log needs no coordinator to be safe.} Every slot is decided by single-decree Paxos, and any server may propose for it. Five rules carry the safety, and each has a test that fails
+when it is broken: an acceptor answers only when its promise or value is on its disk; it accepts nothing below its promise; a proposer adopts the accepted value with the highest
+ballot among a majority's promises; a ballot carries one value, for which the rounds a server may use are reserved on its disk ahead of time, so a power loss cannot make it use one twice \dl{D171};
+and a server that lost its disk does not vote before it has caught up from both others and waited. Timeouts and retries decide only how soon a slot is chosen, never which value.
+
 \subsection{What a client may rely on}
 
 \begin{itemize}
