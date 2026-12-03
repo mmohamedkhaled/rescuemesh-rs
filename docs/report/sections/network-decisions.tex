@@ -1,0 +1,27 @@
+\subsection{From measurements to decisions}
+\label{sec:res-decisions}
+
+\Cref{tab:res-decisions} connects the measurements to the decisions they made or confirmed. Decisions that a measurement \emph{reversed} are in \cref{tab:changes}.
+
+\begin{longtable}{@{}L{3.3cm}L{3.1cm}L{8.6cm}@{}}
+\caption{What was decided, against what, and by which measurement.}\label{tab:res-decisions}\\
+\toprule
+Decision & Alternative & Measurement \\
+\midrule\endfirsthead
+\toprule Decision & Alternative & Measurement \\ \midrule\endhead
+\bottomrule\endfoot
+Elect the worker by measured load & random; static ID & One server 60\,ms slower: 3{,}859 against 2{,}251 and 765 requests/s (\cref{tab:res-imbalance}). Equal servers: no difference, so the gain is in the unequal case, at 354 bytes a request \\
+Service time weighs most in the bid & queue weighs most & 30 runs: $759\pm14$ against $672\pm9$ requests/s \dl{D63} \\
+Bid window 20\,ms & 5, 50, 100\,ms & p99 with a silent server 43 / \textbf{54} / 80 / 130\,ms. 5\,ms would do on this LAN; 20\,ms leaves room for a slower one (measured on the Raft build) \dl{D43} \\
+Suspicion after 0.4\,s & 0.15, 1, 2\,s & No difference in throughput, mean or p99, and no false suspicion in 32 runs, so it was kept (Raft build, 8\,s silences) \dl{D43} \\
+The log records in the background & a log round in the request path & 384 users: 1{,}464 against 1{,}061 requests/s (\cref{tab:res-engines}); one user 62 $\to$ 8\,ms \dl{D84--D94} \\
+Paxos per slot, no coordinator & Raft & Required by the instructor; in the request path it costs two thirds of the throughput of one laptop (\cref{tab:survey-raft}), which the previous row gets back \\
+Owners grant leases & the log validates each plan & 52--226 plans per run refused after they were made, against an owner's answer in about 1\,ms \dl{D78, D82} \\
+A returning server announces itself when it can bid & when it has caught up with the log & Mean latency of the 2\,s after a return: $24.3\to4.8$\,ms on the six PCs (\cref{tab:lab-failover}) \\
+Heartbeat 2\,s, expiry 6\,s & 0.5\,s / 1.5\,s & At 15\% loss 748 against 5{,}540 false expiries a server; 5{,}000 clients cost 0.25\,MB/s and 1.2\% of a core a server (\cref{sec:res-discovery}) \\
+Every server keeps a full copy, updated by the client's multicast & the log & Updates on all three in 0.38\,ms without loss; queries in 0.06--0.7\,ms from one copy \dl{D77} \\
+Split list with acknowledgements and one repair & random push & 2.00 messages per listener and all reached, against 2.23, 470{,}819 duplicates, 10\% missed (\cref{tab:res-dissem}, T3) \\
+Peers connect directly & relay through the servers & 35\% shorter round trip, and 0.32\% instead of all of the bytes at the servers (\cref{tab:res-link}) \\
+Retention limits of the pending store (\cref{tab:offline-limits}) & keep everything & The time to reconcile stays at 34--63\,ms for 1 to 40\,s offline, and no expected update was missed (\cref{tab:res-offline}) \\
+An acted-on conflict is shown, not merged & the later claim wins silently & 74{,}586{,}000 checks of the claim invariant found no silent double holder; shown on all three servers in a median of 24\,ms (\cref{sec:res-conflicts}) \\
+\end{longtable}
