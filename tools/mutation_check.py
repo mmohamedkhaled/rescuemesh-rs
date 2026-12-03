@@ -503,7 +503,7 @@ P2_HARDENING = [
     ("src/paxos/mod.rs", "                    node.voting = Voting::Yes;\n", "", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
     ("src/client.rs", "Duration::from_millis(timeout.min(left()))", "Duration::from_millis(timeout)", "a_request_is_not_waited_for_beyond_its_deadline", ["--lib"]),
     ("src/net.rs", "PeerMsg::Paxos(_) | PeerMsg::Dir(_) => Lane::Bulk,", "PeerMsg::Paxos(_) | PeerMsg::Dir(_) => Lane::Request,", "what_a_request_waits_for_overtakes_the_log", ["--lib"]),
-    ("src/net.rs", "    let _ = s.set_tcp_user_timeout(Some(Duration::from_millis(DEAD_LINK_MS)));\n", "", "a_connection_to_a_server_gives_up_when_dead", ["--lib"]),
+    ("src/net.rs", "s.set_tcp_user_timeout(Some(Duration::from_millis(DEAD_LINK_MS)))", "s.set_tcp_user_timeout(None)", "a_connection_to_a_server_gives_up_when_dead", ["--lib"]),
     ("src/node/direct.rs", "            if c.recorded && !self.sm.requests.contains_key(request) {\n                continue;\n            }\n", "", "an_outcome_the_log_recorded_and_forgot_is_not_listed", ["--lib"]),
     ("src/node.rs", "                        Some(c) => c.recorded = true,", "                        Some(_) => {}", "an_outcome_the_log_recorded_and_forgot_is_not_listed", ["--lib"]),
 ]
