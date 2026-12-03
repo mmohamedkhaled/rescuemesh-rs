@@ -265,11 +265,28 @@ impl Chaos {
     }
 }
 
-/// Outgoing links to the other cloud peers.
+/// Outgoing links to the other cloud peers: to each one a connection for the log and the directory's copies,
+/// and one for everything a request waits for. A lost packet of a large log message holds up only what comes
+/// after it on its own connection (design log D172).
 pub struct PeerNet {
-    links: HashMap<NodeId, mpsc::Sender<PeerMsg>>,
+    links: HashMap<(NodeId, Lane), mpsc::Sender<PeerMsg>>,
     silent: Arc<AtomicBool>,
     chaos: Arc<Chaos>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Lane {
+    /// Bids, refusals, pings.
+    Request,
+    /// The log, with its catch-up and snapshots, and directory copies.
+    Bulk,
+}
+
+fn lane(msg: &PeerMsg) -> Lane {
+    match msg {
+        PeerMsg::Paxos(_) | PeerMsg::Dir(_) => Lane::Bulk,
+        PeerMsg::Bid(_) | PeerMsg::NoBid { .. } | PeerMsg::AlreadyTaken { .. } | PeerMsg::Ping { .. } | PeerMsg::Pong { .. } => Lane::Request,
+    }
 }
 
 impl PeerNet {
@@ -277,9 +294,11 @@ impl PeerNet {
         let mut links = HashMap::new();
         let mut tasks = Vec::new();
         for (peer, addr) in peers {
-            let (tx, rx) = mpsc::channel(PEER_QUEUE);
-            links.insert(*peer, tx);
-            tasks.push(tokio::spawn(peer_writer(id, addr.clone(), rx, stats.clone())));
+            for lane in [Lane::Request, Lane::Bulk] {
+                let (tx, rx) = mpsc::channel(PEER_QUEUE);
+                links.insert((*peer, lane), tx);
+                tasks.push(tokio::spawn(peer_writer(id, addr.clone(), rx, stats.clone())));
+            }
         }
         (PeerNet { links, silent, chaos }, tasks)
     }
@@ -289,7 +308,7 @@ impl PeerNet {
         if self.silent.load(Ordering::Relaxed) {
             return;
         }
-        let Some(link) = self.links.get(&to) else { return };
+        let Some(link) = self.links.get(&(to, lane(&msg))) else { return };
         match self.chaos.fate(crate::util::now_ms()) {
             Fate::Drop => return,
             Fate::SendTwice => {
@@ -634,8 +653,9 @@ mod tests {
         let stats = Arc::new(NetStats::default());
         let (net, _tasks) = PeerNet::start(1, &[(2, addr)], Arc::new(AtomicBool::new(false)), stats.clone(), Arc::new(Chaos::default()));
         net.send(2, PeerMsg::Ping { seq: 1, sent_us: 0 });
-        let (mut peer, _) = listener.accept().await.unwrap();
-        let k = read_frame(&mut peer).await.unwrap().len() as u64;
+        let (mut a, _) = listener.accept().await.unwrap();
+        let (mut b, _) = listener.accept().await.unwrap();
+        let k = tokio::select! { f = read_frame(&mut a) => f, f = read_frame(&mut b) => f }.unwrap().len() as u64;
         assert_eq!(counted(&stats, |st| st.wire_out.0 > 0).await.wire_out, (1, k + 4));
     }
 }
