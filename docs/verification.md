@@ -79,6 +79,9 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | The per-request turn for reads and offers is a permutation that changes with the request | `node::tests::rank_is_a_permutation_that_changes_with_the_request` |
 | A peer returning from a silence does not suspect the peers it could not hear | `node::tests::a_returning_peer_does_not_suspect_peers_it_could_not_hear` |
 | Overdue work under a baseline is reassigned by whichever peer sees it, to the computed winner | `node::tests::overdue_work_under_a_baseline_is_reassigned_to_the_computed_winner`; end to end: `overdue_work_is_reassigned_under_a_baseline_policy` |
+| A ballot carries one value, also when its proposer loses power and forgets it; a lost disk is remembered across a restart (D171) | `a_ballot_is_not_used_again_after_a_power_loss`, `a_proposer_with_a_slow_disk_that_loses_power_chooses_one_value` (300 seeds; `RM_POWER_SEEDS`), `a_snapshot_keeps_the_reserved_rounds`, `a_lost_disk_is_remembered_over_a_restart` |
+| The log goes on when a round trip is longer than the phase timeout, and when a silent majority returns; a repeated `Accept` costs no write (D168) | `the_log_goes_on_when_a_round_trip_takes_longer_than_the_timeout`, `a_proposal_is_sent_again_when_a_silent_majority_is_back`, `a_copy_of_an_accept_is_not_written_again`; measured: `scripts/netem-lab.sh delay:20 delay:50 delay:120` |
+| A proposer that keeps losing gets its turn (D170) | `a_proposer_that_keeps_losing_goes_first_next_time`; measured: `contention_measured` (ignored), the cloud-mode A/B on the lab PCs |
 | Each critical rule of the core is shown to be caught when broken | `tools/mutation_check.py` (the `src/paxos` and node entries) |
 
 ### Coordinator election and replication (Raft, kept for comparison at tag `raft-final`)
@@ -224,6 +227,19 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | The API does what the other Phase 2 roles need | `tests/directory_roles.rs`, one test per role (1, 2, 3, 4, 6) |
 | A version 1 resource-owner checkpoint is still read | `durable::tests::a_version_1_checkpoint_is_still_read`; across builds, by hand on 2026-11-20 (D145) |
 | Each rule is shown to be caught when broken | `tools/mutation_check.py --group p2-directory` |
+
+### Overload, hostile input and bad networks (D162-D169)
+
+| Claim | Check |
+|---|---|
+| A server with no room says so and is not waited for; a request that nobody has room for is refused, a critical one last; a request with a plan under way never is | `src/node/direct.rs` tests of D162 (`a_server_that_bids_nothing_says_so_and_is_not_waited_for` and those after it), `tests/direct.rs` (a burst); measured: `scripts/overload-lab.sh` |
+| A client is told `Busy` only when every server it reaches has said so; it asks again, or tells the application | `src/client.rs` tests of `OnBusy` |
+| Outcomes that waited longer than the retries are recorded when a majority returns (D163) | `tests/direct.rs::outcomes_that_waited_longer_than_the_retries_are_recorded_when_a_majority_returns` |
+| Frames no server sends (extreme, flipped, cut, forged) stop nobody and are not believed (D166) | `tests/hostile.rs` (servers in both modes, resource owners, peers; `RM_HOSTILE_SEEDS`), `a_server_outside_the_cluster_is_neither_heard_nor_believed`. A connection that claims to be one of the three servers is believed: nothing is authenticated |
+| With real loss, delay, cuts, splits, kills: no failed request, no two plans taken, replicas and directories the same afterwards | `scripts/netem-lab.sh` (D167), each run checked by `tools/p2_check.py` and `rm-ctl check` |
+| The bid window is at least a round trip, and a lost packet does not make it longer (D169) | `the_bid_window_is_as_long_as_the_network_needs` |
+| Delivery and agreement over several peer threads are those of one world (D164) | `peer::workload::tests` (one world cut into three) |
+| Each of these rules is caught when broken | `tools/mutation_check.py --group p2-hardening` (46) |
 
 ### Transport, client, tools
 

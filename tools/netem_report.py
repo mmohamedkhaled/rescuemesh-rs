@@ -46,6 +46,18 @@ def main(d):
             f"| {p.get('p2p_ms', {}).get('p50', 0):.0f} / {p.get('p2p_ms', {}).get('p99', 0):.0f} | {s.get('wrong_suspicions')} | {s.get('presumed_aborts')} "
             f"| {p.get('view_conflicts')} | {s.get('accept_conflicts')} | {'same' if s.get('consistent') else 'DIFFERENT'} |"
         )
+    runs = [(os.path.basename(os.path.dirname(p)), json.load(open(p)).get("peers") or {}) for p in sorted(glob.glob(os.path.join(d, "*", "summary.json")), key=order)]
+    if any(n[-3:-1] == "-u" for n, _ in runs):
+        print("\nPeers on several machines (each line is one machine's own peers; from summary.json, checked by p2_check):\n")
+        print("| run | listeners | envelopes per listener | copies | repairs | not acknowledged | gave up | held, then delivered | P2P p50 / p95 / p99 ms | frames dropped |")
+        print("|---|---|---|---|---|---|---|---|---|---|")
+        for n, p in runs:
+            g = p.get("gossip_listeners") or 0
+            print(
+                f"| {n} | {g} | {p.get('gossip_envelopes', 0) / g if g else float('nan'):.3f} | {p.get('gossip_duplicates')} | {p.get('gossip_repairs')} "
+                f"| {p.get('gossip_unreached')} | {p.get('gave_up')} | {p.get('held_received')} of {p.get('held')} "
+                f"| {p['p2p_ms']['p50']:.0f} / {p['p2p_ms']['p95']:.0f} / {p['p2p_ms']['p99']:.0f} | {p.get('p2p_drops')} |"
+            )
 
 
 if __name__ == "__main__":

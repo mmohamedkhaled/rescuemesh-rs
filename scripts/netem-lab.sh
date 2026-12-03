@@ -23,13 +23,16 @@
 # Every run: USERS users and PEERS peers for DURATION s on a fresh cluster, then the link is healed, and the
 # run is checked: tools/p2_check.py (raw rows, agreement), rm-ctl check and rm-ctl dir check (replicas).
 #
-# Environment: OUT (results/netem/<date-time>), RUNS (1), DURATION (30), USERS (16), THINK (50 ms), PEERS (300),
+# With CLIENTS=3 the peers are spread over three client machines, so what they say to each other crosses the bad links
+# too (with one machine it does not).
+#
+# Environment: OUT (results/netem/<date-time>), RUNS (1), DURATION (30), USERS (16), THINK (50 ms), PEERS (300), CLIENTS (1),
 # NODE_FLAGS, LOAD_FLAGS, RM_BIN (target/release), IMAGE (alpine).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 BIN=$(realpath "${RM_BIN:-target/release}")
 OUT=${OUT:-results/netem/$(date +%Y%m%d-%H%M%S)}
-RUNS=${RUNS:-1} DURATION=${DURATION:-30} USERS=${USERS:-16} THINK=${THINK:-50} PEERS=${PEERS:-300} IMAGE=${IMAGE:-alpine}
+RUNS=${RUNS:-1} DURATION=${DURATION:-30} USERS=${USERS:-16} THINK=${THINK:-50} PEERS=${PEERS:-300} CLIENTS=${CLIENTS:-1} IMAGE=${IMAGE:-alpine}
 ALL=(base loss:1 loss:3 loss:5 loss:10 delay:5 delay:20 delay:50 lossdelay:2:10 badserver:20 cutserver cutclient split12 flap)
 ALL+=(killserver chaos)
 sc=("$@"); [[ ${#sc[@]} == 0 ]] && sc=("${ALL[@]}")
@@ -37,7 +40,8 @@ NET=rmnet-$$ PLAIN="delay 0.2ms limit 100000"
 FAILED=0
 mkdir -p "$OUT"; OUT=$(realpath "$OUT")
 log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/log.txt"; }
-M=(c1 c2 c3 u1)
+M=(c1 c2 c3)
+for k in $(seq 1 "$CLIENTS"); do M+=("u$k"); done
 cleanup() { for m in "${M[@]}"; do docker rm -f "$NET-$m"; done >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; }
 trap cleanup EXIT
 docker network create "$NET" >/dev/null || { echo "cannot use Docker"; exit 1; }
@@ -116,13 +120,22 @@ for r in $(seq 1 "$RUNS"); do
       badserver|cutserver|cutclient|split12|flap|killserver|chaos) fault "$name" "${a:-}" & fpid=$! ;;
       *) log "no scenario $s"; FAILED=1; continue ;;
     esac
-    as u1 /rm/rm-load --nodes "$NODES" run --resource-clients 1000 --claims-listen 0.0.0.0:7400 --claims-advertise "${IP[u1]}:7400" \
-      --users "$USERS" --think-ms "$THINK" --peers "$PEERS" --peer-think-ms 2000 --crash-before-take 0.02 --p2p tcp --p2p-listen 0.0.0.0:7500 --p2p-advertise "${IP[u1]}:7500" \
-      --duration "$DURATION" --warmup 3 --seed "$((300 + r))" --run "$r" --label "$l" --out "/out/$l" ${LOAD_FLAGS:-} >>"$OUT/load.txt" 2>&1 || { log "  rm-load failed (kept)"; FAILED=1; }
+    load() { # load K USERS LABEL: client machine K
+      as "u$1" /rm/rm-load --nodes "$NODES" run --resource-clients $((1000 / CLIENTS)) --claims-listen 0.0.0.0:7400 --claims-advertise "${IP[u$1]}:7400" \
+        --users "$2" --think-ms "$THINK" --peers $((PEERS / CLIENTS)) --peer-think-ms 2000 --crash-before-take 0.02 --p2p tcp --p2p-listen 0.0.0.0:7500 --p2p-advertise "${IP[u$1]}:7500" \
+        --duration "$DURATION" --warmup 3 --seed "$((300 + r + 1000 * ($1 - 1)))" --run "$r" --label "$3" --out "/out/$3" ${LOAD_FLAGS:-} >>"$OUT/load-u$1.txt" 2>&1
+    }
+    lpids=()
+    for k in $(seq 2 "$CLIENTS"); do load "$k" 0 "$l-u$k" & lpids+=($!); done
+    load 1 "$USERS" "$l" || { log "  rm-load failed (kept)"; FAILED=1; }
+    for p in "${lpids[@]}"; do wait "$p" || { log "  rm-load failed on another client machine (kept)"; FAILED=1; }; done
     [[ -n ${fpid:-} ]] && { wait "$fpid" 2>/dev/null; unset fpid; }
     heal; sleep 3
-    python3 tools/p2_check.py "$OUT/$l" 2>&1 | sed "s#$OUT/##" | tee -a "$OUT/check.txt" | sed 's/^/  /'
-    [[ ${PIPESTATUS[0]} == 0 ]] || { log "  p2_check: see check.txt"; FAILED=1; }
+    for d in "$OUT/$l" "$OUT/$l"-u?; do
+      [[ -d $d ]] || continue
+      python3 tools/p2_check.py "$d" 2>&1 | sed "s#$OUT/##" | tee -a "$OUT/check.txt" | sed 's/^/  /'
+      [[ ${PIPESTATUS[0]} == 0 ]] || { log "  p2_check: see check.txt"; FAILED=1; }
+    done
     { echo "== $l"; ctl check; ctl dir check; } >>"$OUT/replicas.txt" 2>&1 || { log "  REPLICAS: $(tail -2 "$OUT/replicas.txt" | tr '\n' ' ')"; FAILED=1; }
   done
 done

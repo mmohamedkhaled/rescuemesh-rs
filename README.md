@@ -551,11 +551,11 @@ cargo test --release --test cluster  # three real nodes over loopback TCP
 cargo test --release --test directory  # the directory and claims on three real nodes
 cargo test --release --test direct     # directory mode without the log in the request path, on three real nodes
 cargo test --release --test directory_roles  # student 5's API used as the other Phase 2 roles will use it
-python tools/mutation_check.py       # remove each fix in turn; its test must fail (388 mutations, several hours)
+python tools/mutation_check.py       # remove each fix in turn; its test must fail (396 mutations, several hours)
 python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2 work (39 mutations)
 cargo test --release --test p2_link_cross   # the Phase 2 workload over SimLinks and over the TCP link (role 6's cross-test of role 1)
 cargo test --release --test hostile         # frames no server sends: forged, mangled, random, at the servers, owners and peers
-python tools/mutation_check.py --group p2-hardening # the overload, hostile-frame, Paxos-resend and bid-window rules (38 mutations)
+python tools/mutation_check.py --group p2-hardening # the overload, hostile-frame, Paxos-resend and bid-window rules (46 mutations)
 cargo test --release --test p2_integration  # Phase 2 parts together: an offline client's reconnection fills its incident view
 python tools/mutation_check.py --group p2-integration # only student 6's Phase 2 work (53 mutations)
 ```

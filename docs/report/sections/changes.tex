@@ -29,6 +29,11 @@ A claim sent without an answer may be acted on later & Never \dl{D136} & The ran
 A loser that restarts waits for its lease & It withdraws from its logged claim \dl{D139} & A cross-test: the item stayed \code{Reconciling} for 300\,s \\
 A resource offer is a directory row only & Also sent straight between peers \dl{D160} & The project text asks that peers exchange offers directly; on reading it again at the end, ours needed the cloud \\
 A server is ready when it has caught up with the log & \ldots{} and its directory copy has settled \dl{D160} & The lab timeline: for 2\,s after each return every request waited the whole bid window \\
+A server whose queue is full does not bid \dl{D161} & It says so, and a request nobody has room for is refused \dl{D162} & Offered load above capacity: before, 85\% of the requests timed out at 5{,}000 a second and the service did not recover (\cref{tab:overload}) \\
+A Paxos phase that times out starts again with a higher ballot & The same message again, under the same ballot; only a rejection raises it \dl{D168} & Emulated links: at 50\,ms each way the log chose 12 slots in 33\,s. A higher ballot makes the answers to the first one worthless \\
+The bid window is 20\,ms & At least a round trip \dl{D169} & Emulated links: at 20\,ms each way every server believed that it had won, and all three planned \\
+Equal rounds are decided by the node ID, and the losers retry at once & Losers wait a moment and start higher \dl{D170} & Simulator: one server's commands waited 15\,s. Lab, cloud mode: \cref{tab:contention} \\
+A proposer may forget the ballot it lost with its power & Rounds are reserved on the disk \dl{D171} & Reading the proposer again; a simulated power loss chose one slot twice. The running server was protected by its readiness rule only \\
 \end{longtable}
 
 \paragraph{Planned, and not done.} The survey planned to include the delay to the originating client in the bid: all clients share one LAN with all servers, the term would weigh 5\%, and it needs its own protocol \dl{D62}. Bully and the ring run in simulation only \dl{D56}. Both were judged not worth their cost.
