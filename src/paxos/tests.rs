@@ -259,7 +259,11 @@ struct Sim {
     blocked: HashSet<(NodeId, NodeId)>,
     drop_rate: f64,
     dup_rate: f64,
+    /// Every message takes `min_delay` ms, and up to `max_delay` more.
+    min_delay: u64,
     max_delay: u64,
+    /// Share of the messages that take `stall` ms more: what TCP makes of a lost packet.
+    stalls: (f64, u64),
     keep_tail: u64,
     async_disk: bool,
     /// Pending disk sync completions: `(deliver_at, node, ticket)`.
@@ -299,7 +303,9 @@ impl Sim {
             blocked: HashSet::new(),
             drop_rate: 0.0,
             dup_rate: 0.0,
+            min_delay: 0,
             max_delay: 3,
+            stalls: (0.0, 0),
             keep_tail: 5,
             async_disk,
             syncs: Vec::new(),
@@ -419,7 +425,8 @@ impl Sim {
             }
             let copies = if self.rng.next_f64() < self.dup_rate { 2 } else { 1 };
             for _ in 0..copies {
-                let at = self.now + 1 + self.rng.below(self.max_delay);
+                let stall = if self.stalls.0 > 0.0 && self.rng.next_f64() < self.stalls.0 { self.stalls.1 } else { 0 };
+                let at = self.now + 1 + self.min_delay + self.rng.below(self.max_delay) + stall;
                 self.wire.push((at, id, to, msg.clone()));
             }
         }
@@ -936,6 +943,48 @@ fn churn(async_disk: bool, seeds: std::ops::Range<u64>) {
     // A command can end up in the log twice (a proposer that lost track of its slot); the state
     // machine makes that harmless. It must stay rare.
     assert!(duplicates * 100 <= applied, "{duplicates} duplicates among {applied} applied values");
+}
+
+/// Every answer comes later than `phase_timeout_ms` (a long link, or a short one whose packets get lost):
+/// a proposal that raised its ballot at each timeout would never see an answer to the one it has.
+#[test]
+fn the_log_goes_on_when_a_round_trip_takes_longer_than_the_timeout() {
+    for (min_delay, stalls, within) in [(150, (0.0, 0), 20_000), (300, (0.0, 0), 40_000), (1, (0.4, 350), 20_000), (20, (0.5, 900), 60_000)] {
+        let mut sim = Sim::new(400 + min_delay);
+        sim.run(100);
+        sim.min_delay = min_delay;
+        sim.stalls = stalls;
+        let mut sent = Vec::new();
+        // All three propose all the time, so they collide as well.
+        for _ in 0..20 {
+            for id in 1..=3 {
+                sent.push(sim.propose(id));
+            }
+            sim.run(100);
+        }
+        sim.run(within);
+        for id in 1..=3 {
+            assert_eq!(sorted(sim.values(id)), sorted(sent.clone()), "delay {min_delay}, stalls {stalls:?}: node {id} after {within} ms");
+        }
+    }
+}
+
+/// A proposal that waited long without a majority is sent again as soon as a peer is heard, not only when
+/// its time is up.
+#[test]
+fn a_proposal_is_sent_again_when_a_silent_majority_is_back() {
+    for seed in 0..20 {
+        let mut sim = Sim::new(500 + seed);
+        sim.run(100);
+        sim.silent.extend([2, 3]);
+        let x = sim.propose(1);
+        sim.run(10_000 + seed * 130);
+        sim.silent.clear();
+        sim.run(200);
+        for id in 1..=3 {
+            assert_eq!(sim.values(id), vec![x], "seed {seed}: node {id}");
+        }
+    }
 }
 
 #[test]

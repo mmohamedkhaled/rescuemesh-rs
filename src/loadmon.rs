@@ -12,6 +12,8 @@ use std::time::Instant;
 use crate::select::COST_ONE;
 use crate::types::*;
 
+/// Round trips remembered for each peer.
+const RTT_RECENT: usize = 16;
 const EWMA: f64 = 0.2;
 
 /// How long a node with no work keeps the service time of its last job before it starts to fade.
@@ -44,6 +46,8 @@ pub struct LoadMon {
     service_at_ms: u64,
     fsync_us: f64,
     rtt_us: HashMap<NodeId, f64>,
+    /// The last round trips to each peer, the newest last (`rtt_floor_us`).
+    rtt_recent: HashMap<NodeId, std::collections::VecDeque<u64>>,
     reliability: HashMap<NodeId, f64>,
     /// Incremented on every CPU sample; identifies the sample a bid was built from.
     pub sample_version: u64,
@@ -61,6 +65,7 @@ impl LoadMon {
             service_at_ms: 0,
             fsync_us: 0.0,
             rtt_us: HashMap::new(),
+            rtt_recent: HashMap::new(),
             reliability: HashMap::new(),
             sample_version: 0,
         }
@@ -129,6 +134,17 @@ impl LoadMon {
     pub fn record_rtt(&mut self, peer: NodeId, us: u64) {
         let e = self.rtt_us.entry(peer).or_insert(0.0);
         *e = ewma(*e, us as f64);
+        let r = self.rtt_recent.entry(peer).or_default();
+        r.push_back(us);
+        if r.len() > RTT_RECENT {
+            r.pop_front();
+        }
+    }
+
+    /// The shortest of the last round trips to `peer`: the distance itself, without what a queue or a lost
+    /// packet added to some of them. 0 until the first is known.
+    pub fn rtt_floor_us(&self, peer: NodeId) -> u64 {
+        self.rtt_recent.get(&peer).and_then(|r| r.iter().min().copied()).unwrap_or(0)
     }
 
     /// Record whether the last ping to `peer` was answered.

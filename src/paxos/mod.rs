@@ -23,6 +23,12 @@ const CATCHUP_URGENT: u64 = 64;
 /// Catch-up batches a peer may be sent beyond what it has acknowledged (D31).
 const MAX_INFLIGHT_BATCHES: usize = 2;
 const SNAPSHOT_RESEND_MS: u64 = 2_000;
+/// How often the time a phase is given doubles, at most (200 ms to 1.6 s), and the wait after a rejection
+/// (design log D168).
+const PHASE_DOUBLINGS: u32 = 3;
+const BACKOFF_DOUBLINGS: u32 = 5;
+/// A peer heard after this long is sent what it has not answered at once.
+const PEER_BACK_MS: u64 = 500;
 
 /// What this node is sending to one peer that is catching up.
 #[derive(Default)]
@@ -104,8 +110,9 @@ pub struct PaxosConfig {
     pub max_batch: usize,
     /// Own proposals in flight at once (gap fills not counted).
     pub max_inflight: usize,
+    /// A phase without a majority of answers is sent again after this long, then twice that and so on.
     pub phase_timeout_ms: u64,
-    /// Random wait before retrying a slot after a rejection or a timeout.
+    /// Random wait before retrying a slot after a rejection; it doubles with each further one.
     pub backoff_ms: (u64, u64),
     /// A gap is filled after this long, plus 50 ms per node ID.
     pub gap_ms: u64,
@@ -139,6 +146,8 @@ impl PaxosConfig {
 pub struct PaxosCounters {
     /// Own proposals started (phase 1), retries included.
     pub proposals: u64,
+    /// Times a phase was sent again, to the peers that had not answered it in time.
+    pub resends: u64,
     /// Own proposals whose slot went to another value (collisions).
     pub slots_lost: u64,
     pub rejects: u64,
@@ -184,7 +193,12 @@ struct Proposal {
     phase: Phase,
     promises: BTreeMap<NodeId, Option<(Ballot, Value)>>,
     accepted_by: BTreeSet<NodeId>,
+    /// When this phase was first sent, when it is sent again, and how often it has been.
+    since: u64,
     deadline: u64,
+    resends: u32,
+    /// Rejections of this slot's ballots so far.
+    rejects: u32,
 }
 
 pub struct Paxos {
@@ -233,6 +247,8 @@ pub struct Paxos {
     keys: HashSet<(NodeId, u64)>,
     inflight: BTreeMap<Slot, Proposal>,
     last_proposed: Slot,
+    /// How often the time a new phase is given is doubled: what the recent ones needed (design log D168).
+    patience: u32,
     active: bool,
     can_work: bool,
     rng: SplitMix64,
@@ -241,6 +257,8 @@ pub struct Paxos {
 
     // Liveness and catch-up.
     next_alive: u64,
+    /// When each peer was last heard.
+    heard: BTreeMap<NodeId, u64>,
     /// Latest `chosen_upto` reported by each peer.
     peer_upto: BTreeMap<NodeId, Slot>,
     /// A peer that is ahead: `(peer, its chosen_upto, since when)`.
@@ -295,11 +313,13 @@ impl Paxos {
             keys: HashSet::new(),
             inflight: BTreeMap::new(),
             last_proposed: 0,
+            patience: 0,
             active: true,
             can_work: true,
             rng: SplitMix64::new(seed ^ ((cfg_id as u64) << 56)),
             gap_since: BTreeMap::new(),
             next_alive: 0,
+            heard: BTreeMap::new(),
             peer_upto: BTreeMap::new(),
             behind: None,
             catchup_req: None,
@@ -610,8 +630,9 @@ impl Paxos {
         self.max_round = ballot.round;
         self.max_slot = self.max_slot.max(slot);
         self.counters.proposals += 1;
-        let deadline = self.now + self.cfg.phase_timeout_ms;
-        self.inflight.insert(slot, Proposal { ballot, own, gap, phase: Phase::Prepare, promises: BTreeMap::new(), accepted_by: BTreeSet::new(), deadline });
+        let deadline = self.now + self.phase_ms(0);
+        let p = Proposal { ballot, own, gap, phase: Phase::Prepare, promises: BTreeMap::new(), accepted_by: BTreeSet::new(), since: self.now, deadline, resends: 0, rejects: 0 };
+        self.inflight.insert(slot, p);
         self.broadcast(PaxosMsg::Prepare { slot, ballot }, out);
     }
 
@@ -620,8 +641,9 @@ impl Paxos {
         let ballot = Ballot { round: self.max_round + 1, node: self.cfg.id };
         self.max_round = ballot.round;
         self.counters.proposals += 1;
-        let deadline = self.now + self.cfg.phase_timeout_ms;
+        let (now, deadline) = (self.now, self.now + self.phase_ms(0));
         let Some(p) = self.inflight.get_mut(&slot) else { return };
+        (p.since, p.resends) = (now, 0);
         p.ballot = ballot;
         p.phase = Phase::Prepare;
         p.promises.clear();
@@ -630,12 +652,72 @@ impl Paxos {
         self.broadcast(PaxosMsg::Prepare { slot, ballot }, out);
     }
 
-    /// Give up the current ballot for `slot` and try again after a random pause.
+    /// Give up the current ballot for `slot`, which lost to a higher one, and try again after a random
+    /// pause, longer each time: the other proposer needs a round trip or two to finish.
     fn back_off(&mut self, slot: Slot) {
         let (lo, hi) = self.cfg.backoff_ms;
         let wait = self.rng.range(lo, hi.max(lo + 1));
         if let Some(p) = self.inflight.get_mut(&slot) {
+            let wait = wait << p.rejects.min(BACKOFF_DOUBLINGS);
+            p.rejects += 1;
             p.phase = Phase::Wait(self.now + wait);
+        }
+    }
+
+    /// The time a phase is given before it is sent again for the `resends + 1`st time.
+    fn phase_ms(&self, resends: u32) -> u64 {
+        self.cfg.phase_timeout_ms << (self.patience + resends).min(PHASE_DOUBLINGS)
+    }
+
+    /// The current phase of `slot` has not been answered by a majority in time. Nothing says that the
+    /// ballot lost (a rejection would), so it is kept, and the same message is sent again to the peers that
+    /// have not answered: an answer to the earlier one still counts. A higher ballot here would throw those
+    /// answers away, and with a round trip longer than the timeout nothing would ever be chosen (D168).
+    fn resend(&mut self, slot: Slot, out: &mut Out) {
+        let Some(p) = self.inflight.get_mut(&slot) else { return };
+        let (msg, answered): (_, BTreeSet<NodeId>) = match &p.phase {
+            Phase::Prepare => (PaxosMsg::Prepare { slot, ballot: p.ballot }, p.promises.keys().copied().collect()),
+            Phase::Accept(value) => (PaxosMsg::Accept { slot, ballot: p.ballot, value: value.clone() }, p.accepted_by.clone()),
+            Phase::Wait(_) => return,
+        };
+        p.resends += 1;
+        let resends = p.resends;
+        self.counters.resends += 1;
+        let deadline = self.now + self.phase_ms(resends);
+        self.inflight.get_mut(&slot).unwrap().deadline = deadline;
+        // This node's own acceptor is asked again too: it may not have been voting yet (`Voting`).
+        let me = self.cfg.id;
+        for i in 0..self.cfg.peers.len() {
+            let peer = self.cfg.peers[i];
+            if !answered.contains(&peer) {
+                self.send(peer, msg.clone(), out);
+            }
+        }
+        if !answered.contains(&me) {
+            self.send(me, msg, out);
+        }
+    }
+
+    /// A phase has its majority after `resends` further sends: the next one is given the time this one
+    /// needed, and less again once a phase is answered well within the next shorter time.
+    fn answered(&mut self, since: u64, resends: u32) {
+        if resends > 0 {
+            self.patience = (self.patience + 1).min(PHASE_DOUBLINGS);
+        } else if self.patience > 0 && (self.now - since) * 2 < self.cfg.phase_timeout_ms << (self.patience - 1) {
+            self.patience -= 1;
+        }
+    }
+
+    /// A peer that was quiet is heard again: what it has not answered is sent to it now, and the next
+    /// phase is given the ordinary time.
+    fn note_heard(&mut self, from: NodeId) {
+        let now = self.now;
+        let quiet = self.heard.insert(from, now).is_some_and(|at| now - at >= PEER_BACK_MS);
+        if quiet {
+            self.patience = 0;
+            for p in self.inflight.values_mut() {
+                p.deadline = p.deadline.min(now);
+            }
         }
     }
 
@@ -658,6 +740,9 @@ impl Paxos {
         if p.promises.len() < majority {
             return;
         }
+        let (since, resends) = (p.since, p.resends);
+        self.answered(since, resends);
+        let Some(p) = self.inflight.get_mut(&slot) else { return };
         // A value accepted by any member of this majority may already be chosen: propose the one
         // with the highest ballot. Only if there is none is this node free to propose its own.
         let adopted = p.promises.values().flatten().max_by_key(|(b, _)| *b).map(|(_, v)| v.clone());
@@ -679,9 +764,10 @@ impl Paxos {
                 v
             }
         };
+        let (now, deadline) = (self.now, self.now + self.phase_ms(0));
         let p = self.inflight.get_mut(&slot).unwrap();
         p.accepted_by.clear();
-        p.deadline = self.now + self.cfg.phase_timeout_ms;
+        (p.since, p.deadline, p.resends) = (now, deadline, 0);
         self.broadcast(PaxosMsg::Accept { slot, ballot, value }, out);
     }
 
@@ -698,6 +784,8 @@ impl Paxos {
         }
         let value = value.clone();
         let have = p.accepted_by.clone();
+        let (since, resends) = (p.since, p.resends);
+        self.answered(since, resends);
         // Peers that accepted this ballot already hold the value; the others need it.
         for i in 0..self.cfg.peers.len() {
             let peer = self.cfg.peers[i];
@@ -796,7 +884,7 @@ impl Paxos {
             }
         }
         for slot in timed_out {
-            self.back_off(slot);
+            self.resend(slot, out);
         }
         for slot in retry {
             self.retry(slot, out);
@@ -828,7 +916,7 @@ impl Paxos {
             return;
         }
         let now = self.now;
-        let wait = self.cfg.gap_ms + 50 * self.cfg.id as u64;
+        let wait = (self.cfg.gap_ms + 50 * self.cfg.id as u64) << self.patience;
         let (upto, chosen) = (self.chosen_upto, &self.chosen);
         self.gap_since.retain(|s, _| *s > upto && !chosen.contains_key(s));
         let missing: Vec<Slot> = (self.chosen_upto + 1..top).filter(|s| !self.chosen.contains_key(s)).take(MAX_GAP_FILLS).collect();
@@ -1037,6 +1125,7 @@ impl Paxos {
 
     pub fn handle(&mut self, from: NodeId, msg: PaxosMsg, now: u64, out: &mut Out) {
         self.now = self.now.max(now);
+        self.note_heard(from);
         self.handle_inner(from, msg, out);
         self.drain_loopback(out);
     }
@@ -1110,9 +1199,12 @@ impl Paxos {
         let floor = Ballot { round: self.min_round, node: 0 };
         let a = self.acceptors.entry(slot).or_default();
         if ballot >= a.promised && ballot >= floor {
-            a.promised = ballot;
-            a.accepted = Some((ballot, value.clone()));
-            self.write(Record::Accept { slot, ballot, value });
+            // A copy of the message (it was sent again) changes nothing on the disk.
+            if a.accepted.as_ref().map_or(true, |(b, v)| *b != ballot || *v != value) {
+                a.promised = ballot;
+                a.accepted = Some((ballot, value.clone()));
+                self.write(Record::Accept { slot, ballot, value });
+            }
             self.reply_durable(from, PaxosMsg::Accepted { slot, ballot }, out);
         } else {
             let highest = a.promised.max(floor);

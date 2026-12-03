@@ -258,7 +258,7 @@ impl Node {
             let (cost, components) = (entry.cost, self.mon.components(&self.sm.config, 0));
             self.trace(request, TraceKind::BidOut { attempt, cost, components });
         }
-        let (now, me, window) = (self.clock.ms(), self.id(), self.cfg.bid_window_ms);
+        let (now, me, window) = (self.clock.ms(), self.id(), self.bid_window_ms());
         let d = self.dreqs.get_mut(&request).unwrap();
         let r = d.attempts.entry(attempt).or_insert_with(|| DRound::new(exclude));
         r.open = true;
@@ -1206,6 +1206,39 @@ mod tests {
             }
         }
         assert!(checked > 500, "{checked}");
+    }
+
+    /// D169: a window shorter than the network is long closes before any bid arrives.
+    #[tokio::test]
+    async fn the_bid_window_is_as_long_as_the_network_needs() {
+        let (mut node, _jobs, dir) = direct_node("far", 1);
+        let window = |node: &mut Node| {
+            let _rx = submit(node, R);
+            let d = round(node, 1).deadline - node.clock.ms().min(round(node, 1).deadline);
+            node.dreqs.clear();
+            d
+        };
+        // Nothing known yet, then a near network with one round trip that a lost packet made long.
+        assert!(window(&mut node) <= 20);
+        for us in [300, 350, 250_000, 320] {
+            node.mon.record_rtt(2, us);
+            node.mon.record_rtt(3, us);
+        }
+        assert!(window(&mut node) <= 20 && node.bid_window_ms() == 20);
+        // 100 ms to server 3: its bid cannot come sooner than half of that.
+        for _ in 0..16 {
+            node.mon.record_rtt(3, 100_000);
+        }
+        assert_eq!(node.bid_window_ms(), 130);
+        assert!((100..=130).contains(&window(&mut node)));
+        for _ in 0..16 {
+            node.mon.record_rtt(3, 900_000);
+        }
+        assert_eq!(node.bid_window_ms(), 200, "bounded");
+        // A suspected server is not waited for.
+        node.suspected.insert(3, 0);
+        assert_eq!(node.bid_window_ms(), 20);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     // ----- D166: frames no server of this cluster sends -----

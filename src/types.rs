@@ -965,6 +965,8 @@ pub struct NodeStatus {
     pub proposals: u64,
     pub slots_lost: u64,
     pub paxos_rejects: u64,
+    /// Times a phase was sent again to the servers that had not answered it in time (design log D168).
+    pub paxos_resends: u64,
     pub gap_fills: u64,
     /// Slots and snapshots received through catch-up.
     pub catchup_slots: u64,

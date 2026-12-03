@@ -151,6 +151,9 @@ impl std::str::FromStr for RecordMode {
     }
 }
 
+/// The longest a round waits for bids on a slow network (`Node::bid_window_ms`, design log D169).
+const BID_WINDOW_MAX_MS: u64 = 200;
+
 /// Directory mode: what a server with a full planner queue does (design log D162).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverloadMode {
@@ -863,6 +866,15 @@ fn worker_loop(rx: Arc<Mutex<std::sync::mpsc::Receiver<Job>>>, events: mpsc::Unb
 impl Node {
     fn id(&self) -> NodeId {
         self.cfg.id
+    }
+
+    /// How long a round waits for bids: `bid_window_ms`, or a little more than a round trip to the farthest
+    /// working server where that is longer. A shorter window closes before any bid can arrive, and then
+    /// every server believes it has won (design log D169). Bounded, because a server that died silently is
+    /// waited for this long until it is suspected (`suspect_ms`).
+    fn bid_window_ms(&self) -> u64 {
+        let far = self.working().iter().map(|p| self.mon.rtt_floor_us(*p)).max().unwrap_or(0);
+        self.cfg.bid_window_ms.max((far / 1_000 * 5 / 4 + 5).min(BID_WINDOW_MAX_MS))
     }
 
     /// Whether `node` is one of the cluster's servers.
@@ -1705,7 +1717,7 @@ impl Node {
         let policy = self.sm.config.policy;
         let Some(exclude) = self.rounds.get(&request).map(|r| r.exclude) else { return };
         let bid = if policy == Policy::Metric && self.can_bid(exclude) { Some(self.make_bid()) } else { None };
-        let (bid_window, assign_timeout, me) = (self.cfg.bid_window_ms, self.cfg.assign_timeout_ms, self.id());
+        let (bid_window, assign_timeout, me) = (self.bid_window_ms(), self.cfg.assign_timeout_ms, self.id());
         let r = self.rounds.get_mut(&request).unwrap();
         r.bids.clear();
         r.decided = false;
@@ -2621,6 +2633,7 @@ impl Node {
             proposals: pc.proposals,
             slots_lost: pc.slots_lost,
             paxos_rejects: pc.rejects,
+            paxos_resends: pc.resends,
             gap_fills: pc.gap_fills,
             catchup_slots: pc.catchup_slots,
             catchup_snapshots: pc.catchup_snapshots,
