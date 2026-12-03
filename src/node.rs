@@ -1421,8 +1421,11 @@ impl Node {
                     self.log.write("accept_conflict", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "worker": worker }));
                 }
                 // A server that missed the client's `Take` learns the outcome here (a returning one, too).
-                if self.direct() && outcome == Outcome::Ok && !self.confirmed.contains_key(request) {
-                    self.d_confirm(*request, *worker, *attempt, plan.clone(), direct::Source::Log);
+                if self.direct() && outcome == Outcome::Ok {
+                    match self.confirmed.get_mut(request) {
+                        Some(c) => c.recorded = true,
+                        None => self.d_confirm(*request, *worker, *attempt, plan.clone(), direct::Source::Log),
+                    }
                 }
             }
             CmdKind::Aborted { request, attempt, worker } => {

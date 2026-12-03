@@ -87,6 +87,9 @@ pub(super) struct Confirmed {
     /// The connection of the client's `Take`, if it came from the client: refused on it if the log
     /// later accepts this plan's abort (design log D150).
     pub(super) take_reply: Option<ReplyTx>,
+    /// The log has recorded this outcome. Once the log forgets it (`retain_ms`, at the same index on every
+    /// replica) it is no longer listed, although this cache, on its own clock, may keep it longer (D174).
+    pub(super) recorded: bool,
 }
 
 /// How this server learned the outcome of a request.
@@ -156,6 +159,11 @@ impl Node {
         // Match d_outcome's precedence, keeping any cache/log disagreement visible
         // to the cross-peer comparison rather than silently replacing the cache.
         for (request, c) in &self.confirmed {
+            // Recorded, and forgotten by the log since: a server that learned it later (one that was silent
+            // then) would list it after the others have forgotten it.
+            if c.recorded && !self.sm.requests.contains_key(request) {
+                continue;
+            }
             known.insert(*request, ConfirmedRow { request: *request, worker: c.worker, attempt: c.attempt, plan_hash: plan_hash(&c.plan) });
         }
         let mut rows: Vec<ConfirmedRow> = known.into_values().collect();
@@ -638,7 +646,7 @@ impl Node {
             }
             return;
         }
-        self.confirmed.insert(request, Confirmed { worker, attempt, plan: plan.clone(), at_ms: now, take_reply: None });
+        self.confirmed.insert(request, Confirmed { worker, attempt, plan: plan.clone(), at_ms: now, take_reply: None, recorded: source == Source::Log });
         self.waiters.remove(&request);
         self.dreqs.remove(&request);
         let me = self.id();
@@ -897,6 +905,8 @@ impl Node {
                 continue;
             }
             self.counters.rebids_after_suspicion += 1;
+            // Which request a silent server's failure interrupted, and who continues it (tools/failover_ids.py).
+            self.log.write("rebid", serde_json::json!({ "request": request.to_string(), "attempt": attempt + 1, "without": x, "why": "suspect" }));
             self.d_open(request, attempt + 1, Some(x));
             rebid += 1;
         }
@@ -944,6 +954,7 @@ impl Node {
             .collect();
         for (request, attempt, exclude) in targets {
             if self.d_outcome(request).is_none() {
+                self.log.write("rebid", serde_json::json!({ "request": request.to_string(), "attempt": attempt + 1, "without": exclude, "why": "overdue" }));
                 self.d_open(request, attempt + 1, exclude);
             }
         }
@@ -2020,6 +2031,24 @@ mod tests {
         assert_eq!(node.confirmed_rows().len(), 2, "unlogged confirmations must remain visible too");
         node.d_confirm(R, 2, 2, plan, Source::Client);
         assert_eq!(node.confirmed_rows().len(), 2, "cache and log copies are one record");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// D174: a returning server learns the outcomes of its silence from the log, later than the others, and its
+    /// cache keeps them longer. Once the log has forgotten an outcome, no server lists it.
+    #[tokio::test]
+    async fn an_outcome_the_log_recorded_and_forgot_is_not_listed() {
+        let (mut node, _jobs, dir) = direct_node("inventory-forgotten", 1);
+        let plan = Plan::default();
+        let other = RequestId { client: R.client, seq: R.seq + 1 };
+        node.d_confirm(R, 2, 1, plan.clone(), Source::Client);
+        node.d_confirm(other, 2, 1, plan.clone(), Source::Client);
+        let cmd = Command { origin: 2, seq: 1, ts_ms: 100, kind: CmdKind::Taken { request: R, attempt: 1, worker: 2, plan, claimed: vec![] } };
+        node.on_apply(Apply::Entry(crate::paxos::Entry { index: 1, cmd }));
+        assert_eq!(node.confirmed_rows().len(), 2);
+        node.sm.requests.remove(&R);
+        assert!(node.confirmed.contains_key(&R), "the cache keeps it for its own time");
+        assert_eq!(node.confirmed_rows().iter().map(|r| r.request).collect::<Vec<_>>(), vec![other], "not recorded yet: still listed");
         let _ = std::fs::remove_dir_all(dir);
     }
 

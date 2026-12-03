@@ -450,7 +450,7 @@ P2_GOSSIP = [
     ("src/peer/workload.rs", "let own = change.incident.spec.reporter == peer && matches!(source, Source::Local | Source::Cloud);", "let own = true;", "only_the_reporter_starts_a_dissemination", ["--lib"]),
 ]
 MUT += P2_GOSSIP
-# Hardening (design log D162-D173): `python tools/mutation_check.py --group p2-hardening`
+# Hardening (design log D162-D174): `python tools/mutation_check.py --group p2-hardening`
 P2_HARDENING = [
     ("src/node/direct.rs", "let complete = cands.iter().all(|n| r.bids.contains_key(n) || r.declined.contains(n) || full.contains(n));", "let complete = cands.iter().all(|n| r.bids.contains_key(n));", "a_server_that_bids_nothing_says_so", ["--lib"]),
     ("src/node/direct.rs", "        if r.bids.contains_key(&from) || r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "        if r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "a_no_bid_does_not_take_back_a_bid", ["--lib"]),
@@ -504,6 +504,8 @@ P2_HARDENING = [
     ("src/client.rs", "Duration::from_millis(timeout.min(left()))", "Duration::from_millis(timeout)", "a_request_is_not_waited_for_beyond_its_deadline", ["--lib"]),
     ("src/net.rs", "PeerMsg::Paxos(_) | PeerMsg::Dir(_) => Lane::Bulk,", "PeerMsg::Paxos(_) | PeerMsg::Dir(_) => Lane::Request,", "what_a_request_waits_for_overtakes_the_log", ["--lib"]),
     ("src/net.rs", "    let _ = s.set_tcp_user_timeout(Some(Duration::from_millis(DEAD_LINK_MS)));\n", "", "a_connection_to_a_server_gives_up_when_dead", ["--lib"]),
+    ("src/node/direct.rs", "            if c.recorded && !self.sm.requests.contains_key(request) {\n                continue;\n            }\n", "", "an_outcome_the_log_recorded_and_forgot_is_not_listed", ["--lib"]),
+    ("src/node.rs", "                        Some(c) => c.recorded = true,", "                        Some(_) => {}", "an_outcome_the_log_recorded_and_forgot_is_not_listed", ["--lib"]),
 ]
 MUT += P2_HARDENING
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";

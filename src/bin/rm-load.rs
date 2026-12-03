@@ -128,6 +128,7 @@ struct DirLoad {
 }
 
 struct Record {
+    id: RequestId,
     /// Milliseconds from the end of the warm-up (negative during warm-up).
     start_ms: f64,
     latency_us: u64,
@@ -535,10 +536,10 @@ async fn run_once(p: &Params) -> RunSummary {
                             OpResult::Plan { plan, worker, attempt } => (*worker, *attempt, plan.unmet.len() as u8),
                             _ => (0, 0, 0),
                         };
-                        Record { start_ms, latency_us: r.latency_us, ok: true, retries: r.retries, worker, attempt, replied_by: r.replied_by, incident, unmet }
+                        Record { id, start_ms, latency_us: r.latency_us, ok: true, retries: r.retries, worker, attempt, replied_by: r.replied_by, incident, unmet }
                     }
                     Err(_) => {
-                        Record { start_ms, latency_us: started.elapsed().as_micros() as u64, ok: false, retries: 0, worker: 0, attempt: 0, replied_by: 0, incident, unmet: 0 }
+                        Record { id, start_ms, latency_us: started.elapsed().as_micros() as u64, ok: false, retries: 0, worker: 0, attempt: 0, replied_by: 0, incident, unmet: 0 }
                     }
                 };
                 out.push(rec);
@@ -726,11 +727,12 @@ async fn run_once(p: &Params) -> RunSummary {
     // ----- raw data -----
     std::fs::create_dir_all(&p.out).expect("create output directory");
     let mut f = std::io::BufWriter::new(std::fs::File::create(p.out.join("requests.csv")).unwrap());
-    writeln!(f, "start_ms,latency_us,ok,retries,worker,attempt,replied_by,kind,unmet").unwrap();
+    // `request` last: older readers find their columns where they were. It is the ID the servers' event logs use.
+    writeln!(f, "start_ms,latency_us,ok,retries,worker,attempt,replied_by,kind,unmet,request").unwrap();
     for r in &records {
         writeln!(
             f,
-            "{:.3},{},{},{},{},{},{},{},{}",
+            "{:.3},{},{},{},{},{},{},{},{},{}",
             r.start_ms,
             r.latency_us,
             r.ok as u8,
@@ -739,7 +741,8 @@ async fn run_once(p: &Params) -> RunSummary {
             r.attempt,
             r.replied_by,
             if r.incident { "incident" } else { "offer" },
-            r.unmet
+            r.unmet,
+            r.id
         )
         .unwrap();
     }
