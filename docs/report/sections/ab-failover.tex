@@ -19,3 +19,23 @@ Failed requests & 0 & 0 \\
 \end{table}
 
 \Cref{tab:ab-failover} shows the effect. The p99 does not change, as expected: it is made by the requests of the 0.4\,s before the silent server is suspected, which wait out the bid window in both builds. These ten runs shared the machine with another test; the two builds alternated under the same load, so the comparison holds and the absolute times do not transfer to the lab.
+
+\paragraph{On the six lab PCs.} The lab campaign was repeated on the final build, with the same load (\cref{tab:lab-failover}). The mean of the two seconds after the server's return is back at its normal value, and the p95 of the run falls from 24.5 to 5.4\,ms. The p99 changes less, as above, and no request failed.
+
+\begin{table}[H]
+\centering\small
+\caption{The worker silent for 5\,s on the lab PCs, 16 users with 50\,ms think time, five runs, mean $\pm$ 95\% CI: before the fix (\code{61b5c37}) and with it (\code{f68c10d}; \protect\path{docs/p2-measurements/lab-f68c10d/campaign/failover/before-after.txt}).}
+\label{tab:lab-failover}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{No peers} & \multicolumn{2}{c}{With 1{,}000 peers} \\
+ & Before & With the fix & Before & With the fix \\
+\midrule
+Throughput (requests/s) & 279.1 & 286.7 & 276.3 & 284.3 \\
+p95 of the run (ms) & 24.50 $\pm$ 0.14 & 5.43 $\pm$ 0.23 & 24.77 $\pm$ 0.16 & 7.25 $\pm$ 0.25 \\
+p99 of the run (ms) & 26.3 $\pm$ 0.6 & 25.0 $\pm$ 0.3 & 43.9 $\pm$ 1.6 & 38.9 $\pm$ 6.3 \\
+Mean in the 2\,s after the return (ms) & 24.27 $\pm$ 0.33 & 4.79 $\pm$ 0.04 & 24.84 $\pm$ 0.32 & 5.37 $\pm$ 0.41 \\
+Requests of 20\,ms or more in the 2.1\,s after & 399--440 & 2--6 & 390--437 & 4--14 \\
+\bottomrule
+\end{tabular}
+\end{table}

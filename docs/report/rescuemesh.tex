@@ -62,7 +62,8 @@ answer during any of 32 outages. With 1{,}000 peers on top, the users' throughpu
 not get worse; their p99 rose from 8 to 45\,ms, because the peers' own reports add 45\% more work to the
 servers. Peer dissemination reached every listener with two messages per listener and no duplicates up to
 500 peers in one process in four zones, and up to 2{,}000 peers in the campaign; one process did not keep
-up with 1{,}000 peers in four zones, which is a limit of our load generator that we report as found.
+up with 1{,}000 peers in four zones, a limit of our load generator that we report as found; the same peers
+as three processes did, with two messages per listener and no repair.
 \end{abstract}
 
 {\setcounter{tocdepth}{1}\setlength{\parskip}{0em}\tableofcontents}

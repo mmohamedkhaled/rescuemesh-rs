@@ -166,7 +166,7 @@ stress, 1000 & 0.9999 & 1608 & 18925 & 0.817 & 33.5 & 422474 & 130 \\
 \end{table}
 
 The cost of one news item does not grow with the number of peers (4.5 frames), and every summary arrived at every scale. Under stress (each peer acts every 0.3\,s and is offline much of the time) 2 to 99 of about 438{,}000 summaries per run were still missing at the end; the five runs carry a FINDING for it. One process runs all the peers on one
-thread, and its inbox overflowed 1.3 to 1.6 million times a run: the link resends, but late. On one machine shared with the servers the same runs delivered 88\% \dl{D155}. Offered work was also far higher in the lab (753 against 260 requests a second).
+thread, and its inbox overflowed 1.3 to 1.6 million times a run: the link resends, but late. On one machine shared with the servers the same runs delivered 88\% \dl{D155}. The final build's run of the same campaign (\code{f68c10d}) agrees with \cref{tab:res-p2} (the intervals overlap) except in the silences, which are faster (\cref{tab:lab-failover}); four of its five stress runs carry the same FINDING (5 to 136 of about 440{,}000 summaries missing at the end). Offered work was also far higher in the lab (753 against 260 requests a second).
 
 \subsection{Discovery}
 \label{sec:res-discovery}
@@ -258,7 +258,7 @@ T6: 1000 & split & 294920 of 3178143 & 1.20 & 0 & 2377748 & 1303990 & 3065 / 103
   \item \textbf{The split list} reached everyone with exactly two messages per listener and no duplicate, up to 500 peers on one PC and over three PCs.
   \item \textbf{Random push} missed 4 to 17\% and sent 1 to 2.3 duplicates per intended delivery.
   \item \textbf{When a PC is killed} (T5) the reporters on the other two notice the missing acknowledgements and repair; the cost stays near 2 per listener, below the bound of 4.
-  \item \textbf{T6 with 1{,}000 peers fails.} 1{,}000 peers in four zones, each reporting every 2\,s, are 250 listeners per report and about 250{,}000 messages a second on one thread. It received 9\%; its inbox was full 8.9 million times. Random push does no better. The repairs (one per unacknowledged listener, once) kept the traffic bounded: 1.2 envelopes per listener. The limit is our load generator's (one thread for all peers of a process), but we did not show the protocol at this density on one PC; T8 runs the same 1{,}000 peers as three processes.
+  \item \textbf{T6 with 1{,}000 peers fails.} 1{,}000 peers in four zones, each reporting every 2\,s, are 250 listeners per report and about 250{,}000 messages a second on one thread. It received 9\%; its inbox was full 8.9 million times. Random push does no better. The repairs (one per unacknowledged listener, once) kept the traffic bounded: 1.2 envelopes per listener. The limit is our load generator's (one thread for all peers of a process), but we did not show the protocol at this density on one PC; T8 (below) runs the same 1{,}000 peers as three processes.
 \end{itemize}
 \input{sections/lab-offers}
 

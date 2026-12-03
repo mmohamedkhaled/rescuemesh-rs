@@ -4038,12 +4038,19 @@ their numbers; a process of an earlier build drops an offer as a frame it cannot
   the 2 s after the return fell from 26.5 ± 2.5 to 5.1 ± 0.9 ms, the run's p95 from 26.2 ± 1.9 to
   10.1 ± 5.7 ms, and the requests of 20 ms or more after the return from 368-442 to 2-7 per run
   (`docs/p2-measurements/returning-server-ab/`). The p99 is unchanged: it comes from the 0.4 s before the
-  suspicion.
+  suspicion. On the six lab PCs (five runs each): the mean of the 2 s after the return 24.3 -> 4.8 ms, the
+  run's p95 24.5 -> 5.4 ms, requests of 20 ms or more after it 399-440 -> 2-6
+  (`docs/p2-measurements/lab-f68c10d/campaign/failover/`).
 
 **Tests.** Eleven unit tests (`peer::workload`, `peer::msg`, `node::direct`, `client`), one on three real nodes: a peer discovers an
 owner, all three servers stop, and it claims from a direct offer
 (`a_discovered_peer_claims_from_a_direct_offer_after_the_cloud_stops`, `tests/peer_host.rs`). Eighteen
 mutation entries in `p2-integration`, all caught.
+
+**Lab run of the final code** (`f68c10d`, 2026-12-03, `docs/p2-measurements/lab-f68c10d/`): every step
+passes but `sheet`, whose FAIL is T6 with 1,000 peers (known issue 19). T8 passes; resource offers between
+three PCs: 530 sent, 530 received, 191 claims granted from them; the directory lab measured everything that
+needs no `sudo`.
 
 **Limits.**
 - A peer that joins a zone hears of its offers when they are next advertised, not at once; until then it
