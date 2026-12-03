@@ -91,6 +91,8 @@ pub enum ClientError {
 /// ask for the same request both wait.
 struct Waiting {
     started: Instant,
+    /// The request as it was sent, to send again on a new connection.
+    bytes: Vec<u8>,
     txs: Vec<oneshot::Sender<(NodeId, OpResult)>>,
     /// Take the first plan (send `Take`). False only for `request_without_take`, which stands for a
     /// client that crashes between receiving its plan and sending `Take` (design log D150).
@@ -309,6 +311,11 @@ impl Client {
                     let _ = l.send(on.clone());
                 }
             }
+            for (i, l) in self.inner.links.iter().enumerate() {
+                for frame in self.inner.owed_frames(i) {
+                    let _ = l.send(frame);
+                }
+            }
         }
     }
 
@@ -390,7 +397,7 @@ impl Client {
         let started = Instant::now();
         {
             let mut pending = self.inner.pending.lock().unwrap();
-            let w = pending.entry(id).or_insert_with(|| Waiting { started, txs: Vec::new(), take, busy: vec![false; self.inner.links.len()], retry_after_ms: 0, all_busy: Arc::default() });
+            let w = pending.entry(id).or_insert_with(|| Waiting { started, bytes: bytes.clone(), txs: Vec::new(), take, busy: vec![false; self.inner.links.len()], retry_after_ms: 0, all_busy: Arc::default() });
             w.take |= take;
             w.txs.push(tx);
         }
@@ -590,6 +597,22 @@ impl Inner {
     }
 }
 
+impl Inner {
+    /// What the server of `link` may have missed while there was no connection to it: the requests that wait for
+    /// an answer, and the `Take`s it has not acknowledged. Sent at once on a new connection; the retry timers,
+    /// which may have grown to `max_timeout_ms`, go on as they were (design log D173).
+    fn owed_frames(&self, link: usize) -> Vec<Vec<u8>> {
+        if self.cut.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        let mut frames: Vec<Vec<u8>> = self.pending.lock().unwrap().values().map(|w| w.bytes.clone()).collect();
+        for (request, t) in self.taken.lock().unwrap().iter().filter(|(_, t)| !t.acked[link] && !t.refused) {
+            frames.push(encode(&Frame::Client(ClientMsg::Take { request: *request, worker: t.worker, attempt: t.attempt, plan: t.plan.clone() })));
+        }
+        frames
+    }
+}
+
 struct ForgetQuery<'a> {
     inner: &'a Inner,
     qid: u64,
@@ -737,6 +760,7 @@ async fn resend_takes(inner: Arc<Inner>, id: RequestId, plan: (NodeId, u32), tak
 }
 
 async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8>>, inner: Arc<Inner>) {
+    let mut again = false;
     loop {
         if let Ok(stream) = crate::net::dial(&addr).await {
             let (mut rd, wr) = stream.into_split();
@@ -781,6 +805,11 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
             for frame in inner.subscribe_frames() {
                 resubscribed &= write_frame(&mut w, &frame).await.is_ok();
             }
+            if std::mem::replace(&mut again, true) {
+                for frame in inner.owed_frames(index) {
+                    resubscribed &= write_frame(&mut w, &frame).await.is_ok();
+                }
+            }
             if !resubscribed || w.flush().await.is_err() {
                 reader.abort();
                 inner.on_link_lost(index);
@@ -822,7 +851,9 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
             reader.abort();
             inner.on_link_lost(index);
         }
-        // Requests queued while the peer was unreachable are dropped here; their retry timers re-send them.
+        // What was queued while the peer was unreachable is dropped here, and what is still owed then is sent on the
+        // next connection.
+        again = true;
         while rx.try_recv().is_ok() {}
         if rx.is_closed() {
             return;
@@ -1434,6 +1465,43 @@ mod tests {
     }
 
     /// A retry is the same request: the same bytes on the wire, and a longer wait each time.
+    /// A server whose connection was lost gets what it is owed on the next one at once, not when a retry timer that has
+    /// grown fires: the requests that wait, and the `Take`s it has not acknowledged (D173).
+    #[tokio::test]
+    async fn what_is_owed_is_sent_at_once_on_a_new_connection() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let cfg = ClientConfig { timeout_ms: 30_000, max_timeout_ms: 30_000, deadline_ms: 60_000 };
+        let client = Arc::new(Client::connect(&[addr], cfg));
+        let (mut s, _) = listener.accept().await.unwrap();
+        let (first, second) = (RequestId { client: 1, seq: 1 }, RequestId { client: 1, seq: 2 });
+        let c = client.clone();
+        tokio::spawn(async move { c.request(first, incident()).await });
+        let sent = read_frame(&mut s).await.unwrap();
+        // The plan for it comes, its `Take` is not acknowledged; a second request is not answered.
+        let result = OpResult::Plan { plan: Plan::default(), worker: 1, attempt: 1 };
+        write_frame(&mut s, &encode(&Frame::Reply(NodeReply::Response { id: first, node: 1, result }))).await.unwrap();
+        let take = read_frame(&mut s).await.unwrap();
+        let c = client.clone();
+        tokio::spawn(async move { c.request(second, incident()).await });
+        let waiting = read_frame(&mut s).await.unwrap();
+        assert_ne!(sent, waiting);
+        drop(s);
+        let (mut s, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.expect("a new connection").unwrap();
+        let mut again = Vec::new();
+        for _ in 0..2 {
+            again.push(tokio::time::timeout(Duration::from_secs(5), read_frame(&mut s)).await.expect("sent at once").unwrap());
+        }
+        assert_eq!(again, vec![waiting, take]);
+        // And once the network of a client that was cut off is back.
+        client.set_cut(true);
+        client.set_cut(false);
+        for k in 0..2 {
+            let f = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut s)).await.expect("sent at once").unwrap();
+            assert_eq!(f, again[k]);
+        }
+    }
+
     #[tokio::test]
     async fn a_resend_is_the_same_bytes_and_waits_longer_each_time() {
         let (a, seen) = quiet_until(4).await;
