@@ -4097,3 +4097,155 @@ prints, and three problems did not show on one machine:
 `election-lab.sh demo` now fails if a scenario prints one of these symptoms.
 
 **Also found: the bid window at saturation** (known issue 20).
+
+### D162. Overload: a server with no room says so, and a request nobody has room for is refused (2026-12-03)
+
+**Why.** Offered load beyond capacity was the weakest measured point (known issue 20, and the report's "no
+explicit overload rejection"). On an independent schedule (`rm-openloop`), five lab PCs, build `14f264b`:
+at 2,000 requests/s for 20 s everything was answered in the end, after 6 s at the median and 40 s at p99,
+and the service needed 35 s to recover; at 5,000/s and 10,000/s the throughput fell to 608 and 395/s,
+85% and 95% of the requests timed out, and the service did not recover within the minute after the load.
+That is congestion collapse: every request a client gives up on is sent again and planned again.
+
+**What was tried.** `scripts/overload-lab.sh`, three modes of a server whose planner queue is full
+(`--overload`):
+- `silent`: as before. It bids nothing and says nothing; the others wait the 20 ms window for it.
+- `decline`: it sends `NoBid`, so nobody waits for it. The request is still bid again later.
+- `reject` (the default now): `NoBid`, and a request that no server bids for is answered with `Busy` and a time
+  to wait. The middleware asks again after that time, doubled each time, with jitter, until the request's
+  deadline (`OnBusy::Retry`, the default), or tells the application at once (`OnBusy::Fail`).
+
+**Rules.**
+- A queue is full at 64 plans, as before; for a critical incident (severity 4 and 5) at 128. So the last
+  room goes to critical incidents.
+- Bids of this server in rounds that are still open count as queued (this server's share of them): a burst is
+  bid for before any of it reaches a queue. The first version refused nothing of a burst of 900.
+- A peer's word that it is full is believed for 50 ms, for ordinary and for critical incidents separately. With
+  every server known to be full, a request is refused without a round. A bid for a critical incident says
+  nothing about room for ordinary ones (the first version forgot this, and a refusal took 21 ms).
+- A new request that waited more than 400 ms in the event queue is refused: its client is about to ask again.
+- A request with a plan under way, a bid known or an outcome is never refused, whatever the queue: its retry
+  is answered as before. `Busy` is not an outcome: nothing is recorded, and a plan that comes all the same is
+  taken as usual.
+- The client gives up waiting once every server it has a connection to has said `Busy`.
+- New message variants are appended to their enums, so older peers and traces still decode.
+
+### D163. Outcomes recorded in the background wait for the majority; only a restart of their server loses them (2026-12-03)
+
+**Why.** Known issue 15 (D145) said that a background record is dropped after 40 tries, 6 s, without a majority.
+Before changing it, a test was written for it: `outcomes_that_waited_longer_than_the_retries_are_recorded_when_a_majority_returns`
+(`tests/direct.rs`): two servers are silent for 9 s, plans are taken meanwhile, and all three logs must hold
+every one of them afterwards. It passes on the unchanged code.
+
+**What is true.** `retry_pending` stops counting tries after 40, but the command is already in the proposer's
+queue (`Paxos::propose`), which keeps it until a slot is chosen with it. What loses a record is the restart of the
+server that holds it: the queue is in memory. The client's `Take` goes to all three servers; the worker submits the
+record at once, and each of the others a little later if the log does not show it by then (`Delayed::Taken`). So a record
+is lost only if every server that had the `Take` restarts before the log has it. Issue 15 is corrected
+accordingly; nothing was changed in the code.
+
+### D164. A load process can spread its peers over several threads (`rm-load --peer-threads`) (2026-12-03)
+
+**Why.** Known issues 17 and 19: one `rm-load` process runs all its peers on one thread, so at 1,000 peers in four zones
+the P2P numbers measured the generator (9.3% of the envelopes received).
+
+**What.** `--peer-threads K` (TCP only, default 1): the peers are divided over K worlds by their ID, each with its
+own thread, listener (the port given, and the next K - 1) and `PeerHost`; their rows name their own
+listener, so peers of different worlds talk over TCP as peers of different PCs do. The results are merged;
+delivery and agreement are computed over all worlds together (`WorldSnapshot`, with a test that cutting one
+world into three gives the same numbers).
+
+### D165. The time allowed for an attempt's work doubles with each attempt (2026-12-03)
+
+**Why.** Known issue 21: with owners that nobody can reach and a client that is gone, a plan needs about 4 s to
+fail and 2 s more to be given up, and the others open the next attempt after 5 s: the request was planned
+again about every 5 s for two minutes.
+
+**Decision.** The other servers call attempt `a` overdue after `assign_timeout << min(a - 1, 3)`: 5, 10, 20 and 40 s. A worker
+that died is noticed by suspicion (0.4 s) as before; this time is for one that is alive and slow.
+
+**Measured** (`rm-load crash` with unreachable owners, three local nodes): before, 6 plans were given up in 31 s and it
+went on (not released within 30 s); now 2, and the request is released 7.1 s after the first plan.
+
+### D166. Frames that no server of the cluster sends are ignored (2026-12-03)
+
+**Why.** Nothing end to end had tested malformed or forged input. `tests/hostile.rs` (new): four connections send
+1,500 frames each to three live servers, in directory and in cloud mode: extreme values in every field, flipped bits,
+noise, cut frames, and frames "from" servers 0, 4, 77 and 255, half of them about an honest client's requests. The
+honest client must get its plans meanwhile, from servers 1 to 3, and the replicas must agree afterwards.
+
+**Found.** A server believed `AlreadyTaken` from a server that does not exist, and gave the honest client a plan
+of "server 0" that nobody had made.
+
+**Decision.** A peer message from a node outside the configuration is ignored before anything else looks at it, so it
+does not count as hearing from anyone either; so is a bid in another server's name, and an outcome, `Take` or
+`NotTaken` that names a worker outside the cluster. They are counted (`strangers` in the status). Two more tests do the same to a
+resource owner's and to the peers' listener (no fault found there).
+
+**Not covered.** Nothing is authenticated: a connection that says it is one of the three servers is believed, as before.
+With `RM_HOSTILE_SEEDS=48` (72,000 frames) and in a debug build (which checks arithmetic) the tests pass too.
+
+### D167. Real loss, delay and partitions on one machine without root (`scripts/netem-lab.sh`) (2026-12-03)
+
+**Why.** Packet loss and delay could not be tested on the lab PCs (no administrator rights), and `scripts/sim6.sh` needs
+root. A user who can use Docker can run four containers with network stacks of their own and use `tc netem` inside
+them: the host's network is not touched.
+
+**What.** Three server machines and a client machine (16 users and 300 peers over TCP); loss and delay on every
+link in both directions, faults on one link (a lossy, cut or flapping server, a cut client machine, two servers that
+cannot reach each other), a killed and restarted server, and a random mix (`chaos`). Every run is checked from its raw rows,
+and the replicas, the outcome records and the directory copies are compared after the link is healed. One
+machine, shared, so the latencies are compared only within a campaign.
+
+**Found.** No request failed and no replica differed in any scenario. Two weaknesses: at 10% loss, and with a
+round trip of 100 ms or more, the log stood still (D168), and from 20 ms one way on the bid window closed
+before any bid arrived, so all three servers planned every request (D169).
+
+### D168. A Paxos phase that is not answered in time is sent again under the same ballot (2026-12-03)
+
+**Why.** A proposer that had no majority of answers after 200 ms started again with a higher ballot, which makes the
+answers to the earlier one worthless. With a round trip longer than that (a long link, or a short one whose TCP
+retransmits: its shortest timer is 200 ms too) no proposal could ever finish. The simulator shows it: at
+150 ms each way nothing is chosen in 20 s; on the emulated network at 50 ms, 12 slots in 33 s.
+
+**Decision.** A timeout says nothing about the ballot; a rejection does. So the same message goes again, under the same
+ballot, to the servers that have not answered (the acceptor already answered a repeated `Prepare`), after 200, 400,
+800 and then every 1,600 ms, and an answer to any of the copies counts. A ballot is raised only after a rejection;
+the random wait before that doubles with each further rejection of the slot. The next phase starts with the time
+the last one needed (`patience`), and forgets it as soon as phases are answered quickly again. A peer
+heard after half a second of silence is sent at once what it has not answered, so the end of an outage is not waited out.
+A copy of an `Accept` that is already stored is answered without writing it again.
+
+**Safety.** A ballot still belongs to one proposer and carries one value; the copies are exact. The simulated churn
+(loss, delay, duplication, restarts, slow disks, power loss; 400 seeds) and the 128 partition graphs pass unchanged,
+and the new test of long round trips and stalls passes for 60 seeds of each of its four networks.
+
+### D169. The bid window is at least a round trip (2026-12-03)
+
+**Why.** The window is 20 ms. Between servers farther apart than that each way, it closes before a bid can arrive:
+each server believes that it has won, all three plan and claim, and the late bids stop two of them (or not).
+
+**Decision.** The window is `max(20 ms, 1.25 x the round trip to the farthest working server + 5 ms)`, at most 200 ms. The
+round trip is the shortest of the last 16 pings, so neither a queue nor a lost packet makes the window long. On the lab network
+(0.3 ms) nothing changes. A round still ends as soon as every bid is in; the window matters only for a server that does not
+answer.
+
+### D170. A proposer that keeps losing goes first next time (2026-12-03)
+
+**Why.** When three servers propose at once, everybody learns the outcome of a slot at the same moment and proposes the next
+one together; equal rounds are decided by the node ID (D76), so the same servers can lose many times in a row. In the simulator
+with equal delays one server's commands waited up to 15 s.
+
+**What was tried** (`contention_measured` in `src/paxos/tests.rs`: three proposers that never stop, p99 time from a command to its
+place in the log, and slots per second):
+
+| one way | 1 to 3 ms | 2 ms | 3 to 6 ms | 6 to 7 ms | 21 to 22 ms |
+|---|---|---|---|---|---|
+| before | 84 ms, 213/s | 1,988 ms, 103/s | 186 ms, 109/s | 281 ms, 76/s | 1,006 ms, 18/s |
+| losers raise their ballots by the number of losses | 34, 214 | 38, 100 | 87, 99 | 146, 59 | 804, 20 |
+| losers pause at random | 71, 196 | 72, 201 | 289, 110 | 882, 82 | 1,752, 25 |
+| winners pause | 105, 218 | 14,700, 91 | 912, 64 | 970, 52 | 2,034, 17 |
+| **both for the losers** (chosen) | 37, 208 | 34, 208 | 84, 109 | 118, 80 | 755, 26 |
+
+**Decision.** A proposer that has lost its last `n` slots starts the next one at `n` rounds above the highest it has seen (at most 16),
+and after a loss it waits a random time up to two phases (at most 200 ms) before it proposes a new slot. Winning ends both.
