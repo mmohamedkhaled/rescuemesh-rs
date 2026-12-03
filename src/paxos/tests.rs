@@ -253,6 +253,25 @@ fn a_lost_disk_is_remembered_over_a_restart() {
     }
 }
 
+#[test]
+fn no_ballot_is_used_before_its_round_is_reserved_on_the_disk() {
+    let disk = MemStorage::new_async();
+    let mut n = Paxos::new(PaxosConfig::new(1, peers_of(1)), Box::new(disk.clone()), 1, 9).0;
+    feed(&mut n, 2, PaxosMsg::Alive { chosen_upto: 0, applied: 0, max_slot: 0, max_round: 0, ready: true }, 1);
+    n.propose(Command { origin: 1, seq: 1, ts_ms: 0, kind: CmdKind::Gc { before_ms: 1 } });
+    let prepares = |out: &Out| out.msgs.iter().filter(|(_, m)| matches!(m, PaxosMsg::Prepare { .. })).count();
+    let mut out = Out::default();
+    for now in 2..100 {
+        n.tick(now, &mut out);
+        n.flush(&mut out);
+    }
+    assert_eq!((prepares(&out), n.queued()), (0, 1), "the disk has not confirmed the block of rounds");
+    out.msgs = sync_newest(&disk, &mut n);
+    n.tick(100, &mut out);
+    n.flush(&mut out);
+    assert_eq!((prepares(&out), n.queued()), (2, 0), "and now it has");
+}
+
 /// With a promise that reports an accepted value, the proposer must propose that value (it may
 /// already be chosen), and its own batch goes back to the queue.
 #[test]

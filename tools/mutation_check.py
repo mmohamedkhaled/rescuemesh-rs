@@ -494,7 +494,7 @@ P2_HARDENING = [
     ("src/paxos/mod.rs", "                self.paused_until = self.now + pause;", "                let _ = pause;", "a_proposer_that_keeps_losing", ["--lib"]),
     # D171: rounds reserved on the disk, and a lost disk remembered over a restart.
     ("src/paxos/mod.rs", "                Record::Rounds { upto } => node.max_round = node.max_round.max(upto),", "                Record::Rounds { .. } => {}", "a_ballot_is_not_used_again_after_a_power_loss", ["--lib"]),
-    ("src/paxos/mod.rs", "        round <= self.reserved\n", "        true || round <= self.reserved\n", "a_proposer_with_a_slow_disk_that_loses_power", ["--lib"]),
+    ("src/paxos/mod.rs", "        round <= self.reserved\n", "        true || round <= self.reserved\n", "no_ballot_is_used_before_its_round_is_reserved", ["--lib"]),
     ("src/paxos/mod.rs", "keep.push(Record::Rounds { upto });", "let _ = upto;", "a_snapshot_keeps_the_reserved_rounds", ["--lib"]),
     ("src/paxos/mod.rs", "p.records.iter().all(|r| matches!(r, Record::Rounds { .. }))", "p.records.is_empty()", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
     ("src/paxos/mod.rs", "        self.write(Record::Forgot);\n", "", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
