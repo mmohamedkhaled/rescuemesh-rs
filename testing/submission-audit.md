@@ -39,7 +39,7 @@ Source: Group 205's supplied eight-page *RescueMesh: A Cloud-P2P Environment for
 | Detailed use cases, absent owners, error handling, survey criteria, network traffic and the link from measurements to decisions were missing from the report, or only implied | Written |
 | `a_server_that_was_slow_gets_work_again` failed once in three suite runs at `nice 15` on a busy machine | Needs free CPU time, on the baseline too (known issue 22); `docs/p2-measurements/final-checks-c7ce859/` |
 | PC .146 went off on 2026-12-03 at 13:05 | The repeated link lab stopped at 14 passed checks; its FAIL rows are "no cluster". The election lab and the demonstrations ran on the other five PCs |
-| Packet loss and delay on the lab PCs (`tc`) | Not run: needs passwordless `sudo` on the shared PCs, which the tests must not configure |
+| Packet loss and delay on the lab PCs (`tc`) | Run once on the final code (2026-12-04, D175), with a temporary rule that allowed only `tc` without a password and was removed afterwards: student 1's loss and delay scenarios (4 of 4 pass), student 5's expiry, tuning and link (pass), and `scripts/link-lab.sh` (10 conditions, no failed request) |
 
 ## Findings of the hardening (D162 to D172)
 

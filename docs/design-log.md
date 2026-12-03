@@ -4403,3 +4403,25 @@ random time up to 20 s) with 32 users and reports it.
 other servers' plans (attempt 2), at a median of 0.5 s; none failed; the outcomes agreed afterwards.
 
 **Tests.** `an_outcome_the_log_recorded_and_forgot_is_not_listed` (`src/node/direct.rs`); two mutation entries in `p2-hardening`.
+
+### D175. Loss and delay on the lab PCs' own network, with a temporary rule for `tc` (2026-12-04)
+
+**Why.** Student 1's loss and delay scenarios, student 5's expiry under loss, tuning and link tests, and loss or delay between
+the servers had never run on the lab network: they need `tc`, and `sudo` on the shared account asks for a password, while
+the scripts use `sudo -n`.
+
+**What.** With the team's decision and the account's password, a rule in `/etc/sudoers.d` that let the account run
+`/usr/sbin/tc` alone without a password was added on the six PCs (checked with `visudo`), and removed after the tests; `sudo -n`
+asked for a password again on all six afterwards. A step ran only while the other team had nothing running on the PCs it
+shaped, and a watchdog would have removed every `tc` setting had they started (it did not fire). `scripts/link-lab.sh` (new)
+is `scripts/netem-lab.sh` on the lab PCs: the fault on the three server PCs' outgoing packets, users and owners on a fourth.
+
+**Result** (final code, one run each; `docs/p2-measurements/lab-final-992db72/tc-de7d01c/`):
+
+- Student 1: 5 and 20% loss, 100 ms and 1 s delay on the client PCs: 12,000 of 12,000 sends delivered in each, no duplicate,
+  none out of order (4 of 4 pass).
+- Student 5: tuning passes (no live client expired at 1, 5 or 10% loss at 2/6 s); link passes; the expiry sweep confirms
+  the 2/6 s choice (at 5% loss: 2 false expiries in 15 server-runs at 2/6 s, 0.67 per server at 0.5/1.5 s, none at 1/3 s;
+  at 30%: about 37, 730 and 150 per server in 30 s).
+- Between the servers: no failed request, none taken twice, equal replicas in all ten conditions (no fault; 1, 5, 10% loss;
+  5, 20, 50 ms; 10 ms with 2% loss; one server at 20% loss or cut off for 10 s). p50 8 to 159 ms, p99 61 to 641 ms.

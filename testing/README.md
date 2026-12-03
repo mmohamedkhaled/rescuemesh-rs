@@ -62,6 +62,9 @@ probes before and after it; `tools/overload_report.py` recomputes its tables fro
 `scripts/netem-lab.sh [scenario ...]` (D167; needs Docker, no root): real packet loss, delay, cuts, splits, kills and
 a random mix between four containers; `tools/netem_report.py` makes its table. It does not touch the host's network.
 
+`scripts/link-lab.sh` (D175): the same conditions as `netem-lab.sh` on the lab PCs' own network, with `tc` on the three server PCs
+(passwordless `sudo` for `tc` needed there); `tools/netem_report.py` makes its table.
+
 `scripts/failover-ids.sh` (D174; `LOCAL=1` likewise): the project's fault model (every 30 s an agreed victim, silent for a
 random time of up to 20 s) under load; `tools/failover_ids.py` names each request an outage interrupted, and the plan it was
 answered with.

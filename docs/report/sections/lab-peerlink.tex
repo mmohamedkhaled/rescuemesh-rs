@@ -29,5 +29,5 @@ A peer restarts while a server is silent & 35\,271 & 28\,254 of 28\,254 & 711 & 
   \item \textbf{No P2P frame reached a server} in the 52 runs whose servers were read afterwards. Over the three pairs of client PCs, the direct traffic adds 0.35--0.40\% of its bytes to the servers; the share does not grow when the rate grows 16 times.
   \item \textbf{Restart.} A peer process restarted on another port had its first own message delivered 202--204\,ms after it was listening.
   \item \textbf{Frozen process: known limit.} Frames that wait in a frozen receiver's kernel buffer may be received twice \dl{D102}. These runs saw no duplicate, but the link does not promise it.
-  \item \textbf{Not run:} 5 and 20\% packet loss, 100\,ms and 1\,s delay (12 runs skipped; they need administrator rights on the shared PCs). Cuts were made by the process itself.
+  \item \textbf{Loss and delay} need administrator rights on the shared PCs and were skipped in these runs (cuts were made by the process itself). They were run once on the final code, with a temporary rule that allowed only \code{tc} \dl{D175}: at 5 and 20\% loss and 100\,ms and 1\,s delay on the client PCs, 12{,}000 of 12{,}000 sends arrived in each, with no duplicate and none out of order.
 \end{itemize}

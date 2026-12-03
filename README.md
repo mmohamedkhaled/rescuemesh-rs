@@ -129,6 +129,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `scripts/election-lab.sh` | Election duration and queues, the agreed periodic faults with peers, and both demonstrations, on one machine or the lab PCs (D161) |
 | `scripts/overload-lab.sh` | Offered load beyond capacity on an independent schedule, with probes before and after; one machine (`LOCAL=1`) or the lab PCs (D162) |
 | `scripts/netem-lab.sh` | Real packet loss, delay, cuts, splits, kills and a random mix between four Docker containers, without root (D167) |
+| `scripts/link-lab.sh` | Loss, delay and cuts with `tc` on the lab PCs' own network; needs passwordless `sudo` for `tc` on the server PCs (D175) |
 | `scripts/failover-ids.sh` | The agreed random faults under load; each request an outage interrupted, by ID, and the plan it was answered with (D174) |
 | `scripts/experiments.sh` | The measurement campaigns (`quick` or `full`) |
 | `scripts/plot.py` | Figures from the experiment results (and `figures/key_numbers.md`) |
