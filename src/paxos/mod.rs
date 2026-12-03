@@ -31,6 +31,8 @@ const BACKOFF_DOUBLINGS: u32 = 5;
 /// go first after a loss (design log D170).
 const LOSS_ROUNDS: u32 = 16;
 const LOSS_PAUSE_MS: u64 = 200;
+/// Rounds are reserved on the disk this many at a time (design log D171).
+const ROUND_BLOCK: u64 = 65_536;
 /// A peer heard after this long is sent what it has not answered at once.
 const PEER_BACK_MS: u64 = 500;
 
@@ -251,6 +253,10 @@ pub struct Paxos {
     keys: HashSet<(NodeId, u64)>,
     inflight: BTreeMap<Slot, Proposal>,
     last_proposed: Slot,
+    /// The highest round this node may propose with: a durable `Record::Rounds` covers it. The next block, and
+    /// the write that must be durable first (design log D171).
+    reserved: u64,
+    reserving: Option<(u64, u64)>,
     /// How often the time a new phase is given is doubled: what the recent ones needed (design log D168).
     patience: u32,
     /// How long a phase takes until a majority has answered (smoothed), the slots this node has lost since it
@@ -292,7 +298,8 @@ impl Paxos {
             None => (0, None),
         };
         let restore = snapshot.clone().map(|d| (snap_index, d));
-        let empty_disk = snapshot.is_none() && p.records.is_empty();
+        // Reserved rounds say nothing about promises: a disk with nothing else is as good as empty.
+        let empty_disk = snapshot.is_none() && p.records.iter().all(|r| matches!(r, Record::Rounds { .. }));
         let mut node = Paxos {
             cfg,
             storage,
@@ -322,6 +329,8 @@ impl Paxos {
             keys: HashSet::new(),
             inflight: BTreeMap::new(),
             last_proposed: 0,
+            reserved: 0,
+            reserving: None,
             patience: 0,
             phase_took: 0,
             losses: 0,
@@ -364,7 +373,11 @@ impl Paxos {
                 Record::Floor { round } => {
                     node.min_round = node.min_round.max(round);
                     node.max_round = node.max_round.max(round);
+                    node.voting = Voting::Yes;
                 }
+                // Any round up to there may have been used, also one that nothing on this disk shows.
+                Record::Rounds { upto } => node.max_round = node.max_round.max(upto),
+                Record::Forgot => node.voting = Voting::Amnesic { first: BTreeMap::new(), ready_at: None },
             }
         }
         let chosen = &node.chosen;
@@ -485,6 +498,9 @@ impl Paxos {
                     self.durable = self.writes;
                 }
             }
+            if self.reserving.is_some() {
+                self.start_proposals(out);
+            }
             self.release_held(out);
             if self.loopback.is_empty() && !self.unsynced {
                 break;
@@ -538,13 +554,20 @@ impl Paxos {
             if chosen_upto == 0 {
                 self.voting = Voting::Yes;
             } else {
-                self.voting = Voting::Amnesic { first: BTreeMap::new(), ready_at: None };
-                out.events.push(PaxosEvent::Amnesic);
+                self.forgot(out);
             }
         }
         if let Voting::Amnesic { first, .. } = &mut self.voting {
             first.entry(from).or_insert(chosen_upto);
         }
+    }
+
+    /// The disk was lost. A restart must not hide it: what is learned from now on is on the disk, so it would not
+    /// look empty the next time.
+    fn forgot(&mut self, out: &mut Out) {
+        self.voting = Voting::Amnesic { first: BTreeMap::new(), ready_at: None };
+        self.write(Record::Forgot);
+        out.events.push(PaxosEvent::Amnesic);
     }
 
     /// After a lost disk: vote again once caught up from both peers and `amnesia_wait_ms` later,
@@ -571,6 +594,29 @@ impl Paxos {
     }
 
     // ----- proposing -----
+
+    /// A ballot must never carry two values. A proposer asks the others before its own disk has the ballot (that
+    /// would cost a sync per slot), so after a power loss it may not remember one that they promised and accepted.
+    /// So it uses no round above a bound that is on its disk, and starts above that bound after a restart (D171).
+    fn round_is_reserved(&mut self, round: u64) -> bool {
+        let bound = self.reserving.map_or(self.reserved, |(upto, _)| upto);
+        if round + ROUND_BLOCK / 2 > bound {
+            let upto = round.saturating_add(ROUND_BLOCK);
+            self.write(Record::Rounds { upto });
+            self.reserving = Some((upto, self.writes));
+        }
+        if let Some((upto, _)) = self.reserving.filter(|(_, write)| *write <= self.durable) {
+            self.reserved = upto;
+            self.reserving = None;
+        }
+        round <= self.reserved
+    }
+
+    /// The round of this node's next ballot.
+    fn next_round(&self, gap: bool) -> u64 {
+        // Equal rounds are decided by the node ID, so a node that has lost its last slots bids higher.
+        self.max_round + 1 + if gap { 0 } else { self.losses.min(LOSS_ROUNDS) as u64 }
+    }
 
     /// Queue a command for the log. Returns false if it is already queued or in flight.
     pub fn propose(&mut self, cmd: Command) -> bool {
@@ -625,6 +671,9 @@ impl Paxos {
     /// Start proposals for queued commands, one slot per proposal, up to the limit.
     fn start_proposals(&mut self, out: &mut Out) {
         while self.active && self.now >= self.paused_until && !self.queue.is_empty() && self.own_inflight() < self.cfg.max_inflight {
+            if !self.round_is_reserved(self.next_round(false)) {
+                break;
+            }
             let mut slot = 1 + self.max_slot.max(self.last_proposed).max(self.chosen_upto).max(self.snap_index);
             while self.inflight.contains_key(&slot) || self.chosen.contains_key(&slot) {
                 slot += 1;
@@ -638,9 +687,7 @@ impl Paxos {
 
     /// Phase 1 for `slot` with a ballot above every round seen.
     fn begin(&mut self, slot: Slot, own: Value, gap: bool, out: &mut Out) {
-        // Equal rounds are decided by the node ID, so a node that has lost its last slots bids higher.
-        let round = self.max_round + 1 + if gap { 0 } else { self.losses.min(LOSS_ROUNDS) as u64 };
-        let ballot = Ballot { round, node: self.cfg.id };
+        let ballot = Ballot { round: self.next_round(gap), node: self.cfg.id };
         self.max_round = ballot.round;
         self.max_slot = self.max_slot.max(slot);
         self.counters.proposals += 1;
@@ -652,7 +699,10 @@ impl Paxos {
 
     /// Phase 1 again, with a higher ballot.
     fn retry(&mut self, slot: Slot, out: &mut Out) {
-        let ballot = Ballot { round: self.max_round + 1, node: self.cfg.id };
+        if !self.round_is_reserved(self.next_round(true)) {
+            return; // It waits (`Phase::Wait`) and is tried again at the next tick.
+        }
+        let ballot = Ballot { round: self.next_round(true), node: self.cfg.id };
         self.max_round = ballot.round;
         self.counters.proposals += 1;
         let (now, deadline) = (self.now, self.now + self.phase_ms(0));
@@ -846,6 +896,10 @@ impl Paxos {
     fn learn(&mut self, slot: Slot, value: Value, out: &mut Out) {
         if slot > self.base && slot > self.snap_index && !self.chosen.contains_key(&slot) {
             self.see(slot, 0);
+            if matches!(self.voting, Voting::Fresh) {
+                // A slot is chosen already, so the cluster is not new.
+                self.forgot(out);
+            }
             self.storage.append(&Record::Chosen { slot, value: value.clone() });
             self.unsynced = true;
             self.acceptors.remove(&slot);
@@ -911,6 +965,8 @@ impl Paxos {
         for slot in retry {
             self.retry(slot, out);
         }
+        // Reserved before it is needed, so that no command waits for it.
+        self.round_is_reserved(self.next_round(false));
         if now >= self.next_alive {
             self.next_alive = now + self.cfg.alive_ms;
             let msg = PaxosMsg::Alive { chosen_upto: self.chosen_upto, applied: self.applied, max_slot: self.max_slot, max_round: self.max_round, ready: self.can_work };
@@ -948,7 +1004,7 @@ impl Paxos {
             }
             let since = *self.gap_since.entry(slot).or_insert(now);
             let filling = self.inflight.values().filter(|p| p.gap).count();
-            if now >= since + wait && filling < MAX_GAP_FILLS {
+            if now >= since + wait && filling < MAX_GAP_FILLS && self.round_is_reserved(self.next_round(true)) {
                 self.counters.gap_fills += 1;
                 out.events.push(PaxosEvent::GapFill { slot });
                 let noop = Command { origin: self.cfg.id, seq: 0, ts_ms: 0, kind: CmdKind::Noop };
@@ -1104,6 +1160,13 @@ impl Paxos {
         let mut keep = Vec::new();
         if self.min_round > 0 {
             keep.push(Record::Floor { round: self.min_round });
+        }
+        let upto = self.reserving.map_or(self.reserved, |(upto, _)| upto);
+        if upto > 0 {
+            keep.push(Record::Rounds { upto });
+        }
+        if self.amnesic() {
+            keep.push(Record::Forgot);
         }
         for (slot, a) in &self.acceptors {
             match &a.accepted {

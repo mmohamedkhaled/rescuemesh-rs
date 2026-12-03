@@ -24,6 +24,10 @@ pub enum Record {
     Chosen { slot: Slot, value: Value },
     /// After a lost disk: refuse every ballot whose round is below this one.
     Floor { round: u64 },
+    /// This node proposes with rounds up to `upto` (design log D171): after a restart it starts above them.
+    Rounds { upto: u64 },
+    /// The disk was lost, and this node does not vote again before the next `Floor` (design log D171).
+    Forgot,
 }
 
 /// Everything a node reads back when it starts.
@@ -57,7 +61,7 @@ pub trait Storage: Send {
 pub fn record_slot(r: &Record) -> Option<Slot> {
     match r {
         Record::Promise { slot, .. } | Record::Accept { slot, .. } | Record::Chosen { slot, .. } => Some(*slot),
-        Record::Floor { .. } => None,
+        Record::Floor { .. } | Record::Rounds { .. } | Record::Forgot => None,
     }
 }
 
