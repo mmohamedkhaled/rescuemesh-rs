@@ -47,7 +47,9 @@ baseline only),
 `docs/p2-measurements/extended-61b5c37/` (its mutation check and its campaign on one machine),
 `docs/p2-measurements/returning-server-ab/`, `docs/p2-measurements/lab-c7ce859-5pc/` and `docs/p2-measurements/lab-demo-14f264b/` (the election
 lab and the demonstrations), `docs/p2-measurements/final-checks-c7ce859/` (mutations, a 20,000-seed soak and repeated
-suites), and `docs/p2-measurements/final-49de71b/`: the `phase2` level of
+suites), `docs/p2-measurements/final-e62fb37/` (the `phase2` level of `scripts/test-all.sh` on the final sources in a clean
+clone, 18 of 18 steps passed, 566 Rust tests passed, 0 failed), and, before the last fixes of the load generator and the
+demonstrations, `docs/p2-measurements/final-49de71b/`: the `phase2` level of
 `scripts/test-all.sh` on the final code in a clean clone, 18 of 18 steps passed, 566 Rust tests passed, 0
 failed and 2 ignored; and every Phase 2 mutation entry, 250 of 251 caught on `d101ff6` and the last one on
 `49de71b` (those two differ in documents, one test with its `cfg(test)` hook, and one mutation entry). The
