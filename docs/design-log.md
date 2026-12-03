@@ -4084,3 +4084,16 @@ server, watches a zone, and compares the copies. Student 5 has not reviewed the 
 **Limits.** The trace's clock is one process's, so a duration is measured at the winner only; the time
 the request needs on the network before it is not part of it. A traced share (5%, or 30% at the light
 point) is a sample.
+
+**Found on the PCs, and fixed (2026-12-03).** The demonstrations end with exit code 0 whatever a scenario
+prints, and three problems did not show on one machine:
+- `rm-load crash` (scenario 6a) bound its owners to 127.0.0.1 whatever `--claims-advertise` said, so the
+  servers could not claim from them: the plan held 0 resources and was not given up for good within 30 s
+  (known issue 21). It now takes `--claims-listen`, and exits with 1 if the plan is not given up.
+- Scenario 1 did not pass `P2P_LISTEN` and `P2P_ADVERTISE` on: the peers' owners were unreachable for the
+  servers (reports p99 4.2 s through the cloud, a quarter of the traffic).
+- The new scenario 5 compared the three copies once, while 500 peers move: one reading may straddle a
+  change. It now reads until all three agree, at most 60 times.
+`election-lab.sh demo` now fails if a scenario prints one of these symptoms.
+
+**Also found: the bid window at saturation** (known issue 20).

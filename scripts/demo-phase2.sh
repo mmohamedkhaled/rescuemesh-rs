@@ -17,7 +17,8 @@
 #   6  scale and stress, and a client that crashes before Take   student 6 (D150-D159)
 #
 # For the lab PCs, start rm-node on each cloud machine with --resources directory and set
-#   NODES=host1:7001,host2:7001,host3:7001 CLAIMS_ADVERTISE=<this machine>:7400 scripts/demo-phase2.sh
+#   NODES=host1:7001,host2:7001,host3:7001 CLAIMS_LISTEN=0.0.0.0:7400 CLAIMS_ADVERTISE=<this machine>:7400 \
+#     P2P_LISTEN=0.0.0.0:7500 P2P_ADVERTISE=<this machine>:7500 scripts/demo-phase2.sh
 #
 # Environment: RM_BIN (default target/release; set it to skip the build), NODES, OUT
 # (results/demo-phase2), USERS (12), PEERS (500), RESOURCE_CLIENTS (2000), RM_DATA (data),
@@ -36,6 +37,9 @@ PAUSE=${PAUSE:-3}
 CLAIMS=()
 [[ -n "${CLAIMS_LISTEN:-}" ]] && CLAIMS+=(--claims-listen "$CLAIMS_LISTEN")
 [[ -n "${CLAIMS_ADVERTISE:-}" ]] && CLAIMS+=(--claims-advertise "$CLAIMS_ADVERTISE")
+P2P=()
+[[ -n "${P2P_LISTEN:-}" ]] && P2P+=(--p2p-listen "$P2P_LISTEN")
+[[ -n "${P2P_ADVERTISE:-}" ]] && P2P+=(--p2p-advertise "$P2P_ADVERTISE")
 ctl() { "$BIN/rm-ctl" --nodes "$NODES" "$@"; }
 load() { "$BIN/rm-load" --nodes "$NODES" run --resource-clients "$RC" "${CLAIMS[@]+"${CLAIMS[@]}"}" "$@"; }
 say() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
@@ -58,7 +62,7 @@ mkdir -p "$OUT"
 # ---------------------------------------------------------------------------------------------------
 scenario1() {
   say "1. Direct P2P exchange (student 1): peers over the TCP link, the cloud only for discovery"
-  load --users 0 --peers 60 --peer-zones 4 --peer-mix 50,25,0,0,25 --peer-think-ms 300 --p2p tcp --duration 8 \
+  load --users 0 --peers 60 --peer-zones 4 --peer-mix 50,25,0,0,25 --peer-think-ms 300 --p2p tcp "${P2P[@]+"${P2P[@]}"}" --duration 8 \
     --label p2p-tcp --out "$OUT/p2p-tcp" | tail -4
   python3 - "$OUT/p2p-tcp/summary.json" <<'PY'
 import json
@@ -97,7 +101,11 @@ scenario2() {
 # ---------------------------------------------------------------------------------------------------
 scenario3() {
   say "3. An offline peer (student 3): held updates, the local log and the five-step reconnection"
-  cargo run --release --quiet --example offline_peer 2>&1 | tail -40
+  if cargo build --release --quiet --example offline_peer 2>"$OUT/offline-build.txt"; then
+    "${CARGO_TARGET_DIR:-target}/release/examples/offline_peer" 2>&1 | tail -40
+  else
+    cat "$OUT/offline-build.txt"
+  fi
   look "the peer acts while offline (each action on disk first, labelled speculative), then reconnects in five"
   look "steps: register, collect held updates, changes_since, send its log, hand its claims to reconciliation."
 }
@@ -152,8 +160,16 @@ scenario5() {
   echo "Changes pushed to a subscriber of zone 3 during 3 s (each once, though three servers push it):"
   ctl dir watch --zone 3 --secs 3 2>&1 | tail -n 12 || true
   ctl dir subs || true
-  echo "The three copies hold the same rows:"
-  ctl dir check || true
+  # The peers move and the owners' rows change all the time, and the three copies are read one after the
+  # other, so one reading may straddle a change. A row that really differed would differ in every reading.
+  local try out=""
+  for try in $(seq 1 60); do
+    out=$(ctl dir check 2>&1 || true)
+    grep -q '^CONSISTENT' <<<"$out" && break
+    sleep 0.1
+  done
+  echo "The three copies hold the same rows, while they change (reading $try):"
+  echo "$out"
   wait "$pid" || true
   look "thousands of rows, the same counts from every server's copy, and 'CONSISTENT' at the end;"
   look "rows with increasing versions as peers move between zones; nothing here goes through the shared log (D77, D140, D141)."

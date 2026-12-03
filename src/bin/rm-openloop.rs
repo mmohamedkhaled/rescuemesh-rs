@@ -155,7 +155,7 @@ async fn directory(p: &Params, nonce: u64) -> Option<rescuemesh::directory::net:
     for i in 0..p.resource_clients {
         let id = nonce | 0x8000_0000 | i as u64;
         let kind = kinds[rng.below(kinds.len() as u64) as usize];
-        let quantity = 1 + rng.below(4) as u32;
+        let _quantity = 1 + rng.below(4) as u32;
         let zone = rng.below(ZONES as u64) as ZoneId;
         rows.push(Row {
             id,

@@ -100,7 +100,7 @@ if want 4; then
   echo "Node 2's directory copy took in a peer's table on return and matches again:"
   ctl dir check
   echo "Recovery events from the node logs:"
-  grep -h -E '"ev":"(silent_start|silent_end|recovered|suspect|unsuspect|dir_restored)"' "$DATA"/node*/events.jsonl 2>/dev/null | tail -12 || true
+  grep -h -E '"ev":"(silent_start|silent_end|recovered|suspect|unsuspect|dir_restored)"' "$DATA"/node*/events.jsonl 2>/dev/null | tail -12 | grep . || echo "  (the nodes' logs are on the cloud machines: scripts/ssh-cluster.sh collect)"
 fi
 
 if want 5; then

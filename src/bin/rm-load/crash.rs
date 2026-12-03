@@ -20,7 +20,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
 pub const USAGE: &str = "\
-  crash [--resource-clients N] [--late-take] [--zone Z] [--claims-advertise ADDR]
+  crash [--resource-clients N] [--late-take] [--zone Z] [--claims-listen ADDR] [--claims-advertise ADDR]
                        one client crashes before Take (design log D150): watch the plan given up and
                        released, optionally a late Take refused by every server, then the retry's plan
 ";
@@ -29,13 +29,15 @@ fn line(t0: Instant, what: impl std::fmt::Display) {
     println!("{:>7.2} s  {what}", t0.elapsed().as_secs_f64());
 }
 
-pub async fn run(nodes: &[String], resource_clients: u64, late_take: bool, zone: ZoneId, advertise: Option<&str>) {
+/// `listen`: where the resource owners take claims; on the lab PCs an address the servers can reach, with
+/// `advertise` as the address they reach it at. False if the plan was not given up within 30 s.
+pub async fn run(nodes: &[String], resource_clients: u64, late_take: bool, zone: ZoneId, listen: &str, advertise: Option<&str>) -> bool {
     let st: Vec<NodeStatus> = futures_status(nodes).await;
     let cfg = st.iter().filter_map(|s| s.config.clone()).max_by_key(|c| c.version).unwrap_or_default();
     let servers = Client::connect(nodes, ClientConfig::default());
     let hc = HostConfig { heartbeat_ms: 2_000, lease_ms: cfg.lease_ms.max(5_000), retain_ms: cfg.retain_ms, record_grants: true };
     let lease_ms = hc.lease_ms;
-    let host = ClientHost::start("127.0.0.1:0", advertise, servers, hc).await.expect("listen for claims");
+    let host = ClientHost::start(listen, advertise, servers, hc).await.expect("listen for claims");
     let mut rng = SplitMix64::new(now_ms());
     let tag = now_ms() << 20;
     for i in 0..resource_clients {
@@ -68,18 +70,18 @@ pub async fn run(nodes: &[String], resource_clients: u64, late_take: bool, zone:
     let before = sum(&futures_status(nodes).await);
     let Ok(reply) = client.request_without_take(id, ClientOp::SubmitIncident(spec.clone())).await else {
         println!("no answer from the cloud");
-        return;
+        return false;
     };
     let OpResult::Plan { plan, worker, attempt } = reply.result else {
         println!("the cloud did not answer with a plan");
-        return;
+        return false;
     };
     let items: Vec<ResourceRef> = plan.items.iter().map(|it| ResourceRef { owner: it.resource, item: 0 }).collect();
     line(t0, format!("request {id}: node {worker}'s plan (attempt {attempt}) holds {} resources; the client CRASHES before sending Take", items.len()));
     let sent = Instant::now();
     let held = |host: &ClientHost| items.iter().filter(|it| host.holder(**it).is_some_and(|(r, _)| r == id)).count();
     let mut last = String::new();
-    loop {
+    let released = loop {
         let st = futures_status(nodes).await;
         let now = sum(&st);
         let open: u64 = st.iter().map(|s| s.requests_open).max().unwrap_or(0);
@@ -94,15 +96,17 @@ pub async fn run(nodes: &[String], resource_clients: u64, late_take: bool, zone:
             last = msg;
         }
         if now.1 > before.1 && open == 0 && held(&host) == 0 {
-            break;
+            break true;
         }
         if sent.elapsed() > Duration::from_secs(30) {
-            line(t0, "not released after 30 s (is --take-timeout-ms 0 on the servers?)");
-            break;
+            line(t0, "not released after 30 s (is --take-timeout-ms 0 on the servers? can they reach the owners?)");
+            break false;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    if released {
+        line(t0, format!("released {:.2} s after the plan was sent", sent.elapsed().as_secs_f64()));
     }
-    line(t0, format!("released {:.2} s after the plan was sent", sent.elapsed().as_secs_f64()));
     let seq = AtomicU64::new(1);
     if let Ok(a) = client.changes_since(tag | 2, &seq, 0, &[zone]).await {
         if let Some(ch) = a.changes.iter().find(|c| c.incident.id == id) {
@@ -138,6 +142,7 @@ pub async fn run(nodes: &[String], resource_clients: u64, late_take: bool, zone:
         }
     }
     host.shutdown();
+    released
 }
 
 /// Every reachable node's status.

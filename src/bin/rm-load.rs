@@ -1379,7 +1379,11 @@ async fn main() {
         Some("aggregate") => aggregate(&PathBuf::from(args.string("in", "results/runs.csv"))),
         Some("crash") => {
             wait_for_cluster(&nodes).await;
-            crash::run(&nodes, args.num("resource-clients", 30), args.flag("late-take"), args.num("zone", 5), args.get("claims-advertise")).await;
+            let listen = args.string("claims-listen", "127.0.0.1:0");
+            let ok = crash::run(&nodes, args.num("resource-clients", 30), args.flag("late-take"), args.num("zone", 5), &listen, args.get("claims-advertise")).await;
+            if !ok {
+                std::process::exit(1);
+            }
         }
         Some("sweep") => {
             configure(&args, &nodes).await;

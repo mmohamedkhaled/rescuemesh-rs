@@ -111,6 +111,12 @@ step_demo() {
   export RM_BIN=$BIN NODES CLAIMS_LISTEN=0.0.0.0:7400 CLAIMS_ADVERTISE=$ADVERTISE:7400 P2P_LISTEN=0.0.0.0:7500 P2P_ADVERTISE=$ADVERTISE:7500 PAUSE=1
   log "demo-direct"; OUT="$OUT/demo-direct" scripts/demo-direct.sh >"$OUT/demo-direct.txt" 2>&1; log "  demo-direct exit $?"
   log "demo-phase2"; OUT="$OUT/demo-phase2" scripts/demo-phase2.sh >"$OUT/demo-phase2.txt" 2>&1; log "  demo-phase2 exit $?"
+  # A scenario can go wrong and the script still end with 0: look at what it printed.
+  if grep -nE 'DIVERGED|DIFFERENT|OUTCOMES (DIFFER|INCOMPLETE)|not released after|FINDING|failed at|holds 0 resources|no answer' "$OUT/demo-direct.txt" "$OUT/demo-phase2.txt" >"$OUT/demo-problems.txt"; then
+    log "  PROBLEMS in the demonstrations: $OUT/demo-problems.txt"; FAILED=1
+  else
+    log "  no problem printed by any scenario"
+  fi
 }
 
 for s in "${steps[@]}"; do log "== $s"; "step_$s"; done
