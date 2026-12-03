@@ -66,6 +66,9 @@ Direct (the log only records) & 1464 $\pm$ 102 & 160 & 710 & 1022 \\
 \end{tabular}
 \end{table}
 
+The leaderless log paid for collisions between proposers; it has been improved since (\cref{tab:contention}), and was measured again on the lab PCs.
+\input{sections/contention}
+
 \paragraph{Election overhead.} One bid round per request: 6.00 bid messages and 354 bytes per request in the lab baseline (\cref{tab:res-p2}); the decision waits for one LAN round trip. Recording costs 11.6 Paxos messages per request at
 that light load, where little is batched, and 3.3 under stress.
 \input{sections/lab-election}
@@ -80,7 +83,9 @@ Queues: with closed-loop users and no think time, the requests that are not bein
 \label{fig:res-cpu}
 \end{figure}
 
-\paragraph{Offered load beyond capacity.} Closed-loop users slow down with the system, so they cannot show overload. In a separate sweep, requests started on an independent schedule at 1{,}000 to 20{,}000 per second (45 runs on the six PCs, all three designs): 9 runs met every target set beforehand and 36 did not. All designs passed the three runs at 1{,}000 a second. At 2{,}000 direct bidding still answered everything, but with a p99 of 14.6\,s, and drained the backlog within 120\,s. From 5{,}000 on, 81 to 98\% of its requests timed out and it did not recover within 120\,s. (Over all designs: 6.03 million timeouts of 6.84 million planned starts.) The 135 stored logs were audited afterwards with no unresolved finding; six refused a non-contiguous tail, and their applied prefixes replay to the observed hashes (\path{docs/physical-audit-2026-11-04/openloop/verification.md}). The service offers no explicit overload rejection; \cref{sec:limits} lists that as a limit.
+\paragraph{Offered load beyond capacity.} Closed-loop users slow down with the system, so they cannot show overload. In a separate sweep, requests started on an independent schedule at 1{,}000 to 20{,}000 per second (45 runs on the six PCs, all three designs): 9 runs met every target set beforehand and 36 did not. All designs passed the three runs at 1{,}000 a second. At 2{,}000 direct bidding still answered everything, but with a p99 of 14.6\,s, and drained the backlog within 120\,s. From 5{,}000 on, 81 to 98\% of its requests timed out and it did not recover within 120\,s. (Over all designs: 6.03 million timeouts of 6.84 million planned starts.) The 135 stored logs were audited afterwards with no unresolved finding; six refused a non-contiguous tail, and their applied prefixes replay to the observed hashes (\path{docs/physical-audit-2026-11-04/openloop/verification.md}). These runs made us add an explicit refusal (\cref{tab:overload}).
+
+\input{sections/overload}
 
 \paragraph{Long runs.} An eight-hour campaign of 163 trials ended with 14.3 million completions, no failed request, and 507 clean replays of the stopped servers' logs.
 
@@ -117,6 +122,8 @@ B & 384 & 8 of 2.0--17.7\,s & 1250 & 0 & 20--32 & 38--3101 \\
 had caught up with the log and announced that it was ready, but it does not bid until its directory copy has settled (one heartbeat). Every request of those two seconds therefore waited the whole 20\,ms window for a bid that could not come. The server now announces itself only when it can take work \dl{D160}.
 \input{sections/ab-failover}
 \input{sections/lab-periodic}
+\input{sections/netem}
+
 
 \subsection{Phase 2 on top of Phase 1}
 \label{sec:res-phase2}

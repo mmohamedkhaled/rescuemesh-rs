@@ -1,0 +1,58 @@
+\subsection{Real loss, delay, cuts and kills between containers}
+\label{sec:netem}
+
+The lab PCs allow no traffic control without administrator rights, so we put real loss and delay on the links of Docker containers with network stacks of their own
+(\path{scripts/netem-lab.sh}): three servers and one client machine, or three. A packet crosses a bad link twice in a round trip. One laptop, shared with other jobs: the latencies are compared only with each other. After each run the links are healed
+and the replicas, the outcome records and the directory copies are compared, and every number is recomputed from the raw rows \dl{D167}.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Sixteen network conditions, one run of 30\,s each on the final servers: 16 users (50\,ms think time) and 300 peers (\protect\path{docs/p2-measurements/netem/}). No request failed, no incident view conflicted, no request had two plans taken, and the replicas were equal in all of them. Faults on one link last 10 of the 30\,s.}
+\label{tab:netem}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+ & Condition & Requests & p50 (ms) & p99 (ms) & Longest (ms) & Wrong susp. \\
+\midrule
+Every link & 0.2\,ms, no loss & 8{,}258 & 8 & 79 & 176 & 0 \\
+ & 1\% loss & 7{,}697 & 9 & 117 & 649 & 0 \\
+ & 3\% loss & 6{,}541 & 18 & 204 & 640 & 12 \\
+ & 5\% loss & 4{,}890 & 30 & 384 & 1{,}279 & 18 \\
+ & 10\% loss & 1{,}930 & 201 & 1{,}190 & 1{,}692 & 90 \\
+ & 5\,ms each way & 5{,}916 & 32 & 119 & 204 & 0 \\
+ & 20\,ms & 3{,}145 & 107 & 268 & 391 & 0 \\
+ & 50\,ms & 1{,}578 & 258 & 578 & 721 & 0 \\
+ & 10\,ms and 2\% loss & 3{,}822 & 76 & 230 & 381 & 0 \\
+\midrule
+One server & 20\% loss & 7{,}399 & 10 & 128 & 1{,}097 & 6 \\
+ & cut off & 7{,}878 & 9 & 114 & 885 & 0 \\
+ & cut off every other second & 8{,}120 & 8 & 94 & 525 & 20 \\
+ & killed and restarted & 8{,}335 & 8 & 75 & 454 & 0 \\
+Two servers & cannot reach each other & 8{,}290 & 8 & 76 & 159 & 0 \\
+The client machine & cut off & 4{,}699 & 9 & 116 & 13{,}845 & 0 \\
+Random mix & kills, cuts, splits, loss, delay & 7{,}132 & 8 & 251 & 748 & 6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\caption{The same load before and after \protect\dl{D168--D170}: the log that records in the background. Lag: the age of the oldest record not yet in the log at the end. Late stops: plans a server had begun and another's late bid stopped.}
+\label{tab:netem-ab}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Late stops} & \multicolumn{2}{c}{Log lag (s)} & \multicolumn{2}{c}{p50 (ms)} \\
+Every link & before & now & before & now & before & now \\
+\midrule
+0.2\,ms & 0 & 0 & 0.0 & 0.0 & 8 & 8 \\
+5\,ms & 0 & 0 & 0.0 & 0.0 & 32 & 32 \\
+20\,ms & 6{,}625 & 322 & 12.7 & 0.1 & 106 & 107 \\
+50\,ms & 7{,}305 & 5 & 31.5 & 1.4 & 360 & 257 \\
+5\% loss & 600 & 571 & 0.0 & 0.5 & 30 & 31 \\
+10\,ms and 2\% loss & 1{,}635 & 573 & 0.0 & 0.0 & 74 & 75 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What it found.} Two weaknesses that no test on a fast network shows. The bid window (20\,ms) closed before any bid could arrive once the servers were 20\,ms apart, so all three planned each request and two were stopped; and the log, whose phases were given 200\,ms and then started again under a higher
+ballot, made almost no progress with a round trip of 100\,ms: 12 slots in 33\,s. Nothing was lost and no request failed in either, because nothing in the request path waits for the log, but a restarted server would have learnt the outcomes late and an abandoned plan kept its resources longer. Both follow the network now.
+At 10\% loss the log still lags for as long as it lasts: TCP carries about 16\,KB/s there (3.5\,MB/s at 5\%).

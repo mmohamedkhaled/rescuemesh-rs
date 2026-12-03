@@ -4130,7 +4130,7 @@ That is congestion collapse: every request a client gives up on is sent again an
 - The client gives up waiting once every server it has a connection to has said `Busy`.
 - New message variants are appended to their enums, so older peers and traces still decode.
 
-**Result** (five lab PCs, 20 s of load, then 60 s of probes at 100/s; `docs/p2-measurements/overload-5pc/`):
+**Result** (five lab PCs, 20 s of load, then 60 s of probes at 100/s; `docs/p2-measurements/lab-hardening-5pc/`):
 
 | Offered | Build, mode | Answered/s | Answered | Refused | Timed out | p50 / p99 (ms) | Probes in 1 s | Recovery |
 |---|---|---|---|---|---|---|---|---|
@@ -4139,14 +4139,14 @@ That is congestion collapse: every request a client gives up on is sent again an
 | 2,000/s | before | 1,125 | 100% | - | 0 | 6,000 / 42,000 | 2,690 | 35 s |
 | 2,000/s | `reject`, told at once | 1,278 | 64% | 36% | 0 | 114 / 526 | 6,000 | 0 s |
 | 2,000/s | `reject`, asked again | 1,265 | 100% | 0 | 0 | 1,195 / 27,500 | 5,885 | 10 s |
-| 5,000/s | before | 615 | 15% | - | 85% | - | - | never |
-| 5,000/s | `reject`, told at once | 1,219 | 25% | 75% | 0 | - / 587 | 6,000 | 0 s |
+| 5,000/s | before | 615 | 15% | - | 85% | 3,500 / 57,200 | 0 | never |
+| 5,000/s | `reject`, told at once | 1,219 | 25% | 75% | 0 | 122 / 587 | 6,000 | 0 s |
 | 5,000/s | `reject`, asked again | 1,219 | 90% | 10% | 0 | 27,000 / 64,500 | 3,246 | never |
-| 10,000/s | before | 395 | 5% | - | 95% | - | - | never |
+| 10,000/s | before | 395 | 5% | - | 95% | 2,650 / 55,800 | 0 | never |
 | 10,000/s | `reject`, told at once | 1,170 | 12% | 88% | 0 | 227 / 938 | 5,984 | 5 s |
 | 10,000/s | `reject`, asked again | 1,170 | 47% | 53% | 0 | 30,000 / 65,200 | 2,008 | never |
 
-A refusal takes 1 ms at the median (2 ms at p99). Incidents of severity 4 and 5 were all answered up to 5,000/s, and 90% at
+A refusal takes 1 ms at the median and 2 to 22 ms at p99 (the bid window, where a round was opened for it). Incidents of severity 4 and 5 were all answered up to 5,000/s, and 90% at
 10,000/s. The two ways tried besides it, with the new accounting of open rounds in both: `decline` answered 53% and 10% at
 2,000 and 5,000/s, `silent` 64% and 11%; the rest timed out, neither recovered within the minute, and
 the servers' outcome records were still incomplete at the end. So the refusal to the client is what matters, and `reject`
