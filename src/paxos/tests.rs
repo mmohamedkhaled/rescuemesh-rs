@@ -192,6 +192,24 @@ fn a_ballot_is_not_used_again_after_a_power_loss() {
     assert!(ballots.windows(2).all(|w| w[0] < w[1]), "a ballot was used for two values: {ballots:?}");
 }
 
+#[test]
+fn a_snapshot_keeps_the_reserved_rounds() {
+    let disk = MemStorage::new();
+    let mut rounds = Vec::new();
+    for slot in 1..=2 {
+        let mut n = boot(&disk, 1);
+        let mut out = Out::default();
+        n.propose(Command { origin: 1, seq: slot, ts_ms: 0, kind: CmdKind::Gc { before_ms: slot } });
+        n.flush(&mut out);
+        let ballot = out.msgs.iter().find_map(|(_, m)| if let PaxosMsg::Prepare { ballot, .. } = m { Some(*ballot) } else { None });
+        rounds.push(ballot.expect("phase 1").round);
+        feed(&mut n, 2, PaxosMsg::Chosen { slot, ballot: b(1, 2), value: Some(v(slot)) }, 10);
+        n.compact(slot, vec![]);
+        n.flush(&mut Out::default());
+    }
+    assert!(rounds[0] < rounds[1], "{rounds:?}");
+}
+
 /// A node that has lost its disk waits before it votes again. What it learns meanwhile is on the new disk, so after a
 /// restart in that time the disk is not empty any more: it must remember all the same that it forgot.
 #[test]
@@ -199,6 +217,11 @@ fn a_lost_disk_is_remembered_over_a_restart() {
     let peers_at = |upto| PaxosMsg::Alive { chosen_upto: upto, applied: upto, max_slot: upto, max_round: 7, ready: true };
     for learn_first in [false, true] {
         let disk = MemStorage::new();
+        // It starts, and stops again before it hears anyone: the rounds it reserved make no difference.
+        let mut n = Paxos::new(PaxosConfig::new(1, peers_of(1)), Box::new(disk.clone()), 1, 9).0;
+        n.tick(2, &mut Out::default());
+        n.flush(&mut Out::default());
+        drop(n);
         for boot in 0..3 {
             let mut n = Paxos::new(PaxosConfig::new(1, peers_of(1)), Box::new(disk.clone()), 1, 9).0;
             if !learn_first {

@@ -492,6 +492,15 @@ P2_HARDENING = [
     # Proposers that keep colliding (D170).
     ("src/paxos/mod.rs", "if gap { 0 } else { self.losses.min(LOSS_ROUNDS) as u64 }", "if gap { 0 } else { 0 * self.losses as u64 }", "a_proposer_that_keeps_losing", ["--lib"]),
     ("src/paxos/mod.rs", "                self.paused_until = self.now + pause;", "                let _ = pause;", "a_proposer_that_keeps_losing", ["--lib"]),
+    # D171: rounds reserved on the disk, and a lost disk remembered over a restart.
+    ("src/paxos/mod.rs", "                Record::Rounds { upto } => node.max_round = node.max_round.max(upto),", "                Record::Rounds { .. } => {}", "a_ballot_is_not_used_again_after_a_power_loss", ["--lib"]),
+    ("src/paxos/mod.rs", "        round <= self.reserved\n", "        true || round <= self.reserved\n", "a_proposer_with_a_slow_disk_that_loses_power", ["--lib"]),
+    ("src/paxos/mod.rs", "keep.push(Record::Rounds { upto });", "let _ = upto;", "a_snapshot_keeps_the_reserved_rounds", ["--lib"]),
+    ("src/paxos/mod.rs", "p.records.iter().all(|r| matches!(r, Record::Rounds { .. }))", "p.records.is_empty()", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
+    ("src/paxos/mod.rs", "        self.write(Record::Forgot);\n", "", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
+    ("src/paxos/mod.rs", "            keep.push(Record::Forgot);\n", "", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
+    ("src/paxos/mod.rs", "            if matches!(self.voting, Voting::Fresh) {\n                // A slot", "            if false && matches!(self.voting, Voting::Fresh) {\n                // A slot", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
+    ("src/paxos/mod.rs", "                    node.voting = Voting::Yes;\n", "", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
 ]
 MUT += P2_HARDENING
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
