@@ -128,13 +128,35 @@ scenario4() {
 }
 
 # ---------------------------------------------------------------------------------------------------
-# 5. Peer discovery (student 5): subscriptions on all three servers, Query::Listening, changes_since.
+# 5. Peer discovery (student 5): many clients register; queries by zone, capability and listeners on every
+#    server's own copy; zone moves as they happen; the three copies hold the same rows.
 # ---------------------------------------------------------------------------------------------------
 scenario5() {
-  say "5. Peer discovery (student 5)"
+  say "5. Peer discovery (student 5): $RC resource owners and $PEERS peers register; every server answers the same"
+  # Peers that mostly move between zones, in the background for as long as the queries take.
+  load --users 8 --peers "$PEERS" --peer-think-ms 2000 --peer-mix 10,10,70,10 --duration 25 --warmup 1 --label discovery --out "$OUT/discovery" >"$OUT/discovery.txt" 2>&1 &
+  local pid=$! rows k
+  for k in $(seq 1 100); do
+    rows=$(ctl dir status 2>/dev/null | awk '$1 == 1 { print $3 }')
+    [[ "${rows:-0}" -ge $((RC + PEERS)) ]] && break
+    sleep 0.2
+  done
+  ctl dir status || true
+  echo "Who is online in zone 3, asked of each server's own copy:"
+  ctl dir query --zone 3 --limit 4 || true
+  echo "Who provides a pump, anywhere; and a medic in zone 3:"
+  ctl dir query --kind pump --limit 0 || true
+  ctl dir query --kind medic --zone 3 --limit 3 || true
+  echo "Who listens to zone 3 (the peers an incident there is told to):"
+  ctl dir query --listening 3 --limit 4 || true
+  echo "Changes pushed to a subscriber of zone 3 during 3 s (each once, though three servers push it):"
+  ctl dir watch --zone 3 --secs 3 2>&1 | tail -n 12 || true
   ctl dir subs || true
-  ctl dir query --listening 3 || true
-  look "each server's subscriptions, and who listens to zone 3 on every copy (D140, D141)."
+  echo "The three copies hold the same rows:"
+  ctl dir check || true
+  wait "$pid" || true
+  look "thousands of rows, the same counts from every server's copy, and 'CONSISTENT' at the end;"
+  look "rows with increasing versions as peers move between zones; nothing here goes through the shared log (D77, D140, D141)."
 }
 
 # ---------------------------------------------------------------------------------------------------
