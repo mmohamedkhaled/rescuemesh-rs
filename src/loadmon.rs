@@ -113,6 +113,11 @@ impl LoadMon {
         }
     }
 
+    /// The service time of a job, averaged.
+    pub fn service_us(&self) -> u64 {
+        self.service_us as u64
+    }
+
     pub fn record_fsync(&mut self, us: u64) {
         self.fsync_us = ewma(self.fsync_us, us as f64);
     }

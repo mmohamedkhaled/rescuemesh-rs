@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::directory::msg::{DirMsg, Filter, Query, Row, Update};
 use crate::directory::watch::{SubEvent, Watch, WatchStats};
@@ -50,6 +50,17 @@ pub struct ClientConfig {
     pub max_timeout_ms: u64,
     /// Give up after this long in total.
     pub deadline_ms: u64,
+}
+
+/// What a client does when the service is overloaded (design log D162): when every server that can be
+/// reached has answered a request with `Busy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnBusy {
+    /// Ask again after the time the servers named, then twice that and so on (with jitter, at most
+    /// `max_timeout_ms`), until the deadline.
+    Retry,
+    /// Tell the caller at once.
+    Fail,
 }
 
 impl Default for ClientConfig {
@@ -71,6 +82,9 @@ pub struct Reply {
 pub enum ClientError {
     /// No answer before the overall deadline.
     Timeout { retries: u32 },
+    /// The service was overloaded and said so (design log D162): at once with `OnBusy::Fail`, and at the
+    /// deadline otherwise. Nothing was planned; the same request may be asked again later.
+    Busy { retries: u32, retry_after_ms: u32 },
 }
 
 /// Callers waiting for one request, and when the first of them asked. Usually one caller; two tasks that
@@ -81,6 +95,11 @@ struct Waiting {
     /// Take the first plan (send `Take`). False only for `request_without_take`, which stands for a
     /// client that crashes between receiving its plan and sending `Take` (design log D150).
     take: bool,
+    /// The links that answered the last send with `Busy`, the longest wait they named, and how the callers
+    /// are told once every open link has.
+    busy: Vec<bool>,
+    retry_after_ms: u32,
+    all_busy: Arc<Notify>,
 }
 
 type Pending = Mutex<HashMap<RequestId, Waiting>>;
@@ -110,6 +129,11 @@ pub struct DirAnswer {
 
 struct Inner {
     links: Vec<mpsc::UnboundedSender<Vec<u8>>>,
+    /// Which links have an open connection.
+    open: Vec<AtomicBool>,
+    /// `Busy` answers received, and whether the callers are told at once (design log D162).
+    busy: AtomicU64,
+    fail_when_busy: AtomicBool,
     pending: Pending,
     duplicates: AtomicU64,
     queries: Queries,
@@ -232,6 +256,9 @@ impl Client {
         }
         let inner = Arc::new(Inner {
             links,
+            open: addrs.iter().map(|_| AtomicBool::new(false)).collect(),
+            busy: AtomicU64::new(0),
+            fail_when_busy: AtomicBool::new(false),
             pending: Mutex::new(HashMap::new()),
             duplicates: AtomicU64::new(0),
             queries: Mutex::new(HashMap::new()),
@@ -331,6 +358,16 @@ impl Client {
         self.inner.takes_refused.load(Ordering::Relaxed)
     }
 
+    /// What to do when the service has no room for a request; `OnBusy::Retry` unless set (design log D162).
+    pub fn set_on_busy(&self, what: OnBusy) {
+        self.inner.fail_when_busy.store(what == OnBusy::Fail, Ordering::Relaxed);
+    }
+
+    /// `Busy` answers received from the servers (design log D162).
+    pub fn busy_answers(&self) -> u64 {
+        self.inner.busy.load(Ordering::Relaxed)
+    }
+
     /// As `request`, but a plan that comes back is not taken: no `Take` is sent, as if the client had
     /// crashed between receiving its plan and taking it (design log D92, D150). For tests, the demo and
     /// the workload. A later `request` with the same ID is the client's retry.
@@ -353,23 +390,59 @@ impl Client {
         let started = Instant::now();
         {
             let mut pending = self.inner.pending.lock().unwrap();
-            let w = pending.entry(id).or_insert_with(|| Waiting { started, txs: Vec::new(), take });
+            let w = pending.entry(id).or_insert_with(|| Waiting { started, txs: Vec::new(), take, busy: vec![false; self.inner.links.len()], retry_after_ms: 0, all_busy: Arc::default() });
             w.take |= take;
             w.txs.push(tx);
         }
         let mut timeout = self.inner.cfg.timeout_ms;
         let mut retries = 0;
+        let mut busy_rounds = 0u32;
+        let complete = |(node, result): (NodeId, OpResult), retries: u32| {
+            crate::trace::event(id, "middleware.complete", || serde_json::json!({"node":node,"latency_us":started.elapsed().as_micros() as u64,"retries":retries}));
+            Reply { result, replied_by: node, latency_us: started.elapsed().as_micros() as u64, retries }
+        };
         loop {
+            // The answers to this send, not to an earlier one.
+            let all_busy = self.inner.pending.lock().unwrap().get_mut(&id).map(|w| {
+                w.busy.iter_mut().for_each(|b| *b = false);
+                w.all_busy.clone()
+            });
+            let all_busy = all_busy.unwrap_or_default();
+            // Made before the send: `notify_waiters` reaches it from here on.
+            let told = all_busy.notified();
             crate::trace::event(id, "middleware.multicast_queued", || serde_json::json!({"peers":self.inner.links.len(),"retry":retries}));
             for l in &self.inner.links {
                 let _ = l.send(bytes.clone());
             }
-            match tokio::time::timeout(Duration::from_millis(timeout), &mut rx).await {
-                Ok(Ok((node, result))) => {
-                    crate::trace::event(id, "middleware.complete", || serde_json::json!({"node":node,"latency_us":started.elapsed().as_micros() as u64,"retries":retries}));
-                    return Ok(Reply { result, replied_by: node, latency_us: started.elapsed().as_micros() as u64, retries });
-                }
-                Ok(Err(_)) | Err(_) => {
+            let answer = tokio::select! {
+                biased;
+                r = &mut rx => r.ok(),
+                _ = told => None,
+                _ = tokio::time::sleep(Duration::from_millis(timeout)) => None,
+            };
+            match answer {
+                Some(answer) => return Ok(complete(answer, retries)),
+                None => {
+                    if let Some(retry_after_ms) = self.inner.busy_wait(id) {
+                        // Overloaded: no plan came, and at least one server said that it has no room.
+                        let elapsed = started.elapsed().as_millis() as u64;
+                        if self.inner.fail_when_busy.load(Ordering::Relaxed) || elapsed >= self.inner.cfg.deadline_ms {
+                            crate::trace::event(id, "middleware.busy", || serde_json::json!({"retries":retries,"elapsed_us":started.elapsed().as_micros() as u64}));
+                            return Err(ClientError::Busy { retries, retry_after_ms });
+                        }
+                        // Up to half as long again, so that the refused do not all come back together.
+                        let wait = (retry_after_ms as u64).max(1).saturating_mul(1 << busy_rounds.min(6)).min(self.inner.cfg.max_timeout_ms);
+                        let wait = wait + crate::util::mix(id.seq ^ id.client.rotate_left(17) ^ retries as u64) % (wait / 2 + 1);
+                        busy_rounds += 1;
+                        // A server that did have room may still answer meanwhile.
+                        if let Ok(Ok(answer)) = tokio::time::timeout(Duration::from_millis(wait), &mut rx).await {
+                            return Ok(complete(answer, retries));
+                        }
+                        retries += 1;
+                        timeout = self.inner.cfg.timeout_ms;
+                        continue;
+                    }
+                    busy_rounds = 0;
                     if started.elapsed().as_millis() as u64 >= self.inner.cfg.deadline_ms {
                         crate::trace::event(id, "middleware.timeout", || serde_json::json!({"retries":retries,"elapsed_us":started.elapsed().as_micros() as u64}));
                         return Err(ClientError::Timeout { retries });
@@ -491,6 +564,7 @@ impl Inner {
     /// it pushed, so they leave each view unless another server holds them (design log D145). The
     /// client subscribes again on its next connection, and that server's list puts them back.
     fn on_link_lost(&self, from: usize) {
+        self.open[from].store(false, Ordering::Relaxed);
         let Some(server) = self.link_server.lock().unwrap()[from] else { return };
         let now_ms = self.epoch.elapsed().as_millis() as u64;
         let mut subs = self.subs.lock().unwrap();
@@ -542,6 +616,26 @@ impl Drop for Forget<'_> {
 }
 
 impl Inner {
+    /// Server `node` on link `from` has no room for request `id` (design log D162). Once every server that
+    /// can be reached has said so, the callers stop waiting; a plan that comes all the same is taken as usual.
+    fn on_busy(&self, from: usize, id: RequestId, retry_after_ms: u32) {
+        self.busy.fetch_add(1, Ordering::Relaxed);
+        let mut pending = self.pending.lock().unwrap();
+        let Some(w) = pending.get_mut(&id) else { return };
+        w.busy[from] = true;
+        w.retry_after_ms = w.retry_after_ms.max(retry_after_ms);
+        if w.busy.iter().zip(&self.open).all(|(busy, open)| *busy || !open.load(Ordering::Relaxed)) {
+            w.all_busy.notify_waiters();
+        }
+    }
+
+    /// How long to wait before asking again for `id`, if a server answered its last send with `Busy`.
+    fn busy_wait(&self, id: RequestId) -> Option<u32> {
+        let mut pending = self.pending.lock().unwrap();
+        let w = pending.get_mut(&id)?;
+        w.busy.iter().any(|b| *b).then(|| std::mem::take(&mut w.retry_after_ms))
+    }
+
     /// A server refused the plan taken for `request`: it was given up (presumed abort, design log D150).
     /// Counted once per plan, and handed to the application; nothing more is re-sent for it.
     fn on_take_refused(&self, request: RequestId, worker: NodeId, attempt: u32) {
@@ -643,6 +737,7 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
         if let Ok(stream) = TcpStream::connect(&addr).await {
             let _ = stream.set_nodelay(true);
             let (mut rd, wr) = stream.into_split();
+            inner.open[index].store(true, Ordering::Relaxed);
             let (closed_tx, mut closed_rx) = oneshot::channel::<()>();
             let reader_inner = inner.clone();
             let reader = tokio::spawn(async move {
@@ -660,6 +755,7 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                             }
                         }
                         Ok(Frame::Reply(NodeReply::TakeRefused { request, worker, attempt })) => reader_inner.on_take_refused(request, worker, attempt),
+                        Ok(Frame::Reply(NodeReply::Busy { request, retry_after_ms, .. })) => reader_inner.on_busy(index, request, retry_after_ms),
                         Ok(Frame::Reply(NodeReply::Dir(DirMsg::QueryResult { qid, server, rows }))) => match reader_inner.queries.lock().unwrap().remove(&qid) {
                             Some(tx) => {
                                 let _ = tx.send((server, rows));
@@ -1215,6 +1311,108 @@ mod tests {
             }
         });
         (addr, seen)
+    }
+
+    /// A server that answers its first `refusals` requests with `Busy` and the next with a plan.
+    async fn busy_server(node: NodeId, refusals: usize) -> (String, Arc<AtomicU64>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let seen = Arc::new(AtomicU64::new(0));
+        let count = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = l.accept().await {
+                let count = count.clone();
+                tokio::spawn(async move {
+                    while let Ok(bytes) = read_frame(&mut stream).await {
+                        let reply = match bincode::deserialize::<Frame>(&bytes) {
+                            Ok(Frame::Client(ClientMsg::Request { id, .. })) if count.fetch_add(1, Ordering::SeqCst) < refusals as u64 => NodeReply::Busy { request: id, node, retry_after_ms: 50 },
+                            Ok(Frame::Client(ClientMsg::Request { id, .. })) => NodeReply::Response { id, node, result: OpResult::Plan { plan: Plan::default(), worker: node, attempt: 1 } },
+                            Ok(Frame::Client(ClientMsg::Take { request, .. })) => NodeReply::TakeAck { request },
+                            _ => continue,
+                        };
+                        if write_frame(&mut stream, &encode(&Frame::Reply(reply))).await.is_err() || stream.flush().await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (addr, seen)
+    }
+
+    const PATIENT: ClientConfig = ClientConfig { timeout_ms: 3_000, max_timeout_ms: 3_000, deadline_ms: 20_000 };
+
+    async fn all_open(client: &Client) {
+        for _ in 0..200 {
+            if client.inner.open.iter().all(|o| o.load(Ordering::Relaxed)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("not connected");
+    }
+
+    /// D162: every server refuses; the caller is told at once when it asked for that.
+    #[tokio::test]
+    async fn busy_from_every_server_fails_at_once_if_asked_to() {
+        let (a, _) = busy_server(1, 100).await;
+        let (b, _) = busy_server(2, 100).await;
+        let client = Client::connect(&[a, b], PATIENT);
+        client.set_on_busy(OnBusy::Fail);
+        all_open(&client).await;
+        let started = Instant::now();
+        let e = client.request(RequestId { client: 1, seq: 1 }, incident()).await;
+        assert!(matches!(e, Err(ClientError::Busy { retries: 0, retry_after_ms: 50 })), "{e:?}");
+        assert!(started.elapsed() < Duration::from_millis(2_000), "it did not wait for the timeout: {:?}", started.elapsed());
+        assert_eq!((client.busy_answers(), client.pending()), (2, 0));
+    }
+
+    /// D162: by default the middleware asks again after the time named, and longer each time.
+    #[tokio::test]
+    async fn busy_from_every_server_is_asked_again_after_the_time_named() {
+        let (a, seen) = busy_server(1, 3).await;
+        let client = Client::connect(&[a], PATIENT);
+        all_open(&client).await;
+        let started = Instant::now();
+        let reply = client.request(RequestId { client: 1, seq: 2 }, incident()).await.expect("answered in the end");
+        let took = started.elapsed();
+        assert_eq!((reply.retries, seen.load(Ordering::SeqCst)), (3, 4));
+        // 50, 100 and 200 ms, each up to half as long again; never the 3 s timeout.
+        assert!(took >= Duration::from_millis(350) && took < Duration::from_millis(2_500), "{took:?}");
+    }
+
+    /// D162: one server has no room, the other has; and a server that is down is not waited for.
+    #[tokio::test]
+    async fn a_plan_from_the_server_with_room_is_taken_and_a_lost_server_is_not_waited_for() {
+        let (a, _) = busy_server(1, 100).await;
+        let (b, _) = busy_server(2, 0).await;
+        let client = Client::connect(&[a.clone(), b], PATIENT);
+        client.set_on_busy(OnBusy::Fail);
+        all_open(&client).await;
+        let r = client.request(RequestId { client: 1, seq: 3 }, incident()).await;
+        assert!(r.is_ok_and(|r| r.replied_by == 2), "node 1 is full, node 2 plans");
+
+        let nobody = { tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().to_string() };
+        let client = Client::connect(&[a, nobody], PATIENT);
+        client.set_on_busy(OnBusy::Fail);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let started = Instant::now();
+        assert!(matches!(client.request(RequestId { client: 1, seq: 4 }, incident()).await, Err(ClientError::Busy { .. })));
+        assert!(started.elapsed() < Duration::from_millis(2_000), "{:?}", started.elapsed());
+    }
+
+    /// D162: a server that is connected and says nothing is waited for until the timeout, then the refusal
+    /// of the others counts; at the deadline the caller learns that the service was overloaded.
+    #[tokio::test]
+    async fn a_silent_server_is_waited_for_and_the_deadline_names_the_overload() {
+        let (a, _) = busy_server(1, 100).await;
+        let (b, _) = quiet_until(usize::MAX).await;
+        let client = Client::connect(&[a, b], ClientConfig { timeout_ms: 100, max_timeout_ms: 100, deadline_ms: 600 });
+        all_open(&client).await;
+        let started = Instant::now();
+        let e = client.request(RequestId { client: 1, seq: 5 }, incident()).await;
+        assert!(matches!(e, Err(ClientError::Busy { retries, .. }) if retries >= 1), "{e:?}");
+        assert!(started.elapsed() >= Duration::from_millis(600));
     }
 
     /// A retry is the same request: the same bytes on the wire, and a longer wait each time.

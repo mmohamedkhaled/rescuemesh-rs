@@ -26,6 +26,14 @@
 
 use super::*;
 
+/// An incident of this severity or more is critical: under overload it is refused last (design log D162).
+const CRITICAL_SEVERITY: u8 = 4;
+
+/// How long a peer's word that its queue is full is believed, and how often a server that refuses
+/// requests at once repeats its own (design log D162).
+const FULL_HINT_MS: u64 = 50;
+const FULL_SAY_MS: u64 = 10;
+
 /// A suspected peer heard from again within this long was suspected wrongly (counted, D88).
 const WRONG_SUSPICION_MS: u64 = 2_000;
 
@@ -49,6 +57,8 @@ pub(super) struct DRound {
     /// The server this attempt leaves out (the previous worker).
     pub(super) exclude: Option<NodeId>,
     pub(super) bids: BTreeMap<NodeId, BidEntry>,
+    /// The servers that take part and bid nothing (design log D162), this one among them.
+    pub(super) declined: BTreeSet<NodeId>,
     /// This server has taken part: it sent its bid (or could not bid) and started its window.
     pub(super) open: bool,
     pub(super) deadline: u64,
@@ -61,7 +71,7 @@ pub(super) struct DRound {
 
 impl DRound {
     fn new(exclude: Option<NodeId>) -> Self {
-        DRound { exclude, bids: BTreeMap::new(), open: false, deadline: 0, decided_at: None, winner: None, bid_at: None }
+        DRound { exclude, bids: BTreeMap::new(), declined: BTreeSet::new(), open: false, deadline: 0, decided_at: None, winner: None, bid_at: None }
     }
 }
 
@@ -194,6 +204,9 @@ impl Node {
         if let Some((plan, attempt)) = self.my_jobs.get(&id).filter(|j| !j.aborting).and_then(|j| j.sent.as_ref().map(|(p, _)| (p.clone(), j.attempt))) {
             self.send_reply(&reply, id, OpResult::Plan { plan, worker: self.id(), attempt });
         }
+        if self.d_refuse_new(id, &spec, &reply) {
+            return;
+        }
         self.add_waiter(id, reply, Some(spec.clone()));
         let now = self.clock.ms();
         // After an accepted abort the retry starts above every attempt that was given up (D150).
@@ -229,15 +242,15 @@ impl Node {
             return;
         }
         let Some(d) = self.dreqs.get(&request) else { return };
-        if d.spec.is_none() {
-            return;
-        }
+        let Some(critical) = d.spec.as_ref().map(|s| self.d_critical(s)) else { return };
         let exclude = d.attempts.get(&attempt).map_or(exclude, |r| r.exclude);
         if d.attempts.get(&attempt).is_some_and(|r| r.open) {
             return;
         }
         let policy = self.sm.config.policy;
-        let bid = (policy == Policy::Metric && self.can_bid(exclude)).then(|| self.make_bid());
+        let full = self.queue_full(critical);
+        let bid = (policy == Policy::Metric && self.can_serve() && exclude != Some(self.id()) && !full).then(|| self.make_bid());
+        let declines = policy == Policy::Metric && bid.is_none() && exclude != Some(self.id()) && self.cfg.overload != OverloadMode::Silent;
         if let Some(entry) = bid.as_ref().filter(|_| self.tracing(request)) {
             let (cost, components) = (entry.cost, self.mon.components(&self.sm.config, 0));
             self.trace(request, TraceKind::BidOut { attempt, cost, components });
@@ -248,9 +261,13 @@ impl Node {
         r.open = true;
         r.deadline = now + window;
         self.counters.bid_rounds += 1;
-        if let Some(entry) = bid {
+        if declines {
+            r.declined.insert(me);
+            self.d_say_no_bid(request, attempt, exclude, full, critical);
+        } else if let Some(entry) = bid {
             r.bid_at = Some(Instant::now());
             r.bids.insert(me, entry.clone());
+            self.open_bids.insert((request, attempt));
             let msg = Bid { request, attempt, round: 0, entry, exclude };
             let peers: Vec<NodeId> = self.cfg.peers.iter().map(|p| p.0).collect();
             for peer in peers {
@@ -264,8 +281,16 @@ impl Node {
     /// the bid joins its attempt's round: before the decision it may complete the round; after it, the
     /// winner is computed again (a late bid, D85). A bid that arrives before the client's request is kept.
     pub(super) fn d_on_bid(&mut self, from: NodeId, bid: Bid) {
-        // Only a server that is caught up bids.
+        // Only a server that is caught up bids, and only one with room in its queue.
         self.peer_ready.insert(from, true);
+        if let Some(full) = self.peer_full.get_mut(&from) {
+            full[1] = None;
+            // A bid for a critical incident says nothing about room for an ordinary one.
+            let ordinary = self.dreqs.get(&bid.request).and_then(|d| d.spec.as_ref()).is_some_and(|s| s.severity < CRITICAL_SEVERITY);
+            if ordinary {
+                full[0] = None;
+            }
+        }
         if let Some((worker, attempt, plan)) = self.d_outcome(bid.request) {
             self.peer_send(from, PeerMsg::AlreadyTaken { request: bid.request, worker, attempt, plan });
             self.counters.already_taken_replies += 1;
@@ -285,6 +310,7 @@ impl Node {
             // The server being replaced may not bid for its own replacement.
             return;
         }
+        r.declined.remove(&bid.entry.node);
         r.bids.insert(bid.entry.node, bid.entry);
         let (open, decided) = (r.open, r.decided_at.is_some());
         if decided {
@@ -312,6 +338,8 @@ impl Node {
         let working = self.working();
         let counted = self.d_counted(request, attempt);
         let now = self.clock.ms();
+        let critical = self.dreqs.get(&request).and_then(|d| d.spec.as_ref()).is_some_and(|s| self.d_critical(s));
+        let full: BTreeSet<NodeId> = working.iter().copied().filter(|n| *n != me && self.d_peer_full(*n, critical, now)).collect();
         let Some(r) = self.dreqs.get_mut(&request).and_then(|d| d.attempts.get_mut(&attempt)) else { return };
         if !r.open || r.decided_at.is_some() {
             return;
@@ -319,16 +347,24 @@ impl Node {
         let cands: Vec<NodeId> = working.iter().copied().filter(|n| Some(*n) != r.exclude).collect();
         let winner = match policy {
             Policy::Metric => {
-                let complete = cands.iter().all(|n| r.bids.contains_key(n));
+                // A server that bids nothing is not waited for (D162).
+                let complete = cands.iter().all(|n| r.bids.contains_key(n) || r.declined.contains(n) || full.contains(n));
                 if !(complete || force) {
                     return;
                 }
-                late_winner(&counted, r.exclude, bucket)
+                let winner = late_winner(&counted, r.exclude, bucket);
+                let no_room = cands.iter().any(|n| r.declined.contains(n) || full.contains(n));
+                if winner.is_none() && no_room && self.d_refuse_round(request, attempt) {
+                    return;
+                }
+                winner
             }
             // The baselines exchange no bids: the winner computed from this server's own list starts.
             Policy::StaticId => select::winner_static(&cands),
             Policy::Random => select::winner_random(&cands, request, attempt),
         };
+        self.open_bids.remove(&(request, attempt));
+        let Some(r) = self.dreqs.get_mut(&request).and_then(|d| d.attempts.get_mut(&attempt)) else { return };
         r.decided_at = Some(now);
         r.winner = winner;
         let bid_at = r.bid_at;
@@ -340,6 +376,146 @@ impl Node {
         if winner == Some(me) && self.can_serve() {
             self.d_start(request, attempt, bid_at);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Overload (D162)
+    // -----------------------------------------------------------------------
+
+    /// Whether `spec` may use the part of the queue kept for critical incidents.
+    fn d_critical(&self, spec: &IncidentSpec) -> bool {
+        self.cfg.overload == OverloadMode::Reject && spec.severity >= CRITICAL_SEVERITY
+    }
+
+    /// Whether `peer` has just said that its queue is full, and has not bid since.
+    fn d_peer_full(&self, peer: NodeId, critical: bool, now: u64) -> bool {
+        self.peer_full.get(&peer).and_then(|f| f[critical as usize]).is_some_and(|at| now.saturating_sub(at) <= FULL_HINT_MS)
+    }
+
+    /// Tell every peer that this server bids nothing for the attempt.
+    fn d_say_no_bid(&mut self, request: RequestId, attempt: u32, exclude: Option<NodeId>, full: bool, critical: bool) {
+        self.counters.no_bids += 1;
+        self.full_said[critical as usize] = Some(self.clock.ms());
+        let peers: Vec<NodeId> = self.cfg.peers.iter().map(|p| p.0).collect();
+        for peer in peers {
+            self.peer_send(peer, PeerMsg::NoBid { request, attempt, exclude, full, critical });
+        }
+    }
+
+    /// A peer bids nothing for an attempt: it is not waited for. A round that is not known yet is not
+    /// made for it (that the peer's queue is full is remembered for a moment instead): under overload
+    /// most requests end here, and a round made for one that is refused already would stay behind.
+    pub(super) fn d_on_no_bid(&mut self, from: NodeId, request: RequestId, attempt: u32, exclude: Option<NodeId>, full: bool, critical: bool) {
+        let now = self.clock.ms();
+        if full {
+            let f = self.peer_full.entry(from).or_default();
+            f[0] = Some(now);
+            if critical {
+                // No room even for a critical incident: none for any.
+                f[1] = Some(now);
+            }
+        }
+        if self.sm.config.policy != Policy::Metric || self.is_silent() {
+            return;
+        }
+        let Some(d) = self.dreqs.get_mut(&request) else { return };
+        let newest = d.attempts.keys().next_back().map_or(true, |a| attempt >= *a);
+        let has_spec = d.spec.is_some();
+        let r = match d.attempts.get_mut(&attempt) {
+            Some(r) => r,
+            // The peer leaves a server out that this one has not suspected yet: the same round here.
+            None if has_spec && newest => d.attempts.entry(attempt).or_insert_with(|| DRound::new(exclude)),
+            None => return,
+        };
+        if r.bids.contains_key(&from) || r.decided_at.is_some() {
+            return;
+        }
+        r.declined.insert(from);
+        if r.open {
+            self.d_try_decide(request, attempt, false);
+        } else if has_spec && newest {
+            self.d_open(request, attempt, exclude);
+        }
+    }
+
+    /// The moment a client should wait before it asks again: about the time this server's queue takes.
+    fn d_retry_after_ms(&self) -> u32 {
+        (self.mon.queue_len() as u64 * self.mon.service_us() / self.cfg.workers.max(1) as u64 / 1_000).clamp(100, 2_000) as u32
+    }
+
+    fn d_send_busy(&mut self, id: RequestId, reply: &ReplyTx) {
+        if self.is_silent() {
+            return;
+        }
+        self.counters.busy_replies += 1;
+        self.stats.add(MsgClass::ClientOut, 0);
+        let _ = reply.send(NodeReply::Busy { request: id, node: self.id(), retry_after_ms: self.d_retry_after_ms() });
+    }
+
+    /// Nothing is under way for `id` here: no outcome, no plan being made, and no bid known.
+    fn d_unknown(&self, id: RequestId) -> bool {
+        !self.my_jobs.contains_key(&id)
+            && !self.claiming.contains_key(&id)
+            && self.dreqs.get(&id).map_or(true, |d| d.spec.is_none() && d.attempts.values().all(|r| r.bids.is_empty() && r.winner.is_none()))
+            && self.d_highest_aborted(id).is_none()
+    }
+
+    /// A new request while this server's queue and every other working server's are known to be full:
+    /// refused at once, without a round. The peers are told now and then, so that they know it too.
+    fn d_refuse_new(&mut self, id: RequestId, spec: &IncidentSpec, reply: &ReplyTx) -> bool {
+        if self.cfg.overload != OverloadMode::Reject || self.sm.config.policy != Policy::Metric || !self.can_serve() {
+            return false;
+        }
+        let (critical, now, me) = (self.d_critical(spec), self.clock.ms(), self.id());
+        if !self.queue_full(critical) || !self.d_unknown(id) {
+            return false;
+        }
+        if !self.working().iter().all(|n| *n == me || self.d_peer_full(*n, critical, now)) {
+            return false;
+        }
+        self.dreqs.remove(&id);
+        if self.full_said[critical as usize].map_or(true, |at| now.saturating_sub(at) >= FULL_SAY_MS) {
+            self.d_say_no_bid(id, 1, None, true, critical);
+        }
+        self.counters.busy_at_once += 1;
+        self.d_send_busy(id, reply);
+        true
+    }
+
+    /// A new request that waited too long in the event queue: refused instead of planned late.
+    pub(super) fn d_refuse_stale(&mut self, id: RequestId, reply: &ReplyTx) -> bool {
+        if !self.direct() || self.cfg.overload != OverloadMode::Reject || self.d_outcome(id).is_some() || !self.d_unknown(id) {
+            return false;
+        }
+        self.counters.busy_at_once += 1;
+        self.d_send_busy(id, reply);
+        true
+    }
+
+    /// Nobody bids for this attempt, and a server said it has no room: the clients that wait here are told
+    /// `Busy`, and nothing more is done until one of them asks again. False if this server has a plan of
+    /// the request under way after all (then the round is decided, without a winner, as before).
+    fn d_refuse_round(&mut self, request: RequestId, attempt: u32) -> bool {
+        if self.cfg.overload != OverloadMode::Reject || self.my_jobs.contains_key(&request) || self.claiming.contains_key(&request) {
+            return false;
+        }
+        if let Some(w) = self.waiters.remove(&request) {
+            for r in &w.replies {
+                self.d_send_busy(request, r);
+            }
+        }
+        let fresh = self.d_highest_aborted(request).is_none();
+        let Some(d) = self.dreqs.get_mut(&request) else { return true };
+        if fresh && d.attempts.values().all(|r| r.bids.is_empty() && r.winner.is_none()) {
+            self.dreqs.remove(&request);
+        } else {
+            // An earlier attempt had a winner, whose plan may still come: its record stays, and the
+            // retry bids for this attempt again.
+            d.spec = None;
+            let exclude = d.attempts.get(&attempt).and_then(|r| r.exclude);
+            d.attempts.insert(attempt, DRound::new(exclude));
+        }
+        true
     }
 
     /// A bid for a round this server has decided already: the winner is computed again over every bid
@@ -531,6 +707,9 @@ impl Node {
         self.d_overdue(now);
         let ttl = WAITER_TTL_MS;
         self.dreqs.retain(|_, d| now.saturating_sub(d.first_ms) < ttl);
+        // Rounds that ended without a decision here (the outcome became known first).
+        let dreqs = &self.dreqs;
+        self.open_bids.retain(|(id, a)| dreqs.get(id).and_then(|d| d.attempts.get(a)).is_some_and(|r| r.decided_at.is_none()));
         // A plan that was sent and never confirmed (the client stopped, D92) is forgotten with its
         // request, and so is its claim round: otherwise its resources would look busy to the planner.
         let forgotten: Vec<RequestId> = self.my_jobs.iter().filter(|(id, j)| j.sent.is_some() && !self.dreqs.contains_key(id)).map(|(id, _)| *id).collect();
@@ -1020,6 +1199,306 @@ mod tests {
             }
         }
         assert!(checked > 500, "{checked}");
+    }
+
+    // ----- D162: overload -----
+
+    /// The planner queue's length, as the load monitor reports it (the limit is 64, 128 for a critical incident).
+    fn queue(node: &Node, n: u32) {
+        node.mon.queue.store(n, Ordering::Relaxed);
+    }
+
+    fn no_bid(from: NodeId, attempt: u32, full: bool, critical: bool) -> Event {
+        Event::Peer(from, PeerMsg::NoBid { request: R, attempt, exclude: None, full, critical })
+    }
+
+    /// Peer `p`'s word that it is full, believed for the rest of the test however slow the machine is.
+    fn known_full(node: &mut Node, p: NodeId, critical: bool) {
+        let later = node.clock.ms() + 60_000;
+        node.peer_full.insert(p, [Some(later), critical.then_some(later)]);
+    }
+
+    fn said_no_bid(node: &Node) -> Vec<(NodeId, u32, bool, bool)> {
+        node.outbox.iter().filter_map(|(to, m)| if let PeerMsg::NoBid { attempt, full, critical, .. } = m { Some((*to, *attempt, *full, *critical)) } else { None }).collect()
+    }
+
+    fn busy(rx: &mut UnboundedReceiver<NodeReply>) -> Option<u32> {
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|r| if let NodeReply::Busy { request, retry_after_ms, .. } = r { (request == R).then_some(retry_after_ms) } else { None })
+    }
+
+    fn submit_severity(node: &mut Node, severity: u8) -> UnboundedReceiver<NodeReply> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        node.on_event(Event::Client { id: R, op: ClientOp::SubmitIncident(IncidentSpec { severity, ..incident() }), reply: tx });
+        rx
+    }
+
+    #[tokio::test]
+    async fn a_server_that_bids_nothing_says_so_and_is_not_waited_for() {
+        // Node 1 has no room: it says so to both peers, and takes the winner from their bids.
+        let (mut full, _j, d1) = direct_node("no-bid-says", 1);
+        queue(&full, 64);
+        let _rx = submit(&mut full, R);
+        assert_eq!(said_no_bid(&full), vec![(2, 1, true, false), (3, 1, true, false)]);
+        assert!(!full.outbox.iter().any(|(_, m)| matches!(m, PeerMsg::Bid(_))));
+        full.on_event(bid(2, 1, 10, None));
+        assert!(round(&full, 1).winner.is_none(), "node 3 can still bid");
+        full.on_event(no_bid(3, 1, true, false));
+        assert_eq!(round(&full, 1).winner, Some(2), "every server has spoken");
+        // Node 2 has room. It decides when node 3's bid is in, without waiting the window for node 1.
+        let (mut node, jobs, d2) = direct_node("no-bid-heard", 2);
+        let _rx = submit(&mut node, R);
+        node.on_event(no_bid(1, 1, true, false));
+        assert!(jobs.try_recv().is_err(), "node 3 has not spoken");
+        node.on_event(bid(3, 1, COST_ONE, None));
+        assert_eq!(round(&node, 1).winner, Some(2));
+        assert!(jobs.try_recv().is_ok(), "it plans at once");
+        for d in [d1, d2] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_no_bid_does_not_take_back_a_bid_and_a_bid_takes_back_a_no_bid() {
+        let (mut node, _jobs, dir) = direct_node("no-bid-order", 1);
+        let _rx = submit(&mut node, R);
+        node.on_event(no_bid(2, 1, true, false));
+        node.on_event(bid(2, 1, 0, None));
+        assert!(round(&node, 1).declined.is_empty() && round(&node, 1).bids.contains_key(&2));
+        node.on_event(no_bid(2, 1, true, false));
+        assert!(round(&node, 1).declined.is_empty(), "the bid stands");
+        node.on_event(no_bid(3, 1, true, false));
+        assert_eq!(round(&node, 1).winner, Some(2), "the cheapest of the two bids");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_request_nobody_has_room_for_is_refused_and_forgotten() {
+        let (mut node, jobs, dir) = direct_node("refused", 1);
+        queue(&node, 64);
+        let mut rx = submit(&mut node, R);
+        node.on_event(no_bid(2, 1, true, false));
+        assert_eq!(busy(&mut rx), None, "node 3 may have room");
+        node.on_event(no_bid(3, 1, true, false));
+        assert!(busy(&mut rx).is_some_and(|ms| (100..=2_000).contains(&ms)));
+        assert!(node.dreqs.is_empty() && node.waiters.is_empty(), "nothing is kept for it");
+        assert_eq!((node.counters.busy_replies, node.counters.busy_at_once), (1, 0));
+        // Its client asks again once there is room: a round like any other.
+        queue(&node, 3);
+        node.on_event(bid(2, 1, COST_ONE, None));
+        node.on_event(bid(3, 1, COST_ONE, None));
+        let _rx = submit(&mut node, R);
+        assert_eq!(round(&node, 1).winner, Some(1));
+        assert!(jobs.try_recv().is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_window_closing_on_a_silent_peer_refuses_what_a_full_server_cannot_take() {
+        let (mut node, _jobs, dir) = direct_node("refused-window", 1);
+        queue(&node, 64);
+        let mut rx = submit(&mut node, R);
+        node.on_event(no_bid(2, 1, true, false));
+        std::thread::sleep(Duration::from_millis(30));
+        node.d_scan(node.clock.ms());
+        assert!(busy(&mut rx).is_some(), "node 3 said nothing in the window, the others have no room");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_queue_keeps_room_for_critical_incidents() {
+        let (mut node, _jobs, dir) = direct_node("critical", 1);
+        queue(&node, 64);
+        let mut rx = submit_severity(&mut node, 4);
+        assert!(said_no_bid(&node).is_empty() && round(&node, 1).bids.contains_key(&1), "it bids for a critical incident");
+        // The peers being full for an ordinary incident says nothing about a critical one.
+        node.on_event(Event::Peer(2, PeerMsg::NoBid { request: RequestId { client: 1, seq: 1 }, attempt: 1, exclude: None, full: true, critical: false }));
+        assert!(round(&node, 1).winner.is_none());
+        node.on_event(no_bid(2, 1, true, true));
+        node.on_event(no_bid(3, 1, true, true));
+        assert_eq!((round(&node, 1).winner, busy(&mut rx)), (Some(1), None));
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (mut node, _jobs, dir) = direct_node("critical-full", 1);
+        queue(&node, 128);
+        let mut rx = submit_severity(&mut node, 5);
+        assert_eq!(said_no_bid(&node), vec![(2, 1, true, true), (3, 1, true, true)]);
+        node.on_event(no_bid(2, 1, true, true));
+        node.on_event(no_bid(3, 1, true, true));
+        assert!(busy(&mut rx).is_some(), "no room for anything");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn with_every_queue_known_to_be_full_a_request_is_refused_without_a_round() {
+        let (mut node, _jobs, dir) = direct_node("at-once", 1);
+        queue(&node, 64);
+        let other = RequestId { client: 9, seq: 9 };
+        for p in [2, 3] {
+            node.on_event(Event::Peer(p, PeerMsg::NoBid { request: other, attempt: 1, exclude: None, full: true, critical: false }));
+        }
+        assert!(node.dreqs.is_empty(), "no record is made for a request this server has not got");
+        assert!(node.peer_full.values().all(|f| f[0].is_some() && f[1].is_none()) && node.peer_full.len() == 2);
+        known_full(&mut node, 2, false);
+        known_full(&mut node, 3, false);
+        let mut rx = submit(&mut node, R);
+        assert!(busy(&mut rx).is_some());
+        assert_eq!((node.counters.busy_at_once, node.counters.bid_rounds), (1, 0));
+        assert!(node.dreqs.is_empty() && node.waiters.is_empty());
+        assert_eq!(said_no_bid(&node).len(), 2, "the peers hear that it is full");
+        node.full_said = [Some(node.clock.ms() + 60_000); 2];
+        let mut again = submit(&mut node, R);
+        assert!(busy(&mut again).is_some());
+        assert_eq!(said_no_bid(&node).len(), 2, "but not for every request");
+        // A bid from a peer shows that it has room again.
+        queue(&node, 0);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        node.on_event(Event::Client { id: other, op: ClientOp::SubmitIncident(incident()), reply: tx });
+        node.on_event(Event::Peer(2, PeerMsg::Bid(Bid { request: other, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 }, exclude: None })));
+        queue(&node, 64);
+        let mut rx = submit(&mut node, R);
+        assert!(busy(&mut rx).is_none());
+        assert!(round(&node, 1).open, "a round, for node 2 to win");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A burst: every request is bid for before any reaches a queue. The bids that are out count.
+    #[tokio::test]
+    async fn bids_that_are_out_count_towards_the_limit() {
+        let (mut node, _jobs, dir) = direct_node("burst", 1);
+        for seq in 0..300 {
+            let (tx, _rx) = mpsc::unbounded_channel();
+            node.on_event(Event::Client { id: RequestId { client: 50, seq }, op: ClientOp::SubmitIncident(incident()), reply: tx });
+        }
+        let bids = node.outbox.iter().filter(|(to, m)| *to == 2 && matches!(m, PeerMsg::Bid(_))).count();
+        assert_eq!(bids, 64 * 3, "a third of the bids out is this node's share");
+        assert_eq!(said_no_bid(&node).len(), 2 * (300 - 64 * 3));
+        // A round decided for another server is off the list, and so is one whose outcome came first.
+        node.on_event(Event::Peer(2, PeerMsg::Bid(Bid { request: RequestId { client: 50, seq: 0 }, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 }, exclude: None })));
+        node.on_event(Event::Peer(3, PeerMsg::Bid(Bid { request: RequestId { client: 50, seq: 0 }, attempt: 1, round: 0, entry: BidEntry { node: 3, cost: COST_ONE, sample_version: 0, nonce: 0 }, exclude: None })));
+        assert_eq!(node.open_bids.len(), 64 * 3 - 1);
+        let (ev, _ack) = take(RequestId { client: 50, seq: 1 }, 2, 1, Plan::default());
+        node.on_event(ev);
+        node.d_duties(node.clock.ms());
+        assert_eq!(node.open_bids.len(), 64 * 3 - 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_bid_for_a_critical_incident_leaves_the_word_about_ordinary_ones() {
+        let (mut node, _jobs, dir) = direct_node("hint-class", 1);
+        let bid_for = |request, severity: u8, node: &mut Node| {
+            let (tx, _rx) = mpsc::unbounded_channel();
+            node.on_event(Event::Client { id: request, op: ClientOp::SubmitIncident(IncidentSpec { severity, ..incident() }), reply: tx });
+            node.on_event(Event::Peer(2, PeerMsg::Bid(Bid { request, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 }, exclude: None })));
+        };
+        known_full(&mut node, 2, true);
+        bid_for(RequestId { client: 60, seq: 1 }, 4, &mut node);
+        assert!(node.peer_full[&2][0].is_some() && node.peer_full[&2][1].is_none());
+        bid_for(RequestId { client: 60, seq: 2 }, 3, &mut node);
+        assert_eq!(node.peer_full[&2], [None, None]);
+        // A bid for a request this server has not got yet says nothing about ordinary ones either.
+        known_full(&mut node, 2, true);
+        node.on_event(Event::Peer(2, PeerMsg::Bid(Bid { request: RequestId { client: 60, seq: 3 }, attempt: 1, round: 0, entry: BidEntry { node: 2, cost: 0, sample_version: 0, nonce: 0 }, exclude: None })));
+        assert!(node.peer_full[&2][0].is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_peers_word_that_it_is_full_is_not_believed_for_long() {
+        let (mut node, _jobs, dir) = direct_node("hint-old", 1);
+        queue(&node, 64);
+        for p in [2, 3] {
+            node.on_event(Event::Peer(p, PeerMsg::NoBid { request: RequestId { client: 9, seq: 9 }, attempt: 1, exclude: None, full: true, critical: false }));
+        }
+        std::thread::sleep(Duration::from_millis(FULL_HINT_MS + 10));
+        let mut rx = submit(&mut node, R);
+        assert!(busy(&mut rx).is_none() && round(&node, 1).open);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What is under way is never refused: a plan being made, a plan sent, a plan taken.
+    #[tokio::test]
+    async fn a_retry_of_a_request_under_way_is_not_refused() {
+        let (mut node, jobs, dir) = direct_node("not-refused", 3);
+        let mut rx = win_and_claim(&mut node, &jobs);
+        queue(&node, 500);
+        for p in [1, 2] {
+            known_full(&mut node, p, true);
+        }
+        let mut retry = submit(&mut node, R);
+        assert_eq!(busy(&mut retry), None, "it is being planned here");
+        assert!(!node.d_refuse_stale(R, &mpsc::unbounded_channel().0));
+        node.on_event(granted(1, 1_000));
+        let (_, _, plan) = plan_reply(&mut rx).expect("sent");
+        assert!(plan_reply(&mut retry).is_some(), "the retry's connection gets it too");
+        let mut retry = submit(&mut node, R);
+        assert!(plan_reply(&mut retry).is_some(), "sent again");
+        let (ev, _ack) = take(R, 3, 1, plan);
+        node.on_event(ev);
+        let mut retry = submit(&mut node, R);
+        assert!(plan_reply(&mut retry).is_some(), "the plan taken");
+        assert!(!node.d_refuse_stale(R, &mpsc::unbounded_channel().0));
+        assert_eq!(node.counters.busy_replies, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A re-bid after a suspicion that nobody has room for: the client is told, the record of the earlier
+    /// attempt stays, and the client's retry bids for the new attempt again, still without the old worker.
+    #[tokio::test]
+    async fn a_rebid_nobody_has_room_for_is_refused_and_its_retry_goes_on_from_there() {
+        let (mut node, _jobs, dir) = direct_node("refused-rebid", 1);
+        let mut rx = submit(&mut node, R);
+        node.on_event(bid(2, 1, 0, None));
+        node.on_event(bid(3, 1, COST_ONE, None));
+        assert_eq!(round(&node, 1).winner, Some(2));
+        queue(&node, 64);
+        let now = node.clock.ms();
+        node.d_suspect(2, now, 500);
+        assert_eq!(busy(&mut rx), None, "node 3 may have room");
+        node.on_event(no_bid(3, 2, true, false));
+        assert!(busy(&mut rx).is_some());
+        assert_eq!(round(&node, 1).winner, Some(2), "what attempt 1 led to is still known");
+        queue(&node, 0);
+        let _rx = submit(&mut node, R);
+        assert!(round(&node, 2).open && round(&node, 2).exclude == Some(2), "attempt 2 is bid again without node 2");
+        assert!(round(&node, 2).bids.contains_key(&1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_silent_mode_server_says_nothing_and_refuses_nothing() {
+        let (mut node, _jobs, dir) = direct_node("mode-silent", 1);
+        node.cfg.overload = OverloadMode::Silent;
+        queue(&node, 64);
+        let mut rx = submit_severity(&mut node, 5);
+        assert!(said_no_bid(&node).is_empty());
+        node.d_try_decide(R, 1, true);
+        assert!(busy(&mut rx).is_none() && node.waiters.contains_key(&R));
+        assert!(!node.d_refuse_stale(RequestId { client: 1, seq: 1 }, &mpsc::unbounded_channel().0));
+        node.cfg.overload = OverloadMode::Decline;
+        let (tx, mut rx2) = mpsc::unbounded_channel();
+        let other = RequestId { client: 8, seq: 1 };
+        node.on_event(Event::Client { id: other, op: ClientOp::SubmitIncident(incident()), reply: tx });
+        assert_eq!(said_no_bid(&node).len(), 2, "it declines");
+        for p in [2, 3] {
+            node.on_event(Event::Peer(p, PeerMsg::NoBid { request: other, attempt: 1, exclude: None, full: true, critical: false }));
+        }
+        assert!(busy(&mut rx2).is_none() && node.waiters.contains_key(&other), "and refuses nothing");
+        assert!(node.dreqs[&other].attempts[&1].decided_at.is_some(), "the round is over at once; it is opened again later");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_request_that_waited_too_long_is_refused_unplanned() {
+        let (mut node, _jobs, dir) = direct_node("stale", 1);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        assert!(node.d_refuse_stale(R, &tx));
+        assert!(busy(&mut rx).is_some());
+        assert_eq!((node.counters.busy_at_once, node.counters.bid_rounds, node.dreqs.len()), (1, 0, 0));
+        // Not one that this server knows more of than its request: a bid for it has come.
+        node.on_event(bid(2, 1, 0, None));
+        assert!(!node.d_refuse_stale(R, &tx));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     // ----- D86, D87: the client takes one plan -----

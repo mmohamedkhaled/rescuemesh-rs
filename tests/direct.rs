@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rescuemesh::client::{admin, status, Client, ClientConfig};
+use rescuemesh::client::{admin, status, Client, ClientConfig, ClientError, OnBusy};
 use rescuemesh::directory::msg::{Caps, Claimer, ClientId, ResourceItem, ResourceRef, Role, Row};
 use rescuemesh::directory::net::{ClientHost, HoldEvent, HostConfig};
 use rescuemesh::node::{self, NodeConfig, NodeHandle, ResourceSource};
@@ -556,5 +556,123 @@ async fn a_take_after_the_abort_is_refused_by_every_server_and_never_recorded() 
     let OpResult::Plan { attempt: again, .. } = client.request(id, incident(3)).await.unwrap().result else { panic!("not a plan") };
     assert!(again > attempt);
     c.recorded(1).await;
+    c.stop().await;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Known issue 15: an outcome the log cannot record yet (design log D163)
+// ---------------------------------------------------------------------------------------------------
+
+/// One server is left for 8 s: it plans, the client takes the plans, and the log, without a majority, can
+/// record none of them for longer than a node counts a command's tries (40, 6 s). Every one is recorded
+/// once a second server is back: the proposer keeps what was not chosen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn outcomes_that_waited_longer_than_the_retries_are_recorded_when_a_majority_returns() {
+    let c = Cluster::start("late-record", |_| {}).await;
+    let host = c.resources(60).await;
+    let client = c.client(&c.addrs);
+    for a in &c.addrs[1..] {
+        admin(a, AdminReq::Silence { duration_ms: 8_000 }).await.unwrap();
+    }
+    let began = Instant::now();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let mut taken = Taken::new();
+    for seq in 1..=20 {
+        let id = RequestId { client: 9_300, seq };
+        let OpResult::Plan { plan, worker, attempt } = client.request(id, incident(seq)).await.expect("the server that is left answers").result else { panic!("not a plan") };
+        assert_eq!(worker, 1);
+        taken.insert(id, (worker, attempt, plan));
+    }
+    assert!(began.elapsed() < Duration::from_millis(7_000), "the other two are still away: {:?}", began.elapsed());
+    tokio::time::sleep(Duration::from_millis(7_200).saturating_sub(began.elapsed())).await;
+    let st = status(&c.addrs[0]).await.unwrap();
+    assert_eq!(st.completed_by_node.iter().map(|x| x.1).sum::<u64>(), 0, "nothing can be recorded without a majority");
+    // The client is gone: no server can learn of the plans from it any more.
+    drop(client);
+    c.recorded(20).await;
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
+    host.shutdown();
+    c.stop().await;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Overload (design log D162)
+// ---------------------------------------------------------------------------------------------------
+
+/// `n` requests at the same moment; for each the plan taken, or that the service was busy.
+async fn burst(client: &Client, n: u64, tag: u64) -> (Taken, u64, Duration) {
+    let began = Instant::now();
+    let mut tasks = Vec::new();
+    for seq in 1..=n {
+        let client = client.clone();
+        tasks.push(tokio::spawn(async move {
+            let id = RequestId { client: tag, seq };
+            (id, client.request(id, incident(seq)).await)
+        }));
+    }
+    let (mut taken, mut busy) = (Taken::new(), 0);
+    for t in tasks {
+        match t.await.unwrap() {
+            (id, Ok(r)) => match r.result {
+                OpResult::Plan { plan, worker, attempt } => drop(taken.insert(id, (worker, attempt, plan))),
+                other => panic!("unexpected result {other:?}"),
+            },
+            (_, Err(ClientError::Busy { .. })) => busy += 1,
+            (id, Err(e)) => panic!("{id}: {e:?}"),
+        }
+    }
+    (taken, busy, began.elapsed())
+}
+
+/// Every planner thread at least 20 ms slower per plan, for the whole test.
+async fn slowed(c: &Cluster) {
+    for a in &c.addrs {
+        admin(a, AdminReq::Slow { delay_ms: 20, duration_ms: 120_000 }).await.unwrap();
+    }
+}
+
+/// Far more than the queues hold, all at once, from a client that wants to know at once: every request
+/// gets a plan or a refusal, none is left to time out, and what was refused left nothing behind. The next
+/// request is served as if nothing had been.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_beyond_the_queues_is_partly_refused_and_the_service_goes_on() {
+    let c = Cluster::start("overload-fail", |_| {}).await;
+    let host = c.resources(200).await;
+    slowed(&c).await;
+    let client = c.client(&c.addrs);
+    client.set_on_busy(OnBusy::Fail);
+    let (taken, busy, took) = burst(&client, 3_000, 9_401).await;
+    assert_eq!(taken.len() as u64 + busy, 3_000);
+    assert!(busy > 1_000, "3 x 128 fit at most at one moment: {busy} refused, {} planned", taken.len());
+    assert!(taken.len() >= 190, "what fits is planned: {}", taken.len());
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    let st = c.recorded(taken.len() as u64).await;
+    assert!(total(&st, |s| s.busy_replies) > 0 && total(&st, |s| s.no_bids) > 0);
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
+    let started = Instant::now();
+    let (after, busy, _) = burst(&client, 12, 9_402).await;
+    assert_eq!((after.len(), busy), (12, 0), "room again");
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    host.shutdown();
+    c.stop().await;
+}
+
+/// The same kind of burst from a client whose middleware asks again: every request is planned in the end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn refused_requests_are_asked_again_by_the_middleware_until_they_are_planned() {
+    let c = Cluster::start("overload-retry", |_| {}).await;
+    let host = c.resources(200).await;
+    slowed(&c).await;
+    let client = Client::connect(&c.addrs, ClientConfig { timeout_ms: 1_000, max_timeout_ms: 4_000, deadline_ms: 60_000 });
+    let (taken, busy, _) = burst(&client, 900, 9_411).await;
+    assert_eq!((taken.len(), busy), (900, 0));
+    assert!(client.busy_answers() > 0, "some were refused first");
+    let st = c.recorded(900).await;
+    assert_eq!(total(&st, |s| s.presumed_aborts), total(&st, |s| s.aborts_released) + total(&st, |s| s.aborts_overruled));
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
+    host.shutdown();
     c.stop().await;
 }

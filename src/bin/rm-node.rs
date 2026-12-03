@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use rescuemesh::node::{self, NodeConfig, RecordMode, ResourceSource};
+use rescuemesh::node::{self, NodeConfig, OverloadMode, RecordMode, ResourceSource};
 use rescuemesh::types::NodeId;
 use rescuemesh::util::Args;
 
@@ -31,6 +31,9 @@ rm-node --id N --cluster 1=host:port,2=host:port,3=host:port [options]
                          (default 500; at most half the lease)
   --take-timeout-ms MS   directory mode: give up a plan the client has not taken this long after it
                          was sent (presumed abort, design log D150; default 2000, 0: never)
+  --overload MODE        directory mode, a full planner queue (design log D162): reject (the default) says
+                         so to the other servers, and to a client whose request nobody bids for; decline
+                         tells the servers only; silent tells nobody (the build before D162)
   --record MODE          directory mode: background (the default) records Started and Taken in the
                          shared log, which nobody waits for; off records neither (for measurement)
 ";
@@ -90,6 +93,10 @@ async fn main() {
     cfg.claim_margin_ms = args.num("claim-margin-ms", cfg.claim_margin_ms);
     cfg.take_timeout_ms = args.num("take-timeout-ms", cfg.take_timeout_ms);
     cfg.record = args.string("record", "background").parse::<RecordMode>().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    cfg.overload = args.string("overload", cfg.overload.as_str()).parse::<OverloadMode>().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2)
     });

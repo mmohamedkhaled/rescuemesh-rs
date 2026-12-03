@@ -74,6 +74,9 @@ const SAMPLE_MS: u64 = 200;
 /// A peer proposes `Gc` if none has been applied for this long plus a second per node ID.
 const GC_MS: u64 = 5_000;
 const WAITER_TTL_MS: u64 = 120_000;
+/// Directory mode: a new request that waited longer than this in the event queue is refused, not planned:
+/// its client is about to ask again (design log D162). Well below the client's first timeout, 1 s.
+const STALE_REQUEST: Duration = Duration::from_millis(400);
 /// Status reads and resource offers: the peer of rank r acts after r times this.
 const RANK_DELAY_MS: u64 = 100;
 /// How long a server holds a task claim for a plan it has not applied yet before proposing it anyway
@@ -148,6 +151,40 @@ impl std::str::FromStr for RecordMode {
     }
 }
 
+/// Directory mode: what a server with a full planner queue does (design log D162).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverloadMode {
+    /// It bids nothing and says nothing; the others wait the bid window for it, and a request that nobody
+    /// bids for is bid again every `assign_timeout_ms` (the build before D162).
+    Silent,
+    /// It says `NoBid`, so nobody waits for it.
+    Decline,
+    /// It says `NoBid`, and a request that nobody bids for is answered with `Busy`.
+    Reject,
+}
+
+impl OverloadMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            OverloadMode::Silent => "silent",
+            OverloadMode::Decline => "decline",
+            OverloadMode::Reject => "reject",
+        }
+    }
+}
+
+impl std::str::FromStr for OverloadMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "silent" => Ok(OverloadMode::Silent),
+            "decline" => Ok(OverloadMode::Decline),
+            "reject" => Ok(OverloadMode::Reject),
+            _ => Err(format!("unknown overload mode {s} (silent, decline or reject)")),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct NodeConfig {
     pub id: NodeId,
@@ -187,6 +224,8 @@ pub struct NodeConfig {
     /// long after it was sent is given up, and its claims are released once the log accepts that. 0 never
     /// gives one up (the build before D150: it is forgotten with its request after 120 s).
     pub take_timeout_ms: u64,
+    /// Directory mode: what a server with a full planner queue does (design log D162).
+    pub overload: OverloadMode,
 }
 
 impl NodeConfig {
@@ -211,6 +250,7 @@ impl NodeConfig {
             record: RecordMode::Background,
             trace_every: 0,
             take_timeout_ms: 2_000,
+            overload: OverloadMode::Reject,
         }
     }
 }
@@ -406,6 +446,10 @@ struct Counters {
     retries_after_abort: u64,
     abort_release_ms: u64,
     aborts_deferred: u64,
+    // Overload (design log D162); see `NodeStatus`.
+    no_bids: u64,
+    busy_replies: u64,
+    busy_at_once: u64,
 }
 
 /// JSON-lines event log. Lines are handed to a writer thread: a file write can
@@ -538,6 +582,13 @@ pub struct Node {
     answers_waiting: BTreeSet<RequestId>,
     suspected: HashMap<NodeId, u64>,
     peer_ready: HashMap<NodeId, bool>,
+    /// When each peer last said that its queue is full, on this node's clock: for any incident, and for a
+    /// critical one too (design log D162). A bid from it clears it.
+    peer_full: HashMap<NodeId, [Option<u64>; 2]>,
+    /// Directory mode: this node's bids in rounds it has not decided yet (design log D162).
+    open_bids: std::collections::HashSet<(RequestId, u32)>,
+    /// When this node last told its peers so for a request it answered with `Busy` at once.
+    full_said: [Option<u64>; 2],
     /// Peer messages sent by the directory-mode code, kept for the tests to read.
     #[cfg(test)]
     outbox: Vec<(NodeId, PeerMsg)>,
@@ -546,14 +597,14 @@ pub struct Node {
 /// Keep-alive traffic goes first (see `Node::run`): the shared log (including `Alive` and
 /// catch-up), pings, disk reports, the control plane. Bids, client requests and finished plans
 /// are load.
-fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<Event>, direct: bool) {
+fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<(Instant, Event)>, direct: bool) {
     let urgent = match &ev {
         // In directory mode nobody waits for the log (design log D90): only what keeps peers alive and
         // brings a returning peer up to date goes first; the Paxos phases wait behind the load.
         Event::Peer(_, PeerMsg::Paxos(m)) => !direct || keeps_alive(m),
         Event::Peer(_, PeerMsg::Ping { .. } | PeerMsg::Pong { .. }) => true,
         Event::Admin(..) | Event::JobStart { .. } | Event::Synced { .. } | Event::Shutdown => true,
-        Event::Peer(_, PeerMsg::Bid(_)) | Event::Client { .. } | Event::JobDone { .. } => false,
+        Event::Peer(_, PeerMsg::Bid(_) | PeerMsg::NoBid { .. }) | Event::Client { .. } | Event::JobDone { .. } => false,
         // A claim's lease is already running at the resource, so its answer does not wait.
         Event::Claim(_) => true,
         // Directory rows, heartbeats, queries and tables between servers are load.
@@ -564,7 +615,7 @@ fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<
     if urgent {
         high.push(ev);
     } else {
-        low.push_back(ev);
+        low.push_back((Instant::now(), ev));
     }
 }
 
@@ -576,7 +627,7 @@ fn keeps_alive(m: &PaxosMsg) -> bool {
 /// What a node that is still catching up may drop: new work it cannot take anyway.
 /// Status queries are kept, and so is everything in the urgent class.
 fn sheddable(ev: &Event) -> bool {
-    matches!(ev, Event::Client { op: ClientOp::SubmitIncident(_) | ClientOp::OfferResource(_), .. } | Event::Peer(_, PeerMsg::Bid(_)))
+    matches!(ev, Event::Client { op: ClientOp::SubmitIncident(_) | ClientOp::OfferResource(_), .. } | Event::Peer(_, PeerMsg::Bid(_) | PeerMsg::NoBid { .. }))
 }
 
 /// This node's turn for a client operation that one peer is enough for: its position in an
@@ -761,6 +812,9 @@ impl Node {
             answers_waiting: BTreeSet::new(),
             suspected: HashMap::new(),
             peer_ready: HashMap::new(),
+            peer_full: HashMap::new(),
+            open_bids: Default::default(),
+            full_said: [None; 2],
             #[cfg(test)]
             outbox: Vec::new(),
         };
@@ -833,7 +887,8 @@ impl Node {
         // log, pings, disk reports, planner hand-offs) is handled first; client requests, bids and
         // finished plans wait here when the loop is saturated. Otherwise a busy peer that is also
         // catching another one up answers late, is suspected, and work moves for no reason.
-        let mut low: std::collections::VecDeque<Event> = std::collections::VecDeque::new();
+        // Each with when it was put here: a new request that has waited too long is refused (D162).
+        let mut low: std::collections::VecDeque<(Instant, Event)> = std::collections::VecDeque::new();
         let mut last_backlog_log = 0u64;
         let direct = self.direct();
         loop {
@@ -861,7 +916,7 @@ impl Node {
             if !self.ready && !low.is_empty() {
                 let before = low.len();
                 let mut dropped = Vec::new();
-                low.retain(|ev| {
+                low.retain(|(_, ev)| {
                     let shed = sheddable(ev);
                     if let (true, Event::Client { id, .. }) = (shed, ev) {
                         dropped.push(*id);
@@ -884,9 +939,14 @@ impl Node {
             // Handle a batch per loop so one fsync covers many messages, but cut it short: heartbeats
             // and acknowledgements are sent after the batch.
             while started.elapsed() < BATCH_BUDGET {
-                let Some(ev) = low.pop_front() else { break };
-                self.on_event(ev);
+                let Some((since, ev)) = low.pop_front() else { break };
                 n += 1;
+                if let Event::Client { id, op: ClientOp::SubmitIncident(_), reply } = &ev {
+                    if since.elapsed() > STALE_REQUEST && self.d_refuse_stale(*id, reply) {
+                        continue;
+                    }
+                }
+                self.on_event(ev);
             }
             if started.elapsed().as_millis() >= 50 {
                 self.log.write("slow_events", serde_json::json!({ "ms": started.elapsed().as_millis() as u64, "events": n }));
@@ -900,7 +960,7 @@ impl Node {
             // behind the load while the timer runs here, so when an abort is due the waiting answers
             // are looked at first (only then: it costs a pass over the backlog).
             if direct && !low.is_empty() && self.d_abort_due(self.clock.ms()) {
-                self.answers_waiting = low.iter().filter_map(direct::answer_for).collect();
+                self.answers_waiting = low.iter().filter_map(|(_, ev)| direct::answer_for(ev)).collect();
             }
             let started = Instant::now();
             self.on_tick();
@@ -1053,6 +1113,11 @@ impl Node {
             PeerMsg::AlreadyTaken { request, worker, attempt, plan } => {
                 if self.direct() {
                     self.d_confirm(request, worker, attempt, plan, direct::Source::Peer);
+                }
+            }
+            PeerMsg::NoBid { request, attempt, exclude, full, critical } => {
+                if self.direct() {
+                    self.d_on_no_bid(from, request, attempt, exclude, full, critical);
                 }
             }
         }
@@ -1600,7 +1665,15 @@ impl Node {
 
     /// Backpressure: a node whose queue is far past the shared limit stops bidding.
     fn can_bid(&self, exclude: Option<NodeId>) -> bool {
-        self.can_serve() && exclude != Some(self.id()) && self.mon.queue_len() < self.sm.config.max_queue.saturating_mul(4)
+        self.can_serve() && exclude != Some(self.id()) && !self.queue_full(false)
+    }
+
+    /// Whether the planner queue is at its limit: four times the shared one, eight times for a critical
+    /// incident (design log D162). In directory mode this node's share of the bids it has out counts as
+    /// queued: a burst is bid for before any of it has reached a queue.
+    fn queue_full(&self, critical: bool) -> bool {
+        let promised = if self.open_bids.is_empty() { 0 } else { self.open_bids.len() / self.working().len().max(1) };
+        self.mon.queue_len().saturating_add(promised as u32) >= self.sm.config.max_queue.saturating_mul(if critical { 8 } else { 4 })
     }
 
     fn start_round(&mut self, request: RequestId, attempt: u32, exclude: Option<NodeId>, overdue: bool) {
@@ -2603,6 +2676,9 @@ impl Node {
             retries_after_abort: self.counters.retries_after_abort,
             abort_release_ms: self.counters.abort_release_ms,
             aborts_deferred: self.counters.aborts_deferred,
+            no_bids: self.counters.no_bids,
+            busy_replies: self.counters.busy_replies,
+            busy_at_once: self.counters.busy_at_once,
         }
     }
 }

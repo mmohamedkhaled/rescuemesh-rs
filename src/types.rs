@@ -602,6 +602,16 @@ pub enum PeerMsg {
         attempt: u32,
         plan: Plan,
     },
+    /// Directory mode (design log D162): this server takes part in the attempt's round and bids nothing,
+    /// so that nobody waits the bid window for it. `full`: its planner queue is at its limit, for a
+    /// `critical` incident too if that is set.
+    NoBid {
+        request: RequestId,
+        attempt: u32,
+        exclude: Option<NodeId>,
+        full: bool,
+        critical: bool,
+    },
 }
 
 /// BID(requestId, attempt, nodeId, cost, sampleVersion, nonce) from the survey,
@@ -713,6 +723,14 @@ pub enum NodeReply {
         request: RequestId,
         worker: NodeId,
         attempt: u32,
+    },
+    /// This server will not see to the request now: its planner queue is at its limit, and it knows of no
+    /// server that bid for it (design log D162). Nothing is kept for the request; the client may ask again
+    /// with the same request ID, not sooner than `retry_after_ms`. Another server may still send a plan.
+    Busy {
+        request: RequestId,
+        node: NodeId,
+        retry_after_ms: u32,
     },
 }
 
@@ -1049,6 +1067,12 @@ pub struct NodeStatus {
     /// Aborts that were due but waited, because the plan's `Take` (or another answer) had arrived and
     /// was still queued behind the load (design log D157).
     pub aborts_deferred: u64,
+    /// Overload (design log D162): `NoBid`s sent to the peers, requests answered with `Busy`, and those
+    /// of them answered without a round (every server's queue was known to be full, or the request had
+    /// waited too long in this server's event queue).
+    pub no_bids: u64,
+    pub busy_replies: u64,
+    pub busy_at_once: u64,
 }
 
 #[cfg(test)]

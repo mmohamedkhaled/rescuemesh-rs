@@ -214,7 +214,7 @@ fn classify(msg: &PeerMsg) -> MsgClass {
             PaxosMsg::Snapshot { .. } => MsgClass::Snapshot,
             PaxosMsg::Alive { .. } => MsgClass::Ping,
         },
-        PeerMsg::Bid(_) | PeerMsg::AlreadyTaken { .. } => MsgClass::Bid,
+        PeerMsg::Bid(_) | PeerMsg::NoBid { .. } | PeerMsg::AlreadyTaken { .. } => MsgClass::Bid,
         PeerMsg::Ping { .. } | PeerMsg::Pong { .. } => MsgClass::Ping,
         PeerMsg::Dir(_) => MsgClass::DirOut,
     }
