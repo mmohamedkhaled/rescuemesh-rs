@@ -15,6 +15,9 @@ Unit tests & Each rule of each core, on virtual time \\
 Randomized tests & Invariants over many random schedules of loss, duplication, delay, disconnection and restarts: Paxos safety (400 seeds), the directory (200 seeds), the link, the storm of
   1{,}000 peers, offline clients (150 seeds), the incident view (1{,}000 seeds), claims and contests (checked after every simulated millisecond; a soak of thousands of seeds) \\
 End to end & Real nodes over TCP: direct bidding, directory, claims, offline clients, P2P \\
+Hostile frames & Four connections send live servers extreme values, flipped bits, noise, cut frames and frames in the name of other servers, while an honest client must get its plans (\path{tests/hostile.rs}, 48 seeds) \\
+Bad networks & Sixteen conditions of real loss, delay, cuts, splits and kills between containers (\path{scripts/netem-lab.sh}, \cref{sec:netem}) \\
+Overload & Offered load beyond capacity on an independent schedule, with probes after it (\path{scripts/overload-lab.sh}, \cref{tab:overload}) \\
 Cross-tests & Each member writes an adversarial test of the next member's part (ring $1\to2\to\dots\to6\to1$) \\
 Mutation check & 251 Phase~2 rules and 99 Phase~1 rules, each broken on purpose, one at a time; a test must fail. This tests the tests \\
 Checks of every measured run & Every reported number is recomputed from the raw rows; replicas must agree; a broken rule is a FINDING that is kept, never re-run away \\
@@ -71,7 +74,7 @@ Two servers silent & the log stops and resumes with the majority; nothing record
 Step & What it checks \\
 \midrule
 T1--T7 & the Rust suite on a lab PC; dissemination on one PC, over three PCs, with a crashed PC, and at growing sizes; the demonstration \\
-T8 & 1{,}000 peers spread over three PCs (added after T6 showed what one process can carry) \\
+T8, T9 & 1{,}000 peers spread over three PCs, and over four threads of one process (added after T6 showed what one thread can carry) \\
 P2P bench & the servers carry no P2P \\
 Resource offers & offers and claims across PCs (added with the direct offers) \\
 Offline & reconciliation delay against time offline, 5 runs per point \\
@@ -79,6 +82,7 @@ Campaign & 50 runs: Phase~1 with and without peers, failover, scale, stress \\
 Conflict & 20 resource and 3 task conflicts, timed on all three servers \\
 Peer lab & the link's promises under cuts, killed and frozen processes, and cloud failures \\
 Directory lab & queries, convergence, push, expiry, tuning \\
+Overload lab & 1{,}000 to 10{,}000 requests a second offered, and the recovery (run on its own) \\
 Election lab & election duration, queues over time, the periodic faults with 1{,}000 peers, both demonstrations (\path{scripts/election-lab.sh}, run on its own) \\
 \bottomrule
 \end{tabularx}
