@@ -31,7 +31,8 @@
 # (default data); NODE_FLAGS (default --system-cpu: each node measures its whole machine; add
 # --resources directory for directory mode, and load then hosts DIR_CLIENTS resource clients,
 # default 700, on each client machine); RESOURCES (cloud mode: the pool load tops up first,
-# default 4000); SSH (default "ssh -o BatchMode=yes -o ConnectTimeout=5").
+# default 4000); NODE_ENV (variables for the nodes' environment, e.g. RM_TRACE_DIR=data/trace); SSH (default
+# "ssh -o BatchMode=yes -o ConnectTimeout=5").
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -70,7 +71,7 @@ start_node() {
   local i=$1; shift
   # setsid and the redirections let the SSH session end while the node keeps running. The file limit
   # is raised to the machine's maximum: thousands of subscribers each hold a connection (D145).
-  on "$i" "mkdir -p $DATA/node$i && { ulimit -n \$(ulimit -Hn) 2>/dev/null; setsid target/release/rm-node --id $i --cluster $CL --data $DATA/node$i $FLAGS $* >>$DATA/node$i/stderr.log 2>&1 </dev/null & echo \$! >$DATA/node$i/pid; }"
+  on "$i" "mkdir -p $DATA/node$i && { ulimit -n \$(ulimit -Hn) 2>/dev/null; setsid env ${NODE_ENV:-} target/release/rm-node --id $i --cluster $CL --data $DATA/node$i $FLAGS $* >>$DATA/node$i/stderr.log 2>&1 </dev/null & echo \$! >$DATA/node$i/pid; }"
 }
 
 stop_node() {
