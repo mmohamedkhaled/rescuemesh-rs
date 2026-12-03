@@ -705,4 +705,16 @@ mod tests {
         }
         tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("the ping arrives");
     }
+
+    /// What a connection does when the network is cut needs a network (`scripts/netem-lab.sh cutserver:30`); that it is
+    /// asked to do it does not.
+    #[tokio::test]
+    async fn a_connection_to_a_server_gives_up_when_dead() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = dial(&listener.local_addr().unwrap().to_string()).await.unwrap();
+        let s = socket2::SockRef::from(&stream);
+        assert!(s.keepalive().unwrap());
+        #[cfg(target_os = "linux")]
+        assert_eq!(s.tcp_user_timeout().unwrap(), Some(Duration::from_millis(DEAD_LINK_MS)));
+    }
 }
