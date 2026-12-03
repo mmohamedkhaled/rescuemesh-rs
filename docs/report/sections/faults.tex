@@ -54,6 +54,27 @@ When a server falls silent, its requests fall into four groups:
 So a request may be \emph{executed} more than once but is \emph{accepted} once: the plan that the client took is the only one the log records as
 \msg{Taken}.
 
+\paragraph{Each interrupted request, by its ID.} A server that bids a request again without a silent server writes its ID in its event log, and the clients write each request's ID with its answer, so the two can be joined \dl{D174}. \Cref{tab:failover-ids} is the project's own fault model on the lab PCs: every 30\,s the servers agreed through the log on a victim and a random length, and 32 users sent incidents without pause.
+
+\begin{table}[H]
+\centering\small
+\caption{The agreed random silences, each request they interrupted followed by its ID (\protect\path{scripts/failover-ids.sh}): five lab PCs (three servers, one client PC), 32 users for 150\,s, final code (\protect\path{docs/p2-measurements/lab-final-992db72/failover-ids-de7d01c/}). Interrupted: the victim had won the request's newest attempt and its outcome was not known, so the others bid it again without the victim.}
+\label{tab:failover-ids}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+Outage & Victim & Silent (s) & Interrupted & Answered with another's plan & Failed & Answered after, p50 / max (ms) \\
+\midrule
+1 & 2 & 6.5 & 8 & 8 (server 3) & 0 & 462 / 515 \\
+2 & 1 & 12.2 & 9 & 9 (servers 2, 3) & 0 & 437 / 541 \\
+3 & 2 & 17.2 & 10 & 10 (servers 1, 3) & 0 & 455 / 522 \\
+4 & 2 & 17.1 & 12 & 12 (servers 1, 3) & 0 & 458 / 598 \\
+5 & 3 & 12.9 & 11 & 11 (server 2) & 0 & 449 / 542 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All 50 were answered with the plan of the attempt the others opened (attempt 2), about 0.4\,s of suspicion and one bid round after the victim fell silent; afterwards the three state hashes and the outcome records were equal.
+
 \Cref{fig:failover} shows it on the six PCs: while server 3 is silent the other two take its share within a second, and
 after its return it waits one directory heartbeat (2\,s) before it takes work, because its copy of the directory must be current first.
 

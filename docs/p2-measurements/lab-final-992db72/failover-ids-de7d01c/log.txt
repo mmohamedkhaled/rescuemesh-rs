@@ -1,0 +1,51 @@
+[22:59:44] failover-ids in ~/rm-final-h/results/failover-ids: 32 users for 150s; nodes 10.7.57.225:18501,10.7.57.18:18501,10.7.57.72:18501; load average 2.05 1.42 1.17 1/1142 2571009
+{
+  "version": 2,
+  "policy": "Metric",
+  "bucket_micros": 50000,
+  "weights": [
+    250,
+    100,
+    50,
+    500,
+    50,
+    50
+  ],
+  "max_queue": 16,
+  "rtt_limit_us": 20000,
+  "service_limit_us": 200000,
+  "io_limit_us": 20000,
+  "lease_ms": 1000,
+  "plan_effort": 300,
+  "work_timeout_ms": 5000,
+  "fault_period_ms": 30000,
+  "fault_max_ms": 20000,
+  "retain_ms": 60000
+}
+ok
+failover-ids           users=32     1266.2 req/s  mean   25.27 ms  p50   19.80  p95   70.22  p99  115.40  fail 0  shares 0.36/0.28/0.36  fairness 0.985
+{
+  "version": 3,
+  "policy": "Metric",
+  "bucket_micros": 50000,
+  "weights": [
+    250,
+    100,
+    50,
+    500,
+    50,
+    50
+  ],
+  "max_queue": 16,
+  "rtt_limit_us": 20000,
+  "service_limit_us": 200000,
+  "io_limit_us": 20000,
+  "lease_ms": 1000,
+  "plan_effort": 300,
+  "work_timeout_ms": 5000,
+  "fault_period_ms": 0,
+  "fault_max_ms": 20000,
+  "retain_ms": 60000
+}
+ok
+[23:03:00] done: ~/rm-final-h/results/failover-ids (exit 0)
