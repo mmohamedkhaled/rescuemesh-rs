@@ -482,7 +482,7 @@ P2_HARDENING = [
     ("src/paxos/mod.rs", "            self.resend(slot, out);", "            self.back_off(slot);", "the_log_goes_on_when_a_round_trip", ["--lib"]),
     ("src/paxos/mod.rs", "                p.deadline = p.deadline.min(now);", "                let _ = (&p, now);", "a_proposal_is_sent_again_when_a_silent_majority_is_back", ["--lib"]),
     ("src/paxos/mod.rs", "        if !answered.contains(&me) {\n            self.send(me, msg, out);", "        if false {\n            self.send(me, msg, out);", "one_silent_peer_does_not_stop_proposals", ["--lib"]),
-    ("src/paxos/mod.rs", "(self.patience + resends).min(PHASE_DOUBLINGS)", "(self.patience + resends).min(0)", "the_log_goes_on_when_a_round_trip", ["--lib"]),
+    ("src/paxos/mod.rs", "(self.patience + resends).min(PHASE_DOUBLINGS)", "(self.patience + resends).min(0)", "a_proposal_is_sent_again_when_a_silent_majority_is_back", ["--lib"]),
     ("src/paxos/mod.rs", "let wait = wait << p.rejects.min(BACKOFF_DOUBLINGS);", "", "the_log_goes_on_when_a_round_trip", ["--lib"]),
     ("src/paxos/mod.rs", "if a.accepted.as_ref().map_or(true, |(b, v)| *b != ballot || *v != value) {", "if true {", "a_copy_of_an_accept_is_not_written_again", ["--lib"]),
     ("src/node.rs", "self.cfg.bid_window_ms.max((far / 1_000 * 5 / 4 + 5).min(BID_WINDOW_MAX_MS))", "self.cfg.bid_window_ms + far * 0", "the_bid_window_is_as_long", ["--lib"]),

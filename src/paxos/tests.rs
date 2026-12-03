@@ -997,6 +997,9 @@ fn a_proposal_is_sent_again_when_a_silent_majority_is_back() {
         sim.silent.extend([2, 3]);
         let x = sim.propose(1);
         sim.run(10_000 + seed * 130);
+        // After 0.2, 0.4, 0.8 and 1.6 s, and every 1.6 s from there: not five times a second.
+        let resends = sim.nodes[&1].counters().resends;
+        assert!((6..=10).contains(&resends), "seed {seed}: {resends} resends");
         sim.silent.clear();
         sim.run(200);
         for id in 1..=3 {
