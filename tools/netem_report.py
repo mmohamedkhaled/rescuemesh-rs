@@ -13,7 +13,7 @@ import json
 import os
 import sys
 
-FAULTS = ("badserver", "cutserver", "cutclient", "split12", "flap")
+FAULTS = ("badserver", "cutserver", "cutclient", "split12", "flap", "killserver")
 
 
 def pct(v, p):

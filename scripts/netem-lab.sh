@@ -17,6 +17,9 @@
 #   cutclient       the client machine loses every packet
 #   split12         servers 1 and 2 cannot reach each other; server 3 and the clients reach both
 #   flap            server 2 is cut for 1 s of every 2 s
+#   killserver      server 2 is killed (SIGKILL) and started again on its data 10 s later
+#   chaos           until 10 s before the end, every 4 s one of: a server killed and restarted, a server cut for
+#                   3 s, 5 % loss everywhere, 30 ms everywhere, a pair of servers split, the link healed
 # Every run: USERS users and PEERS peers for DURATION s on a fresh cluster, then the link is healed, and the
 # run is checked: tools/p2_check.py (raw rows, agreement), rm-ctl check and rm-ctl dir check (replicas).
 #
@@ -28,6 +31,7 @@ BIN=$(realpath "${RM_BIN:-target/release}")
 OUT=${OUT:-results/netem/$(date +%Y%m%d-%H%M%S)}
 RUNS=${RUNS:-1} DURATION=${DURATION:-30} USERS=${USERS:-16} THINK=${THINK:-50} PEERS=${PEERS:-300} IMAGE=${IMAGE:-alpine}
 ALL=(base loss:1 loss:3 loss:5 loss:10 delay:5 delay:20 delay:50 lossdelay:2:10 badserver:20 cutserver cutclient split12 flap)
+ALL+=(killserver chaos)
 sc=("$@"); [[ ${#sc[@]} == 0 ]] && sc=("${ALL[@]}")
 NET=rmnet-$$ PLAIN="delay 0.2ms limit 100000"
 FAILED=0
@@ -55,11 +59,15 @@ unblock() { root "$1" "PATH=/usr/sbin:/usr/bin; ip route del blackhole ${IP[$2]}
 ctl() { as u1 /rm/rm-ctl --nodes "$NODES" "$@"; }
 heal() { links "$PLAIN"; unblock c1 c2; unblock c2 c1; }
 stop() { for m in c1 c2 c3; do root "$m" "/usr/bin/pkill -x rm-node"; done >/dev/null 2>&1; sleep 0.5; }
+start_node() { # start_node I
+  docker exec -d -u "$(id -u):$(id -g)" "$NET-c$1" /usr/bin/bash -c "exec /rm/rm-node --id $1 --cluster $CL --data /out/data/c$1 --resources directory ${NODE_FLAGS:-} >>/out/data/c$1/stderr.log 2>&1"
+}
+kill_node() { root "c$1" "/usr/bin/pkill -9 -x rm-node" >/dev/null 2>&1; }
 fresh() {
   stop; rm -rf "$OUT"/data/c?; heal
   for i in 1 2 3; do
     mkdir -p "$OUT/data/c$i"
-    docker exec -d -u "$(id -u):$(id -g)" "$NET-c$i" /usr/bin/bash -c "exec /rm/rm-node --id $i --cluster $CL --data /out/data/c$i --resources directory ${NODE_FLAGS:-} >>/out/data/c$i/stderr.log 2>&1"
+    start_node "$i"
   done
   for k in $(seq 1 100); do ctl json 2>/dev/null | python3 -c 'import json,sys; s=json.load(sys.stdin); sys.exit(0 if len(s)==3 and all(s) else 1)' 2>/dev/null && { sleep 2; return 0; }; sleep 0.3; done
   log "the nodes did not start"; return 1
@@ -71,6 +79,22 @@ fault() { # fault NAME ARG: what happens 8 s into the measured time, for 10 s
     cutserver) link c2 "loss 100%" ;;
     cutclient) link u1 "loss 100%" ;;
     split12) block c1 c2; block c2 c1 ;;
+    killserver) kill_node 2; sleep 10; start_node 2; return ;;
+    chaos)
+      RANDOM=$((7 + ${r:-1})); local end=$((SECONDS + DURATION - 18)) n
+      while ((SECONDS < end)); do
+        n=$((1 + RANDOM % 3)); local what=$((RANDOM % 6))
+        echo "  chaos $(date +%T) $what on $n" >>"$OUT/chaos.txt"
+        case $what in
+          0) kill_node "$n"; sleep 2; start_node "$n"; sleep 2 ;;
+          1) link "c$n" "loss 100%"; sleep 3; link "c$n" "$PLAIN"; sleep 1 ;;
+          2) links "delay 0.2ms loss 5% limit 100000"; sleep 4 ;;
+          3) links "delay 30ms limit 100000"; sleep 4 ;;
+          4) block c1 c2; block c2 c1; sleep 4; unblock c1 c2; unblock c2 c1 ;;
+          5) links "$PLAIN"; sleep 4 ;;
+        esac
+      done
+      heal; return ;;
     flap) for k in 1 2 3 4 5; do link c2 "loss 100%"; sleep 1; link c2 "$PLAIN"; sleep 1; done; return ;;
   esac
   sleep 10; heal
@@ -89,7 +113,7 @@ for r in $(seq 1 "$RUNS"); do
       loss) links "delay 0.2ms loss $a% limit 100000" ;;
       delay) links "delay ${a}ms limit 100000" ;;
       lossdelay) links "delay ${b}ms loss $a% limit 100000" ;;
-      badserver|cutserver|cutclient|split12|flap) fault "$name" "${a:-}" & fpid=$! ;;
+      badserver|cutserver|cutclient|split12|flap|killserver|chaos) fault "$name" "${a:-}" & fpid=$! ;;
       *) log "no scenario $s"; FAILED=1; continue ;;
     esac
     as u1 /rm/rm-load --nodes "$NODES" run --resource-clients 1000 --claims-listen 0.0.0.0:7400 --claims-advertise "${IP[u1]}:7400" \
