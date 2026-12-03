@@ -9,10 +9,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rescuemesh::client::{status, Client, ClientConfig};
-use rescuemesh::directory::msg::{Caps, DirMsg, Filter, Query, ResourceItem, Role, Row, Update};
-use rescuemesh::directory::net::{ClientHost, HostConfig};
+use rescuemesh::directory::claim::RoundConfig;
+use rescuemesh::directory::msg::{Caps, ClaimMsg, Claimer, DirMsg, Filter, Query, RefuseReason, ResourceItem, ResourceRef, Role, Row, Update};
+use rescuemesh::directory::net::{ClientHost, DirectClaim, HostConfig};
 use rescuemesh::net::{encode, write_frame};
 use rescuemesh::node::{self, NodeConfig, NodeHandle, ResourceSource};
+use rescuemesh::peer::msg::{Body, Dissem, Envelope, IncidentAck, MsgId, P2pFrame};
+use rescuemesh::peer::net::{TcpConfig, TcpLinks};
+use rescuemesh::peer::workload::{PeerWorld, WorldConfig};
 use rescuemesh::types::*;
 use rescuemesh::util::SplitMix64;
 use tokio::io::AsyncWriteExt;
@@ -181,24 +185,31 @@ fn out_of_model(bytes: &[u8]) -> bool {
     matches!(bincode::deserialize::<Frame>(bytes), Ok(Frame::Client(ClientMsg::Admin(_)) | Frame::Peer { from: 1..=3, .. }))
 }
 
-async fn attack(addrs: &[String], seed: u64, frames: usize) -> usize {
+/// `frame` as it is on the wire, or with bits flipped, or noise instead of it.
+fn spoiled(r: &mut SplitMix64, frame: &Frame) -> Vec<u8> {
+    let mut bytes = encode(frame);
+    if r.below(3) == 0 {
+        for _ in 0..1 + r.below(4) {
+            let at = r.below(bytes.len() as u64) as usize;
+            bytes[at] ^= 1 << r.below(8);
+        }
+    }
+    if r.below(50) == 0 {
+        bytes = (0..r.below(300)).map(|_| r.next_u64() as u8).collect();
+    }
+    bytes
+}
+
+/// Sends `frames` frames of `make` to `addrs`, over many connections that nobody reads.
+async fn attack(addrs: &[String], seed: u64, frames: usize, make: impl Fn(&mut SplitMix64) -> Frame) -> usize {
     let mut r = SplitMix64::new(seed);
     let mut sent = 0;
     while sent < frames {
         let addr = &addrs[r.below(addrs.len() as u64) as usize];
         let Ok(mut s) = TcpStream::connect(addr).await else { panic!("{addr} does not accept connections any more") };
-        // Nobody reads the answers: a client that only sends.
         for _ in 0..1 + r.below(60) {
-            let mut bytes = encode(&if r.below(5) == 0 { stranger_frame(&mut r) } else { client_frame(&mut r) });
-            if r.below(3) == 0 {
-                for _ in 0..1 + r.below(4) {
-                    let at = r.below(bytes.len() as u64) as usize;
-                    bytes[at] ^= 1 << r.below(8);
-                }
-            }
-            if r.below(50) == 0 {
-                bytes = (0..r.below(300)).map(|_| r.next_u64() as u8).collect();
-            }
+            let frame = make(&mut r);
+            let bytes = spoiled(&mut r, &frame);
             if out_of_model(&bytes) {
                 continue;
             }
@@ -241,7 +252,7 @@ async fn hostile_frames_do_not_stop_the_servers_or_make_them_differ() {
         let mut attackers = Vec::new();
         for seed in 0..seeds {
             let addrs = c.addrs.clone();
-            attackers.push(tokio::spawn(async move { attack(&addrs, 0xD166 + seed, 1_500).await }));
+            attackers.push(tokio::spawn(async move { attack(&addrs, 0xD166 + seed, 1_500, |r| if r.below(5) == 0 { stranger_frame(r) } else { client_frame(r) }).await }));
         }
         // An honest client is served all the while.
         for seq in 1..=20 {
@@ -262,5 +273,143 @@ async fn hostile_frames_do_not_stop_the_servers_or_make_them_differ() {
             h.shutdown();
         }
         c.stop().await;
+    }
+}
+
+/// Claims and their answers with extreme values, for any item but the honest one.
+fn claim_frame(r: &mut SplitMix64) -> Frame {
+    let item = ResourceRef { owner: [5_000, 5_001, num(r)][r.below(3) as usize], item: [0, 1, small(r)][r.below(3) as usize] };
+    let item = if item.owner == HONEST { ResourceRef { owner: 1, ..item } } else { item };
+    let claimer = if r.below(2) == 0 { Claimer::Server(r.next_u64() as NodeId) } else { Claimer::Client(num(r)) };
+    let (request, attempt, plan) = (request(r), small(r), small(r));
+    Frame::Claim(match r.below(7) {
+        0 | 1 => ClaimMsg::Claim { item, request, attempt, plan, claimer },
+        2 => ClaimMsg::Release { item, request, attempt, plan, claimer },
+        3 => ClaimMsg::Granted { item, request, attempt, plan, lease_ms: num(r), version: num(r) },
+        4 => ClaimMsg::Refused { item, request, attempt, plan, reason: RefuseReason::Contested, version: num(r), held_for_ms: num(r) },
+        5 => ClaimMsg::Speculative { item, request, claimer, seen: (num(r), num(r)), acted: r.below(2) == 0, left_ms: num(r) },
+        _ => ClaimMsg::Withdraw { item, request, claimer },
+    })
+}
+
+/// Envelopes with extreme values, to the peers of the test and to others. Nobody vouches for an envelope,
+/// so one about the honest peers' incidents would simply be believed: those are left alone.
+fn p2p_frame(r: &mut SplitMix64) -> Frame {
+    let peer = |r: &mut SplitMix64| if r.below(4) == 0 { num(r) } else { 1 + r.below(12) };
+    let summary = |r: &mut SplitMix64| {
+        let id = RequestId { client: 1_000 + num(r) % 1_000_000, seq: num(r) };
+        let status = IncidentStatus::Open;
+        let outcome = (r.below(2) == 0).then(|| IncidentOutcome { worker: r.next_u64() as NodeId, attempt: small(r), plan: plan(r) });
+        IncidentChange { incident: Incident { id, spec: spec(r), status }, changed_at: num(r), outcome }
+    };
+    let body = match r.below(6) {
+        0 | 1 => Body::Summary(summary(r)),
+        2 => Body::IncidentAck(IncidentAck { incident: request(r), by: peer(r), version: num(r) }),
+        3 | 4 => {
+            let addr = ["127.0.0.1:1", "", "not an address", "127.0.0.1:99999"];
+            let part = (0..r.below(6)).map(|_| (peer(r), addr[r.below(4) as usize].to_string())).collect();
+            Body::Disseminate(Dissem { summary: summary(r), origin: peer(r), origin_addr: addr[r.below(4) as usize].into(), part })
+        }
+        _ => Body::ResourceOffer(row(r)),
+    };
+    let id = MsgId { origin: peer(r), incarnation: num(r), seq: num(r) };
+    if r.below(8) == 0 {
+        return Frame::P2p(P2pFrame::Ack { from: peer(r), to: peer(r), id });
+    }
+    Frame::P2p(P2pFrame::Deliver(Envelope { id, from: peer(r), to: peer(r), hops: [0, 1, 2, 4, 15, 16, u8::MAX][r.below(7) as usize], created_ms: num(r), body }))
+}
+
+/// A resource owner keeps granting: the claim of an honest client on an item nobody attacks is answered
+/// while every other item is fought over with nonsense.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hostile_claims_do_not_stop_an_owner() {
+    let servers = Client::connect(&[], ClientConfig::default());
+    let host = ClientHost::start("127.0.0.1:0", None, servers, HostConfig { heartbeat_ms: 200, ..HostConfig::default() }).await.unwrap();
+    for owner in [5_000, 5_001, HONEST] {
+        let items = (0..2).map(|item| ResourceItem { item, kind: ResourceKind::Pump, quantity: 1, available: true }).collect();
+        host.add(Row { id: owner, incarnation: 1, version: 1, role: Role::Resource, zone: 1, caps: Caps::kind(ResourceKind::Pump), addr: String::new(), resources: items, subscribed: vec![] });
+    }
+    let addr = host.addr().to_string();
+    let seeds: u64 = std::env::var("RM_HOSTILE_SEEDS").map_or(4, |v| v.parse().expect("a number"));
+    let attackers: Vec<_> = (0..seeds)
+        .map(|seed| {
+            let addrs = vec![addr.clone()];
+            tokio::spawn(async move { attack(&addrs, 0xC1A + seed, 20_000, claim_frame).await })
+        })
+        .collect();
+    let mut seq = 0;
+    loop {
+        let over = attackers.iter().all(|a| a.is_finished());
+        seq += 1;
+        let item = (ResourceRef { owner: HONEST, item: (seq % 2) as u32 }, addr.clone());
+        for tries in 0.. {
+            let mut c = DirectClaim::run(9, RequestId { client: 9, seq }, 1, &[item.clone()], RoundConfig::default()).await;
+            let held = c.holds_all();
+            // The release of the claim before may still be on its way, on another connection.
+            let why = c.round.refusals();
+            assert!(held || (tries < 100 && why.iter().all(|r| r.reason == RefuseReason::Held)), "claim {seq}: {:?}, refused {why:?}", c.round.state());
+            c.release().await;
+            if held {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        if over {
+            break;
+        }
+    }
+    for a in attackers {
+        assert!(a.await.unwrap() >= 20_000);
+    }
+    assert!(host.storage_error().is_none());
+    host.shutdown();
+}
+
+/// Peers keep telling each other: twelve peers of one zone, whose listener takes nonsense all the while.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hostile_envelopes_do_not_stop_the_peers() {
+    let mut links = TcpLinks::start(Some("127.0.0.1:0"), TcpConfig::default()).await.unwrap();
+    (1..=12).for_each(|id| links.add_peer(id));
+    let addr = links.addr().unwrap().to_string();
+    let mut w = PeerWorld::new(links, WorldConfig::default());
+    for id in 1..=12 {
+        w.add_peer(id, 1, 5, &addr);
+    }
+    w.set_listeners(5, (1..=12).map(|id| (id, addr.clone())).collect());
+    let seeds: u64 = std::env::var("RM_HOSTILE_SEEDS").map_or(4, |v| v.parse().expect("a number"));
+    let attackers: Vec<_> = (0..seeds)
+        .map(|seed| {
+            let addrs = vec![addr.clone()];
+            tokio::spawn(async move { attack(&addrs, 0xE27 + seed, 10_000, p2p_frame).await })
+        })
+        .collect();
+    let clock = rescuemesh::util::Clock::new();
+    let mut told = Vec::new();
+    let mut quiet = None;
+    loop {
+        let now = clock.ms();
+        w.poll(now);
+        w.expire(now);
+        if told.len() < 24 || (quiet.is_none() && told.len() < 200) {
+            // One report after the other: told by peer 1 to 12 in turn.
+            let reporter = 1 + told.len() as u64 % 12;
+            let id = RequestId { client: reporter, seq: 1 + told.len() as u64 };
+            let spec = IncidentSpec { reporter, category: Category::Flooding, zone: 5, severity: 3, created_ms: now, ttl_ms: 600_000 };
+            let change = IncidentChange { incident: Incident { id, spec, status: IncidentStatus::Open }, changed_at: 1 + told.len() as u64, outcome: None };
+            assert!(w.cloud(reporter, &change, now).is_news());
+            told.push(id);
+        }
+        if attackers.iter().all(|a| a.is_finished()) {
+            let since = *quiet.get_or_insert(now);
+            let missing = told.iter().map(|id| (1..=12).filter(|p| w.view(*p).unwrap().version(*id) == 0).count()).sum::<usize>();
+            if missing == 0 && told.len() >= 24 {
+                break;
+            }
+            assert!(now < since + 30_000, "{missing} of {} summaries missing 30 s after the last hostile envelope; {:?}; {:?}; {:?}", told.len() * 12, w.link().counters(), w.stats(), w.gossip_stats());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for a in attackers {
+        assert!(a.await.unwrap() >= 10_000);
     }
 }
