@@ -969,6 +969,24 @@ fn the_log_goes_on_when_a_round_trip_takes_longer_than_the_timeout() {
     }
 }
 
+/// The same `Accept` again (its sender had no answer in time) is answered again and not written again; another
+/// value under the same ballot is.
+#[test]
+fn a_copy_of_an_accept_is_not_written_again() {
+    let disk = MemStorage::new_async();
+    let mut n = boot(&disk, 1);
+    let accept = |x| PaxosMsg::Accept { slot: 1, ballot: b(5, 2), value: v(x) };
+    feed(&mut n, 2, accept(7), 10);
+    sync_newest(&disk, &mut n);
+    let before = disk.pending_tickets().len();
+    let msgs = feed(&mut n, 2, accept(7), 20);
+    assert_eq!(accepted(&msgs, 2), Some(b(5, 2)), "answered at once: it is on the disk");
+    assert_eq!(disk.pending_tickets().len(), before, "nothing was written");
+    let msgs = feed(&mut n, 2, accept(8), 30);
+    assert_eq!(accepted(&msgs, 2), None, "another value waits for its write");
+    assert_eq!(disk.pending_tickets().len(), before + 1);
+}
+
 /// A proposal that waited long without a majority is sent again as soon as a peer is heard, not only when
 /// its time is up.
 #[test]

@@ -98,6 +98,7 @@ for r in $(seq 1 "$RUNS"); do
     [[ -n ${fpid:-} ]] && { wait "$fpid" 2>/dev/null; unset fpid; }
     heal; sleep 3
     python3 tools/p2_check.py "$OUT/$l" 2>&1 | sed "s#$OUT/##" | tee -a "$OUT/check.txt" | sed 's/^/  /'
+    [[ ${PIPESTATUS[0]} == 0 ]] || { log "  p2_check: see check.txt"; FAILED=1; }
     { echo "== $l"; ctl check; ctl dir check; } >>"$OUT/replicas.txt" 2>&1 || { log "  REPLICAS: $(tail -2 "$OUT/replicas.txt" | tr '\n' ' ')"; FAILED=1; }
   done
 done

@@ -450,7 +450,7 @@ P2_GOSSIP = [
     ("src/peer/workload.rs", "let own = change.incident.spec.reporter == peer && matches!(source, Source::Local | Source::Cloud);", "let own = true;", "only_the_reporter_starts_a_dissemination", ["--lib"]),
 ]
 MUT += P2_GOSSIP
-# Hardening (design log D162-D166): `python tools/mutation_check.py --group p2-hardening`
+# Hardening (design log D162-D169): `python tools/mutation_check.py --group p2-hardening`
 P2_HARDENING = [
     ("src/node/direct.rs", "let complete = cands.iter().all(|n| r.bids.contains_key(n) || r.declined.contains(n) || full.contains(n));", "let complete = cands.iter().all(|n| r.bids.contains_key(n));", "a_server_that_bids_nothing_says_so", ["--lib"]),
     ("src/node/direct.rs", "        if r.bids.contains_key(&from) || r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "        if r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "a_no_bid_does_not_take_back_a_bid", ["--lib"]),
@@ -479,6 +479,17 @@ P2_HARDENING = [
     ("src/peer/workload.rs", "*v = (*v).max(*version);", "*v = *version;", "delivery_and_agreement_over_several_worlds", ["--lib"]),
     ("src/peer/workload.rs", "let peer = |id: &PeerId| worlds.iter().find_map(|w| w.peers.get(id));", "let peer = |id: &PeerId| worlds[0].peers.get(id);", "delivery_and_agreement_over_several_worlds", ["--lib"]),
     ("src/peer/workload.rs", "for p in worlds.iter().flat_map(|w| w.peers.values()).filter(|p| p.online) {", "for p in worlds.iter().take(1).flat_map(|w| w.peers.values()).filter(|p| p.online) {", "delivery_and_agreement_over_several_worlds", ["--lib"]),
+    # A slow network: the log's timeouts and the bid window (D168, D169).
+    ("src/paxos/mod.rs", "            self.resend(slot, out);", "            self.back_off(slot);", "the_log_goes_on_when_a_round_trip", ["--lib"]),
+    ("src/paxos/mod.rs", "                p.deadline = p.deadline.min(now);", "                let _ = (&p, now);", "a_proposal_is_sent_again_when_a_silent_majority_is_back", ["--lib"]),
+    ("src/paxos/mod.rs", "        if !answered.contains(&me) {\n            self.send(me, msg, out);", "        if false {\n            self.send(me, msg, out);", "one_silent_peer_does_not_stop_proposals", ["--lib"]),
+    ("src/paxos/mod.rs", "(self.patience + resends).min(PHASE_DOUBLINGS)", "(self.patience + resends).min(0)", "the_log_goes_on_when_a_round_trip", ["--lib"]),
+    ("src/paxos/mod.rs", "let wait = wait << p.rejects.min(BACKOFF_DOUBLINGS);", "", "the_log_goes_on_when_a_round_trip", ["--lib"]),
+    ("src/paxos/mod.rs", "if a.accepted.as_ref().map_or(true, |(b, v)| *b != ballot || *v != value) {", "if true {", "a_copy_of_an_accept_is_not_written_again", ["--lib"]),
+    ("src/node.rs", "self.cfg.bid_window_ms.max((far / 1_000 * 5 / 4 + 5).min(BID_WINDOW_MAX_MS))", "self.cfg.bid_window_ms + far * 0", "the_bid_window_is_as_long", ["--lib"]),
+    ("src/node.rs", ".min(BID_WINDOW_MAX_MS)", "", "the_bid_window_is_as_long", ["--lib"]),
+    ("src/loadmon.rs", "r.iter().min().copied()", "r.iter().max().copied()", "the_bid_window_is_as_long", ["--lib"]),
+    ("src/node.rs", "self.working().iter().map(|p| self.mon.rtt_floor_us(*p))", "self.cfg.peers.iter().map(|(p, _)| self.mon.rtt_floor_us(*p))", "the_bid_window_is_as_long", ["--lib"]),
 ]
 MUT += P2_HARDENING
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
