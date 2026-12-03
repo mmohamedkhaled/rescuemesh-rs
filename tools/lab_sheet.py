@@ -117,6 +117,8 @@ def main(root):
     for n in (1, 2, 3):
         p = c(n, "t8-spread")
         out.append(row("T8 1,000 over three PCs", f"CLIENT{n}", p, False, split_ok(p, ratio=False)))
+    p = c(1, "t9-threads")
+    out.append(row("T9 1,000 on four threads", "CLIENT1", p, True, split_ok(p, lo=1.95, hi=2.05)))
     print("\n".join(out))
     print()
     print(f"- T1 suite on CLIENT1: {text(os.path.join(root, 'client1', 'suite.txt'), 6)}")

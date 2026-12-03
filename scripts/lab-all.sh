@@ -21,6 +21,7 @@
 #   t3 .. t7         student 2's dissemination tests (docs/p2-gossip-lab-test-plan.md, section 3)
 #   t8               1,000 peers again, spread over the three client PCs: T6 at 1,000 measures how much one
 #                    process can carry, this one the protocol at that size
+#   t9               T6's 1,000 peers in one process once more, on four threads (--peer-threads 4, D164)
 #   resource-offers  one peer per client PC: direct resource offers, and claims made from them (D160)
 #   p2pbench         student 1's bench across CLIENT1 and CLIENT2: the servers carry no P2P (D104)
 #   offline          student 3's offline measurement on CLIENT1 (tools/p2_offline_measure.sh)
@@ -50,7 +51,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-STEPS=(preflight deploy clocks suite mutation-gossip cloud t3 t4 t5 t6 t7 t8 p2pbench resource-offers offline campaign conflict stop peer-lab dir-lab fetch sheet)
+STEPS=(preflight deploy clocks suite mutation-gossip cloud t3 t4 t5 t6 t7 t8 t9 p2pbench resource-offers offline campaign conflict stop peer-lab dir-lab fetch sheet)
 ONLY=""
 SKIP=""
 DRY=0
@@ -214,6 +215,7 @@ step_t6() {
   done
 }
 step_t8() { PEERS_PER_PC=334 three t8-spread --gossip split --duration 40; }
+step_t9() { one 1 t9-threads --peers 1000 --resource-clients 500 --gossip split --duration 30 --seed 1 --peer-threads 4; }
 step_t7() { remote 1 "NODES=$NODES CLAIMS_ADVERTISE=${ADDR[1]}:7400 CLAIMS_LISTEN=0.0.0.0:7400 PAUSE=0 OUT=$REMOTE/t7-demo scripts/demo-phase2.sh 2 > $REMOTE/t7-demo.txt 2>&1; rc=\$?; tail -n 4 $REMOTE/t7-demo.txt; exit \$rc"; }
 step_p2pbench() {
   detached 2 p2pbench-echo "target/release/rm-p2pbench --servers $NODES --echo --listen 0.0.0.0:7401 --advertise ${ADDR[2]}:7401"

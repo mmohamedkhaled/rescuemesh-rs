@@ -177,6 +177,14 @@ so that the protocol is measured rather than the harness: as T4 (split list), wi
 **Pass, on every PC:** as T4. About 2.00 envelopes per listener, 0 duplicates, 0 repairs, 0 unacknowledged. The
 delivery ratio is not judged, for the reason given under T4.
 
+### T9. A thousand peers in one process, on four threads (1 min)
+
+T6 with 1,000 peers once more, split list, with `--peer-threads 4` (design log D164), label `t9-threads`, on CLIENT1.
+The peers live in four worlds of their own, each with its own thread and listener (ports 7500 to 7503 must be free), and talk
+over TCP as peers of different PCs do.
+
+**Pass:** as T6: delivered A equal to B, 2.00 envelopes per listener, 0 duplicates.
+
 ### T7. The demonstration, as it will be shown (5 min)
 
 On CLIENT1, with the cloud from step 2.5 still running:

@@ -4177,6 +4177,20 @@ listener, so peers of different worlds talk over TCP as peers of different PCs d
 delivery and agreement are computed over all worlds together (`WorldSnapshot`, with a test that cutting one
 world into three gives the same numbers).
 
+**Result** (T6's 1,000 peers in four zones, one process on one lab PC, a report every 2 s a peer, three runs each;
+`docs/p2-measurements/lab-hardening-5pc/`):
+
+| Threads | Envelopes received | Summaries delivered at the end | Envelopes per listener | Repairs | P2P p50 / p99 (ms) | Frames dropped |
+|---|---|---|---|---|---|---|
+| 1 | 32 to 41% | 0.4 to 13% | 1.3 to 1.5 | 2.4 to 3.3 million | 2,490 to 3,070 / 10,200 to 11,200 | 11 to 13 million |
+| 2 | 100% | 100% | 2.00 | 0 | 11 / 87 to 381 | 0 |
+| 4 | 100% | 100% (3.39 million) | 2.00 | 0 | 7 to 8 / 18 to 19 | 0 |
+| 8 | 100% | 100% | 2.00 | 0 | 6 / 13 | 0 |
+
+`scripts/lab-all.sh` has it as `t9` (four threads). The default stays one thread: the earlier campaigns used it, and K threads need K
+ports. Peers spread over several processes can now be judged together too: `--world-out` writes what each process's peers know at
+the end, and `rm-load worlds` merges them.
+
 ### D165. The time allowed for an attempt's work doubles with each attempt (2026-12-03)
 
 **Why.** Known issue 21: with owners that nobody can reach and a client that is gone, a plan needs about 4 s to
@@ -4271,6 +4285,21 @@ place in the log, and slots per second):
 
 **Decision.** A proposer that has lost its last `n` slots starts the next one at `n` rounds above the highest it has seen (at most 16),
 and after a loss it waits a random time up to two phases (at most 200 ms) before it proposes a new slot. Winning ends both.
+
+**Result on the lab PCs** (cloud mode, the log in the request path; five PCs, two of them clients, effort 300, 12 s, five runs of each build in turn,
+mean ± 95% CI; `docs/p2-measurements/lab-hardening-5pc/`):
+
+| Users | Build | Requests/s | Mean (ms) | p50 | p99 (worse client) | Fairness (worst) |
+|---|---|---|---|---|---|---|
+| 8 | before | 255 ± 2 | 31.3 | 25.3 | 130 ± 16 | 0.917 |
+| 8 | D168 to D171 | 288 ± 2 | 27.7 | 25.7 | 58 ± 1 | 0.950 |
+| 32 | before | 656 ± 16 | 48.2 | 25.7 | 546 ± 71 | 0.874 |
+| 32 | D168 to D171 | 1,042 ± 7 | 30.6 | 28.2 | 65 ± 2 | 0.994 |
+| 96 | before | 1,021 ± 29 | 90.1 | 38.9 | 1,122 ± 246 | 0.857 |
+| 96 | D168 to D171 | 1,470 ± 16 | 64.9 | 61.3 | 164 ± 4 | 0.997 |
+
+No request failed. At 96 users the median is longer and the mean shorter: before, the server that won most of the slots answered
+quickly and the others' requests waited.
 
 ### D171. A ballot is used once, and a lost disk is remembered (2026-12-03)
 
