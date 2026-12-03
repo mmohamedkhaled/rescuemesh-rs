@@ -4328,3 +4328,52 @@ passed after the fix; `RM_POWER_SEEDS`), `a_snapshot_keeps_the_reserved_rounds`,
 
 **Not covered.** A disk lost in the first moments of a cluster, when the peer heard first has chosen nothing: a node cannot
 tell that from a new cluster.
+
+### D172. Bids and the log go on separate connections between two servers (2026-12-03)
+
+**Found** with `scripts/netem-lab.sh loss:10`: after D168 to D171 the median answer at 10% loss on every link was 180 to 210 ms,
+against 60 to 105 ms before. The log now reaches its second phase there, and resends its `Accept` batches (up to 512 commands
+each); they shared the one TCP connection to a server with the bids. TCP delivers in order, so a lost packet of a large log
+message held up every bid behind it until it was sent again (head-of-line blocking).
+
+**What was tried** (10% loss, 16 users, 30 s; three runs of each build in turn, on the shared laptop):
+
+| Build | Requests | p50 (ms) | p99 (ms) | Slots in the log at the end |
+|---|---|---|---|---|
+| one connection (D171) | 1,569 / 1,655 / 1,823 | 212 / 207 / 194 | 1,179 / 1,055 / 948 | 188 / 76 / 133 |
+| **two connections** (chosen) | 2,046 / 2,041 / 1,863 | 103 / 98 / 100 | 1,068 / 1,216 / 1,279 | 293 / 391 / 530 |
+| two, and phases wait up to 32 timeouts, not 8 | 2,081 / 1,896 / 1,765 | 84 / 106 / 106 | 1,194 / 1,371 / 1,459 | 553 / 503 / 320 |
+| two, and `Chosen` never carries the value | 1,839 / 2,159 / 1,637 | 103 / 75 / 108 | 1,410 / 1,118 / 1,773 | 295 / 498 / 559 |
+
+**Decision.** Each server opens two connections to each other server: one for what a request waits for (bids, refusals,
+`AlreadyTaken`, pings) and one for the log, its catch-up and snapshots, and the directory's copies. The two other changes did no
+better and change the protocol; they were not kept. Nothing else changes: the receiver does not care on which connection a frame
+arrives, and the order that matters (a server's log messages to another) is kept on one connection.
+
+**Test.** `what_a_request_waits_for_overtakes_the_log` (`src/net.rs`): a 32 MB snapshot that the receiver never reads does not hold
+up a ping sent after it. Mutation entry in `p2-hardening`.
+
+### D173. A connection that stops working is noticed, and what was owed is sent again at once (2026-12-03)
+
+**Found** with `scripts/netem-lab.sh cutserver:30 cutclient:30` (a server, or the client machine, loses every packet for 30 s):
+after the network came back, the client machine got no answer for another 20 s, and the cut server no work for 22 s. TCP resends at
+doubling intervals: after a cut of T seconds the next try can come T seconds later, and a request the client sent during the cut
+waited for its own retry timer, which had grown to 4 s.
+
+**Decision.** (1) Connections between servers and from clients to servers fail once the other end's TCP has acknowledged nothing
+for 3 s (`TCP_USER_TIMEOUT`, and keep-alive probes every second while idle), and a new one is made; connecting gives up after 2 s.
+A silent server is not affected: its TCP still acknowledges. (2) On a new connection the client middleware sends at once what that
+server may have missed: the requests still waiting for an answer and the `Take`s it has not acknowledged (as it already did with its
+subscriptions, D140). The retry timers go on as before; a server that sees a request twice answers it once.
+
+**Measured** (80 s runs, the cut from 8 s to 38 s; two runs each, before and after; no request failed in any):
+
+| | Requests | Longest answer | Longest time with no answer | Back after the cut ends |
+|---|---|---|---|---|
+| client machine cut, before | 7,433 / 7,443 | 54.6 / 54.7 s | 48.9 / 50.6 s | 20 s |
+| client machine cut, after | 12,830 / 12,807 | 34.3 / 34.6 s | 28.1 / 27.8 s | at once |
+| server 2 cut, before | 20,611 / 20,505 | 2.3 / 3.0 s | | its share 22 s later |
+| server 2 cut, after | 21,054 / 20,940 | 0.42 / 0.42 s | | at once |
+
+**Tests.** `a_connection_to_a_server_gives_up_when_dead` (`src/net.rs`) and `what_is_owed_is_sent_at_once_on_a_new_connection`
+(`src/client.rs`); mutation entry in `p2-hardening`. `socket2` (already in the build, through tokio) is now a direct dependency.
