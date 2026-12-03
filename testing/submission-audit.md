@@ -33,13 +33,21 @@ Source: Group 205's supplied eight-page *RescueMesh: A Cloud-P2P Environment for
 | One `p2-directory` mutation entry was caught only sometimes (known issue 18; missed in 8 of 8 runs on the final code) | Fixed in `49de71b`: a test that meets the race every time; caught in 7 of 7 runs |
 | T6: one process does not keep up with 1,000 peers in four zones (9% delivered) | Open, a limit of the load generator (`docs/known-issues.md`, item 19). Lab step `t8` runs the same 1,000 peers as three processes, and passes: 2.00 envelopes per listener, no repair, nothing unacknowledged |
 | Stress in the lab campaign: 2 to 99 of about 438,000 summaries per run not delivered at the end | Reported as a FINDING by the checker, in the report's results and limits |
+| Election duration and queue behaviour were not measured, only frequency and messages | Measured on the lab PCs (D161, `docs/p2-measurements/lab-c7ce859-5pc/election.md`): 0.18-0.19 ms up to 96 users; 19.7 ms at 256 users, from the backpressure rule (known issue 20) |
+| The final build had not run under the project's fault model with Phase 2 traffic | Run: 23 agreed random silences of up to 20 s with 16 users and 1,000 peers, 199,175 requests, 0 failed, replicas equal |
+| The demonstrations had not run from end to end on the lab PCs; scenario 5 of Phase 2 asked when nobody was online | Run on five PCs. Three problems that one machine does not show were found and fixed (`14f264b`); the run after the fixes prints none (`docs/p2-measurements/lab-demo-14f264b/`). Student 5 has not reviewed the new scenario 5 |
+| Detailed use cases, absent owners, error handling, survey criteria, network traffic and the link from measurements to decisions were missing from the report, or only implied | Written |
+| `a_server_that_was_slow_gets_work_again` failed once in three suite runs at `nice 15` on a busy machine | Needs free CPU time, on the baseline too (known issue 22); `docs/p2-measurements/final-checks-c7ce859/` |
+| PC .146 went off on 2026-12-03 at 13:05 | The repeated link lab stopped at 14 passed checks; its FAIL rows are "no cluster". The election lab and the demonstrations ran on the other five PCs |
 | Packet loss and delay on the lab PCs (`tc`) | Not run: needs passwordless `sudo` on the shared PCs, which the tests must not configure |
 
 Evidence: `docs/p2-measurements/lab-61b5c37/` (the baseline on the six PCs), `docs/p2-measurements/lab-f68c10d/`
 (the final code on them: every step passes but `sheet`, which carries the T6 verdict; `peer-lab` ran on the
 baseline only),
 `docs/p2-measurements/extended-61b5c37/` (its mutation check and its campaign on one machine),
-`docs/p2-measurements/returning-server-ab/`, and `docs/p2-measurements/final-49de71b/`: the `phase2` level of
+`docs/p2-measurements/returning-server-ab/`, `docs/p2-measurements/lab-c7ce859-5pc/` and `docs/p2-measurements/lab-demo-14f264b/` (the election
+lab and the demonstrations), `docs/p2-measurements/final-checks-c7ce859/` (mutations, a 20,000-seed soak and repeated
+suites), and `docs/p2-measurements/final-49de71b/`: the `phase2` level of
 `scripts/test-all.sh` on the final code in a clean clone, 18 of 18 steps passed, 566 Rust tests passed, 0
 failed and 2 ignored; and every Phase 2 mutation entry, 250 of 251 caught on `d101ff6` and the last one on
 `49de71b` (those two differ in documents, one test with its `cfg(test)` hook, and one mutation entry). The

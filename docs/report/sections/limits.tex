@@ -11,6 +11,8 @@
   \item An owner that does not save its leases forgets them when it restarts; the saving owner exists and is tested \dl{persistent owners}, the campaigns use the volatile one.
   \item Dissemination: if the reporter itself stops within 7\,s, listeners under a crashed forwarder are not repaired; they learn from the cloud or a held update. All acknowledgements go to the reporter.
   \item A peer that joins a zone hears of offers when they are next advertised; until then it uses the directory.
+  \item A server with 64 jobs queued withholds its bid without saying so, and the others wait the 20\,ms window for it (\cref{tab:lab-election}).
+  \item If no owner can be reached and the client is gone too, its request is planned again about every 5\,s until it is forgotten after two minutes. The plans hold nothing.
   \item Undoing an action is the application's job; the protocol tells the loser and waits.
 \end{itemize}
 
@@ -22,6 +24,8 @@
   \item \textbf{Short windows, few runs} (3 or 5 per point); the intervals are given, and some are wide. Closed-loop users reduce the offered load during a stall.
   \item \textbf{P2P latency across PCs} contains the clock offset between them, which the results sheet records.
   \item \textbf{Different campaigns use different settings} (planner effort, think time, zones). We compare only within one.
+  \item \textbf{The last lab runs used five PCs.} One server PC went off during the last day, so election duration, the agreed silences with peers and the demonstrations ran with another PC as the third server and two client PCs; their absolute numbers are not compared with the six-PC runs. The repeated link test was cut off for the same reason (14 of its checks had passed).
+  \item \textbf{One end-to-end test needs free CPU time.} A test that asserts shares of work over two seconds failed in 12 (baseline) and 11 (final) of 100 runs at low priority (\code{nice 15}) on a fully busy machine, and in none of 65 at normal priority.
   \item \textbf{Windows} is type-checked in the test command; the last native Windows run of the suite predates the final merges.
   \item A finite number of schedules, simulated or physical, is evidence and not a proof.
 \end{itemize}
