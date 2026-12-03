@@ -41,6 +41,25 @@ Source: Group 205's supplied eight-page *RescueMesh: A Cloud-P2P Environment for
 | PC .146 went off on 2026-12-03 at 13:05 | The repeated link lab stopped at 14 passed checks; its FAIL rows are "no cluster". The election lab and the demonstrations ran on the other five PCs |
 | Packet loss and delay on the lab PCs (`tc`) | Not run: needs passwordless `sudo` on the shared PCs, which the tests must not configure |
 
+## Findings of the hardening (D162 to D172)
+
+Found by making conditions worse than the campaigns did: offered load beyond capacity, hostile frames, real loss, delay and cuts
+between containers, power loss, and a proposer with a slow disk.
+
+| Finding | State |
+|---|---|
+| Beyond capacity (2,000 a second and more on the lab) nearly nothing was answered in time, and the servers did not recover within a minute | Fixed: a full server says so, what nobody has room for is refused, critical incidents last (D162; `scripts/overload-lab.sh`, `docs/p2-measurements/lab-hardening-5pc/`) |
+| A record of a taken plan was lost if the server that forwarded it to the log restarted (known issue 15) | Fixed (D163) |
+| One thread carried all peers of a load process (issues 17, 19, T6) | `--peer-threads`; two threads carry T6 (D164; lab step `t9`) |
+| A plan that could not be confirmed was made again every 5 s (issue 21) | Fixed (D165) |
+| A server believed `AlreadyTaken` from a server that does not exist | Fixed; `tests/hostile.rs`, 48 seeds (D166) |
+| With 20 ms or more between the servers, the bid window closed before any bid could arrive, and all three planned each request | Fixed (D169) |
+| With a round trip above 200 ms, and with loss, the log made almost no progress | Fixed up to 240 ms, where it lags by seconds (D168; known issue 24) |
+| Servers that proposed at the same moment collided again and again, and the same ones lost | Fixed (D170): 44% more throughput at 96 users with the log in the request path, p99 164 instead of 1,122 ms |
+| A proposer whose disk was slow and then lost power could use a ballot twice; a server forgot that it had lost its disk after a second restart | Fixed, with a test that fails on the code before (D171; 30,000 seeds) |
+| A client waited for an answer beyond its own deadline (up to one retry interval) | Fixed, with a test |
+| Large log messages shared a connection with the bids, so a lost packet of the one held up the other | Fixed (D172) |
+
 Evidence: `docs/p2-measurements/lab-61b5c37/` (the baseline on the six PCs), `docs/p2-measurements/lab-f68c10d/`
 (the final code on them: every step passes but `sheet`, which carries the T6 verdict; `peer-lab` ran on the
 baseline only),

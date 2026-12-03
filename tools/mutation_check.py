@@ -450,7 +450,7 @@ P2_GOSSIP = [
     ("src/peer/workload.rs", "let own = change.incident.spec.reporter == peer && matches!(source, Source::Local | Source::Cloud);", "let own = true;", "only_the_reporter_starts_a_dissemination", ["--lib"]),
 ]
 MUT += P2_GOSSIP
-# Hardening (design log D162-D170): `python tools/mutation_check.py --group p2-hardening`
+# Hardening (design log D162-D172): `python tools/mutation_check.py --group p2-hardening`
 P2_HARDENING = [
     ("src/node/direct.rs", "let complete = cands.iter().all(|n| r.bids.contains_key(n) || r.declined.contains(n) || full.contains(n));", "let complete = cands.iter().all(|n| r.bids.contains_key(n));", "a_server_that_bids_nothing_says_so", ["--lib"]),
     ("src/node/direct.rs", "        if r.bids.contains_key(&from) || r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "        if r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "a_no_bid_does_not_take_back_a_bid", ["--lib"]),
@@ -502,6 +502,7 @@ P2_HARDENING = [
     ("src/paxos/mod.rs", "            if matches!(self.voting, Voting::Fresh) {\n                // A slot", "            if false && matches!(self.voting, Voting::Fresh) {\n                // A slot", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
     ("src/paxos/mod.rs", "                    node.voting = Voting::Yes;\n", "", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
     ("src/client.rs", "Duration::from_millis(timeout.min(left()))", "Duration::from_millis(timeout)", "a_request_is_not_waited_for_beyond_its_deadline", ["--lib"]),
+    ("src/net.rs", "PeerMsg::Paxos(_) | PeerMsg::Dir(_) => Lane::Bulk,", "PeerMsg::Paxos(_) | PeerMsg::Dir(_) => Lane::Request,", "what_a_request_waits_for_overtakes_the_log", ["--lib"]),
 ]
 MUT += P2_HARDENING
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
