@@ -46,6 +46,7 @@ Contest & item or task, holder, everyone else who counts on it, the incidents it
 Message & Purpose \\
 \midrule
 \msg{Bid} & One server's cost for one attempt at one request: cost, sample version, random nonce, and the server the attempt leaves out \\
+\msg{NoBid} & The sender's queue is full: nobody needs to wait for its bid \dl{D162} \\
 \msg{AlreadyTaken} & The answer to a bid for a request whose outcome the sender knows \\
 \msg{Prepare}, \msg{Promise}, \msg{Reject} & Paxos phase~1 for one slot and ballot (round, node); a promise carries the value accepted so far \\
 \msg{Accept}, \msg{Accepted} & Paxos phase~2; the value is a batch of up to 512 commands \\
@@ -70,6 +71,7 @@ Message & Purpose \\
 \midrule
 \msg{SubmitIncident} & A client's incident, multicast to all three servers; answered with \msg{Plan} by the winner \\
 \msg{Take}, \msg{TakeAck} & The plan the client took, sent to all three before the application gets it, and re-sent until acknowledged \\
+\msg{Busy} & No server has room: the request is not taken on; ask again after the time given (about what the queue needs, 0.1--2\,s). A queue is full at 64 plans, for severity 4 and 5 at 128 \dl{D162} \\
 \msg{NotTaken}, \msg{TakeRefused} & Another plan was taken; the plan was already given up (\cref{sec:inflight}) \\
 \msg{Publish}, \msg{Leave} & A client's own directory row (a change, or a heartbeat every 2\,s); going offline \\
 \msg{Query}, \msg{QueryResult} & Who is online, in a zone, with a capability, or listening to a zone; the first answer is used \\
@@ -125,10 +127,10 @@ Timer & Value and effect \\
 \bottomrule\endfoot
 \msg{Alive} between servers & every 50\,ms \\
 Suspicion of a server & 400\,ms without any message from it: its requests are bid again without it \\
-Bid window & all expected bids, or 20\,ms \\
+Bid window & all expected bids, or 20\,ms; on a long network 1.25 round trips and 5\,ms, at most 200\,ms \dl{D169} \\
 Nobody could bid & the round is opened again after 250\,ms \\
-Work not confirmed & 5\,s on the observing server's own clock: bid again without that worker \\
-Paxos phase & 200\,ms, then a higher ballot after a random 5--50\,ms; a half-decided slot is filled after 150\,ms plus 50\,ms per server ID \\
+Work not confirmed & 5\,s on the observing server's own clock: bid again without that worker; doubled with each attempt, to 40\,s \dl{D165} \\
+Paxos phase & 200\,ms, then the same message again under the same ballot to those that have not answered, after 200, 400, 800 and then every 1{,}600\,ms; a \emph{rejected} ballot is followed by a higher one after a random 5--50\,ms that doubles; a proposer that has lost its last $n$ slots starts $n$ rounds higher; a half-decided slot is filled after 150\,ms plus 50\,ms per server ID \dl{D168, D170} \\
 Command not applied & re-sent every 150\,ms, 40 times \\
 Client request, and \msg{Take} & re-sent after 1\,s, doubling to 4\,s; 60\,s deadline; same request ID, so a retry is never a second incident \\
 Plan never taken & 2\,s: the worker proposes \msg{Aborted} (\cref{sec:inflight}) \\
@@ -159,6 +161,8 @@ No answer within the deadline (\code{Timeout}) & the client & the request fails 
 A claim refused: held, superseded, no such item & the claiming worker or peer & plan again without that item, or drop the claim \\
 A claim refused: stale (an offline claim that lost) & the peer & it drops it; nobody used the item twice \\
 A claim contested & the peer & it undoes what it did and withdraws \\
+\msg{Busy} from every server it reached & the client & ask again after the time given, doubled each time, until the deadline (the default), or tell the application at once \\
+A message from no server of the cluster, or in another's name & a server & ignored, before it counts as hearing from anyone; counted \dl{D166} \\
 \msg{NotTaken} & the worker & the client took another plan: release the claims \\
 \msg{TakeRefused} & the client & the plan was given up: ask again under the same ID \\
 A frame too large, undecodable, or not passing its checks & the receiver & that connection is closed and the message dropped; the link counts it \\

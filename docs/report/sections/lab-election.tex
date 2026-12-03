@@ -25,5 +25,4 @@ Failed requests & 0 & 0 & 0 & 0 & 0 \\
 \end{table}
 
 An election takes a fifth of a millisecond up to 96 users: the client sends its request to all three servers at once and each bids at once, so the winner waits only for the other two bids. What a request waits for is a planner, and the queue, which grows with the users while the throughput stays at about 1{,}300.
-At 256 users each election takes the whole 20\,ms bid window. The cause is our own backpressure rule: a server with 64 jobs or more queued does not bid, does not say so, and the other servers wait for it. The throughput does not change (a request then waits 118\,ms for a planner anyway), and an explicit ``no bid'' would save
-at most these 20\,ms, so we left the rule as it is and report it (known issue~20).
+At 256 users each election takes the whole 20\,ms bid window. The cause was our own backpressure rule: a server with 64 jobs or more queued did not bid, did not say so, and the other servers waited for it. Since \dl{D162} such a server says so (\msg{NoBid}) and a request nobody has room for is refused (\cref{tab:overload}); the numbers in this table are from before. 

@@ -111,7 +111,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | Binary | Purpose |
 |---|---|
 | `rm-node` | One cloud peer |
-| `rm-load` | Workload generator and experiment runner (many simulated users per process); `--peers N` adds the Phase 2 workload (D152), `rm-load crash` shows a client that crashes before `Take` (D150) |
+| `rm-load` | Workload generator and experiment runner (many simulated users per process); `--peers N` adds the Phase 2 workload (D152) on `--peer-threads K` threads (D164), `rm-load crash` shows a client that crashes before `Take` (D150) |
 | `rm-ctl`  | Inspect the cluster, inject faults and load, change shared configuration |
 | `rm-dashboard-bridge` | JSON interface used by the local dashboard for existing client and admin operations |
 | `rm-audit-log` | Read-only replay and completion-precondition audit of a stopped peer's retained log |
@@ -127,6 +127,8 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `scripts/demo-phase2.sh` | The Phase 2 demonstration: one scenario per role (D154, D161) |
 | `scripts/lab-all.sh` | Every Phase 2 test on the six lab PCs, from a laptop (`--dry-run` first) |
 | `scripts/election-lab.sh` | Election duration and queues, the agreed periodic faults with peers, and both demonstrations, on one machine or the lab PCs (D161) |
+| `scripts/overload-lab.sh` | Offered load beyond capacity on an independent schedule, with probes before and after; one machine (`LOCAL=1`) or the lab PCs (D162) |
+| `scripts/netem-lab.sh` | Real packet loss, delay, cuts, splits, kills and a random mix between four Docker containers, without root (D167) |
 | `scripts/experiments.sh` | The measurement campaigns (`quick` or `full`) |
 | `scripts/plot.py` | Figures from the experiment results (and `figures/key_numbers.md`) |
 | `scripts/plot_demo.py` | One figure per demonstration scenario from `scripts/demo.sh` |
@@ -260,6 +262,11 @@ in the request path waits for the shared log (design log D84-D92):
   has applied what the first peer it heard from had chosen; until then it votes but proposes nothing of its
   own, bids on nothing and answers no reads, and it drops client requests and bids (the others hold them).
   Then `MarkEligible`, then bidding again.
+- A node whose queue is full says so to the others (`NoBid`) and refuses a request that no server has room
+  for (`Busy`, with a time to wait); the last room is kept for critical incidents (severity 4 and 5). The
+  middleware asks again (`OnBusy::Retry`, the default) or tells the application (`OnBusy::Fail`;
+  `rm-openloop --on-busy fail`). Directory mode only; `rm-node --overload reject|decline|silent` (D162).
+- Frames from outside the cluster, in another server's name, or naming a worker outside it are ignored (D166).
 - Under overload a node handles the shared log, `Alive`, pings and disk reports before client requests and
   bids, so a busy node is slow for clients but does not look dead to its peers.
 
@@ -269,7 +276,7 @@ request it believes that peer was working on and whose outcome it does not know.
 suspected it yet joins (the bid names the server left out). If the suspected server was alive after
 all, it keeps planning; the client takes whichever plan arrives first, so a wrong suspicion costs
 duplicate work only. Work another server won that is not confirmed within 5 s (on this server's
-clock) is bid again without it. A returning server catches up from the log, which tells it every
+clock; 10, 20, 40 s for later attempts) is bid again without it. A returning server catches up from the log, which tells it every
 outcome it missed, and is a candidate again once it says it is ready. `MarkIneligible` and
 `MarkEligible` are still written to the log, as records. Owners never let a later attempt, or another
 server on the same attempt, take or share an item a claim holds (D89, D93), so a plan the client took
@@ -311,16 +318,17 @@ Paxos phase 1, `append` phase 2, `Chosen` and catch-up, `snapshot` snapshot tran
 | Timer | Default | Flag |
 |---|---|---|
 | `Alive` to each peer | every 50 ms | — |
-| Paxos phase timeout, then retry | 200 ms; retry after a random 5–50 ms with a higher ballot | — |
+| Paxos phase timeout, then resend | the same message, under the same ballot, to the silent servers after 200, 400, 800, then every 1,600 ms (D168) | — |
+| Paxos rejection, then retry | after a random 5–50 ms, doubling, with a higher ballot; a proposer that has lost `n` slots in a row goes `n` rounds higher (D170) | — |
 | Gap filled with a no-op | 150 ms + 50 ms per node ID after it is seen, if no peer has the slot | — |
 | Suspicion of a peer | 400 ms without any message from it | `--suspect-ms` |
 | Periodic jobs on every ready peer | every 50 ms; `Gc` after 5 s + 1 s per node ID without one | — |
 | Status read and resource offer turn | rank from a hash of the request ID: 0, 100 or 200 ms | — |
 | Lost disk: vote again | caught up from both peers, then 2 s | — |
-| Bid window | 20 ms | `--bid-window` |
+| Bid window | 20 ms; 1.25 round trips + 5 ms on a long network, at most 200 ms (D169) | `--bid-window` |
 | Assignment not committed, bid again | 250 ms (directory mode: a round nobody could bid in is opened again) | `--assign-timeout` |
 | Unapplied command re-sent | every 150 ms, 40 times | — |
-| Work not completed, reassign | 5 s, on each peer's own clock | shared config `work_timeout_ms` |
+| Work not completed, reassign | 5 s, on each peer's own clock; doubled with each attempt, to 40 s (D165) | shared config `work_timeout_ms` |
 | Client re-send | 1 s, doubling to 4 s, 60 s deadline | `rm-load --timeout-ms` |
 | Directory mode: `Take` re-sent to a peer that has not acknowledged | as the client re-send, until the request's deadline | `rm-load --timeout-ms` |
 | Directory mode: another peer records `Taken` if it is not applied | 100 ms times (1 + its rank from the request ID) | — |
@@ -543,11 +551,13 @@ cargo test --release --test cluster  # three real nodes over loopback TCP
 cargo test --release --test directory  # the directory and claims on three real nodes
 cargo test --release --test direct     # directory mode without the log in the request path, on three real nodes
 cargo test --release --test directory_roles  # student 5's API used as the other Phase 2 roles will use it
-python tools/mutation_check.py       # remove each fix in turn; its test must fail (138 mutations, about 1.5 hours)
+python tools/mutation_check.py       # remove each fix in turn; its test must fail (388 mutations, several hours)
 python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2 work (39 mutations)
 cargo test --release --test p2_link_cross   # the Phase 2 workload over SimLinks and over the TCP link (role 6's cross-test of role 1)
+cargo test --release --test hostile         # frames no server sends: forged, mangled, random, at the servers, owners and peers
+python tools/mutation_check.py --group p2-hardening # the overload, hostile-frame, Paxos-resend and bid-window rules (38 mutations)
 cargo test --release --test p2_integration  # Phase 2 parts together: an offline client's reconnection fills its incident view
-python tools/mutation_check.py --group p2-integration # only student 6's Phase 2 work (32 mutations)
+python tools/mutation_check.py --group p2-integration # only student 6's Phase 2 work (53 mutations)
 ```
 
 - `paxos::tests` runs the shared log on a simulated network with virtual time: delay, loss, duplication,
@@ -582,8 +592,10 @@ python tools/mutation_check.py --group p2-integration # only student 6's Phase 2
 - Three fixed peers; no membership change. Progress needs two of them.
 - Every slot costs two round trips to a majority and two disk syncs, and peers that propose at the same
   moment collide on the same slot: the losers retry in the next one (counted as `slots_lost`). A slot carries
-  a batch of commands, which absorbs much of that under load. Ties between equal rounds go to the higher node
-  ID, so under contention node 3's proposals win more often.
+  a batch of commands, which absorbs much of that under load. A proposer that loses often starts higher, so
+  the same ones do not lose for ever (D170).
+- At 10% packet loss on every link, or a round trip above 200 ms, the log (which nobody waits for) lags
+  behind the answers for as long as it lasts (known issues 23 and 24).
 - A slot left half-decided by a peer that died pauses applying until it is fetched or filled (about 150-250 ms).
 - A peer that lost its disk does not vote until it has caught up from both others and waited 2 s; it can still
   have forgotten a vote given just before the loss (the same class of limit as `--no-fsync`).
