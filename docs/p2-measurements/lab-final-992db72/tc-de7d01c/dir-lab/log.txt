@@ -1,0 +1,18 @@
+[00:43:49] == check
+[00:43:49] reachable: cse1@10.7.57.146
+[00:43:50] reachable: cse1@10.7.57.18
+[00:43:50] reachable: cse1@10.7.57.72
+[00:43:50] reachable: cse1@10.7.57.215
+[00:43:50] reachable: cse1@10.7.57.225
+[00:43:50] reachable: cse1@10.7.57.21
+[00:43:50] check: PASS - six PCs reachable
+[00:43:51] sudo on CLIENT1: PASS - passwordless sudo for tc: expiry, tuning and link will run
+[00:43:52] == deploy
+[00:44:16] deploy: PASS - unknown built on 6 machines
+[00:44:16] == expiry
+[01:15:04] expiry: DONE - expiry.md (a measurement: compare with D144; 100 hosts with their own connections)
+[01:15:04] == tuning
+[01:22:46] tuning: PASS - no false expiry at 1% and 5% loss (10% recorded in tuning.md)
+[01:22:46] == link
+[01:22:55] link: PASS - a timed cut healed by itself; a later loss outlived the earlier cut's timer; heal cleared it
+[01:22:56] done. Send back the whole folder: results/dir-lab-tc (summary in results/dir-lab-tc/summary.md)
