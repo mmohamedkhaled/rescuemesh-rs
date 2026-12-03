@@ -1084,3 +1084,66 @@ fn every_directed_partition_graph_preserves_paxos_safety_and_heals() {
         }
     }
 }
+
+/// Three proposers that never stop (a command each every 10 ms for 15 s) over a network with this delay:
+/// the slots chosen per second, and the times from a command to its place in its proposer's log, sorted.
+fn contention(min_delay: u64, jitter: u64, seeds: u64) -> (u64, Vec<u64>) {
+    let (mut slots, mut times): (u64, Vec<u64>) = (0, Vec::new());
+    for seed in 0..seeds {
+        let mut sim = Sim::new(7_000 + seed);
+        for id in 1..=3 {
+            sim.nodes.get_mut(&id).unwrap().cfg.max_batch = 512;
+        }
+        sim.run(200);
+        (sim.min_delay, sim.max_delay) = (min_delay, jitter);
+        let mut born: HashMap<u64, (u64, NodeId)> = HashMap::new();
+        let mut seen: HashMap<NodeId, usize> = HashMap::new();
+        let base = sim.nodes[&1].applied_index();
+        for t in 0..25_000u64 {
+            if t < 15_000 && t % 10 == 0 {
+                for id in 1..=3 {
+                    born.insert(sim.propose(id), (sim.now, id));
+                }
+            }
+            sim.step();
+            for id in 1..=3 {
+                let from = seen.entry(id).or_insert(0);
+                for (_, x) in &sim.applied[&id][*from..] {
+                    if born.get(x).is_some_and(|(_, who)| *who == id) {
+                        times.push(sim.now - born.remove(x).unwrap().0);
+                    }
+                }
+                *from = sim.applied[&id].len();
+            }
+            if t == 15_000 {
+                slots += sim.nodes[&1].applied_index() - base;
+            }
+        }
+        assert!(born.is_empty(), "{} commands never reached the log", born.len());
+    }
+    times.sort_unstable();
+    (slots / seeds / 15, times)
+}
+
+/// The losers of a slot learn it at the same moment. If all three proposed the next one together every time,
+/// the same two could lose for seconds (equal rounds are decided by the node ID), and every slot would cost
+/// a collision (design log D170).
+#[test]
+fn a_proposer_that_keeps_losing_goes_first_next_time() {
+    for (min_delay, jitter, slots_at_least, p99_at_most) in [(0, 1, 250, 60), (1, 1, 150, 60), (2, 4, 90, 150)] {
+        let (slots, times) = contention(min_delay, jitter, 4);
+        let p99 = times[times.len() * 99 / 100];
+        assert!(slots >= slots_at_least && p99 <= p99_at_most, "delay {min_delay} + {jitter} ms: {slots} slots/s, p99 {p99} ms, slowest {:?}", times.last());
+    }
+}
+
+/// Not a check: `cargo test --release --lib contention_measured -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn contention_measured() {
+    for (min_delay, jitter) in [(0, 3), (0, 1), (1, 1), (2, 4), (5, 2), (20, 2), (50, 5), (100, 10)] {
+        let (slots, t) = contention(min_delay, jitter, 6);
+        let p = |q: usize| t[(t.len() * q / 100).min(t.len() - 1)];
+        eprintln!("one way {min_delay} + up to {jitter} ms: {slots} slots/s, p50 {} p99 {} max {} ms", p(50), p(99), p(100));
+    }
+}

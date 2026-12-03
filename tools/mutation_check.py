@@ -450,7 +450,7 @@ P2_GOSSIP = [
     ("src/peer/workload.rs", "let own = change.incident.spec.reporter == peer && matches!(source, Source::Local | Source::Cloud);", "let own = true;", "only_the_reporter_starts_a_dissemination", ["--lib"]),
 ]
 MUT += P2_GOSSIP
-# Hardening (design log D162-D169): `python tools/mutation_check.py --group p2-hardening`
+# Hardening (design log D162-D170): `python tools/mutation_check.py --group p2-hardening`
 P2_HARDENING = [
     ("src/node/direct.rs", "let complete = cands.iter().all(|n| r.bids.contains_key(n) || r.declined.contains(n) || full.contains(n));", "let complete = cands.iter().all(|n| r.bids.contains_key(n));", "a_server_that_bids_nothing_says_so", ["--lib"]),
     ("src/node/direct.rs", "        if r.bids.contains_key(&from) || r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "        if r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "a_no_bid_does_not_take_back_a_bid", ["--lib"]),
@@ -489,6 +489,9 @@ P2_HARDENING = [
     ("src/node.rs", ".min(BID_WINDOW_MAX_MS)", "", "the_bid_window_is_as_long", ["--lib"]),
     ("src/loadmon.rs", "r.iter().min().copied()", "r.iter().max().copied()", "the_bid_window_is_as_long", ["--lib"]),
     ("src/node.rs", "self.working().iter().map(|p| self.mon.rtt_floor_us(*p))", "self.cfg.peers.iter().map(|(p, _)| self.mon.rtt_floor_us(*p))", "the_bid_window_is_as_long", ["--lib"]),
+    # Proposers that keep colliding (D170).
+    ("src/paxos/mod.rs", "if gap { 0 } else { self.losses.min(LOSS_ROUNDS) as u64 }", "if gap { 0 } else { 0 * self.losses as u64 }", "a_proposer_that_keeps_losing", ["--lib"]),
+    ("src/paxos/mod.rs", "                self.paused_until = self.now + pause;", "                let _ = pause;", "a_proposer_that_keeps_losing", ["--lib"]),
 ]
 MUT += P2_HARDENING
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";

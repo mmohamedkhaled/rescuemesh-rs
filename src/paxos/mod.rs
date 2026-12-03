@@ -27,6 +27,10 @@ const SNAPSHOT_RESEND_MS: u64 = 2_000;
 /// (design log D168).
 const PHASE_DOUBLINGS: u32 = 3;
 const BACKOFF_DOUBLINGS: u32 = 5;
+/// How far a proposer that has lost its last slots raises its ballots, and the longest it lets the others
+/// go first after a loss (design log D170).
+const LOSS_ROUNDS: u32 = 16;
+const LOSS_PAUSE_MS: u64 = 200;
 /// A peer heard after this long is sent what it has not answered at once.
 const PEER_BACK_MS: u64 = 500;
 
@@ -249,6 +253,11 @@ pub struct Paxos {
     last_proposed: Slot,
     /// How often the time a new phase is given is doubled: what the recent ones needed (design log D168).
     patience: u32,
+    /// How long a phase takes until a majority has answered (smoothed), the slots this node has lost since it
+    /// last won one, and until when it lets the others go first (design log D170).
+    phase_took: u64,
+    losses: u32,
+    paused_until: u64,
     active: bool,
     can_work: bool,
     rng: SplitMix64,
@@ -314,6 +323,9 @@ impl Paxos {
             inflight: BTreeMap::new(),
             last_proposed: 0,
             patience: 0,
+            phase_took: 0,
+            losses: 0,
+            paused_until: 0,
             active: true,
             can_work: true,
             rng: SplitMix64::new(seed ^ ((cfg_id as u64) << 56)),
@@ -612,7 +624,7 @@ impl Paxos {
 
     /// Start proposals for queued commands, one slot per proposal, up to the limit.
     fn start_proposals(&mut self, out: &mut Out) {
-        while self.active && !self.queue.is_empty() && self.own_inflight() < self.cfg.max_inflight {
+        while self.active && self.now >= self.paused_until && !self.queue.is_empty() && self.own_inflight() < self.cfg.max_inflight {
             let mut slot = 1 + self.max_slot.max(self.last_proposed).max(self.chosen_upto).max(self.snap_index);
             while self.inflight.contains_key(&slot) || self.chosen.contains_key(&slot) {
                 slot += 1;
@@ -626,7 +638,9 @@ impl Paxos {
 
     /// Phase 1 for `slot` with a ballot above every round seen.
     fn begin(&mut self, slot: Slot, own: Value, gap: bool, out: &mut Out) {
-        let ballot = Ballot { round: self.max_round + 1, node: self.cfg.id };
+        // Equal rounds are decided by the node ID, so a node that has lost its last slots bids higher.
+        let round = self.max_round + 1 + if gap { 0 } else { self.losses.min(LOSS_ROUNDS) as u64 };
+        let ballot = Ballot { round, node: self.cfg.id };
         self.max_round = ballot.round;
         self.max_slot = self.max_slot.max(slot);
         self.counters.proposals += 1;
@@ -701,6 +715,7 @@ impl Paxos {
     /// A phase has its majority after `resends` further sends: the next one is given the time this one
     /// needed, and less again once a phase is answered well within the next shorter time.
     fn answered(&mut self, since: u64, resends: u32) {
+        self.phase_took = (self.phase_took * 3 + (self.now - since) + 3) / 4;
         if resends > 0 {
             self.patience = (self.patience + 1).min(PHASE_DOUBLINGS);
         } else if self.patience > 0 && (self.now - since) * 2 < self.cfg.phase_timeout_ms << (self.patience - 1) {
@@ -854,6 +869,13 @@ impl Paxos {
             if !p.gap && !p.own.is_empty() && !won {
                 self.counters.slots_lost += 1;
                 self.requeue(p.own);
+                // Everybody who lost learned it at this moment: they would all propose the next slot
+                // together, and the same one could lose again and again.
+                self.losses += 1;
+                let pause = self.rng.below((2 * self.phase_took).clamp(1, LOSS_PAUSE_MS) + 1);
+                self.paused_until = self.now + pause;
+            } else if won && !p.gap {
+                self.losses = 0;
             }
             self.start_proposals(out);
         }
