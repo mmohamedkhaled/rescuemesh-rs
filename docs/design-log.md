@@ -4377,3 +4377,29 @@ subscriptions, D140). The retry timers go on as before; a server that sees a req
 
 **Tests.** `a_connection_to_a_server_gives_up_when_dead` (`src/net.rs`) and `what_is_owed_is_sent_at_once_on_a_new_connection`
 (`src/client.rs`); mutation entry in `p2-hardening`. `socket2` (already in the build, through tokio) is now a direct dependency.
+
+### D174. Each request a failure interrupts is followed by its ID; an outcome the log forgot is not listed (2026-12-03)
+
+**Why.** The failover evidence counted requests bid again after a suspicion (11 to 932 a run), but did not name them, so
+nothing showed that each one interrupted by a silent server was continued by another and answered. And the demonstration on
+the lab PCs (final build, scenario 6) printed `OUTCOMES INCOMPLETE`: server 1 listed 48,922 outcomes and the others about
+45,060, none recorded differently.
+
+**Found.** The outcome list of a server is the log's records plus its own cache of outcomes it learned from the clients'
+`Take`. A server that was silent learns the outcomes of its silence later, from the log, and its cache keeps them for 60 s
+from then; the log and the others forget them 60 s after they happened. For up to a minute after a return the returning
+server therefore listed outcomes the others had rightly forgotten. Nothing was lost: in the two local runs that showed it
+and did not, the log had recorded exactly as many outcomes as the clients received (69,643 of 69,643; 72,691 of 72,691).
+Whether the check saw it depended only on how long before it the last outage ended.
+
+**Decision.** (1) A cached outcome is marked when the log records it, and is not listed once the log has forgotten it
+(at the same index on every replica); one the log has not recorded yet is still listed. (2) `rm-load` writes each request's
+ID in `requests.csv` (a last column), and a server that bids a request again without a silent server writes a `rebid` event
+with the ID. `tools/failover_ids.py` joins them: for each agreed outage, the requests it interrupted, how each was answered and
+by which server's plan. `scripts/failover-ids.sh` runs the project's fault model (every 30 s an agreed victim, silent for a
+random time up to 20 s) with 32 users and reports it.
+
+**Measured** (one machine, final code): two outages of 16.2 and 4.5 s interrupted 20 requests; all 20 were answered with the
+other servers' plans (attempt 2), at a median of 0.5 s; none failed; the outcomes agreed afterwards.
+
+**Tests.** `an_outcome_the_log_recorded_and_forgot_is_not_listed` (`src/node/direct.rs`); two mutation entries in `p2-hardening`.
