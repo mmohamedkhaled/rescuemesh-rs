@@ -76,7 +76,7 @@ answered with.
 | 4. Claims and Reconciling | `src/directory/claim.rs`, `src/peer/reconcile.rs`, `src/peer/reconcile_sim.rs` (randomized invariant; `soak` for thousands of seeds), `src/sm.rs` | `tests/claims.rs` | `tests/cross_subscriptions.rs` (of 5) | `p2-claims` (31) | `conflict` |
 | 5. Discovery | `src/directory/` (incl. `watch.rs`), `src/node/changes.rs` | `tests/directory.rs`, `directory_roles.rs` | `tests/cross_abort_and_view.rs` (of 6; written by student 4 in this slot, at the team's request) | `p2-directory` (39) | `dir-lab` |
 | 6. Integration | `src/peer/{state,workload}.rs`, `src/node/direct.rs` | `tests/direct.rs`, `p2_integration.rs` | `tests/p2_link_cross.rs` (of 1) | `p2-integration` (53) | `campaign`, `resource-offers` |
-| Hardening (D162-D174) | `src/paxos/tests.rs` (resends, contention), `src/node/direct.rs` (overload, bid window), `src/node.rs` | `tests/hostile.rs`, `tests/direct.rs` | — | `p2-hardening` (52) | `overload-lab.sh`; `netem-lab.sh` on one machine; `failover-ids.sh` |
+| Hardening (D162-D174) | `src/paxos/tests.rs` (resends, contention), `src/node/direct.rs` (overload, bid window), `src/node.rs` | `tests/hostile.rs`, `tests/direct.rs` | — | `p2-hardening` (51) | `overload-lab.sh`; `netem-lab.sh` on one machine; `failover-ids.sh` |
 
 The randomized claim test over many seeds (not in the suite: about 5 minutes per 1,000 seeds):
 `RM_SOAK_SEEDS=2000 cargo test --release --lib reconcile_sim::soak -- --ignored --nocapture`.

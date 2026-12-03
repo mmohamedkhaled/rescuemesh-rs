@@ -242,7 +242,7 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | What a request waits for is not held up by the log's large messages (D172) | `what_a_request_waits_for_overtakes_the_log`; measured with `scripts/netem-lab.sh loss:10` |
 | A connection the other end no longer acknowledges is given up, and what the server may have missed is sent at once on the next (D173) | `a_connection_to_a_server_gives_up_when_dead`, `what_is_owed_is_sent_at_once_on_a_new_connection`; measured with `scripts/netem-lab.sh cutserver:30 cutclient:30` |
 | Each request a failure interrupts is continued by another server and answered; an outcome the log forgot is listed by no server (D174) | `scripts/failover-ids.sh` with `tools/failover_ids.py`; `an_outcome_the_log_recorded_and_forgot_is_not_listed` |
-| Each of these rules is caught when broken | `tools/mutation_check.py --group p2-hardening` (52) |
+| Each of these rules is caught when broken | `tools/mutation_check.py --group p2-hardening` (51) |
 
 ### Transport, client, tools
 
