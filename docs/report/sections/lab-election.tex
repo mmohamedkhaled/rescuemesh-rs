@@ -1,0 +1,29 @@
+
+\paragraph{Election duration and queues.} Frequency is one election per request (plus re-bids); \cref{tab:lab-election} adds the duration, measured at the winner from the moment the request leaves its event queue until the plan's job is queued, on the winner's own clock. The share of the
+requests that was traced is 30\% at the light load and 5\% otherwise (33{,}459 elections, none dropped from the trace).
+
+\begin{table}[H]
+\centering\small
+\caption{Election duration and queues on the lab PCs: five PCs (three servers, two client PCs; the sixth was off), metric bidding, five runs of 15\,s per load, mean $\pm$ 95\% CI (\protect\path{scripts/election-lab.sh}, \protect\path{docs/p2-measurements/lab-c7ce859-5pc/}). ``Light'': 32 users with 50\,ms think time; the others have none. Queue: jobs on the winning server when the new one joins them.}
+\label{tab:lab-election}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & Light & 8 users & 32 users & 96 users & 256 users \\
+\midrule
+Requests/s & 517 $\pm$ 12 & 628 $\pm$ 27 & 1308 $\pm$ 10 & 1285 $\pm$ 27 & 1280 $\pm$ 25 \\
+Election p50 (ms) & 0.19 & 0.18 & 0.19 & 0.18 & 19.69 $\pm$ 0.04 \\
+Election p99 (ms) & 0.43 $\pm$ 0.01 & 0.43 $\pm$ 0.04 & 0.53 $\pm$ 0.08 & 0.71 $\pm$ 0.29 & 20.76 $\pm$ 0.09 \\
+Queue ahead of it, mean & 0.70 & 0.63 & 6.8 & 26.7 & 63.0 \\
+Wait for a planner p50 (ms) & 0.2 & 0.2 & 11.2 $\pm$ 0.4 & 36.4 $\pm$ 4.2 & 118.2 $\pm$ 1.7 \\
+Wait for a planner p99 (ms) & 4.0 & 2.9 & 21.0 & 124.5 & 171.0 $\pm$ 3.4 \\
+Planning, mean (ms) & 4.3 & 4.0 & 3.7 & 3.8 & 3.8 \\
+CPU of the three servers (cores) & 2.94 & 3.38 & 6.53 & 6.62 & 6.68 \\
+Largest server's memory (MB) & 27 & 30 & 48 & 47 & 49 \\
+Failed requests & 0 & 0 & 0 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+An election takes a fifth of a millisecond up to 96 users: the client sends its request to all three servers at once and each bids at once, so the winner waits only for the other two bids. What a request waits for is a planner, and the queue, which grows with the users while the throughput stays at about 1{,}300.
+At 256 users each election takes the whole 20\,ms bid window. The cause is our own backpressure rule: a server with 64 jobs or more queued does not bid, does not say so, and the other servers wait for it. The throughput does not change (a request then waits 118\,ms for a planner anyway), and an explicit ``no bid'' would save
+at most these 20\,ms, so we left the rule as it is and report it (known issue~20).

@@ -68,6 +68,7 @@ Direct (the log only records) & 1464 $\pm$ 102 & 160 & 710 & 1022 \\
 
 \paragraph{Election overhead.} One bid round per request: 6.00 bid messages and 354 bytes per request in the lab baseline (\cref{tab:res-p2}); the decision waits for one LAN round trip. Recording costs 11.6 Paxos messages per request at
 that light load, where little is batched, and 3.3 under stress.
+\input{sections/lab-election}
 
 \paragraph{CPU, memory, network.} \Cref{fig:res-cpu}: the servers' CPU hardly grows past saturation. Memory is flat up to 1{,}536 users; it is kept request records (60\,s for recognising duplicates, longer in these runs), not a leak: a 10-minute run levels off after two minutes \dl{D60}.
 Queues: with closed-loop users and no think time, the requests that are not being planned wait at the servers; the work is shared evenly (Jain's index 0.997 or more at every load).
@@ -115,6 +116,7 @@ B & 384 & 8 of 2.0--17.7\,s & 1250 & 0 & 20--32 & 38--3101 \\
 \paragraph{Found in the Phase~2 lab campaign, and fixed.} In the lab's 5\,s silences, the mean latency rose from 4.7 to 24\,ms in the \emph{two seconds after} the server's return, not only in the 0.4\,s before the suspicion. The returning server
 had caught up with the log and announced that it was ready, but it does not bid until its directory copy has settled (one heartbeat). Every request of those two seconds therefore waited the whole 20\,ms window for a bid that could not come. The server now announces itself only when it can take work \dl{D160}.
 \input{sections/ab-failover}
+\input{sections/lab-periodic}
 
 \subsection{Phase 2 on top of Phase 1}
 \label{sec:res-phase2}
