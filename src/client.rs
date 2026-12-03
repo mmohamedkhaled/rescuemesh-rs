@@ -738,8 +738,7 @@ async fn resend_takes(inner: Arc<Inner>, id: RequestId, plan: (NodeId, u32), tak
 
 async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8>>, inner: Arc<Inner>) {
     loop {
-        if let Ok(stream) = TcpStream::connect(&addr).await {
-            let _ = stream.set_nodelay(true);
+        if let Ok(stream) = crate::net::dial(&addr).await {
             let (mut rd, wr) = stream.into_split();
             inner.open[index].store(true, Ordering::Relaxed);
             let (closed_tx, mut closed_rx) = oneshot::channel::<()>();

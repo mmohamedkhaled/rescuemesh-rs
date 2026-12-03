@@ -30,6 +30,8 @@ pub const MAX_FRAME: usize = 512 << 20;
 const SMALL_FRAME: usize = 1 << 20;
 const PEER_QUEUE: usize = 8_192;
 const RECONNECT_MS: u64 = 100;
+const CONNECT_MS: u64 = 2_000;
+const DEAD_LINK_MS: u64 = 3_000;
 
 pub type ReplyTx = mpsc::UnboundedSender<NodeReply>;
 
@@ -331,10 +333,29 @@ fn encode_peer(id: NodeId, msg: PeerMsg, stats: &NetStats) -> Vec<u8> {
     bytes
 }
 
+/// Connect to a server, and notice when the connection stops working. TCP retries at doubling intervals: after a
+/// network cut of T seconds it can stay quiet for another T, and a connection attempt too. A new one is made instead
+/// (design log D173).
+pub async fn dial(addr: &str) -> io::Result<TcpStream> {
+    let stream = tokio::time::timeout(Duration::from_millis(CONNECT_MS), TcpStream::connect(addr)).await??;
+    let _ = stream.set_nodelay(true);
+    give_up_when_dead(&stream);
+    Ok(stream)
+}
+
+/// The connection fails once its other end's TCP has acknowledged nothing for `DEAD_LINK_MS`, whether there is
+/// something to send or not (then the kernel asks). A silent server's TCP still acknowledges.
+pub fn give_up_when_dead(stream: &TcpStream) {
+    let s = socket2::SockRef::from(stream);
+    let every = Duration::from_millis(DEAD_LINK_MS / 3);
+    let _ = s.set_tcp_keepalive(&socket2::TcpKeepalive::new().with_time(every).with_interval(every));
+    #[cfg(target_os = "linux")]
+    let _ = s.set_tcp_user_timeout(Some(Duration::from_millis(DEAD_LINK_MS)));
+}
+
 async fn peer_writer(id: NodeId, addr: String, mut rx: mpsc::Receiver<PeerMsg>, stats: Arc<NetStats>) {
     loop {
-        if let Ok(stream) = TcpStream::connect(&addr).await {
-            let _ = stream.set_nodelay(true);
+        if let Ok(stream) = dial(&addr).await {
             let mut w = BufWriter::with_capacity(64 * 1024, stream);
             'conn: loop {
                 let Some(first) = rx.recv().await else { return };

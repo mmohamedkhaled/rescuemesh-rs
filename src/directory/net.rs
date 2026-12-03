@@ -107,6 +107,7 @@ async fn claim_link(addr: String, mut rx: mpsc::Receiver<ClaimMsg>, on_answer: O
     loop {
         if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(&addr)).await {
             let _ = stream.set_nodelay(true);
+            crate::net::give_up_when_dead(&stream);
             let (mut rd, wr) = stream.into_split();
             let (on, quiet, counts) = (on_answer.clone(), silent.clone(), stats.clone());
             let reader = tokio::spawn(async move {

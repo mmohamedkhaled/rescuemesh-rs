@@ -13,8 +13,9 @@
 #   base            the plain link (0.2 ms)          loss:P    P % of the packets lost
 #   delay:MS        MS one way                       lossdelay:P:MS   both
 # A fault on one link or pair, from 8 s after the warm-up for 10 s:
-#   badserver:P     P % loss at server 2 only        cutserver   server 2 loses every packet
-#   cutclient       the client machine loses every packet
+#   badserver:P     P % loss at server 2 only
+#   cutserver[:S]   server 2 loses every packet (for S s instead of 10)
+#   cutclient[:S]   the client machine loses every packet
 #   split12         servers 1 and 2 cannot reach each other; server 3 and the clients reach both
 #   flap            server 2 is cut for 1 s of every 2 s
 #   killserver      server 2 is killed (SIGKILL) and started again on its data 10 s later
@@ -101,7 +102,8 @@ fault() { # fault NAME ARG: what happens 8 s into the measured time, for 10 s
       heal; return ;;
     flap) for k in 1 2 3 4 5; do link c2 "loss 100%"; sleep 1; link c2 "$PLAIN"; sleep 1; done; return ;;
   esac
-  sleep 10; heal
+  case $1 in cutserver|cutclient) sleep "${2:-10}" ;; *) sleep 10 ;; esac
+  heal
 }
 
 log "netem-lab in $OUT: ${sc[*]}; $RUNS x ${DURATION}s, $USERS users, think $THINK ms, $PEERS peers; load average $(cat /proc/loadavg); $(nproc) cpus"
