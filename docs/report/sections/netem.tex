@@ -7,29 +7,29 @@ and the replicas, the outcome records and the directory copies are compared, and
 
 \begin{table}[H]
 \centering\footnotesize\setlength{\tabcolsep}{4pt}
-\caption{Sixteen network conditions, one run of 30\,s each on the final servers: 16 users (50\,ms think time) and 300 peers (\protect\path{docs/p2-measurements/netem/}). No request failed, no incident view conflicted, no request had two plans taken, and the replicas were equal in all of them. Faults on one link last 10 of the 30\,s.}
+\caption{Sixteen network conditions, one run of 30\,s each on the final servers (commit \code{992db72}): 16 users (50\,ms think time) and 300 peers (\protect\path{docs/p2-measurements/netem/}). No request failed, no incident view conflicted, no request had two plans taken, and the replicas were equal in all of them. Faults on one link last 10 of the 30\,s.}
 \label{tab:netem}
 \begin{tabular}{@{}llrrrrr@{}}
 \toprule
  & Condition & Requests & p50 (ms) & p99 (ms) & Longest (ms) & Wrong susp. \\
 \midrule
-Every link & 0.2\,ms, no loss & 8{,}258 & 8 & 79 & 176 & 0 \\
- & 1\% loss & 7{,}697 & 9 & 117 & 649 & 0 \\
- & 3\% loss & 6{,}541 & 18 & 204 & 640 & 12 \\
- & 5\% loss & 4{,}890 & 30 & 384 & 1{,}279 & 18 \\
- & 10\% loss & 1{,}930 & 201 & 1{,}190 & 1{,}692 & 90 \\
- & 5\,ms each way & 5{,}916 & 32 & 119 & 204 & 0 \\
- & 20\,ms & 3{,}145 & 107 & 268 & 391 & 0 \\
- & 50\,ms & 1{,}578 & 258 & 578 & 721 & 0 \\
- & 10\,ms and 2\% loss & 3{,}822 & 76 & 230 & 381 & 0 \\
+Every link & 0.2\,ms, no loss & 8{,}323 & 8 & 76 & 174 & 0 \\
+ & 1\% loss & 8{,}104 & 8 & 103 & 271 & 0 \\
+ & 3\% loss & 6{,}623 & 12 & 227 & 384 & 0 \\
+ & 5\% loss & 4{,}937 & 27 & 572 & 2{,}053 & 1 \\
+ & 10\% loss & 1{,}985 & 93 & 1{,}769 & 3{,}679 & 18 \\
+ & 5\,ms each way & 5{,}959 & 32 & 117 & 218 & 0 \\
+ & 20\,ms & 3{,}160 & 107 & 264 & 399 & 0 \\
+ & 50\,ms & 1{,}569 & 257 & 670 & 728 & 0 \\
+ & 10\,ms and 2\% loss & 3{,}796 & 74 & 259 & 1{,}298 & 0 \\
 \midrule
-One server & 20\% loss & 7{,}399 & 10 & 128 & 1{,}097 & 6 \\
- & cut off & 7{,}878 & 9 & 114 & 885 & 0 \\
- & cut off every other second & 8{,}120 & 8 & 94 & 525 & 20 \\
- & killed and restarted & 8{,}335 & 8 & 75 & 454 & 0 \\
-Two servers & cannot reach each other & 8{,}290 & 8 & 76 & 159 & 0 \\
-The client machine & cut off & 4{,}699 & 9 & 116 & 13{,}845 & 0 \\
-Random mix & kills, cuts, splits, loss, delay & 7{,}132 & 8 & 251 & 748 & 6 \\
+One server & 20\% loss & 7{,}142 & 8 & 249 & 3{,}153 & 5 \\
+ & cut off & 8{,}276 & 8 & 83 & 427 & 0 \\
+ & cut off every other second & 8{,}096 & 8 & 101 & 485 & 20 \\
+ & killed and restarted & 8{,}309 & 8 & 76 & 514 & 0 \\
+Two servers & cannot reach each other & 8{,}311 & 8 & 74 & 186 & 0 \\
+The client machine & cut off & 5{,}481 & 8 & 107 & 11{,}387 & 0 \\
+Random mix & kills, cuts, splits, loss, delay & 6{,}997 & 8 & 273 & 766 & 0 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -56,6 +56,8 @@ Every link & before & now & before & now & before & now \\
 \paragraph{What it found.} Two weaknesses that no test on a fast network shows. The bid window (20\,ms) closed before any bid could arrive once the servers were 20\,ms apart, so all three planned each request and two were stopped; and the log, whose phases were given 200\,ms and then started again under a higher
 ballot, made almost no progress with a round trip of 100\,ms: 12 slots in 33\,s. Nothing was lost and no request failed in either, because nothing in the request path waits for the log, but a restarted server would have learnt the outcomes late and an abandoned plan kept its resources longer. Both follow the network now.
 At 10\% loss the log still lags for as long as it lasts: TCP carries about 16\,KB/s there (3.5\,MB/s at 5\%).
+
+\paragraph{Two more, found after those fixes.} At 10\% loss the log's batches, now resent in its second phase, shared one TCP connection with the bids, and a lost packet of the one held up the other: the median answer had doubled, to about 200\,ms. Bids and the log now go on separate connections between two servers \dl{D172}: the median is back at about 100\,ms, and wrong suspicions there fell from 90 to 18. And after a cut of 30\,s, TCP waited up to another 30\,s before it tried again: the cut client machine got no answer for 20\,s after the network came back, and the cut server no work for 22\,s. A connection that the other end's TCP has not acknowledged for 3\,s is now given up and made again, and the client sends what the server may have missed at once \dl{D173}: both get answers again as soon as the network is back, the client machine 72\% more of them in the run.
 
 \begin{table}[H]
 \centering\footnotesize
