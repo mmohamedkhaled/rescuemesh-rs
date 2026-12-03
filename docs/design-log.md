@@ -4057,3 +4057,30 @@ needs no `sudo`.
   uses the directory.
 - An owner's cost is one envelope per listener and advertisement: n sends for n listeners, with no tree.
 - As for every peer message, there is no authentication beyond the checks above.
+
+### D161. Election duration, queues, the periodic faults with peers, and the demonstrations, on the lab PCs (student 6, 2026-12-03)
+
+**Why.** An audit against the project text found four things that were built but not measured or not shown
+as asked: the duration of an election (only its frequency and messages were counted), the queue of each
+server over time, the final build under the project's own fault model (an agreed random victim every 30 s,
+silent up to 20 s) with the Phase 2 traffic on top, and every demonstration scenario on the physical PCs.
+
+**What.** `scripts/election-lab.sh` with three steps.
+- `election`: the request trace (`RM_TRACE_DIR`) of the winner gives, on one clock, the time from the
+  request's arrival (`ipc.node_dequeued`) to the plan's place in the queue (`ipc.planner_queued`): the bid
+  window and the exchange, and `queue_before`, what was ahead of it. `rm-load --sample-ms` gives each
+  server's queue, CPU and memory over time. `tools/election_times.py` builds the tables.
+- `periodic`: 16 users and 1,000 peers, `--fault-period 30 --fault-max 20`, three runs of 240 s, each
+  checked from its raw rows (`tools/p2_check.py`); `tools/periodic_times.py` lists every outage: victim,
+  length, p50, p99 and longest request during it, and when the victim works again. Then the three
+  replicas, the outcome records and the directory copies are compared.
+- `demo`: `scripts/demo-direct.sh` and `scripts/demo-phase2.sh` against the same three PCs.
+
+**Scenarios changed.** `demo-direct.sh` 1b: users from 4 to 64 and a slow server that moves from 1 to 2 to 3,
+the changing load conditions of the first required scenario. `demo-phase2.sh` 5 printed zero rows
+(nobody was online when it asked); it now registers 2,000 owners and 500 moving peers first, asks every
+server, watches a zone, and compares the copies. Student 5 has not reviewed the new scenario 5 yet.
+
+**Limits.** The trace's clock is one process's, so a duration is measured at the winner only; the time
+the request needs on the network before it is not part of it. A traced share (5%, or 30% at the light
+point) is a sample.

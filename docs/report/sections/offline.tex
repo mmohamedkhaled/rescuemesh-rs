@@ -52,6 +52,31 @@ Claim a resource or a task & not decided by the client; it carries the version t
 \end{table}
 It may not change another party's incident, grant a resource, or settle a conflict. Each action is shown as \emph{speculative} until it is settled.
 
+\subsection{While an owner is away}
+\label{sec:offline-owners}
+
+The offline party may also be the owner of what the others want. \Cref{tab:offline-owners} says what the others may do then. The rule is the same everywhere: an operation that needs the
+owner's decision waits for the owner, or is logged as speculative; nobody else decides in its place.
+
+\begin{table}[H]
+\centering\small
+\caption{What other clients may do while an owner is offline.}
+\label{tab:offline-owners}
+\begin{tabularx}{\textwidth}{@{}L{3.2cm}YY@{}}
+\toprule
+Offline party & The others may & The others may not \\
+\midrule
+The reporter of an incident & read it, hold and forward its summary as the split list tells them, acknowledge it (the acknowledgement is held for the reporter), use the plan the cloud has taken for it, claim its tasks from the log & change the incident, start a new dissemination of it, or end it; its later versions come to them through \msg{ChangesSince} \\
+The owner of a resource, its row still listed (up to 6\,s) & claim it: the claim is sent five times, 200\,ms apart; unanswered, a plan is made again without it, and a peer logs the claim as speculative (\code{claim\_or\_offline}) & hold it on anyone's word but the owner's; its lease cannot be extended by another party \\
+The same, its row expired & use an offer already received for at most 30\,s, with the risk of a refused claim; plan without the resource & assume that it is free \\
+The holder of a lease & nothing: the owner decides when the lease ends, on its own clock & claim the item before that \\
+A server & everything: no client depends on one server & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+A claim logged as speculative goes to the owner when both are back. The owner then grants it, refuses it, or opens a contest (\cref{sec:claims}); until then the claim is shown as speculative.
+
 \subsection{Reconnection}
 
 \begin{enumerate}

@@ -27,6 +27,7 @@ Assignment (plan) & priority, the items (resource and owner, kind, zone, arrival
   (request, attempt, worker) \\
 Directory row & client, role, zone, subscribed zones, capabilities, endpoint, items (kind, quantity, available) &
   client ID; (incarnation, version) \\
+Resource offer (to peers) & the owner's row: resource ID (owner, item), kind, quantity, available, zone, endpoint; at most 30\,s & (incarnation, version) of the row; message ID (origin, incarnation, sequence) \\
 Lease & item, request, attempt, plan, claimer, start and length on the owner's clock & (item, request, attempt, claimer); the owner's row version \\
 Offline claim & target, claimer, the version it saw, lease, whether it was acted on & request ID; the row key it saw \\
 Contest & item or task, holder, everyone else who counts on it, the incidents it concerns & (item, contest number) \\
@@ -143,6 +144,30 @@ Held update & at most 2 minutes, and never beyond the incident's TTL \\
 Reconnection & each request again every 500\,ms; a silent holder is given up after 3\,s; unsettled actions stay logged after 15\,s \\
 Owner's contest report & every 1\,s until a server says that the log holds it \\
 \end{longtable}
+
+\paragraph{Errors.} Every error has one meaning, and the party that sees it has one thing to do (\cref{tab:proto-errors}).
+
+\begin{table}[H]
+\centering\small
+\caption{Errors, and what is done about them.}
+\label{tab:proto-errors}
+\begin{tabularx}{\textwidth}{@{}L{4.6cm}L{3.8cm}Y@{}}
+\toprule
+Error & Who sees it & What happens \\
+\midrule
+No answer within the deadline (\code{Timeout}) & the client & the request fails at the application; asking again with the same ID is safe \\
+A claim refused: held, superseded, no such item & the claiming worker or peer & plan again without that item, or drop the claim \\
+A claim refused: stale (an offline claim that lost) & the peer & it drops it; nobody used the item twice \\
+A claim contested & the peer & it undoes what it did and withdraws \\
+\msg{NotTaken} & the worker & the client took another plan: release the claims \\
+\msg{TakeRefused} & the client & the plan was given up: ask again under the same ID \\
+A frame too large, undecodable, or not passing its checks & the receiver & that connection is closed and the message dropped; the link counts it \\
+A send given up after 6\,s & the sending peer & the update goes to the pending store \\
+A failed write or sync of the log & a server & it stops; nothing it has not saved was shown or promised \\
+A failed write of the owner's claim table or of an offline log & the owner or the peer & it refuses every further claim or write until it is restarted, and says so \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \paragraph{Why repeating is harmless.} Every command in the shared log is conditional. \msg{Taken} and
 \msg{Aborted} for one plan exclude each other, the first in the log wins; a copy changes nothing; contest numbers

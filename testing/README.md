@@ -52,6 +52,10 @@ scripts/lab-all.sh              # everything, about 7.5 h; the long steps surviv
 | `dir-lab` | 5 | discovery latency, presence convergence, push latency, expiry and the tuning test (`docs/p2-directory-lab-test-plan.md`) |
 | `fetch`, `sheet` | all | every PC's results to the laptop, and the sheet |
 
+Not part of `lab-all.sh`: `scripts/election-lab.sh [election] [periodic] [demo]` (D161; `LOCAL=1` runs it on
+one machine): election duration and queues, the agreed periodic faults with the Phase 2 workload, and both
+demonstration scripts, with their tables and checks in `OUT`.
+
 ## 3. Each role's tests
 
 | Role | Unit and randomized tests | End to end (three real nodes) | Cross-test (of the next role) | Mutation group | Lab |

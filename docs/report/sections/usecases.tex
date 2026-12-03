@@ -1,0 +1,84 @@
+\subsection{The use cases in detail}
+\label{sec:usecases}
+
+Each use case names who takes part, what must hold before, the steps, what may go wrong, and what holds afterwards. The numbers are from the demonstration of the
+final build on one machine (\path{scripts/demo-direct.sh}, \path{scripts/demo-phase2.sh}) unless another place is named. All of them run by one command, and
+\cref{tab:test-usecases} names the test of each.
+
+\newcommand{\uc}[6]{\paragraph{#1}\begin{description}[leftmargin=2.4cm,style=sameline,font=\normalfont\itshape,nosep]
+\item[Before] #2
+\item[Steps] #3
+\item[If it fails] #4
+\item[Afterwards] #5
+\item[Seen] #6
+\end{description}}
+
+\uc{UC1. Report an incident, get a plan (user, three servers, resource owners).}
+{The user's client knows the three servers' addresses and no server's role.}
+{(1) The client multicasts the incident under a new request ID. (2) The servers that can work bid their measured load. (3) The cheapest plans, (4) claims each resource from its owner, and (5) sends the plan to the client. (6) The client takes the first plan and tells all three servers. (7) The log records it in the background.}
+{A server is silent: the others bid again without it after 0.4\,s. A resource was taken meanwhile: the plan is made again, at most three times, then escalated with its needs left open. No answer: the client re-sends the same ID. The client crashes before step~6: UC9.}
+{One plan is recorded as taken; its resources are leased; a retry of the ID returns the same plan.}
+{5{,}052 requests of 12 users after the warm-up, shares 0.33/0.34/0.33, none failed.}
+
+\uc{UC2. The load changes (users, servers).}
+{Three servers, requests arriving.}
+{(1) The number of users changes between 4 and 64. (2) Server 1, then 2, then 3 takes 60\,ms longer per plan for 4\,s each. (3) Each server's next bids carry its longer service time and queue, so the cheaper ones win.}
+{All servers slow: the least slow wins; nothing is rejected, requests wait.}
+{When a server is fast again its idle service time fades and it is elected again.}
+{in the two-second intervals that lie inside its slow period a server planned 4 of 650, 29 of 1{,}085 (server~1), 35 of 1{,}262 (server~2), 34 of 1{,}172 and 21 of 1{,}112 (server~3) requests; otherwise about a third. None of 10{,}138 failed; p50 27\,ms, p99 392\,ms, the longest 1{,}990\,ms (with the servers and the users on one machine).}
+
+\uc{UC3. A server falls silent and returns (users, three servers).}
+{Work in progress on every server.}
+{(1) The servers agree on a victim and a length of at most 20\,s through the log, or a test names them. (2) The victim ignores everything. (3) After 0.4\,s the others bid its requests again. (4) It returns, catches up with the log, copies the directory, waits one heartbeat, and bids.}
+{Two servers silent: the log stops, direct requests go on at the remaining one while owners answer. Both races of an old and a new plan: the first \msg{Take} in the log wins.}
+{The three state hashes and the records of taken plans are equal; no request failed.}
+{on the lab PCs, \cref{sec:res-outages}, \cref{tab:lab-failover}.}
+
+\uc{UC4. Register and discover (users, owners, peers, the directory).}
+{Clients are online.}
+{(1) Each client sends its row to all three servers. (2) It asks who is online, who is in a zone, who has a capability, or who listens to a zone; each server answers from its own copy. (3) It subscribes and is pushed each change once. (4) It moves: a new version of its row; the old zone's subscribers are told it left, the new one's that it came.}
+{A heartbeat is late: the row stays 6\,s. A server was away: it copies the others' tables and answers after one heartbeat. Two processes with one ID: the later start wins, the other is counted.}
+{The three copies hold the same rows (same hash).}
+{2{,}508 rows; zone~3: 42 rows, pumps: 114, medics in zone~3: 4, listeners of zone~3: 32, each the same from all three copies; 146 changes shown in 3\,s, each once (the 292 copies from the other two servers were dropped).}
+
+\uc{UC5. Peers exchange incidents, acknowledgements and offers directly (peers in the same zone).}
+{The peers found each other through the directory.}
+{(1) A reporter sends its incident's summary to the listeners (UC6), peer to peer. (2) Each listener acknowledges to the reporter. (3) An owner offers its catalogue to each listener. (4) A peer that needs an item claims it from the owner at the address in the offer; the owner decides.}
+{The receiver is unreachable: the sender resends, then gives up and holds the update (UC7). The cloud is down: peers go on with the endpoints they know. An offer is stale: the claim is refused.}
+{Listeners hold the summary once; the servers counted no P2P frame.}
+{900 reports reached 12{,}867 of 12{,}867 listeners, at a p50 of 2\,ms; 6{,}604 offers sent and received, 88 claims granted from them; a lab run across PCs, \cref{sec:res-dissem}.}
+
+\uc{UC6. Spread a summary in a zone without a broadcast storm (reporter, listeners).}
+{The reporter knows the listeners of the zone.}
+{(1) It splits the list into $F=3$ parts and sends the summary to the first listener of each, with the rest of that part. (2) Each splits its part in the same way; a listener at the hop limit sends to all that is left of its part directly. (3) Each acknowledges to the reporter. (4) A listener drops a copy it has seen.}
+{A member cannot be reached: the link's give-up passes its job to the next of its part. A forwarder crashes: the reporter sends each listener that has not acknowledged a copy after 7\,s, once. A copy arrives twice: it is dropped by its ID.}
+{Two messages per listener (one copy, one acknowledgement), whatever the number of peers.}
+{500 peers: 733{,}720 envelopes for 366{,}860 listeners, 0 duplicates, 0 repairs; random push: 2.32 per listener, 60.8\% of the copies duplicates, 91\% reached.}
+
+\uc{UC7. An offline peer returns (peer, a holder, the cloud, owners).}
+{The peer has logged what it knows on disk.}
+{(1) It goes offline; its row expires. (2) Others hold updates for it, within the limits of \cref{tab:offline-limits}. (3) Offline, it reports, acknowledges and claims; each is on disk and labelled speculative first. (4) It reconnects in five steps (\cref{sec:offline}): register, collect, \msg{ChangesSince}, send its log, hand over its claims.}
+{An update became obsolete: it is dropped. A crash at any step: it starts again at step~1. A holder is silent: it is given up after 3\,s.}
+{Nothing speculative is left unlabelled; every shown line is on disk; each of its reports is in the cloud once.}
+{offline 2{,}554\,ms, reconciled in 33\,ms; of two held updates one was delivered and one dropped, because its TTL had ended.}
+
+\uc{UC8. Two peers claim the same resource or task (peers, owner, servers).}
+{Both lose their connection and both have seen version~1 of the item.}
+{(1) Each claims it and acts (speculative). (2) The first to return is granted. (3) The second is told to undo: the item and both incidents are \code{Reconciling} on all three servers. (4) It recalls what it did and withdraws; the contest closes, and the first keeps the item.}
+{The loser never returns: the contest closes when its lease has run out. It had not acted: it is simply refused, and there is nothing to reconcile. A server was silent: it shows the contest after its return.}
+{No item is ever held silently by two.}
+{contest open on all three servers with the item and both incidents, closed by the withdrawal; a task the same way, decided by the log; on the lab PCs 20 resource and 3 task runs (\cref{sec:res-conflicts}).}
+
+\uc{UC9. A client crashes between its plan and its \msg{Take} (client, worker, log, owners).}
+{The worker holds three resources for the plan.}
+{(1) No \msg{Take} arrives. (2) After 2\,s the worker proposes \msg{Aborted}. (3) Only when the log has it are the claims released. (4) A late \msg{Take} is refused by every server. (5) The client asks again under the same ID and gets a new attempt.}
+{\msg{Take} and abort race: the first in the log wins, at every server.}
+{The resources are free; one plan is recorded.}
+{released 2.20\,s after the plan; a new plan after 6\,ms, attempt~2, taken.}
+
+\uc{UC10. Scale and stress (hundreds of peers, thousands of requests).}
+{All of the above together.}
+{(1) Users and peers load the cloud. (2) 10\% of reports crash before \msg{Take}, 5\% of P2P messages are lost, a worker is silenced for 4\,s.}
+{See UC1--UC9.}
+{No correctness loss: every number is recomputed from the raw rows (\cref{sec:method}).}
+{\cref{sec:results}.}

@@ -36,6 +36,26 @@ Bidding on measured load & the list of working servers & One parallel round; eve
 \end{tabularx}
 \end{table}
 
+\Cref{tab:survey-props} compares them on the survey's criteria for $n$ servers. The middle column is the cost of one election with three servers; the right one says whether and how the algorithm settles after a failure.
+
+\begin{table}[H]
+\centering\small
+\caption{Messages, failure behaviour and convergence of the surveyed algorithms ($n$ servers).}
+\label{tab:survey-props}
+\begin{tabularx}{\textwidth}{@{}L{2.3cm}L{3.4cm}YY@{}}
+\toprule
+Algorithm & Messages for one election & A server fails or is slow & Settles \\
+\midrule
+Bully & $n-1$ at best, $O(n^2)$ at worst & the highest reachable ID takes over after a timeout; a wrong suspicion gives two leaders & within the timeouts once nothing fails further \\
+Chang--Roberts ring & $O(n\log n)$ on average, $O(n^2)$ at worst & a silent server breaks the ring until it is repaired; messages must not be lost & one token's trip around a repaired ring \\
+Raft & $2(n-1)$ votes for a new leader; heartbeats and appends all the time & a new leader after a randomized timeout; needs a majority & elects unless votes split, then tries again; nothing commits meanwhile \\
+Paxos per slot & two round trips, $4(n-1)$ with its answers & any server that has a majority goes on; no election & a lone proposer at once; duelling proposers back off at random \\
+Fixed, or random & 0 & the fixed server's failure stops it; a random one is wrong until it is suspected & nothing to settle \\
+Bidding & $n(n-1)$ bids in parallel, 6 for three servers & the window closes after 20\,ms, or the suspected server is left out after 0.4\,s & in one round; if two servers decide differently the client takes one plan, and the other is released \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
 Our simulations of Bully and the ring reproduce the survey's hand-worked cases (2 and 5 messages for Bully, 5 for
 the ring's worst case with three servers) and show Bully's stale takeover and its two leaders under a false
 suspicion. They are not part of the running cloud, because neither replicates any state.

@@ -4,7 +4,7 @@
 \subsection{Method}
 
 \paragraph{Machines.} Unless it says otherwise, a result is from six lab PCs on one wired LAN: three cloud servers (one \code{rm-node} each) and three client PCs. Each PC has 24 logical CPUs and
-about 16\,GB of memory; the round trip between PCs is about 0.7\,ms. ``One machine'' results name the machine. Durable log writes (\code{fsync}) are on everywhere.
+about 16\,GB of memory; the round trip between PCs is about 0.7\,ms. ``One machine'' results name the machine. Durable log writes (\code{fsync}) are on everywhere. The PCs are shared: during all Phase~2 lab runs another team's program ran idle on the three cloud PCs (at 0.1 to 3\% of one core); it was the same for every condition.
 
 \paragraph{Workload.} Phase~1 users are closed-loop: send, wait, think, send. The Phase~2 campaign uses 16 users with a 50\,ms think time (a fixed load below saturation), \num{2000} resource owners over 256 zones, and 1{,}000 peers
 that each act about every 5\,s: report, claim, move, or go offline for 3\,s; 2\% of reports crash before \msg{Take}. The stress runs use twice the users and no think time, a 300\,ms peer think time, 10\% crashes and 5\% simulated P2P loss where the link is simulated.

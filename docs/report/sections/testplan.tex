@@ -37,7 +37,7 @@ Use case & Expected & Shown and tested by \\
 \toprule Use case & Expected & Shown and tested by \\ \midrule\endhead
 \bottomrule\endfoot
 1. Normal cloud operation & different servers are elected; every request gets exactly one taken plan & \path{scripts/demo-direct.sh}, 1; \path{tests/direct.rs} \\
-2. Load imbalance & a slowed server gets less work, and the rest goes on at speed & demo-direct 2; \cref{sec:res-phase1} \\
+2. Load imbalance & a slowed server gets less work, and the rest goes on at speed & demo-direct 1b (changing load) and 2; \cref{sec:res-phase1} \\
 3. Server failure under load & in-flight requests are bid again; no request fails & demo-direct 3; \path{tests/cluster.rs}; \cref{sec:res-outages} \\
 4. Server recovery & the server catches up, its hash equals the others', and it takes work again & demo-direct 4; \code{rm-ctl check} \\
 5. Discovery & register, query by zone and capability, move, expire; the three copies agree & \path{scripts/demo-phase2.sh}, 5; \path{tests/directory.rs} \\
@@ -58,6 +58,8 @@ A torn or failed write in the offline log & cut off at reopening; nothing shown 
 Two servers silent & the log stops and resumes with the majority; nothing recorded twice & \path{tests/cluster.rs}; physical quorum trials \\
 \end{longtable}
 
+\input{sections/usecases}
+
 \subsection{On the six lab PCs}
 
 \begin{table}[H]
@@ -77,6 +79,7 @@ Campaign & 50 runs: Phase~1 with and without peers, failover, scale, stress \\
 Conflict & 20 resource and 3 task conflicts, timed on all three servers \\
 Peer lab & the link's promises under cuts, killed and frozen processes, and cloud failures \\
 Directory lab & queries, convergence, push, expiry, tuning \\
+Election lab & election duration, queues over time, the periodic faults with 1{,}000 peers, both demonstrations (\path{scripts/election-lab.sh}, run on its own) \\
 \bottomrule
 \end{tabularx}
 \end{table}
