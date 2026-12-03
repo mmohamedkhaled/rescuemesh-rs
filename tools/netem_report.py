@@ -40,6 +40,8 @@ def main(d):
         ends = sorted(float(r["start_ms"]) + ms(r) for r in ok if float(r["start_ms"]) >= 0)
         gap = max((b - a for a, b in zip(ends, ends[1:])), default=float("nan"))
         p = s.get("peers") or {}
+        if os.path.exists(os.path.join(run, "worlds.json")):  # over the peers of all client machines
+            p.update(json.load(open(os.path.join(run, "worlds.json"))))
         print(
             f"| {name} | {len(rows)} | {len(rows) - len(ok)} | {pct(lat, 50):.0f} / {pct(lat, 99):.0f} / {max(lat, default=0):.0f} | {fault} | {gap:.0f} "
             f"| {p.get('reports_failed', '-')} / {p.get('reports', '-')} | {p.get('delivered_to', 0)}/{p.get('sent_to', 0)} "

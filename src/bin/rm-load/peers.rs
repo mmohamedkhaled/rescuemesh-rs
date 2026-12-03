@@ -21,7 +21,7 @@
 //! held updates.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -65,6 +65,10 @@ pub struct PeerLoad {
     pub transport: Transport,
     /// Over TCP: how many worlds, each with its own thread and its own host (design log D164).
     pub threads: usize,
+    /// How long the P2P layer may settle after the last operation.
+    pub settle_ms: Option<u64>,
+    /// Where the worlds' end is written, for `rm-load worlds` (peers spread over several processes).
+    pub world_out: Option<PathBuf>,
 }
 
 /// Which P2P link the peers use.
@@ -110,6 +114,9 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
   --p2p-advertise ADDR with tcp: the address other machines reach it at (default: the bound address)
   --peer-threads K     with tcp: split the peers over K threads, each with its own host on the next port
                        (default 1; one thread carries about 125,000 P2P envelopes a second, design log D164)
+  --peer-settle-ms MS  how long messages may still arrive after the last operation (default 2500, with --p2p-loss 8000)
+  --world-out FILE     write what every peer knows at the end; `rm-load worlds FILE...` then gives delivery and
+                       agreement over several processes, which none of them can tell alone
 "
     }
 
@@ -167,6 +174,8 @@ the Phase 2 workload (design log D152; directory mode, --resource-clients N):
                 }
                 k => k.min(peers),
             },
+            settle_ms: args.get("peer-settle-ms").map(|s| s.parse().expect("peer-settle-ms")),
+            world_out: args.get("world-out").map(PathBuf::from),
         })
     }
 }
@@ -903,6 +912,21 @@ async fn peer_loop(
     out
 }
 
+/// `rm-load worlds FILE...`: delivery and agreement over the peers of several processes (`--world-out`).
+pub fn merge(files: &[String]) -> Result<String, String> {
+    let (mut all, mut now) = (Vec::new(), 0);
+    for f in files {
+        let bytes = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
+        let (at, worlds): (u64, Vec<WorldSnapshot>) = bincode::deserialize(&bytes).map_err(|e| format!("{f}: {e}"))?;
+        now = now.max(at);
+        all.extend(worlds);
+    }
+    let (got, sent) = WorldSnapshot::delivery(&all, now);
+    let (agree, pairs) = WorldSnapshot::agreement(&all);
+    let peers: usize = all.iter().map(WorldSnapshot::peers).sum();
+    Ok(format!("{{\"files\":{},\"peers\":{peers},\"delivered_to\":{got},\"sent_to\":{sent},\"agree\":{agree},\"pairs\":{pairs}}}", files.len()))
+}
+
 /// Stop the peers, let the P2P layer settle for a second, and collect what they did. Writes `peers.csv`.
 pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummary {
     let mode = run.load.gossip;
@@ -914,7 +938,7 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
         }
     }
     // A quiet second (more with loss): what is in flight arrives, held envelopes are tried again.
-    let quiet = if run.load.loss_permille > 0 { 8_000 } else { 2_500 };
+    let quiet = run.load.settle_ms.unwrap_or(if run.load.loss_permille > 0 { 8_000 } else { 2_500 });
     tokio::time::sleep(Duration::from_millis(quiet)).await;
     run.helpers_stop.store(true, Ordering::Relaxed);
     for h in run.helpers {
@@ -950,6 +974,11 @@ pub async fn finish(run: PeerRun, out_dir: &Path, measured_s: f64) -> PeerSummar
         }
         snapshots.push(e.snapshot);
         now = now.max(e.at_ms);
+    }
+    if let Some(path) = &run.load.world_out {
+        if let Err(e) = bincode::serialize(&(now, &snapshots)).map_err(|e| e.to_string()).and_then(|b| std::fs::write(path, b).map_err(|e| e.to_string())) {
+            eprintln!("{}: {e}", path.display());
+        }
     }
     let (delivered_to, sent_to) = WorldSnapshot::delivery(&snapshots, now);
     let (agree, pairs) = WorldSnapshot::agreement(&snapshots);

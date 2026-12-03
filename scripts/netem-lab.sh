@@ -121,9 +121,10 @@ for r in $(seq 1 "$RUNS"); do
       *) log "no scenario $s"; FAILED=1; continue ;;
     esac
     load() { # load K USERS LABEL: client machine K
+      local WORLD=(); ((CLIENTS > 1)) && WORLD=(--world-out "/out/$3.world" --peer-settle-ms 10000)
       as "u$1" /rm/rm-load --nodes "$NODES" run --resource-clients $((1000 / CLIENTS)) --claims-listen 0.0.0.0:7400 --claims-advertise "${IP[u$1]}:7400" \
         --users "$2" --think-ms "$THINK" --peers $((PEERS / CLIENTS)) --peer-think-ms 2000 --crash-before-take 0.02 --p2p tcp --p2p-listen 0.0.0.0:7500 --p2p-advertise "${IP[u$1]}:7500" \
-        --duration "$DURATION" --warmup 3 --seed "$((300 + r + 1000 * ($1 - 1)))" --run "$r" --label "$3" --out "/out/$3" ${LOAD_FLAGS:-} >>"$OUT/load-u$1.txt" 2>&1
+        --duration "$DURATION" --warmup 3 --seed "$((300 + r + 1000 * ($1 - 1)))" --run "$r" --label "$3" --out "/out/$3" "${WORLD[@]}" ${LOAD_FLAGS:-} >>"$OUT/load-u$1.txt" 2>&1
     }
     lpids=()
     for k in $(seq 2 "$CLIENTS"); do load "$k" 0 "$l-u$k" & lpids+=($!); done
@@ -131,6 +132,11 @@ for r in $(seq 1 "$RUNS"); do
     for p in "${lpids[@]}"; do wait "$p" || { log "  rm-load failed on another client machine (kept)"; FAILED=1; }; done
     [[ -n ${fpid:-} ]] && { wait "$fpid" 2>/dev/null; unset fpid; }
     heal; sleep 3
+    if ((CLIENTS > 1)); then # what the peers of all machines know, together
+      w=("/out/$l.world"); for k in $(seq 2 "$CLIENTS"); do w+=("/out/$l-u$k.world"); done
+      as u1 /rm/rm-load worlds "${w[@]}" >"$OUT/worlds.tmp" && { sed "s/^/  all machines: /" "$OUT/worlds.tmp" | tee -a "$OUT/check.txt"; for d in "$OUT/$l" "$OUT/$l"-u?; do [[ -d $d ]] && cp "$OUT/worlds.tmp" "$d/worlds.json"; done; }
+      rm -f "$OUT"/*.world "$OUT/worlds.tmp"
+    fi
     for d in "$OUT/$l" "$OUT/$l"-u?; do
       [[ -d $d ]] || continue
       python3 tools/p2_check.py "$d" 2>&1 | sed "s#$OUT/##" | tee -a "$OUT/check.txt" | sed 's/^/  /'

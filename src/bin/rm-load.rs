@@ -33,6 +33,7 @@ rm-load [--nodes a:p,b:p,c:p] <command> [options]
   run   [options]                  one measured run
   sweep --users 10,50,100 --runs R one run per (users, repetition)
   aggregate --in DIR/runs.csv      mean and 95% confidence interval per (label, users)
+  worlds FILE...                   delivery and agreement over the peers of several processes (--world-out)
 
 run / sweep options:
   --users N            concurrent simulated users (default 20)
@@ -1376,6 +1377,13 @@ async fn main() {
                 append_csv(&parent.join("runs.csv"), &run_header(), &run_line(&s, args.num("run", 1)));
             }
         }
+        Some("worlds") => match peers::merge(&args.positional[1..]) {
+            Ok(s) => println!("{s}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        },
         Some("aggregate") => aggregate(&PathBuf::from(args.string("in", "results/runs.csv"))),
         Some("crash") => {
             wait_for_cluster(&nodes).await;

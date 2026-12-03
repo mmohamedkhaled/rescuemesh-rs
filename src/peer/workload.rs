@@ -732,7 +732,7 @@ impl<L: PeerLink> PeerWorld<L> {
 /// What a peer shows of an incident: its zone, the version, and the plan (attempt and worker).
 type Shown = (ZoneId, u64, Option<(u32, NodeId)>);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PeerSnapshot {
     zone: ZoneId,
     online: bool,
@@ -740,13 +740,17 @@ struct PeerSnapshot {
 }
 
 /// The end of a world (`PeerWorld::snapshot`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorldSnapshot {
     targets: BTreeMap<RequestId, (u64, BTreeMap<PeerId, u64>)>,
     peers: BTreeMap<PeerId, PeerSnapshot>,
 }
 
 impl WorldSnapshot {
+    pub fn peers(&self) -> usize {
+        self.peers.len()
+    }
+
     /// `PeerWorld::delivery` over several worlds: a peer told by one of them may live in another.
     pub fn delivery(worlds: &[WorldSnapshot], now: u64) -> (u64, u64) {
         let peer = |id: &PeerId| worlds.iter().find_map(|w| w.peers.get(id));

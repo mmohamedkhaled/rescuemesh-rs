@@ -96,6 +96,11 @@ def check_peers(run_dir, s):
         diffs.append("duplicate_rate does not follow from duplicates/news")
     findings = []
     notes = []
+    # Peers spread over several processes: what one of them told peers of another is in no summary. `rm-load
+    # worlds` has merged the ends of all of them (--world-out), and its numbers replace this process's.
+    merged = os.path.join(run_dir, "worlds.json")
+    if os.path.exists(merged):
+        p.update(json.load(open(merged)))
     if mine["reports"] and "sent_to" in p and p["sent_to"] == 0:
         notes.append("delivery not measured: no incident left in any view when the run ended")
     if p["view_conflicts"]:
