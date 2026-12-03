@@ -1208,6 +1208,32 @@ mod tests {
         assert!(checked > 500, "{checked}");
     }
 
+    // ----- D166: frames no server of this cluster sends -----
+
+    #[tokio::test]
+    async fn a_server_outside_the_cluster_is_neither_heard_nor_believed() {
+        let (mut node, _jobs, dir) = direct_node("strangers", 1);
+        let mut rx = submit(&mut node, R);
+        let plan = Plan { items: vec![], ..Plan::default() };
+        for from in [0, 1, 4, 255] {
+            node.on_event(Event::Peer(from, PeerMsg::AlreadyTaken { request: R, worker: 2, attempt: 1, plan: plan.clone() }));
+            node.on_event(bid(from, 1, 0, None));
+            node.on_event(no_bid(from, 1, true, true));
+            assert!(!node.last_heard.contains_key(&from) || from == node.id());
+        }
+        assert_eq!(node.counters.strangers, 12);
+        // A bid in another server's name, an outcome by a server there is not, and a client that took one.
+        let forged = BidEntry { node: 3, cost: 0, sample_version: 0, nonce: 0 };
+        node.on_event(Event::Peer(2, PeerMsg::Bid(Bid { request: R, attempt: 1, round: 0, entry: forged, exclude: None })));
+        node.on_event(Event::Peer(2, PeerMsg::AlreadyTaken { request: R, worker: 9, attempt: 1, plan: plan.clone() }));
+        node.on_event(take(R, 9, 7, plan).0);
+        assert_eq!(node.counters.strangers, 15);
+        assert_eq!(round(&node, 1).bids.keys().copied().collect::<Vec<_>>(), vec![1], "its own bid only");
+        assert!(round(&node, 1).declined.is_empty() && round(&node, 1).winner.is_none());
+        assert!(plan_reply(&mut rx).is_none(), "nobody planned it");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     // ----- D162: overload -----
 
     /// The planner queue's length, as the load monitor reports it (the limit is 64, 128 for a critical incident).

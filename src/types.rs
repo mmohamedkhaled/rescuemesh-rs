@@ -1073,6 +1073,9 @@ pub struct NodeStatus {
     pub no_bids: u64,
     pub busy_replies: u64,
     pub busy_at_once: u64,
+    /// Messages ignored because they name a server that is not part of the cluster, or a bid that is not
+    /// its sender's own (design log D166).
+    pub strangers: u64,
 }
 
 #[cfg(test)]

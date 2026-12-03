@@ -450,6 +450,7 @@ struct Counters {
     no_bids: u64,
     busy_replies: u64,
     busy_at_once: u64,
+    strangers: u64,
 }
 
 /// JSON-lines event log. Lines are handed to a writer thread: a file write can
@@ -864,6 +865,11 @@ impl Node {
         self.cfg.id
     }
 
+    /// Whether `node` is one of the cluster's servers.
+    fn is_member(&self, node: NodeId) -> bool {
+        node == self.id() || self.cfg.peers.iter().any(|(p, _)| *p == node)
+    }
+
     fn is_silent(&self) -> bool {
         self.silent.load(Ordering::Relaxed)
     }
@@ -1009,6 +1015,8 @@ impl Node {
     fn on_event(&mut self, ev: Event) {
         let now = self.clock.ms();
         match ev {
+            // Not from one of the cluster's other servers: neither heard nor answered (design log D166).
+            Event::Peer(from, _) if !self.cfg.peers.iter().any(|(p, _)| *p == from) => self.counters.strangers += 1,
             Event::Peer(from, msg) => {
                 // Anything from a peer shows it is alive (failure detection, `duties`).
                 self.last_heard.insert(from, now);
@@ -1061,6 +1069,8 @@ impl Node {
             Event::Shutdown => {}
             Event::Dir { msg, reply, conn } => self.on_dir(msg, &reply, &conn, now),
             Event::Claim(msg) => self.on_claim_answer(msg),
+            // No server of this cluster made such a plan (design log D166).
+            Event::Take { worker, .. } | Event::NotTaken { worker, .. } if !self.is_member(worker) => self.counters.strangers += 1,
             Event::Take { request, worker, attempt, plan, reply } => {
                 self.counters.takes += 1;
                 self.trace(request, TraceKind::TakeIn { worker, attempt });
@@ -1098,6 +1108,8 @@ impl Node {
                 }
                 self.paxos.handle(from, m, now, &mut self.out)
             }
+            // A server bids for itself only.
+            PeerMsg::Bid(b) if b.entry.node != from => self.counters.strangers += 1,
             PeerMsg::Bid(b) if self.direct() => self.d_on_bid(from, b),
             PeerMsg::Bid(b) => self.on_bid(b),
             PeerMsg::Ping { seq, sent_us } => self.net.send(from, PeerMsg::Pong { seq, sent_us }),
@@ -1110,6 +1122,7 @@ impl Node {
                 }
             }
             PeerMsg::Dir(m) => self.on_dir_peer(from, m, now),
+            PeerMsg::AlreadyTaken { worker, .. } if !self.is_member(worker) => self.counters.strangers += 1,
             PeerMsg::AlreadyTaken { request, worker, attempt, plan } => {
                 if self.direct() {
                     self.d_confirm(request, worker, attempt, plan, direct::Source::Peer);
@@ -2679,6 +2692,7 @@ impl Node {
             no_bids: self.counters.no_bids,
             busy_replies: self.counters.busy_replies,
             busy_at_once: self.counters.busy_at_once,
+            strangers: self.counters.strangers,
         }
     }
 }
