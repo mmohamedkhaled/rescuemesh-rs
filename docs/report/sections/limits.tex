@@ -19,7 +19,7 @@
 
 \paragraph{The measurements.}
 \begin{itemize}
-  \item \textbf{One process runs all its peers on one thread.} At 1{,}000 peers in four zones, and under stress, the P2P numbers measure the load generator (\cref{sec:res-dissem,sec:res-phase2}); spread over three processes (T8) the same peers are carried.
+  \item \textbf{One process ran all its peers on one thread} in the campaigns. At 1{,}000 peers in four zones, and under stress, those P2P numbers measure the load generator (\cref{sec:res-dissem,sec:res-phase2}). Spread over three processes (T8), or over two or more threads of one process (\cref{tab:peer-threads}), the same peers are carried.
   \item \textbf{Silence is simulated in the transport}: a silent server ignores all traffic, and keeps its memory and its disk. Kill-and-restart was tested separately; power loss was not.
   \item \textbf{Packet loss and delay on the lab network were not tested.} They need \code{tc} with administrator rights on the shared PCs, which we do not have. Real loss, delay, cuts and splits were put on the links of four containers on one laptop instead (\cref{sec:netem}), which other jobs shared: those latencies are compared only with each other.
   \item \textbf{Short windows, few runs} (3 or 5 per point); the intervals are given, and some are wide. Closed-loop users reduce the offered load during a stall.

@@ -658,4 +658,30 @@ mod tests {
         let k = tokio::select! { f = read_frame(&mut a) => f, f = read_frame(&mut b) => f }.unwrap().len() as u64;
         assert_eq!(counted(&stats, |st| st.wire_out.0 > 0).await.wire_out, (1, k + 4));
     }
+
+    /// A large log message that the link cannot get rid of does not hold up a bid or a ping (D172).
+    #[tokio::test]
+    async fn what_a_request_waits_for_overtakes_the_log() {
+        use crate::paxos::PaxosMsg;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (net, _tasks) = PeerNet::start(1, &[(2, addr)], Arc::new(AtomicBool::new(false)), Arc::new(NetStats::default()), Arc::new(Chaos::default()));
+        net.send(2, PeerMsg::Paxos(PaxosMsg::Snapshot { index: 1, data: vec![0; 32 << 20] }));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        net.send(2, PeerMsg::Ping { seq: 1, sent_us: 0 });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        for _ in 0..2 {
+            let Ok(Ok((mut s, _))) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await else { break };
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let n = s.read_u32().await.unwrap_or(u32::MAX);
+                if n < 1_000 {
+                    let _ = tx.send(n);
+                }
+                // The snapshot is never read, and its connection stays open.
+                std::future::pending::<()>().await;
+            });
+        }
+        tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("the ping arrives");
+    }
 }

@@ -56,3 +56,24 @@ Every link & before & now & before & now & before & now \\
 \paragraph{What it found.} Two weaknesses that no test on a fast network shows. The bid window (20\,ms) closed before any bid could arrive once the servers were 20\,ms apart, so all three planned each request and two were stopped; and the log, whose phases were given 200\,ms and then started again under a higher
 ballot, made almost no progress with a round trip of 100\,ms: 12 slots in 33\,s. Nothing was lost and no request failed in either, because nothing in the request path waits for the log, but a restarted server would have learnt the outcomes late and an abandoned plan kept its resources longer. Both follow the network now.
 At 10\% loss the log still lags for as long as it lasts: TCP carries about 16\,KB/s there (3.5\,MB/s at 5\%).
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{P2P over bad links: 300 peers on three client machines (containers), one run of 30\,s per condition; the peers of one machine reach those of the others over the bad links only. Delivered: the summaries of incidents that still count at the end, over all listeners of the three machines.}
+\label{tab:netem-p2p}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Every link & Delivered & Messages per listener & Duplicates & P2P p50 (ms) & Wrong susp. \\
+\midrule
+0.2\,ms & 30{,}339 of 30{,}339 & 1.94--2.05 & 0 & 3 & 0 \\
+2\% loss & 30{,}519 of 30{,}519 & 1.96--2.03 & 1 & 3 & 1 \\
+5\% loss & 17{,}817 of 17{,}817 & 1.84--2.14 & 0 & 3 & 22 \\
+20\,ms each way & 26{,}842 of 26{,}842 & 1.98--2.05 & 3 & 23 & 0 \\
+10\,ms and 2\% loss & 28{,}167 of 28{,}167 & 1.93--2.06 & 1 & 21--22 & 0 \\
+One client machine cut for 10\,s & 22{,}973 of 22{,}973 & 2.02--2.10 & 0 & 2--3 & 0 \\
+Random mix & 27{,}258 of 27{,}258 & 1.91--2.10 & 0 & 3 & 5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Over a longer time.} Two runs of 180\,s of the random mix (a server killed, a server cut, two servers split, loss, delay, every 4\,s): 66{,}690 requests, none failed (p50 10\,ms, p99 332 and 283\,ms, the longest 3.3\,s); 31{,}189 reports, none lost; 41{,}692 of 41{,}692 and 40{,}919 of 40{,}919 summaries delivered; no conflicting view, no two plans taken, equal replicas.
