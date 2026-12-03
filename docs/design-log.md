@@ -4130,6 +4130,28 @@ That is congestion collapse: every request a client gives up on is sent again an
 - The client gives up waiting once every server it has a connection to has said `Busy`.
 - New message variants are appended to their enums, so older peers and traces still decode.
 
+**Result** (five lab PCs, 20 s of load, then 60 s of probes at 100/s; `docs/p2-measurements/overload-5pc/`):
+
+| Offered | Build, mode | Answered/s | Answered | Refused | Timed out | p50 / p99 (ms) | Probes in 1 s | Recovery |
+|---|---|---|---|---|---|---|---|---|
+| 1,000/s | before | 1,000 | 100% | - | 0 | 6 / 125 | 6,000 of 6,000 | 0 s |
+| 1,000/s | `reject`, told at once | 1,000 | 100% | 0 | 0 | 6 / 128 | 6,000 | 0 s |
+| 2,000/s | before | 1,125 | 100% | - | 0 | 6,000 / 42,000 | 2,690 | 35 s |
+| 2,000/s | `reject`, told at once | 1,278 | 64% | 36% | 0 | 114 / 526 | 6,000 | 0 s |
+| 2,000/s | `reject`, asked again | 1,265 | 100% | 0 | 0 | 1,195 / 27,500 | 5,885 | 10 s |
+| 5,000/s | before | 615 | 15% | - | 85% | - | - | never |
+| 5,000/s | `reject`, told at once | 1,219 | 25% | 75% | 0 | - / 587 | 6,000 | 0 s |
+| 5,000/s | `reject`, asked again | 1,219 | 90% | 10% | 0 | 27,000 / 64,500 | 3,246 | never |
+| 10,000/s | before | 395 | 5% | - | 95% | - | - | never |
+| 10,000/s | `reject`, told at once | 1,170 | 12% | 88% | 0 | 227 / 938 | 5,984 | 5 s |
+| 10,000/s | `reject`, asked again | 1,170 | 47% | 53% | 0 | 30,000 / 65,200 | 2,008 | never |
+
+A refusal takes 1 ms at the median (2 ms at p99). Incidents of severity 4 and 5 were all answered up to 5,000/s, and 90% at
+10,000/s. The two ways tried besides it, with the new accounting of open rounds in both: `decline` answered 53% and 10% at
+2,000 and 5,000/s, `silent` 64% and 11%; the rest timed out, neither recovered within the minute, and
+the servers' outcome records were still incomplete at the end. So the refusal to the client is what matters, and `reject`
+is the default. (The `silent` mode here is not the build before: it counts the open rounds too, and bids for less.)
+
 ### D163. Outcomes recorded in the background wait for the majority; only a restart of their server loses them (2026-12-03)
 
 **Why.** Known issue 15 (D145) said that a background record is dropped after 40 tries, 6 s, without a majority.
@@ -4249,3 +4271,31 @@ place in the log, and slots per second):
 
 **Decision.** A proposer that has lost its last `n` slots starts the next one at `n` rounds above the highest it has seen (at most 16),
 and after a loss it waits a random time up to two phases (at most 200 ms) before it proposes a new slot. Winning ends both.
+
+### D171. A ballot is used once, and a lost disk is remembered (2026-12-03)
+
+**Found** by reading the proposer again, after D168 to D170. Two holes in the Paxos core, both in the code before this
+branch too (the new tests fail on `13f9af3`):
+
+- **A ballot could carry two values.** A proposer asks the others (`Prepare`) without waiting for its own disk, which is a
+  deliberate optimization: the two others are a majority. If it loses power then, its disk may not show that ballot, and
+  after the restart it starts with the same one. Two others may have promised and accepted its first value: with the second
+  one under the same ballot, two values can be chosen. In the simulator (a slow disk, power loss, loss and delay) a slot was
+  chosen with two values.
+  The running server is protected by another rule, not by this one: it proposes nothing before it has heard an `Alive` from a
+  peer, which carries that peer's highest round, and a peer that promised has seen the ballot. The core alone was not safe.
+- **A lost disk could be forgotten.** A node that finds its disk empty in a cluster that has chosen slots does not vote before it has
+  caught up with both peers and waited. What it learns meanwhile is on the disk, so a restart in that time found a disk that was not
+  empty, and voted at once.
+
+**Decision.** (1) Rounds are reserved on the disk in blocks of 65,536 (`Record::Rounds`, written ahead, one small write for every
+32,768 rounds): a node uses no round above what its disk covers, and starts above it after a restart. Nothing is added to a
+slot's cost. (2) `Record::Forgot` is the first record of a node that lost its disk, kept in its snapshots, and cleared by the `Floor`
+that ends the wait; a node that learns a slot before it has heard any `Alive` knows as much. New enum variants are last, so
+older logs still decode; an older build cannot read a log of this one.
+
+**Tests.** `a_ballot_is_not_used_again_after_a_power_loss`, `a_proposer_with_a_slow_disk_that_loses_power_chooses_one_value` (30,000 seeds
+passed after the fix; `RM_POWER_SEEDS`), `a_snapshot_keeps_the_reserved_rounds`, `a_lost_disk_is_remembered_over_a_restart`.
+
+**Not covered.** A disk lost in the first moments of a cluster, when the peer heard first has chosen nothing: a node cannot
+tell that from a new cluster.
