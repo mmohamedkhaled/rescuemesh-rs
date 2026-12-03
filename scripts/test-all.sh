@@ -47,7 +47,7 @@ STEPS=(
   "campaign-smoke:3:every campaign experiment once, short, each run checked against its raw data"
   "offline-measure:3:student 3's offline measurement, one short run per offline time"
   "claims-soak:3:student 4's randomized claim test over 500 more seeds (SOAK_SEEDS; never held silently by two)"
-  "mutation-p2:4:mutation check of the six Phase 2 groups (every rule's test must catch its removal)"
+  "mutation-p2:4:mutation check of the seven Phase 2 groups (every rule's test must catch its removal)"
   "mutation-phase1:5:mutation check of the Phase 1 entries (those of no Phase 2 group)"
   "campaign:5:the full local Phase 2 campaign (tools/p2_campaign.sh, 50 runs)"
 )
@@ -198,7 +198,7 @@ step_claims_soak() {
 
 step_mutation_p2() {
   local g failed=""
-  for g in p2-directory p2-peer p2-claims p2-offline p2-integration p2-gossip; do
+  for g in p2-directory p2-peer p2-claims p2-offline p2-integration p2-gossip p2-hardening; do
     echo "=== $g"
     python3 tools/mutation_check.py --group "$g" || failed="$failed $g"
   done

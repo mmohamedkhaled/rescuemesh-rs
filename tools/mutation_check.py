@@ -450,13 +450,44 @@ P2_GOSSIP = [
     ("src/peer/workload.rs", "let own = change.incident.spec.reporter == peer && matches!(source, Source::Local | Source::Cloud);", "let own = true;", "only_the_reporter_starts_a_dissemination", ["--lib"]),
 ]
 MUT += P2_GOSSIP
+# Hardening (design log D162-D166): `python tools/mutation_check.py --group p2-hardening`
+P2_HARDENING = [
+    ("src/node/direct.rs", "let complete = cands.iter().all(|n| r.bids.contains_key(n) || r.declined.contains(n) || full.contains(n));", "let complete = cands.iter().all(|n| r.bids.contains_key(n));", "a_server_that_bids_nothing_says_so", ["--lib"]),
+    ("src/node/direct.rs", "        if r.bids.contains_key(&from) || r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "        if r.decided_at.is_some() {\n            return;\n        }\n        r.declined.insert(from);", "a_no_bid_does_not_take_back_a_bid", ["--lib"]),
+    ("src/node/direct.rs", "r.declined.remove(&bid.entry.node);", "", "a_no_bid_does_not_take_back_a_bid", ["--lib"]),
+    ("src/node/direct.rs", "if winner.is_none() && no_room && self.d_refuse_round(request, attempt) {", "if false && winner.is_none() && no_room && self.d_refuse_round(request, attempt) {", "a_request_nobody_has_room_for_is_refused_and_forgotten", ["--lib"]),
+    ("src/node/direct.rs", "spec.severity >= CRITICAL_SEVERITY", "false", "the_queue_keeps_room_for_critical_incidents", ["--lib"]),
+    ("src/node/direct.rs", "        if !self.queue_full(critical) || !self.d_unknown(id) {", "        if !self.queue_full(critical) {", "a_retry_of_a_request_under_way_is_not_refused", ["--lib"]),
+    ("src/node/direct.rs", "if !self.working().iter().all(|n| *n == me || self.d_peer_full(*n, critical, now)) {", "if true {", "with_every_queue_known_to_be_full", ["--lib"]),
+    ("src/node/direct.rs", "if !self.working().iter().all(|n| *n == me || self.d_peer_full(*n, critical, now)) {", "if false {", "a_peers_word_that_it_is_full_is_not_believed_for_long", ["--lib"]),
+    ("src/node/direct.rs", "now.saturating_sub(at) <= FULL_HINT_MS", "true", "a_peers_word_that_it_is_full_is_not_believed_for_long", ["--lib"]),
+    ("src/node/direct.rs", "            if ordinary {\n                full[0] = None;\n            }", "            let _ = ordinary;\n            full[0] = None;", "a_bid_for_a_critical_incident_leaves_the_word", ["--lib"]),
+    ("src/node.rs", "self.open_bids.len() / self.working().len().max(1)", "0", "bids_that_are_out_count", ["--lib"]),
+    ("src/node/direct.rs", "        self.open_bids.remove(&(request, attempt));\n        let Some(r)", "        let Some(r)", "bids_that_are_out_count", ["--lib"]),
+    ("src/node/direct.rs", "            d.attempts.insert(attempt, DRound::new(exclude));\n        }\n        true", "        let _ = exclude;\n        }\n        true", "a_rebid_nobody_has_room_for_is_refused", ["--lib"]),
+    ("src/node/direct.rs", "&& self.cfg.overload != OverloadMode::Silent;", ";", "a_silent_mode_server_says_nothing", ["--lib"]),
+    ("src/node/direct.rs", "!self.direct() || self.cfg.overload != OverloadMode::Reject || self.d_outcome(id).is_some() || !self.d_unknown(id)", "true", "a_request_that_waited_too_long_is_refused_unplanned", ["--lib"]),
+    ("src/client.rs", "if w.busy.iter().zip(&self.open).all(|(busy, open)| *busy || !open.load(Ordering::Relaxed)) {", "if w.busy.iter().all(|busy| *busy) {", "a_plan_from_the_server_with_room_is_taken", ["--lib"]),
+    ("src/client.rs", "            w.all_busy.notify_waiters();", "", "busy_from_every_server_fails_at_once", ["--lib"]),
+    ("src/client.rs", "                        if let Ok(Ok(answer)) = tokio::time::timeout(Duration::from_millis(wait), &mut rx).await {", "                        if let Ok(Ok(answer)) = tokio::time::timeout(Duration::from_millis(wait * 0), &mut rx).await {", "busy_from_every_server_is_asked_again", ["--lib"]),
+    ("src/node.rs", "Event::Peer(from, _) if !self.cfg.peers.iter().any(|(p, _)| *p == from) => self.counters.strangers += 1,", "Event::Peer(from, _) if false && from == 0 => self.counters.strangers += 1,", "a_server_outside_the_cluster", ["--lib"]),
+    ("src/node.rs", "PeerMsg::Bid(b) if b.entry.node != from => self.counters.strangers += 1,", "PeerMsg::Bid(b) if false && b.entry.node != from => self.counters.strangers += 1,", "a_server_outside_the_cluster", ["--lib"]),
+    ("src/node.rs", "PeerMsg::AlreadyTaken { worker, .. } if !self.is_member(worker) => self.counters.strangers += 1,", "PeerMsg::AlreadyTaken { worker, .. } if false && !self.is_member(worker) => self.counters.strangers += 1,", "a_server_outside_the_cluster", ["--lib"]),
+    ("src/node.rs", "Event::Take { worker, .. } | Event::NotTaken { worker, .. } if !self.is_member(worker) => self.counters.strangers += 1,", "Event::Take { worker, .. } | Event::NotTaken { worker, .. } if false && !self.is_member(worker) => self.counters.strangers += 1,", "a_server_outside_the_cluster", ["--lib"]),
+    ("src/node.rs", "Event::Peer(from, _) if !self.cfg.peers.iter().any(|(p, _)| *p == from) => self.counters.strangers += 1,", "Event::Peer(from, _) if false && from == 0 => self.counters.strangers += 1,", "hostile_frames", ["--test", "hostile"]),
+    ("src/node/direct.rs", ".min(OVERDUE_DOUBLINGS)", ".min(0)", "a_later_attempt_is_given_more_time", ["--lib"]),
+    ("src/peer/workload.rs", "*v = (*v).max(*version);", "*v = *version;", "delivery_and_agreement_over_several_worlds", ["--lib"]),
+    ("src/peer/workload.rs", "let peer = |id: &PeerId| worlds.iter().find_map(|w| w.peers.get(id));", "let peer = |id: &PeerId| worlds[0].peers.get(id);", "delivery_and_agreement_over_several_worlds", ["--lib"]),
+    ("src/peer/workload.rs", "for p in worlds.iter().flat_map(|w| w.peers.values()).filter(|p| p.online) {", "for p in worlds.iter().take(1).flat_map(|w| w.peers.values()).filter(|p| p.online) {", "delivery_and_agreement_over_several_worlds", ["--lib"]),
+]
+MUT += P2_HARDENING
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";
 # Several names select every mutation whose file or test contains one of them.
 # `--group p2-directory` runs the whole group above (the names alone would miss its node.rs and net.rs
 # entries).
 # `--group phase1` runs the entries of no Phase 2 group: without arguments the list is every entry.
 if sys.argv[1:2] == ["--group"]:
-    P2 = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE, "p2-integration": P2_INTEGRATION, "p2-gossip": P2_GOSSIP}
+    P2 = {"p2-directory": P2_DIRECTORY, "p2-peer": P2_PEER, "p2-claims": P2_CLAIMS, "p2-offline": P2_OFFLINE, "p2-integration": P2_INTEGRATION, "p2-gossip": P2_GOSSIP, "p2-hardening": P2_HARDENING}
     if sys.argv[2] == "phase1":
         MUT = [m for m in MUT if not any(m in g for g in P2.values())]
     else:
