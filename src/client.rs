@@ -401,6 +401,8 @@ impl Client {
             crate::trace::event(id, "middleware.complete", || serde_json::json!({"node":node,"latency_us":started.elapsed().as_micros() as u64,"retries":retries}));
             Reply { result, replied_by: node, latency_us: started.elapsed().as_micros() as u64, retries }
         };
+        // No wait is longer than what is left until the deadline.
+        let left = || self.inner.cfg.deadline_ms.saturating_sub(started.elapsed().as_millis() as u64);
         loop {
             // The answers to this send, not to an earlier one.
             let all_busy = self.inner.pending.lock().unwrap().get_mut(&id).map(|w| {
@@ -418,15 +420,14 @@ impl Client {
                 biased;
                 r = &mut rx => r.ok(),
                 _ = told => None,
-                _ = tokio::time::sleep(Duration::from_millis(timeout)) => None,
+                _ = tokio::time::sleep(Duration::from_millis(timeout.min(left()))) => None,
             };
             match answer {
                 Some(answer) => return Ok(complete(answer, retries)),
                 None => {
                     if let Some(retry_after_ms) = self.inner.busy_wait(id) {
                         // Overloaded: no plan came, and at least one server said that it has no room.
-                        let elapsed = started.elapsed().as_millis() as u64;
-                        if self.inner.fail_when_busy.load(Ordering::Relaxed) || elapsed >= self.inner.cfg.deadline_ms {
+                        if self.inner.fail_when_busy.load(Ordering::Relaxed) || left() == 0 {
                             crate::trace::event(id, "middleware.busy", || serde_json::json!({"retries":retries,"elapsed_us":started.elapsed().as_micros() as u64}));
                             return Err(ClientError::Busy { retries, retry_after_ms });
                         }
@@ -435,15 +436,18 @@ impl Client {
                         let wait = wait + crate::util::mix(id.seq ^ id.client.rotate_left(17) ^ retries as u64) % (wait / 2 + 1);
                         busy_rounds += 1;
                         // A server that did have room may still answer meanwhile.
-                        if let Ok(Ok(answer)) = tokio::time::timeout(Duration::from_millis(wait), &mut rx).await {
+                        if let Ok(Ok(answer)) = tokio::time::timeout(Duration::from_millis(wait.min(left())), &mut rx).await {
                             return Ok(complete(answer, retries));
+                        }
+                        if left() == 0 {
+                            return Err(ClientError::Busy { retries, retry_after_ms });
                         }
                         retries += 1;
                         timeout = self.inner.cfg.timeout_ms;
                         continue;
                     }
                     busy_rounds = 0;
-                    if started.elapsed().as_millis() as u64 >= self.inner.cfg.deadline_ms {
+                    if left() == 0 {
                         crate::trace::event(id, "middleware.timeout", || serde_json::json!({"retries":retries,"elapsed_us":started.elapsed().as_micros() as u64}));
                         return Err(ClientError::Timeout { retries });
                     }
@@ -1365,6 +1369,21 @@ mod tests {
         assert!(matches!(e, Err(ClientError::Busy { retries: 0, retry_after_ms: 50 })), "{e:?}");
         assert!(started.elapsed() < Duration::from_millis(2_000), "it did not wait for the timeout: {:?}", started.elapsed());
         assert_eq!((client.busy_answers(), client.pending()), (2, 0));
+    }
+
+    /// A request fails at its deadline, not at the end of the wait that the deadline falls into.
+    #[tokio::test]
+    async fn a_request_is_not_waited_for_beyond_its_deadline() {
+        let (busy, _) = busy_server(1, 1_000_000).await;
+        for addr in ["127.0.0.1:1".to_string(), busy] {
+            let client = Client::connect(&[addr], ClientConfig { timeout_ms: 1_000, max_timeout_ms: 4_000, deadline_ms: 1_500 });
+            let started = Instant::now();
+            let e = client.request(RequestId { client: 1, seq: 1 }, incident()).await;
+            assert!(e.is_err(), "{e:?}");
+            let took = started.elapsed().as_millis();
+            assert!((1_500..2_700).contains(&took), "{took} ms");
+            assert_eq!(client.pending(), 0);
+        }
     }
 
     /// D162: by default the middleware asks again after the time named, and longer each time.

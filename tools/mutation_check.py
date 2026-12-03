@@ -501,6 +501,7 @@ P2_HARDENING = [
     ("src/paxos/mod.rs", "            keep.push(Record::Forgot);\n", "", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
     ("src/paxos/mod.rs", "            if matches!(self.voting, Voting::Fresh) {\n                // A slot", "            if false && matches!(self.voting, Voting::Fresh) {\n                // A slot", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
     ("src/paxos/mod.rs", "                    node.voting = Voting::Yes;\n", "", "a_lost_disk_is_remembered_over_a_restart", ["--lib"]),
+    ("src/client.rs", "Duration::from_millis(timeout.min(left()))", "Duration::from_millis(timeout)", "a_request_is_not_waited_for_beyond_its_deadline", ["--lib"]),
 ]
 MUT += P2_HARDENING
 # `python tools/mutation_check.py paxos` runs only the mutations whose file path contains "paxos";

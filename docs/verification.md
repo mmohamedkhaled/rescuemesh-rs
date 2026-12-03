@@ -233,13 +233,13 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | Claim | Check |
 |---|---|
 | A server with no room says so and is not waited for; a request that nobody has room for is refused, a critical one last; a request with a plan under way never is | `src/node/direct.rs` tests of D162 (`a_server_that_bids_nothing_says_so_and_is_not_waited_for` and those after it), `tests/direct.rs` (a burst); measured: `scripts/overload-lab.sh` |
-| A client is told `Busy` only when every server it reaches has said so; it asks again, or tells the application | `src/client.rs` tests of `OnBusy` |
+| A client is told `Busy` only when every server it reaches has said so; it asks again, or tells the application; neither goes beyond the deadline | `src/client.rs` tests of `OnBusy`, `a_request_is_not_waited_for_beyond_its_deadline` |
 | Outcomes that waited longer than the retries are recorded when a majority returns (D163) | `tests/direct.rs::outcomes_that_waited_longer_than_the_retries_are_recorded_when_a_majority_returns` |
 | Frames no server sends (extreme, flipped, cut, forged) stop nobody and are not believed (D166) | `tests/hostile.rs` (servers in both modes, resource owners, peers; `RM_HOSTILE_SEEDS`), `a_server_outside_the_cluster_is_neither_heard_nor_believed`. A connection that claims to be one of the three servers is believed: nothing is authenticated |
 | With real loss, delay, cuts, splits, kills: no failed request, no two plans taken, replicas and directories the same afterwards | `scripts/netem-lab.sh` (D167), each run checked by `tools/p2_check.py` and `rm-ctl check` |
 | The bid window is at least a round trip, and a lost packet does not make it longer (D169) | `the_bid_window_is_as_long_as_the_network_needs` |
 | Delivery and agreement over several peer threads are those of one world (D164) | `peer::workload::tests` (one world cut into three) |
-| Each of these rules is caught when broken | `tools/mutation_check.py --group p2-hardening` (46) |
+| Each of these rules is caught when broken | `tools/mutation_check.py --group p2-hardening` (47) |
 
 ### Transport, client, tools
 
