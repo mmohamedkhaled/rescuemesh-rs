@@ -10,7 +10,7 @@ First decision & Now & What made us change \\
 \midrule\endfirsthead
 \toprule First decision & Now & What made us change \\ \midrule\endhead
 \bottomrule\endfoot
-A Raft coordinator orders updates (the survey's choice) & Leaderless log: Paxos per slot \dl{D73} & The instructor's requirement of no coordinator of any kind. Cost measured: a third of the throughput (\cref{tab:survey-raft}) \\
+A Raft coordinator orders updates (the survey's choice) & Leaderless log: Paxos per slot \dl{D73} & The instructor's requirement of no coordinator of any kind. Cost measured in the request path: a third of the throughput on one laptop (\cref{tab:survey-raft}); on the lab PCs with the final log, half at light load and none from saturation on (\cref{tab:res-engines-final}) \\
 Every request waits for two log rounds & Direct bidding; the log records in the background \dl{D84--D94} & The cost of the previous change. 62 $\to$ 8\,ms at one user \\
 A newer attempt may take over an item an older attempt holds & It may not \dl{D89} & With direct bidding, an attempt number goes up on one server's suspicion alone; the older plan may be the one that the client takes. A review found an example in which an item was free while a taken plan counted on it \\
 A plan that is never taken: not handled & Presumed abort, decided by the log \dl{D92, D143, D150} & The server kept the claims until their leases ended and bid again every 5\,s for two minutes \\

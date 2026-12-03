@@ -87,7 +87,7 @@ Users & Raft & shared log & Raft & shared log \\
 \end{tabular}
 \end{table}
 
-Removing the coordinator cost a factor of 2.5 to 4 in speed and nothing in correctness: no request failed and the replicas agreed
+On that laptop, removing the coordinator cost a factor of 2.5 to 4 in speed and nothing in correctness; on the lab PCs, with the log as it is now, the factor is 2 at 8 users, 1.5 at 32, and none from 96 users on (\cref{tab:res-engines-final}): no request failed and the replicas agreed
 in all 100 runs. The longest gap when any server failed was 251--288\,ms with a narrow interval, against $392\pm416$\,ms when Raft's coordinator failed.
 
 \subsection{Taking the log out of the request path}

@@ -66,7 +66,27 @@ Direct (the log only records) & 1464 $\pm$ 102 & 160 & 710 & 1022 \\
 \end{tabular}
 \end{table}
 
-The leaderless log paid for collisions between proposers; it has been improved since (\cref{tab:contention}), and was measured again on the lab PCs.
+The leaderless log paid for collisions between proposers; it has been improved since (\cref{tab:contention}), and was measured again on the lab PCs against Raft (\cref{tab:res-engines-final}).
+
+\begin{table}[H]
+\centering\small
+\caption{Raft and the final leaderless log, both in the request path: five lab PCs (three servers, two client PCs), planner effort 300, five rounds of 12\,s of each build in turn, mean $\pm$ 95\% CI; p99 of the worse client PC (\protect\path{docs/p2-measurements/lab-final-992db72/engines/}). No request failed, and the replicas agreed after every round.}
+\label{tab:res-engines-final}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Requests/s} & \multicolumn{2}{c}{p50 (ms)} & \multicolumn{2}{c}{p99 (ms)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Users & Raft & leaderless & Raft & leaderless & Raft & leaderless \\
+\midrule
+8 & 572 $\pm$ 8 & 289 $\pm$ 4 & 12.2 & 25.6 & 36 $\pm$ 0 & 58 $\pm$ 2 \\
+32 & 1{,}607 $\pm$ 12 & 1{,}057 $\pm$ 11 & 18.8 & 28.0 & 42 $\pm$ 0 & 61 $\pm$ 1 \\
+96 & 1{,}564 $\pm$ 23 & 1{,}525 $\pm$ 4 & 51.4 & 60.0 & 132 $\pm$ 5 & 142 $\pm$ 4 \\
+384 & 1{,}493 $\pm$ 19 & 1{,}484 $\pm$ 5 & 176 & 190 & 871 $\pm$ 88 & 774 $\pm$ 30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A leader orders a request with one round trip and the leaderless log needs two phases, so at light load Raft answers twice as many requests in half the time. Once the servers are saturated (96 users and more) the two carry the same load, and the leaderless log has the shorter tail. The default request path (direct) does not wait for either.
 \input{sections/contention}
 
 \paragraph{Election overhead.} One bid round per request: 6.00 bid messages and 354 bytes per request in the lab baseline (\cref{tab:res-p2}); the decision waits for one LAN round trip. Recording costs 11.6 Paxos messages per request at

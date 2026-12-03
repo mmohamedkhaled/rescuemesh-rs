@@ -15,7 +15,7 @@ Service time weighs most in the bid & queue weighs most & 30 runs: $759\pm14$ ag
 Bid window 20\,ms & 5, 50, 100\,ms & p99 with a silent server 43 / \textbf{54} / 80 / 130\,ms. 5\,ms would do on this LAN; 20\,ms leaves room for a slower one (measured on the Raft build) \dl{D43} \\
 Suspicion after 0.4\,s & 0.15, 1, 2\,s & No difference in throughput, mean or p99, and no false suspicion in 32 runs, so it was kept (Raft build, 8\,s silences) \dl{D43} \\
 The log records in the background & a log round in the request path & 384 users: 1{,}464 against 1{,}061 requests/s (\cref{tab:res-engines}); one user 62 $\to$ 8\,ms \dl{D84--D94} \\
-Paxos per slot, no coordinator & Raft & Required by the instructor; in the request path it costs two thirds of the throughput of one laptop (\cref{tab:survey-raft}), which the previous row gets back \\
+Paxos per slot, no coordinator & Raft & Required by the instructor; in the request path it cost two thirds of the throughput of one laptop (\cref{tab:survey-raft}), and on the lab PCs with the final log half at light load and nothing at saturation (\cref{tab:res-engines-final}); the previous row takes it out of the request path \\
 Owners grant leases & the log validates each plan & 52--226 plans per run refused after they were made, against an owner's answer in about 1\,ms \dl{D78, D82} \\
 A returning server announces itself when it can bid & when it has caught up with the log & Mean latency of the 2\,s after a return: $24.3\to4.8$\,ms on the six PCs (\cref{tab:lab-failover}) \\
 Heartbeat 2\,s, expiry 6\,s & 0.5\,s / 1.5\,s & At 15\% loss 748 against 5{,}540 false expiries a server; 5{,}000 clients cost 0.25\,MB/s and 1.2\% of a core a server (\cref{sec:res-discovery}) \\
