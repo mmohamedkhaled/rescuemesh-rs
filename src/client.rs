@@ -139,6 +139,10 @@ struct Inner {
     /// The server at the other end of each link, learnt from its pushes, so that a closed connection
     /// can be told to the subscriptions' views (`Watch::on_server_lost`, D145).
     link_server: Mutex<Vec<Option<NodeId>>>,
+    /// Run once by a link's writer between finding the client cut and dropping the frame, so that a test
+    /// can reconnect the client at exactly that moment.
+    #[cfg(test)]
+    while_dropping: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// One subscription: its merged view of the three servers' streams, and where its events go.
@@ -245,6 +249,8 @@ impl Client {
             cut_dropped: AtomicU64::new(0),
             unsubscribed_while_cut: Mutex::new(Vec::new()),
             link_server: Mutex::new(vec![None; addrs.len()]),
+            #[cfg(test)]
+            while_dropping: Mutex::new(None),
         });
         for (i, (addr, rx)) in addrs.iter().zip(rxs).enumerate() {
             tokio::spawn(link(i, addr.clone(), rx, inner.clone()));
@@ -694,6 +700,10 @@ async fn link(index: usize, addr: String, mut rx: mpsc::UnboundedReceiver<Vec<u8
                             // by frame, so that the frames `set_cut(false)` queues after clearing the
                             // switch are never dropped with those of the cut (D145).
                             if inner.cut.load(Ordering::SeqCst) {
+                                #[cfg(test)]
+                                if let Some(hook) = { inner.while_dropping.lock().unwrap().take() } {
+                                    hook();
+                                }
                                 inner.cut_dropped.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
@@ -945,6 +955,32 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         let _ = flood.await;
         assert_eq!(lost, 0, "set_cut(false) lost its own Subscribe {lost} times in {tries} ({late} late)");
+    }
+
+    /// The same race as the test above, made to happen every time: the client is reconnected while the
+    /// link's writer is dropping a frame of the cut. The writer must drop that frame only, and send what
+    /// `set_cut(false)` queued behind it. On a busy machine the test above rarely meets this moment
+    /// (known issue 18, design log D160).
+    #[tokio::test]
+    async fn reconnecting_while_a_frame_is_being_dropped_subscribes_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::connect(&[listener.local_addr().unwrap().to_string()], ClientConfig::default());
+        let _sub = client.dir_subscribe(Filter { zone: Some(3), ..Filter::default() });
+        let (mut s, _) = listener.accept().await.unwrap();
+        let subscribed = |m| if let DirMsg::Subscribe { sid, .. } = m { Some(sid) } else { None };
+        let sid = tokio::time::timeout(Duration::from_secs(2), read_dir(&mut s, subscribed)).await.unwrap();
+        // The subscription may be sent twice on a new connection; nothing of it is left behind this marker.
+        client.dir_send(&Update::Publish(sub_row(8)));
+        let marker = |m| if let DirMsg::Update(Update::Publish(row)) = m { Some(row.id) } else { None };
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), read_dir(&mut s, marker)).await.unwrap(), 8);
+        client.set_cut(true);
+        let reconnect = client.clone();
+        *client.inner.while_dropping.lock().unwrap() = Some(Box::new(move || reconnect.set_cut(false)));
+        client.dir_send(&Update::Publish(sub_row(9)));
+        let again = tokio::time::timeout(Duration::from_secs(5), read_dir(&mut s, subscribed)).await.expect("set_cut(false) lost its own Subscribe");
+        assert_eq!(again, sid);
+        assert!(client.inner.while_dropping.lock().unwrap().is_none(), "the writer met the cut");
+        assert_eq!(client.cut_dropped(), 1, "only the frame of the cut was dropped");
     }
 
     #[tokio::test]

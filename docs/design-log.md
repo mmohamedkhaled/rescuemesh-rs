@@ -4023,6 +4023,11 @@ their numbers; a process of an earlier build drops an offer as a frame it cannot
 - `three_hosts_with_no_fault_deliver_everything_once` did not catch its own mutation on a fast machine:
   the process and the host it started could get the same millisecond as incarnation. The host now starts
   2 ms later.
+- **The mutation that student 5's test catches only sometimes** (known issue 18) was missed by the final
+  mutation run and by 7 of 7 repeats on the busy machine. As proposed there, a test-only hook now
+  reconnects the client exactly while the link's writer drops a frame
+  (`reconnecting_while_a_frame_is_being_dropped_subscribes_again`), and the mutation entry names that
+  test. Student 5's racing test stays. No code outside `cfg(test)` changed.
 - **A returning server was a candidate before it could work** (found in the timeline of the lab's failover
   runs). In directory mode a server that comes back catches up with the log at once, but bids only when
   its directory copy has settled, one heartbeat (2 s) later (D82). Its `Alive` said "ready" from the
@@ -4035,7 +4040,7 @@ their numbers; a process of an earlier build drops an offer as a frame it cannot
   (`docs/p2-measurements/returning-server-ab/`). The p99 is unchanged: it comes from the 0.4 s before the
   suspicion.
 
-**Tests.** Ten unit tests (`peer::workload`, `peer::msg`, `node::direct`), one on three real nodes: a peer discovers an
+**Tests.** Eleven unit tests (`peer::workload`, `peer::msg`, `node::direct`, `client`), one on three real nodes: a peer discovers an
 owner, all three servers stop, and it claims from a direct offer
 (`a_discovered_peer_claims_from_a_direct_offer_after_the_cloud_stops`, `tests/peer_host.rs`). Eighteen
 mutation entries in `p2-integration`, all caught.
