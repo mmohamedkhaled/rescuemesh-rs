@@ -54,3 +54,24 @@ Libraries, our own code, and credits & \cref{sec:attribution} \\
 \bottomrule
 \end{tabularx}
 \end{table}
+
+\paragraph{The grading criteria.} \Cref{tab:intro-rubric} points to the strongest evidence for each criterion of the course's grading rubric.
+
+\begin{table}[H]
+\centering\small
+\caption{Where each grading criterion is answered.}
+\label{tab:intro-rubric}
+\begin{tabularx}{\textwidth}{@{}L{3.4cm}YL{2.9cm}@{}}
+\toprule
+Criterion & Evidence & Where \\
+\midrule
+A. Three-peer cloud, incident processing & Each kind of state has one authority; the planner (severity and age, Dijkstra routes, Hungarian matching); exactly one taken plan per request, checked on every run; a request followed by its ID & \cref{sec:arch,sec:consistency,sec:inflight,sec:testplan} \\
+B. Work election, load balancing & Bids on measured load; a slowed server gets less work; races, missing bids (\msg{NoBid}, suspicion), late bids and two plans resolved by the client's \msg{Take}; election duration and fairness measured & \cref{sec:election,sec:survey,tab:res-imbalance,tab:lab-election,tab:contention} \\
+C. Parallelism, bottlenecks, backpressure & Event loop, planner pool and per-link tasks; up to eight times the capacity offered: what does not fit is refused within milliseconds, critical incidents last, and the service recovers & \cref{sec:arch-process,tab:res-scale,tab:overload} \\
+D. Fault injection, failover & The servers agree through the log on a victim and a random silence of up to 20\,s; each request it interrupted, named by ID, is answered by another server's plan & \cref{sec:faults,tab:lab-periodic,tab:failover-ids,sec:res-outages} \\
+E. Recovery, convergence & Catch-up from the log or a snapshot; a server works again only when its log and directory copy are current; equal state hashes at one log index and equal outcome records after every run, also under loss, cuts and kills & \cref{sec:faults,sec:res-outages,sec:netem} \\
+F. Stress, analysis & Six physical PCs, repeated runs with 95\% intervals, rules fixed before the runs, every number recomputed from the raw rows & \cref{sec:method,sec:results,sec:limits} \\
+G. Design, decisions, roles & The design log; changed decisions with their evidence; libraries against our code; the six roles & \cref{sec:changes,sec:attribution,sec:contrib} \\
+\bottomrule
+\end{tabularx}
+\end{table}

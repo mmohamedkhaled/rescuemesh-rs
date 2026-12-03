@@ -134,3 +134,5 @@ plan straight to the client. The client takes the first plan that arrives and te
 missed. The plan combines severity and age, route costs over the zone graph (Dijkstra), the compatible free
 resources, and a minimum-cost matching of needs to resources (Hungarian method), over several simulated
 scenarios.
+
+\paragraph{Following one request.} A request's ID is its client's number and a sequence number, and it travels with every message about it: the bids, the plan, \msg{Take}, the log's records, the claims to the owners. With \code{RM\_TRACE\_DIR} set, every process writes what it did with a sample of the IDs (the same sample everywhere: a hash of the ID decides), from the client's middleware through the sockets and the server's queue to the bids, the decision, the plan and the record; the dashboard shows them, through \code{rm-dashboard-bridge}. The election lab measures election duration from these traces (\cref{tab:lab-election}), and the failover check names each request a silent server interrupted and the plan it was answered with (\cref{tab:failover-ids}).
