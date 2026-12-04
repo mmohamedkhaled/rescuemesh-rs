@@ -41,7 +41,7 @@ Source: Group 205's supplied eight-page *RescueMesh: A Cloud-P2P Environment for
 | PC .146 went off on 2026-12-03 at 13:05 | The repeated link lab stopped at 14 passed checks; its FAIL rows are "no cluster". The election lab and the demonstrations ran on the other five PCs |
 | Packet loss and delay on the lab PCs (`tc`) | Run once on the final code (2026-12-04, D175), with a temporary rule that allowed only `tc` without a password and was removed afterwards: student 1's loss and delay scenarios (4 of 4 pass), student 5's expiry, tuning and link (pass), and `scripts/link-lab.sh` (10 conditions, no failed request) |
 
-## Findings of the hardening (D162 to D172)
+## Findings of the hardening (D162 to D175)
 
 Found by making conditions worse than the campaigns did: offered load beyond capacity, hostile frames, real loss, delay and cuts
 between containers, power loss, and a proposer with a slow disk.
