@@ -344,9 +344,41 @@ The delay hardly grows with the time offline: the work of a reconnection is boun
 \subsection{Conflicts}
 \label{sec:res-conflicts}
 
+\Cref{tab:claims-measure} counts the outcomes of claims made offline and how long items stayed
+\code{Reconciling}, for offline leases of different lengths (30 runs of 20~s per row, on the randomized
+test's network, \cref{sec:testplan}). One loser in five never undoes; the others undo within 200~ms. The
+workload is deliberately hostile (about half of the offline claims end in a contest), so the counts show the
+mix of outcomes, not how often they happen in practice.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Claims made offline: outcomes, and time \code{Reconciling} (simulation).}
+\label{tab:claims-measure}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Offline lease & Granted & Past & Stale & Contests & \multicolumn{2}{c}{Closed by} & \multicolumn{2}{c}{Mean time Reconciling (ms)} \\
+\cmidrule(lr){6-7}\cmidrule(l){8-9}
+(ms) & & overlap & & & withdrawal & lease & withdrawn & lease end \\
+\midrule
+250--500     & 598 & 734 & 738 & \num{1277} & 654    & 623 & 123 & 157 \\
+500--1000    & 465 & 663 & 860 & \num{1485} & \num{1047} & 438 & 134 & 468 \\
+1000--2000   & 372 & 496 & 637 & \num{1197} & 897    & 300 & 137 & \num{1251} \\
+2000--4000   & 225 & 334 & 473 & 788    & 594    & 194 & 137 & \num{2829} \\
+4000--8000   & 142 & 210 & 276 & 450    & 331    & 119 & 138 & \num{5729} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A contest that its loser resolves lasts about 130~ms, whatever the lease: the time to undo and send
+\msg{Withdraw}. A contest whose loser never undoes lasts until the loser's lease ends, so it grows with the
+lease. The lease therefore bounds how long a crashed or careless peer can keep an item \code{Reconciling}:
+a longer offline lease lets a peer stay offline longer, at the price of a longer worst case.
+
+
 \begin{itemize}
   \item \textbf{On the lab PCs} (\path{docs/p2-measurements/lab-61b5c37/conflict/}): 20 resource conflicts and 3 task conflicts, every one shown and closed on all three servers. Shown on all three after a median of 24\,ms (at most 25), cleared after the withdrawal in 27\,ms (at most 31); \code{Reconciling} for 1.03\,s in between, 1\,s of which is the loser's scripted time to undo.
-  \item \textbf{By type, in the randomized simulation} (\cref{tab:claims-measure}): how many offline claims are granted, overlap in the past, are refused as stale, or open a contest, against the lease.
+  \item \textbf{By type, in the randomized simulation} (\cref{tab:claims-measure}, above): how many offline claims are granted, overlap in the past, are refused as stale, or open a contest, against the lease.
   \item \textbf{Online claims under load} \dl{D83}: 11 to 40 refusals per 3{,}000 requests, nearly all because two claimers asked at once, not because the directory was stale; none needed more than one new plan on average.
   \item \textbf{No silent double use.} 74{,}586{,}000 checks of the claim invariant in a 500-seed soak of this build, and about 300 million in an earlier 2{,}000-seed soak, found none.
 \end{itemize}
