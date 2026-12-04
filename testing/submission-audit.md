@@ -59,6 +59,9 @@ between containers, power loss, and a proposer with a slow disk.
 | A proposer whose disk was slow and then lost power could use a ballot twice; a server forgot that it had lost its disk after a second restart | Fixed, with a test that fails on the code before (D171; 30,000 seeds) |
 | A client waited for an answer beyond its own deadline (up to one retry interval) | Fixed, with a test |
 | Large log messages shared a connection with the bids, so a lost packet of the one held up the other | Fixed (D172) |
+| After a long cut, TCP's own retries left a client without answers for 20 s more | Fixed (D173) |
+| Failover was shown by counts only, not by the interrupted requests' IDs; a server back from a silence listed outcomes the others had forgotten (`OUTCOMES INCOMPLETE` in the lab demonstration) | Both fixed (D174): `scripts/failover-ids.sh` names each interrupted request and the plan it was answered with (50 of 50 on the lab PCs) |
+| Loss and delay on the lab network had never run | Run once with a temporary rule for `tc` only (D175) |
 
 Evidence: `docs/p2-measurements/lab-61b5c37/` (the baseline on the six PCs), `docs/p2-measurements/lab-f68c10d/`
 (the final code on them: every step passes but `sheet`, which carries the T6 verdict; `peer-lab` ran on the
