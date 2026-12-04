@@ -19,15 +19,14 @@ Hostile frames & Four connections send live servers extreme values, flipped bits
 Bad networks & Sixteen conditions of real loss, delay, cuts, splits and kills between containers (\path{scripts/netem-lab.sh}, \cref{sec:netem}) \\
 Overload & Offered load beyond capacity on an independent schedule, with probes after it (\path{scripts/overload-lab.sh}, \cref{tab:overload}) \\
 Cross-tests & Each member writes an adversarial test of the next member's part (ring $1\to2\to\dots\to6\to1$) \\
-Mutation check & 251 Phase~2 rules and 99 Phase~1 rules, each broken on purpose, one at a time; a test must fail. This tests the tests \\
+Mutation check & 302 Phase~2 rules (51 of them from the hardening) and 99 Phase~1 rules, each broken on purpose, one at a time; a test must fail. This tests the tests \\
 Checks of every measured run & Every reported number is recomputed from the raw rows; replicas must agree; a broken rule is a FINDING that is kept, never re-run away \\
 Six lab PCs & \cref{tab:test-lab} \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\paragraph{The final build} (commit \code{e62fb37}, whose sources are the submitted ones; one machine, a clean clone): the 18 steps of the \code{phase2} level passed, with 566 Rust tests (2 more, the soak and a measurement, run only when asked for), all six scenarios of the demonstration, every campaign experiment once with no finding, and 74{,}586{,}000 checks of the claim invariant (\path{docs/p2-measurements/final-e62fb37/}). A soak of 20{,}000 seeds made 2{,}980{,}086{,}000 checks and found no item held silently by two.
-Of the 251 Phase~2 rules, 250 were caught when broken. The last one needs two threads to meet at one moment, and its test had missed it in 8 of 8 runs on a busy machine; a new test makes that moment happen every time and caught it in 7 of 7. The Phase~1 rules (99 of 99) and the directory and integration groups of Phase~2 (39 of 39, 53 of 53) were run again on the final servers and library (\path{docs/p2-measurements/final-checks-c7ce859/}).
+\paragraph{The final build} (commit \code{992db72}; \code{de7d01c} adds D174; the later commits change documents and tools). On one machine, in a clean clone, the 18 steps of the \code{phase2} level passed, with 607 Rust tests (3 more, the soak and two measurements, run only when asked for), all six scenarios of the demonstration, every campaign experiment once with no finding, and 74{,}586{,}000 checks of the claim invariant (\path{docs/p2-measurements/final-992db72/}). Every mutation entry was caught: 401 of 401 (\path{docs/p2-measurements/final-checks-de7d01c/}). On the six lab PCs every step of \path{scripts/lab-all.sh} passed, student 1's link tests passed, and so did both demonstrations; the only failing line of the results sheet is T6 at 1{,}000 peers on one thread, by design (\path{docs/p2-measurements/lab-final-992db72/}). Before that, a soak of 20{,}000 seeds made 2{,}980{,}086{,}000 checks of the claim invariant and found no item held silently by two.
 
 \clearpage
 \subsection{Use cases, with failures and conflicts}
