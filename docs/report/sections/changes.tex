@@ -34,6 +34,9 @@ A Paxos phase that times out starts again with a higher ballot & The same messag
 The bid window is 20\,ms & At least a round trip \dl{D169} & Emulated links: at 20\,ms each way every server believed that it had won, and all three planned \\
 Equal rounds are decided by the node ID, and the losers retry at once & Losers wait a moment and start higher \dl{D170} & Simulator: one server's commands waited 15\,s. Lab, cloud mode: \cref{tab:contention} \\
 A proposer may forget the ballot it lost with its power & Rounds are reserved on the disk \dl{D171} & Reading the proposer again; a simulated power loss chose one slot twice. The running server was protected by its readiness rule only \\
+One connection from a server to each other server & Two: one for what a request waits for, one for the log \dl{D172} & Emulated links: at 10\% loss a lost packet of a large log message held up the bids behind it, and the median answer doubled \\
+A connection is given up when the operating system says so & After 3\,s with nothing acknowledged, and what a server may have missed is sent again at once \dl{D173} & Emulated links: after a 30\,s cut, TCP's own retries left a client machine without answers for 20\,s more \\
+A server lists every outcome it remembers & Not those the log has already forgotten \dl{D174} & The demonstration on the lab PCs: a server back from a silence listed outcomes the others had rightly forgotten \\
 \end{longtable}
 
 \paragraph{Planned, and not done.} The survey planned to include the delay to the originating client in the bid: all clients share one LAN with all servers, the term would weigh 5\%, and it needs its own protocol \dl{D62}. Bully and the ring run in simulation only \dl{D56}. Both were judged not worth their cost.

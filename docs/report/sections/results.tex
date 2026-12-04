@@ -132,7 +132,7 @@ B & 384 & 8 of 2.0--17.7\,s & 1250 & 0 & 20--32 & 38--3101 \\
 
 \begin{itemize}
   \item \textbf{Before, during, after.} Throughput fell from about 1{,}400 to 900--1{,}050 requests a second while one of three servers was missing (a third of the capacity) and came back with it. The longest wait of any client PC during an outage (34\,ms) is that of normal operation (13--31\,ms).
-  \item \textbf{In flight.} 11 to 932 requests per run were bid again after the suspicion. No request failed, in 1{,}863{,}403.
+  \item \textbf{In flight.} 11 to 932 requests per run were bid again after the suspicion; followed by their IDs on the final code, each was answered with another server's plan (\cref{tab:failover-ids}). No request failed, in 1{,}863{,}403.
   \item \textbf{Convergence.} After every run the three state hashes and the records of taken plans were equal.
   \item \textbf{Two slow returns} (2.4 and 3.1\,s) had an event loop busy with single events of about 100\,ms; their cause is not established.
   \item \textbf{A test that injected nothing.} The first attempt at B lost its fault settings to a race in the runner; it is kept, and not counted.
