@@ -4425,3 +4425,27 @@ is `scripts/netem-lab.sh` on the lab PCs: the fault on the three server PCs' out
   at 30%: about 37, 730 and 150 per server in 30 s).
 - Between the servers: no failed request, none taken twice, equal replicas in all ten conditions (no fault; 1, 5, 10% loss;
   5, 20, 50 ms; 10 ms with 2% loss; one server at 20% loss or cut off for 10 s). p50 8 to 159 ms, p99 61 to 641 ms.
+
+### D176. The loser of a contest is found another item instead of sending its responder home (2026-12-05)
+
+**Why.** A loser that acted must undo (D131): its responder comes back without the pump, and the peer must ask again by hand.
+The trip is wasted while the need is still there. Three other answers were considered and rejected. Letting a more severe
+incident take the item from its holder breaks the rule that a grant stands (D89, D93), and the severity a peer reports is
+its own judgement. Waiting a few seconds at the owner to rank the claims by severity slows every claim, most of which have no
+conflict, and does not reach a conflict found at a reconnection minutes later. Showing the loser the winner's severity tells
+it nothing it can act on.
+
+**What.** `src/peer/replace.rs` (new). After `LiveReconciler::undone`, the application may call `replace_lost` while its
+responder holds its position: the directory is asked for free items of the same kind, nearest to the incident first by travel
+cost on the campus map (`World::travel_costs`, new, in `src/planner.rs`); up to three are claimed with `claim_or_offline`, an
+ordinary claim if the owner answers, an offline claim under the same rules as any other if it does not, with the directory's
+last answer when it cannot be reached. If none is granted the search waits 1, 2, 4, then 8 s and searches again, so peers that
+find nothing free do not flood the servers and the owners, and it stops when the application says the item is no longer
+needed. The item lost is a candidate like any other once its holder gives it back. The owner's rule and the Reconciling state
+are unchanged, so the earlier measurements stand.
+
+**Tests.** Unit tests of the order (nearest on the map; the incident's zone first without one; ties by owner), of the free
+items and their keys, and of the waits. End to end on three nodes (`tests/claims.rs`): a loser withdraws and gets the
+nearest of three pumps from its owner at the first search; with none free, a search the application stops claims nothing;
+a search still needed waits and gets the lost pump once its holder gives it back. Four mutation-check entries
+(`--group p2-claims`).

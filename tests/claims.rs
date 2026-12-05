@@ -15,6 +15,7 @@ use rescuemesh::directory::claim::{RoundConfig, RoundState};
 use rescuemesh::directory::net::DirectClaim;
 use rescuemesh::peer::offline::{reconnect, AllNew, ClaimOutcome, FileStore, HostRegistrar, KeepOutbox, OfflineClient, ReconnectConfig, Settle, SpecAction, Wiring};
 use rescuemesh::peer::reconcile::{claim_or_offline, Claimed, Effect, LiveReconciler, OfflineClaim, OwnerLinks, ReconcileConfig, Reconciler};
+use rescuemesh::peer::replace::{replace_lost, ReplaceConfig, Replaced};
 use rescuemesh::types::*;
 use rescuemesh::util::now_ms;
 use tokio::net::TcpListener;
@@ -558,6 +559,106 @@ async fn a_claim_granted_offline_is_given_back_before_its_lease_ends_also_after_
     assert_eq!(next.round.state(), RoundState::Held, "peer 9 gets the pump");
     cluster.same_state().await;
     drop((p7, next, host));
+    let _ = std::fs::remove_dir_all(&dir);
+    cluster.stop().await;
+}
+
+/// The loser of a contest gets another pump instead of sending its responder home (design log D176).
+/// Three pump owners: A in the incident's zone 3, B in zone 4 next to it, C in the far corner of the map.
+/// Peer 9 holds A; peer 7 claimed A offline, acted, and lost on reconnect. Peer 7 withdraws from A and
+/// asks for a replacement: B, the nearest free pump, granted by its owner as an ordinary claim. Then, with
+/// C taken too and nothing free, a second search waits and searches again until peer 9 gives A back,
+/// and gets A. A search the application stops finds nothing and claims nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_loser_of_a_contest_gets_the_nearest_free_pump_instead() {
+    let cluster = Cluster::start("replace").await;
+    let host = Arc::new(ClientHost::start("127.0.0.1:0", None, cluster.client(), HostConfig { heartbeat_ms: HEARTBEAT_MS, lease_ms: 30_000, ..HostConfig::default() }).await.unwrap());
+    let at = |id: ClientId, zone: ZoneId| {
+        let mut r = pump_owner(id);
+        r.zone = zone;
+        r
+    };
+    host.add(at(40, 3));
+    host.add(at(41, 4));
+    host.add(at(42, 255));
+    host.add(user(7));
+    let (a, b, c) = (ResourceRef { owner: 40, item: 0 }, ResourceRef { owner: 41, item: 0 }, ResourceRef { owner: 42, item: 0 });
+    cluster.wait_status(|st| st.iter().all(|s| s.dir_rows == 4), "every copy to hold the three owners and the peer").await;
+    let users = cluster.client();
+    let (r7, r9) = (RequestId { client: 7, seq: 1 }, RequestId { client: 9, seq: 1 });
+    // Medical incidents: their plans need no pump, so the servers' own plans claim none of the three.
+    incident(&users, r7, Category::Medical).await;
+    incident(&users, r9, Category::Medical).await;
+    let row = host.row(40).unwrap();
+    let seen = (row.incarnation, row.version);
+    let dir = std::env::temp_dir().join(format!("rescuemesh-claims-replace7-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cfg = ReconnectConfig { retry_ms: 200, holder_timeout_ms: 1_000, send_timeout_ms: 5_000 };
+    let mut p7 = OfflineClient::open(7, 7_000, FileStore::open(&dir, true).unwrap(), cfg).unwrap();
+
+    // Peer 9 holds A. Peer 7, offline, claims A and sends a responder; on reconnect it loses.
+    let mut held9 = DirectClaim::run(9, r9, 1, &[(a, host.addr().to_string())], RoundConfig::default()).await;
+    assert_eq!(held9.round.state(), RoundState::Held);
+    p7.go_offline(now_ms()).unwrap();
+    let fast = RoundConfig { retry_ms: 50, tries: 3 };
+    let Claimed::Offline { seq } = claim_or_offline(&mut p7, a, "127.0.0.1:1", seen, r7, 30_000, fast).await.unwrap() else { panic!("not recorded offline") };
+    assert!(p7.act(seq).unwrap());
+    let w = Wiring {
+        cloud: cluster.client(),
+        registrar: Arc::new(HostRegistrar::new(host.clone(), 7, cluster.addrs.clone())),
+        holders: Vec::new(),
+        zones: vec![3],
+        changes_client: 7_100,
+        changes_seq: Arc::new(AtomicU64::new(1)),
+        hold_call_ms: 500,
+        tick_ms: 20,
+    };
+    let owner_addr = host.addr().to_string();
+    let mut live = LiveReconciler::new(7, cluster.client(), Box::new(move |_| Some(owner_addr.clone())), ReconcileConfig::default());
+    let (mut view, mut out) = (AllNew::default(), KeepOutbox::default());
+    let r = reconnect(&mut p7, &w, &mut live, &mut view, &mut out).await.unwrap();
+    assert_eq!(r.claims_reconciling, 1, "{r:?}");
+    cluster.wait_views(|v| v.open.len() == 1, "the pump Reconciling").await;
+
+    // Peer 7 gives A up first, then asks for another pump: B, the nearest free one, not C.
+    assert!(live.undone(a).await);
+    cluster.wait_views(|v| v.open.is_empty() && v.incidents.is_empty(), "no contest left").await;
+    let rc = ReplaceConfig { first_wait_ms: 100, max_wait_ms: 400, ..ReplaceConfig::default() };
+    let got = replace_lost(&mut p7, &users, ResourceKind::Pump, 3, RequestId { client: 7, seq: 3 }, &rc, || true).await.unwrap();
+    let Replaced::Held { item, claim: held7, searches } = got else { panic!("not granted: {got:?}") };
+    assert_eq!((item, searches), (b, 1), "the nearest free pump, at the first search");
+    assert!(held7.round.holds(b, held7.round.held_until().unwrap() - 1));
+    assert!(p7.speculative().is_empty(), "an ordinary claim: nothing speculative");
+    let owner_b = host.row(41).unwrap();
+    assert!(!owner_b.resources[0].available, "owner B shows its pump taken");
+
+    // Nothing free now: C is taken as well. A search the application stops claims nothing.
+    let taken = DirectClaim::run(1, RequestId { client: 1, seq: 1 }, 1, &[(c, host.addr().to_string())], RoundConfig::default()).await;
+    assert_eq!(taken.round.state(), RoundState::Held);
+    cluster.wait_status(|_| host.row(42).is_some_and(|r| !r.resources[0].available), "owner C shows its pump taken").await;
+    tokio::time::sleep(Duration::from_millis(HEARTBEAT_MS * 2)).await;
+    let mut asked = 0;
+    let got = replace_lost(&mut p7, &users, ResourceKind::Pump, 3, RequestId { client: 7, seq: 4 }, &rc, || {
+        asked += 1;
+        asked <= 2
+    })
+    .await
+    .unwrap();
+    assert!(matches!(got, Replaced::NotNeeded { searches: 2 }), "{got:?}");
+
+    // Still needed: the search waits and searches again until peer 9 gives A back, and then gets A.
+    let give_back = async {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        held9.release().await;
+    };
+    let search = replace_lost(&mut p7, &users, ResourceKind::Pump, 3, RequestId { client: 7, seq: 5 }, &rc, || true);
+    let ((), got) = tokio::join!(give_back, search);
+    let got = got.unwrap();
+    let Replaced::Held { item, searches, .. } = got else { panic!("not granted: {got:?}") };
+    assert_eq!(item, a, "pump A, once peer 9 gave it back");
+    assert!(searches >= 2, "it waited and searched again: {searches}");
+    cluster.same_state().await;
+    drop((p7, host));
     let _ = std::fs::remove_dir_all(&dir);
     cluster.stop().await;
 }

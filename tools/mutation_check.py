@@ -213,6 +213,11 @@ P2_CLAIMS = [
     # The owner's reports and the servers (directory/net.rs, node.rs, D132).
     ("src/directory/net.rs", "                        h.table.reported(n);", "", "a_conflicting_claim_is_reconciling_on_every_server_until_the_loser_withdraws", ["--test", "claims"]),
     ("src/node.rs", "                self.reply(*by, OpResult::Recorded);", "", "a_conflicting_claim_is_reconciling_on_every_server_until_the_loser_withdraws", ["--test", "claims"]),
+    # A replacement for the loser of a contest (peer/replace.rs, D176).
+    ("src/peer/replace.rs", "    out.sort_by_key(|c| (c.cost, c.item.owner, c.item.item));", "    out.sort_by_key(|c| (c.item.owner, c.item.item));", "nearest_first_on_the_campus_map", ["--lib"]),
+    ("src/peer/replace.rs", "filter(move |it| it.available && it.kind == kind && it.quantity > 0)", "filter(move |it| it.kind == kind && it.quantity > 0)", "only_free_items_of_the_kind", ["--lib"]),
+    ("src/peer/replace.rs", "self.next_ms = self.next_ms.saturating_mul(2).min(self.max_ms);", "self.next_ms = self.next_ms.min(self.max_ms);", "waits_double_up_to_the_limit", ["--lib"]),
+    ("src/peer/replace.rs", "        if !still_needed() {", "        if searches > 0 && !still_needed() {", "the_loser_of_a_contest_gets_the_nearest_free_pump", ["--test", "claims"]),
 ]
 MUT += P2_CLAIMS
 # Student 1's work in Phase 2 (design log D100-D109): `python tools/mutation_check.py --group p2-peer`

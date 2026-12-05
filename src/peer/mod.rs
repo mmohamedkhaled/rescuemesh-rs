@@ -38,6 +38,7 @@ pub mod net;
 pub mod offline;
 pub mod pending;
 pub mod reconcile;
+pub mod replace;
 #[cfg(test)]
 mod reconcile_sim;
 pub mod sim;
