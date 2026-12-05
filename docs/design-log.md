@@ -4465,3 +4465,12 @@ default (`REPLACE=0` turns it off) and `--state-dir` when `STATE_DIR` is set, on
 saving and 621 ms with it; cleared 93 and 211 ms; the replacement granted after 39 ms, at the first search, in every run.
 Saving is a real cost, every grant and contest written before the answer, so the lab default stays the owner that does not
 save, which keeps its numbers comparable with the earlier runs; the saving owner is one setting away.
+
+**Lab result** (the six PCs, d1744a2; `docs/p2-measurements/lab-d1744a2/`): 20 resource and 3 task conflicts, each shown and
+closed on all three servers, with the owner that does not save and again with the saving owner. Without saving: shown on all
+three after a median of 23 ms (at most 26), cleared 26 ms after the withdrawal (at most 28), as in the earlier lab runs; the
+loser granted pump B in 20 of 20 runs, in under 1 ms (`replaced_ms=0`: the time is counted in whole milliseconds). With
+saving: shown after 28 ms (at most 51), cleared after 35 ms (at most 49), pump B granted in 20 of 20 runs after 5 to 6 ms,
+since the owner writes each grant to disk before it answers. On the lab PCs saving costs a few milliseconds, against about
+350 on the laptop (its disk syncs are slow), so the cost is the machine's disk, not the rule. Demo scenario 4 ran across
+the PCs with every server's view AGREE, and `scripts/test-all.sh ci` passed 10 of 10 steps (615 tests) on PC5.
