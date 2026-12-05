@@ -1,0 +1,16 @@
+test-all, level ci
+started 2026-12-05 16:39:43, git ?, Linux x86_64, 24 cpus, load 0.86 0.43 0.17
+
+STEP                 RESULT     TIME  NOTE
+rust-tests           PASS      381s  
+build                PASS        0s  
+client-history       PASS       26s  
+owner-crash          PASS        6s  
+storage-faults       PASS       21s  
+protocol-storage     PASS       26s  
+harness-syntax       PASS        1s  
+harness-tests        PASS        0s  
+history-checker      PASS        0s  
+openloop-generator   PASS       27s  
+
+finished 2026-12-05 16:47:51: 0 failed. Logs: ~/rescuemesh-p2final/results/test-all/20261205-163943

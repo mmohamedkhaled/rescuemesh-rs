@@ -1,0 +1,25 @@
+[16:38:19] lab run 20261205-163819: clouds cse1@10.7.57.146,cse1@10.7.57.18,cse1@10.7.57.72, clients cse1@10.7.57.215,cse1@10.7.57.225,cse1@10.7.57.21, nodes 10.7.57.146:7001,10.7.57.18:7001,10.7.57.72:7001, folder ~/rescuemesh-p2final, d1744a2
+[16:38:19] client PCs' lab addresses: 10.7.57.215, 10.7.57.225, 10.7.57.21
+[16:38:19] deploy
+cse1@10.7.57.215: built d1744a2 with rustc 1.99.1 (58cf8f9c3 2026-10-13)
+cse1@10.7.57.18: built d1744a2 with rustc 1.99.1 (58cf8f9c3 2026-10-13)
+cse1@10.7.57.21: built d1744a2 with rustc 1.99.1 (58cf8f9c3 2026-10-13)
+cse1@10.7.57.146: built d1744a2 with rustc 1.99.1 (58cf8f9c3 2026-10-13)
+cse1@10.7.57.72: built d1744a2 with rustc 1.99.1 (58cf8f9c3 2026-10-13)
+cse1@10.7.57.225: built d1744a2 with rustc 1.99.1 (58cf8f9c3 2026-10-13)
+d1744a2 built on 6 machines
+[16:38:41]   deploy: PASS in 22s
+[16:38:41] cloud
+started 3 nodes: 1=10.7.57.146:7001,2=10.7.57.18:7001,3=10.7.57.72:7001
+  the three nodes answer
+[16:38:43]   cloud: PASS in 2s
+[16:38:43] conflict
+PASS: 20 resource and 3 task conflicts, each shown and closed on all three servers
+shown_on_all_ms: 20 runs, median 23 ms, largest 26 ms
+cleared_on_all_ms: 20 runs, median 26 ms, largest 28 ms
+reconciling_ms: 20 runs, median 1026 ms, largest 1029 ms
+replaced_ms: 20 runs, median 0 ms, largest 0 ms
+pause (the loser's time to undo): 1000 ms; nodes 10.7.57.146:7001,10.7.57.18:7001,10.7.57.72:7001; owner at 10.7.57.215:7403; replace 1; saving owner: no
+[16:39:09]   conflict: PASS in 26s
+[16:39:09] done: 0 step(s) failed. Everything is in results/lab/20261205-163819 (steps.txt, sheet.md, clientN/).
+exit 0

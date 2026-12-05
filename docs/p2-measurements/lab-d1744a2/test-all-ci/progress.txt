@@ -1,0 +1,20 @@
+[16:39:43] rust-tests: cargo test --release --all-targets, one test at a time (as CI)
+[16:46:04]   PASS in 381s
+[16:46:04] build: cargo build --release --bins
+[16:46:04]   PASS in 0s
+[16:46:04] client-history: faulted TCP histories and WAL recovery (verify_client_history.py)
+[16:46:30]   PASS in 26s
+[16:46:30] owner-crash: resource-owner grants across an abrupt restart (rm-owner-check)
+[16:46:36]   PASS in 6s
+[16:46:36] storage-faults: grants fail closed on write and sync errors
+[16:46:57]   PASS in 21s
+[16:46:57] protocol-storage: acknowledged results survive later storage errors
+[16:47:23]   PASS in 26s
+[16:47:23] harness-syntax: the physical harness compiles (py_compile)
+[16:47:24]   PASS in 1s
+[16:47:24] harness-tests: physical harness regressions (test_physical*.py)
+[16:47:24]   PASS in 0s
+[16:47:24] history-checker: the client-history checker against adversarial histories
+[16:47:24]   PASS in 0s
+[16:47:24] openloop-generator: 1k-20k arrivals with slow replies (verify_openloop_generator.py)
+[16:47:51]   PASS in 27s

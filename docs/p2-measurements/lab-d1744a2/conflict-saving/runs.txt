@@ -1,0 +1,465 @@
+== resource run 1
+1. resource owner 604358 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2600358 offers pump B in zone 4, next to zone 3
+2. users 607358 and 609358 report incidents 9447e:1 and 94c4e:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 607358 reconnects first: [Confirmed(ResourceRef { owner: 604358, item: 0 })]
+5. user 609358 reconnects: [Undo(ResourceRef { owner: 604358, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 46 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 604358, item: 0 })], incidents Reconciling [RequestId { client: 607358, seq: 1 }, RequestId { client: 609358, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 604358, item: 0 })], incidents Reconciling [RequestId { client: 607358, seq: 1 }, RequestId { client: 609358, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 604358, item: 0 })], incidents Reconciling [RequestId { client: 607358, seq: 1 }, RequestId { client: 609358, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 609358 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 36 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 609358 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2600358, item: 0 } (pump B, the nearest free one) after 1 search(es), 6 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 6 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1054 ms
+RESULT shown_on_all_ms=51 cleared_on_all_ms=36 reconciling_ms=1054 pause_ms=1000 replaced_ms=6
+== resource run 2
+1. resource owner 605508 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2601508 offers pump B in zone 4, next to zone 3
+2. users 608508 and 610508 report incidents 948fc:1 and 950cc:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 608508 reconnects first: [Confirmed(ResourceRef { owner: 605508, item: 0 })]
+5. user 610508 reconnects: [Undo(ResourceRef { owner: 605508, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 605508, item: 0 })], incidents Reconciling [RequestId { client: 608508, seq: 1 }, RequestId { client: 610508, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 605508, item: 0 })], incidents Reconciling [RequestId { client: 608508, seq: 1 }, RequestId { client: 610508, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 605508, item: 0 })], incidents Reconciling [RequestId { client: 608508, seq: 1 }, RequestId { client: 610508, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 610508 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 34 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 610508 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2601508, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1031 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=34 reconciling_ms=1031 pause_ms=1000 replaced_ms=5
+== resource run 3
+1. resource owner 606620 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2602620 offers pump B in zone 4, next to zone 3
+2. users 609620 and 611620 report incidents 94d54:1 and 95524:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 609620 reconnects first: [Confirmed(ResourceRef { owner: 606620, item: 0 })]
+5. user 611620 reconnects: [Undo(ResourceRef { owner: 606620, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 606620, item: 0 })], incidents Reconciling [RequestId { client: 609620, seq: 1 }, RequestId { client: 611620, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 606620, item: 0 })], incidents Reconciling [RequestId { client: 609620, seq: 1 }, RequestId { client: 611620, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 606620, item: 0 })], incidents Reconciling [RequestId { client: 609620, seq: 1 }, RequestId { client: 611620, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 611620 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 36 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 611620 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2602620, item: 0 } (pump B, the nearest free one) after 1 search(es), 6 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 6 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1031 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=36 reconciling_ms=1031 pause_ms=1000 replaced_ms=6
+== resource run 4
+1. resource owner 607736 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2603736 offers pump B in zone 4, next to zone 3
+2. users 610736 and 612736 report incidents 951b0:1 and 95980:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 610736 reconnects first: [Confirmed(ResourceRef { owner: 607736, item: 0 })]
+5. user 612736 reconnects: [Undo(ResourceRef { owner: 607736, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 23 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 607736, item: 0 })], incidents Reconciling [RequestId { client: 610736, seq: 1 }, RequestId { client: 612736, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 607736, item: 0 })], incidents Reconciling [RequestId { client: 610736, seq: 1 }, RequestId { client: 612736, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 607736, item: 0 })], incidents Reconciling [RequestId { client: 610736, seq: 1 }, RequestId { client: 612736, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 612736 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 34 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 612736 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2603736, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1031 ms
+RESULT shown_on_all_ms=27 cleared_on_all_ms=34 reconciling_ms=1031 pause_ms=1000 replaced_ms=5
+== resource run 5
+1. resource owner 608847 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2604847 offers pump B in zone 4, next to zone 3
+2. users 611847 and 613847 report incidents 95607:1 and 95dd7:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 611847 reconnects first: [Confirmed(ResourceRef { owner: 608847, item: 0 })]
+5. user 613847 reconnects: [Undo(ResourceRef { owner: 608847, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 25 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 608847, item: 0 })], incidents Reconciling [RequestId { client: 611847, seq: 1 }, RequestId { client: 613847, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 608847, item: 0 })], incidents Reconciling [RequestId { client: 611847, seq: 1 }, RequestId { client: 613847, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 608847, item: 0 })], incidents Reconciling [RequestId { client: 611847, seq: 1 }, RequestId { client: 613847, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 613847 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 34 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 613847 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2604847, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1033 ms
+RESULT shown_on_all_ms=29 cleared_on_all_ms=34 reconciling_ms=1033 pause_ms=1000 replaced_ms=5
+== resource run 6
+1. resource owner 609960 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2605960 offers pump B in zone 4, next to zone 3
+2. users 612960 and 614960 report incidents 95a60:1 and 96230:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 612960 reconnects first: [Confirmed(ResourceRef { owner: 609960, item: 0 })]
+5. user 614960 reconnects: [Undo(ResourceRef { owner: 609960, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 609960, item: 0 })], incidents Reconciling [RequestId { client: 612960, seq: 1 }, RequestId { client: 614960, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 609960, item: 0 })], incidents Reconciling [RequestId { client: 612960, seq: 1 }, RequestId { client: 614960, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 609960, item: 0 })], incidents Reconciling [RequestId { client: 612960, seq: 1 }, RequestId { client: 614960, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 614960 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 37 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 614960 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2605960, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1031 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=37 reconciling_ms=1031 pause_ms=1000 replaced_ms=5
+== resource run 7
+1. resource owner 611076 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2607076 offers pump B in zone 4, next to zone 3
+2. users 614076 and 616076 report incidents 95ebc:1 and 9668c:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 614076 reconnects first: [Confirmed(ResourceRef { owner: 611076, item: 0 })]
+5. user 616076 reconnects: [Undo(ResourceRef { owner: 611076, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 611076, item: 0 })], incidents Reconciling [RequestId { client: 614076, seq: 1 }, RequestId { client: 616076, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 611076, item: 0 })], incidents Reconciling [RequestId { client: 614076, seq: 1 }, RequestId { client: 616076, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 611076, item: 0 })], incidents Reconciling [RequestId { client: 614076, seq: 1 }, RequestId { client: 616076, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 616076 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 37 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 616076 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2607076, item: 0 } (pump B, the nearest free one) after 1 search(es), 6 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 6 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1031 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=37 reconciling_ms=1031 pause_ms=1000 replaced_ms=6
+== resource run 8
+1. resource owner 612193 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2608193 offers pump B in zone 4, next to zone 3
+2. users 615193 and 617193 report incidents 96319:1 and 96ae9:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 615193 reconnects first: [Confirmed(ResourceRef { owner: 612193, item: 0 })]
+5. user 617193 reconnects: [Undo(ResourceRef { owner: 612193, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 25 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 612193, item: 0 })], incidents Reconciling [RequestId { client: 615193, seq: 1 }, RequestId { client: 617193, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 612193, item: 0 })], incidents Reconciling [RequestId { client: 615193, seq: 1 }, RequestId { client: 617193, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 612193, item: 0 })], incidents Reconciling [RequestId { client: 615193, seq: 1 }, RequestId { client: 617193, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 617193 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 36 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 617193 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2608193, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1031 ms
+RESULT shown_on_all_ms=29 cleared_on_all_ms=36 reconciling_ms=1031 pause_ms=1000 replaced_ms=5
+== resource run 9
+1. resource owner 613309 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2609309 offers pump B in zone 4, next to zone 3
+2. users 616309 and 618309 report incidents 96775:1 and 96f45:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 616309 reconnects first: [Confirmed(ResourceRef { owner: 613309, item: 0 })]
+5. user 618309 reconnects: [Undo(ResourceRef { owner: 613309, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 23 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 613309, item: 0 })], incidents Reconciling [RequestId { client: 616309, seq: 1 }, RequestId { client: 618309, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 613309, item: 0 })], incidents Reconciling [RequestId { client: 616309, seq: 1 }, RequestId { client: 618309, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 613309, item: 0 })], incidents Reconciling [RequestId { client: 616309, seq: 1 }, RequestId { client: 618309, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 618309 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 32 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 618309 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2609309, item: 0 } (pump B, the nearest free one) after 1 search(es), 6 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 6 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1030 ms
+RESULT shown_on_all_ms=27 cleared_on_all_ms=32 reconciling_ms=1030 pause_ms=1000 replaced_ms=6
+== resource run 10
+1. resource owner 614420 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2610420 offers pump B in zone 4, next to zone 3
+2. users 617420 and 619420 report incidents 96bcc:1 and 9739c:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 617420 reconnects first: [Confirmed(ResourceRef { owner: 614420, item: 0 })]
+5. user 619420 reconnects: [Undo(ResourceRef { owner: 614420, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 614420, item: 0 })], incidents Reconciling [RequestId { client: 617420, seq: 1 }, RequestId { client: 619420, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 614420, item: 0 })], incidents Reconciling [RequestId { client: 617420, seq: 1 }, RequestId { client: 619420, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 614420, item: 0 })], incidents Reconciling [RequestId { client: 617420, seq: 1 }, RequestId { client: 619420, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 619420 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 37 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 619420 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2610420, item: 0 } (pump B, the nearest free one) after 1 search(es), 6 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 6 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1033 ms
+RESULT shown_on_all_ms=29 cleared_on_all_ms=37 reconciling_ms=1033 pause_ms=1000 replaced_ms=6
+== resource run 11
+1. resource owner 615538 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2611538 offers pump B in zone 4, next to zone 3
+2. users 618538 and 620538 report incidents 9702a:1 and 977fa:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 618538 reconnects first: [Confirmed(ResourceRef { owner: 615538, item: 0 })]
+5. user 620538 reconnects: [Undo(ResourceRef { owner: 615538, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 23 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 615538, item: 0 })], incidents Reconciling [RequestId { client: 618538, seq: 1 }, RequestId { client: 620538, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 615538, item: 0 })], incidents Reconciling [RequestId { client: 618538, seq: 1 }, RequestId { client: 620538, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 615538, item: 0 })], incidents Reconciling [RequestId { client: 618538, seq: 1 }, RequestId { client: 620538, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 620538 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 37 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 620538 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2611538, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1030 ms
+RESULT shown_on_all_ms=27 cleared_on_all_ms=37 reconciling_ms=1030 pause_ms=1000 replaced_ms=5
+== resource run 12
+1. resource owner 616653 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2612653 offers pump B in zone 4, next to zone 3
+2. users 619653 and 621653 report incidents 97485:1 and 97c55:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 619653 reconnects first: [Confirmed(ResourceRef { owner: 616653, item: 0 })]
+5. user 621653 reconnects: [Undo(ResourceRef { owner: 616653, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 616653, item: 0 })], incidents Reconciling [RequestId { client: 619653, seq: 1 }, RequestId { client: 621653, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 616653, item: 0 })], incidents Reconciling [RequestId { client: 619653, seq: 1 }, RequestId { client: 621653, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 616653, item: 0 })], incidents Reconciling [RequestId { client: 619653, seq: 1 }, RequestId { client: 621653, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 621653 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 33 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 621653 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2612653, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1031 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=33 reconciling_ms=1031 pause_ms=1000 replaced_ms=5
+== resource run 13
+1. resource owner 617764 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2613764 offers pump B in zone 4, next to zone 3
+2. users 620764 and 622764 report incidents 978dc:1 and 980ac:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 620764 reconnects first: [Confirmed(ResourceRef { owner: 617764, item: 0 })]
+5. user 622764 reconnects: [Undo(ResourceRef { owner: 617764, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 23 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 617764, item: 0 })], incidents Reconciling [RequestId { client: 620764, seq: 1 }, RequestId { client: 622764, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 617764, item: 0 })], incidents Reconciling [RequestId { client: 620764, seq: 1 }, RequestId { client: 622764, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 617764, item: 0 })], incidents Reconciling [RequestId { client: 620764, seq: 1 }, RequestId { client: 622764, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 622764 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 37 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 622764 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2613764, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1031 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=37 reconciling_ms=1031 pause_ms=1000 replaced_ms=5
+== resource run 14
+1. resource owner 618879 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2614879 offers pump B in zone 4, next to zone 3
+2. users 621879 and 623879 report incidents 97d37:1 and 98507:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 621879 reconnects first: [Confirmed(ResourceRef { owner: 618879, item: 0 })]
+5. user 623879 reconnects: [Undo(ResourceRef { owner: 618879, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 23 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 618879, item: 0 })], incidents Reconciling [RequestId { client: 621879, seq: 1 }, RequestId { client: 623879, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 618879, item: 0 })], incidents Reconciling [RequestId { client: 621879, seq: 1 }, RequestId { client: 623879, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 618879, item: 0 })], incidents Reconciling [RequestId { client: 621879, seq: 1 }, RequestId { client: 623879, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 623879 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 34 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 623879 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2614879, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1032 ms
+RESULT shown_on_all_ms=27 cleared_on_all_ms=34 reconciling_ms=1032 pause_ms=1000 replaced_ms=5
+== resource run 15
+1. resource owner 619993 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2615993 offers pump B in zone 4, next to zone 3
+2. users 622993 and 624993 report incidents 98191:1 and 98961:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 622993 reconnects first: [Confirmed(ResourceRef { owner: 619993, item: 0 })]
+5. user 624993 reconnects: [Undo(ResourceRef { owner: 619993, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 23 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 619993, item: 0 })], incidents Reconciling [RequestId { client: 622993, seq: 1 }, RequestId { client: 624993, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 619993, item: 0 })], incidents Reconciling [RequestId { client: 622993, seq: 1 }, RequestId { client: 624993, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 619993, item: 0 })], incidents Reconciling [RequestId { client: 622993, seq: 1 }, RequestId { client: 624993, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 624993 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 36 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 624993 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2615993, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1030 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=36 reconciling_ms=1030 pause_ms=1000 replaced_ms=5
+== resource run 16
+1. resource owner 621108 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2617108 offers pump B in zone 4, next to zone 3
+2. users 624108 and 626108 report incidents 985ec:1 and 98dbc:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 624108 reconnects first: [Confirmed(ResourceRef { owner: 621108, item: 0 })]
+5. user 626108 reconnects: [Undo(ResourceRef { owner: 621108, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 621108, item: 0 })], incidents Reconciling [RequestId { client: 624108, seq: 1 }, RequestId { client: 626108, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 621108, item: 0 })], incidents Reconciling [RequestId { client: 624108, seq: 1 }, RequestId { client: 626108, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 621108, item: 0 })], incidents Reconciling [RequestId { client: 624108, seq: 1 }, RequestId { client: 626108, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 626108 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 33 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 626108 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2617108, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1032 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=33 reconciling_ms=1032 pause_ms=1000 replaced_ms=5
+== resource run 17
+1. resource owner 622219 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2618219 offers pump B in zone 4, next to zone 3
+2. users 625219 and 627219 report incidents 98a43:1 and 99213:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 625219 reconnects first: [Confirmed(ResourceRef { owner: 622219, item: 0 })]
+5. user 627219 reconnects: [Undo(ResourceRef { owner: 622219, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 622219, item: 0 })], incidents Reconciling [RequestId { client: 625219, seq: 1 }, RequestId { client: 627219, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 622219, item: 0 })], incidents Reconciling [RequestId { client: 625219, seq: 1 }, RequestId { client: 627219, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 622219, item: 0 })], incidents Reconciling [RequestId { client: 625219, seq: 1 }, RequestId { client: 627219, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 627219 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 49 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 627219 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2618219, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1032 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=49 reconciling_ms=1032 pause_ms=1000 replaced_ms=5
+== resource run 18
+1. resource owner 623348 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2619348 offers pump B in zone 4, next to zone 3
+2. users 626348 and 628348 report incidents 98eac:1 and 9967c:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 626348 reconnects first: [Confirmed(ResourceRef { owner: 623348, item: 0 })]
+5. user 628348 reconnects: [Undo(ResourceRef { owner: 623348, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 23 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 623348, item: 0 })], incidents Reconciling [RequestId { client: 626348, seq: 1 }, RequestId { client: 628348, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 623348, item: 0 })], incidents Reconciling [RequestId { client: 626348, seq: 1 }, RequestId { client: 628348, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 623348, item: 0 })], incidents Reconciling [RequestId { client: 626348, seq: 1 }, RequestId { client: 628348, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 628348 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 35 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 628348 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2619348, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1030 ms
+RESULT shown_on_all_ms=27 cleared_on_all_ms=35 reconciling_ms=1030 pause_ms=1000 replaced_ms=5
+== resource run 19
+1. resource owner 624460 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2620460 offers pump B in zone 4, next to zone 3
+2. users 627460 and 629460 report incidents 99304:1 and 99ad4:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 627460 reconnects first: [Confirmed(ResourceRef { owner: 624460, item: 0 })]
+5. user 629460 reconnects: [Undo(ResourceRef { owner: 624460, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 25 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 624460, item: 0 })], incidents Reconciling [RequestId { client: 627460, seq: 1 }, RequestId { client: 629460, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 624460, item: 0 })], incidents Reconciling [RequestId { client: 627460, seq: 1 }, RequestId { client: 629460, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 624460, item: 0 })], incidents Reconciling [RequestId { client: 627460, seq: 1 }, RequestId { client: 629460, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 629460 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 31 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 629460 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2620460, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1032 ms
+RESULT shown_on_all_ms=29 cleared_on_all_ms=32 reconciling_ms=1032 pause_ms=1000 replaced_ms=5
+== resource run 20
+1. resource owner 625571 offers a pump at 10.7.57.215:7403, saving its claims and contests
+   and owner 2621571 offers pump B in zone 4, next to zone 3
+2. users 628571 and 630571 report incidents 9975b:1 and 99f2b:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 628571 reconnects first: [Confirmed(ResourceRef { owner: 625571, item: 0 })]
+5. user 630571 reconnects: [Undo(ResourceRef { owner: 625571, item: 0 })] (it lost after acting, so it must recall its responder)
+CHECK PASS: the pump and both incidents Reconciling on all 3 servers after 24 ms
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 625571, item: 0 })], incidents Reconciling [RequestId { client: 628571, seq: 1 }, RequestId { client: 630571, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 625571, item: 0 })], incidents Reconciling [RequestId { client: 628571, seq: 1 }, RequestId { client: 630571, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 625571, item: 0 })], incidents Reconciling [RequestId { client: 628571, seq: 1 }, RequestId { client: 630571, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 630571 recalls its responder and withdraws
+CHECK PASS: the contest closed and both incidents back on all 3 servers after 32 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 630571 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2621571, item: 0 } (pump B, the nearest free one) after 1 search(es), 5 ms
+CHECK PASS: the loser was granted pump B, the nearest free pump, after 5 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1032 ms
+RESULT shown_on_all_ms=28 cleared_on_all_ms=32 reconciling_ms=1032 pause_ms=1000 replaced_ms=5
+== task run 1
+1. incident 993e1:1 has a plan; its first action is a task volunteers can claim
+2. volunteer 628681 claims it online: Ok(Task { outcome: Granted, holder: Some(Party { request: RequestId { client: 628681, seq: 1 }, claimer: Client(628681) }) })
+3. volunteer 629681 claims it, had not acted: Ok(Task { outcome: Refused, holder: Some(Party { request: RequestId { client: 628681, seq: 1 }, claimer: Client(628681) }) })
+4. volunteer 630681 had claimed it offline and already started: Ok(Task { outcome: Contested, holder: Some(Party { request: RequestId { client: 628681, seq: 1 }, claimer: Client(628681) }) })
+CHECK PASS: the task and its incident Reconciling on all 3 servers after 1 ms
+    server 1: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 627681, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 627681, seq: 1 }]
+    server 2: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 627681, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 627681, seq: 1 }]
+    server 3: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 627681, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 627681, seq: 1 }]
+--- pause 1000 ms: the task and its incident are Reconciling on every server
+5. volunteer 630681 stops and withdraws: Ok(Task { outcome: Released, holder: Some(Party { request: RequestId { client: 628681, seq: 1 }, claimer: Client(628681) }) })
+CHECK PASS: the task contest closed on all 3 servers after 2 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+== task run 2
+1. incident 99860:1 has a plan; its first action is a task volunteers can claim
+2. volunteer 629832 claims it online: Ok(Task { outcome: Granted, holder: Some(Party { request: RequestId { client: 629832, seq: 1 }, claimer: Client(629832) }) })
+3. volunteer 630832 claims it, had not acted: Ok(Task { outcome: Refused, holder: Some(Party { request: RequestId { client: 629832, seq: 1 }, claimer: Client(629832) }) })
+4. volunteer 631832 had claimed it offline and already started: Ok(Task { outcome: Contested, holder: Some(Party { request: RequestId { client: 629832, seq: 1 }, claimer: Client(629832) }) })
+CHECK PASS: the task and its incident Reconciling on all 3 servers after 2 ms
+    server 1: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 628832, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 628832, seq: 1 }]
+    server 2: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 628832, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 628832, seq: 1 }]
+    server 3: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 628832, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 628832, seq: 1 }]
+--- pause 1000 ms: the task and its incident are Reconciling on every server
+5. volunteer 631832 stops and withdraws: Ok(Task { outcome: Released, holder: Some(Party { request: RequestId { client: 629832, seq: 1 }, claimer: Client(629832) }) })
+CHECK PASS: the task contest closed on all 3 servers after 2 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+== task run 3
+1. incident 99cde:1 has a plan; its first action is a task volunteers can claim
+2. volunteer 630982 claims it online: Ok(Task { outcome: Granted, holder: Some(Party { request: RequestId { client: 630982, seq: 1 }, claimer: Client(630982) }) })
+3. volunteer 631982 claims it, had not acted: Ok(Task { outcome: Refused, holder: Some(Party { request: RequestId { client: 630982, seq: 1 }, claimer: Client(630982) }) })
+4. volunteer 632982 had claimed it offline and already started: Ok(Task { outcome: Contested, holder: Some(Party { request: RequestId { client: 630982, seq: 1 }, claimer: Client(630982) }) })
+CHECK PASS: the task and its incident Reconciling on all 3 servers after 2 ms
+    server 1: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 629982, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 629982, seq: 1 }]
+    server 2: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 629982, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 629982, seq: 1 }]
+    server 3: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 629982, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 629982, seq: 1 }]
+--- pause 1000 ms: the task and its incident are Reconciling on every server
+5. volunteer 632982 stops and withdraws: Ok(Task { outcome: Released, holder: Some(Party { request: RequestId { client: 630982, seq: 1 }, claimer: Client(630982) }) })
+CHECK PASS: the task contest closed on all 3 servers after 2 ms
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
