@@ -6,12 +6,15 @@ use std::time::Duration;
 use rescuemesh::client::{admin, Client, ClientConfig};
 use rescuemesh::directory::msg::{Caps, ClaimMsg, Claimer, ResourceItem, ResourceRef, Role, Row};
 use rescuemesh::directory::net::{ClientHost, HostConfig};
+use rescuemesh::peer::offline::{FileStore, OfflineClient, ReconnectConfig};
 use rescuemesh::peer::reconcile::{Effect, OfflineClaim, OwnerLinks, ReconcileConfig, Reconciler};
+use rescuemesh::peer::replace::{replace_lost, ReplaceConfig, Replaced};
 use rescuemesh::types::*;
 use rescuemesh::util::{now_ms, Args};
 
 const USAGE: &str = "\
 rm-conflict [--nodes a:p,b:p,c:p] [--listen 0.0.0.0:0] [--advertise host:port] [--pause-ms 5000] [--task] [--check]
+            [--replace] [--state-dir DIR]
 
 Two peers claim the same pump while offline, both act on it, and reconnect: the pump is Reconciling on
 all three servers until the loser withdraws. With --task, three volunteers claim one response task.
@@ -20,6 +23,10 @@ The cluster must run in directory mode (rm-node --resources directory). At each 
 show the contest and then until all three have closed it, prints how long each took (a RESULT line),
 and exits with status 1 if a server does not within 10 s. The RESULT line's times run from the loser's
 claim leaving to all three showing the contest, and from its Withdraw to all three closing it.
+With --replace, a second owner offers pump B in zone 4, next to the incidents' zone 3; after withdrawing,
+the loser asks for another pump (design log D176) and is granted B, the nearest free one (A is still held
+by the winner); --check fails if it is not, and the RESULT line adds replaced_ms. With --state-dir, the
+owner saves its claims and contests in DIR (a saving owner keeps its contests across a restart, D137).
 ";
 
 fn nodes(args: &Args) -> Vec<String> {
@@ -140,12 +147,25 @@ async fn main() {
     }
 
     let cfg = HostConfig { heartbeat_ms: 2_000, ..HostConfig::default() };
-    let host = ClientHost::start(&args.get("listen").unwrap_or("0.0.0.0:0".into()), args.get("advertise").as_deref(), client.clone(), cfg).await.expect("listen");
+    let listen = args.get("listen").unwrap_or("0.0.0.0:0");
+    let host = match args.get("state-dir") {
+        Some(dir) => ClientHost::start_persistent(listen, args.get("advertise"), client.clone(), cfg, std::path::Path::new(&dir)).await.expect("listen, with the owner's state in --state-dir"),
+        None => ClientHost::start(listen, args.get("advertise"), client.clone(), cfg).await.expect("listen"),
+    };
+    let replace = args.flag("replace");
     let owner = 4_000 + run;
-    let item = ResourceItem { item: 0, kind: ResourceKind::Pump, quantity: 1, available: true };
-    host.add(Row { id: owner, incarnation: 1, version: 1, role: Role::Resource, zone: 3, caps: Caps::kind(ResourceKind::Pump), addr: String::new(), resources: vec![item], subscribed: vec![] });
+    let pump_row = |id: u64, zone: u16| {
+        let item = ResourceItem { item: 0, kind: ResourceKind::Pump, quantity: 1, available: true };
+        Row { id, incarnation: 1, version: 1, role: Role::Resource, zone, caps: Caps::kind(ResourceKind::Pump), addr: String::new(), resources: vec![item], subscribed: vec![] }
+    };
+    host.add(pump_row(owner, 3));
     let pump = ResourceRef { owner, item: 0 };
-    println!("1. resource owner {owner} offers a pump at {}", host.addr());
+    println!("1. resource owner {owner} offers a pump at {}{}", host.addr(), if args.get("state-dir").is_some() { ", saving its claims and contests" } else { "" });
+    let pump_b = ResourceRef { owner: 2_000_000 + run, item: 0 };
+    if replace {
+        host.add(pump_row(pump_b.owner, 4));
+        println!("   and owner {} offers pump B in zone 4, next to zone 3", pump_b.owner);
+    }
     let (u7, u9) = (RequestId { client: 7_000 + run, seq: 1 }, RequestId { client: 9_000 + run, seq: 1 });
     incident(&client, u7, Category::Medical).await;
     incident(&client, u9, Category::Medical).await;
@@ -196,13 +216,48 @@ async fn main() {
         tokio::time::sleep(Duration::from_millis(1_000)).await;
     }
     views(&addrs).await;
+    let mut replaced_ms = None;
+    if replace {
+        // The loser's need is still there: instead of sending its responder home, it asks for another
+        // pump (D176). A is still held by the winner, so the nearest free one is B, next door.
+        let dir = std::env::temp_dir().join(format!("rm-conflict-replace-{}-{run}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut p9log = OfflineClient::open(u9.client, u9.client, FileStore::open(&dir, false).expect("offline log"), ReconnectConfig::default()).expect("offline log");
+        let started = std::time::Instant::now();
+        let mut searches = 0;
+        let got = replace_lost(&mut p9log, &client, ResourceKind::Pump, 3, RequestId { client: u9.client, seq: 2 }, &ReplaceConfig::default(), || {
+            searches += 1;
+            searches <= 5
+        })
+        .await;
+        let ms = started.elapsed().as_millis() as u64;
+        match &got {
+            Ok(Replaced::Held { item, searches, .. }) => println!("7. user {} asks for another pump instead of sending its responder home: granted {item:?}{} after {searches} search(es), {ms} ms", u9.client, if *item == pump_b { " (pump B, the nearest free one)" } else { "" }),
+            other => println!("7. user {} asks for another pump: {other:?}", u9.client),
+        }
+        if check {
+            if !matches!(&got, Ok(Replaced::Held { item, .. }) if *item == pump_b) {
+                println!("CHECK FAIL: the loser was not granted pump B: {got:?}");
+                std::process::exit(1);
+            }
+            println!("CHECK PASS: the loser was granted pump B, the nearest free pump, after {ms} ms");
+        }
+        replaced_ms = Some(ms);
+        drop(p9log);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    if let Some(e) = host.storage_error() {
+        println!("CHECK FAIL: the owner could not save its state: {e}");
+        std::process::exit(1);
+    }
     let s = host.conflict_stats();
     println!("owner's counts: granted {}, contests {}, closed by withdrawal {}, time Reconciling {} ms", s.spec_granted, s.contests_opened, s.closed_withdrawn, s.reconciling_ms);
     if let (Some(a), Some(b)) = (shown_ms, cleared_ms) {
         // One line per run, for the lab sheet. shown: from the loser's claim leaving to all three servers
         // showing the contest; cleared: from its Withdraw to all three closing it; reconciling: the owner's
         // count, which includes the pause (the time the loser took to undo).
-        println!("RESULT shown_on_all_ms={a} cleared_on_all_ms={b} reconciling_ms={} pause_ms={pause_ms}", s.reconciling_ms);
+        let r = replaced_ms.map_or(String::new(), |ms| format!(" replaced_ms={ms}"));
+        println!("RESULT shown_on_all_ms={a} cleared_on_all_ms={b} reconciling_ms={} pause_ms={pause_ms}{r}", s.reconciling_ms);
     }
     host.shutdown();
 }

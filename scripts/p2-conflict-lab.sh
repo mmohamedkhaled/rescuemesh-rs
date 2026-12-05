@@ -13,7 +13,9 @@
 #   shown:   from the losing claim leaving the peer to all three servers showing the pump Reconciling;
 #   cleared: from its Withdraw to all three servers having closed the contest.
 # Environment: NODES (required), ADVERTISE (this PC's address the servers reach; default 127.0.0.1),
-# PORT (the owner's claims port, default 7403), RUNS, TASK_RUNS, PAUSE_MS, BIN (default target/release).
+# PORT (the owner's claims port, default 7403), RUNS, TASK_RUNS, PAUSE_MS, BIN (default target/release),
+# REPLACE (1: each resource run also checks that the loser is granted the nearest free pump, D176; default 1),
+# STATE_DIR (if set, the owner saves its claims and contests there, one folder per run; D137).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 : "${NODES:?set NODES=<CLOUD1-IP>:7001,<CLOUD2-IP>:7001,<CLOUD3-IP>:7001}"
@@ -24,6 +26,8 @@ PORT=${PORT:-7403}
 RUNS=${RUNS:-20}
 TASK_RUNS=${TASK_RUNS:-3}
 PAUSE_MS=${PAUSE_MS:-1000}
+REPLACE=${REPLACE:-1}
+STATE_DIR=${STATE_DIR:-}
 mkdir -p "$OUT"
 LOG=$OUT/runs.txt
 : >"$LOG"
@@ -31,7 +35,10 @@ LOG=$OUT/runs.txt
 failed=0
 for i in $(seq 1 "$RUNS"); do
   echo "== resource run $i" >>"$LOG"
-  "$BIN/rm-conflict" --nodes "$NODES" --listen "0.0.0.0:$PORT" --advertise "$ADVERTISE:$PORT" --pause-ms "$PAUSE_MS" --check >>"$LOG" 2>&1 || failed=$((failed + 1))
+  extra=()
+  [[ $REPLACE == 1 ]] && extra+=(--replace)
+  [[ -n $STATE_DIR ]] && extra+=(--state-dir "$STATE_DIR/run$i")
+  "$BIN/rm-conflict" --nodes "$NODES" --listen "0.0.0.0:$PORT" --advertise "$ADVERTISE:$PORT" --pause-ms "$PAUSE_MS" --check "${extra[@]+"${extra[@]}"}" >>"$LOG" 2>&1 || failed=$((failed + 1))
 done
 for i in $(seq 1 "$TASK_RUNS"); do
   echo "== task run $i" >>"$LOG"
@@ -48,6 +55,7 @@ stat() { # stat NAME: count, median and largest of NAME=<ms> over the RESULT lin
   stat shown_on_all_ms
   stat cleared_on_all_ms
   stat reconciling_ms
-  echo "pause (the loser's time to undo): $PAUSE_MS ms; nodes $NODES; owner at $ADVERTISE:$PORT"
+  [[ $REPLACE == 1 ]] && stat replaced_ms
+  echo "pause (the loser's time to undo): $PAUSE_MS ms; nodes $NODES; owner at $ADVERTISE:$PORT; replace $REPLACE; saving owner: ${STATE_DIR:-no}"
 } | tee "$OUT/summary.txt"
 [[ $failed == 0 ]]

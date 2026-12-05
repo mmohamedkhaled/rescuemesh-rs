@@ -112,7 +112,8 @@ scenario3() {
 
 # ---------------------------------------------------------------------------------------------------
 # 4. A conflicting claim (student 4, D130-D139): two peers claim one pump while offline and both act on
-#    it; the pump and both incidents are Reconciling on all three servers until the loser withdraws.
+#    it; the pump and both incidents are Reconciling on all three servers until the loser withdraws, and
+#    the loser is then granted the nearest free pump instead (D176).
 #    Then the same for a response task, which the shared log decides. CONFLICT_PAUSE_MS (default PAUSE
 #    seconds) holds the Reconciling state on screen; run `rm-ctl reconciling` elsewhere meanwhile.
 # ---------------------------------------------------------------------------------------------------
@@ -121,10 +122,11 @@ scenario4() {
   [[ -n "${CLAIMS_LISTEN:-}" ]] && net+=(--listen "$CLAIMS_LISTEN")
   [[ -n "${CLAIMS_ADVERTISE:-}" ]] && net+=(--advertise "$CLAIMS_ADVERTISE")
   say "4a. A conflicting claim on a resource (student 4): two peers claim one pump offline, both act"
-  "$BIN/rm-conflict" --nodes "$NODES" --pause-ms "$hold" "${net[@]+"${net[@]}"}"
+  "$BIN/rm-conflict" --nodes "$NODES" --pause-ms "$hold" --replace "${net[@]+"${net[@]}"}"
   look "step 3: both claims labelled speculative; step 4: the first to reach the owner is Confirmed;"
   look "step 5: the second lost after acting (Undo), and the pump and both incidents are Reconciling on all three"
-  look "servers; step 6: after its withdrawal nothing is Reconciling, and the owner counts one contest closed."
+  look "servers; step 6: after its withdrawal nothing is Reconciling, and the owner counts one contest closed;"
+  look "step 7: instead of sending its responder home, the loser is granted pump B, the nearest free one (D176)."
   ctl reconciling || true
   look "each server's view of the Reconciling state, and whether they AGREE."
   pause

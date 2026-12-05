@@ -4449,3 +4449,19 @@ items and their keys, and of the waits. End to end on three nodes (`tests/claims
 nearest of three pumps from its owner at the first search; with none free, a search the application stops claims nothing;
 a search still needed waits and gets the lost pump once its holder gives it back. Four mutation-check entries
 (`--group p2-claims`).
+
+### D177. The conflict tool can run a saving owner, and shows the replacement (2026-12-05)
+
+**Why.** D137 accepted that an owner that does not save its state forgets its contests on a restart. Saving was built and
+tested (`ClientHost::start_persistent`, the randomized test's restarts), but `rm-conflict`, the demonstration and the lab
+test, only ran the owner that does not save.
+
+**What.** `rm-conflict --state-dir DIR` runs the saving owner; `--replace` adds pump B in zone 4 and, after the withdrawal,
+checks that the loser is granted it (D176), timed as `replaced_ms`. `scripts/p2-conflict-lab.sh` passes `--replace` by
+default (`REPLACE=0` turns it off) and `--state-dir` when `STATE_DIR` is set, one folder per run; scenario 4 of
+`scripts/demo-phase2.sh` shows the replacement.
+
+**Result** (one laptop, three local nodes, 5 resource conflicts each, median): shown on all three after 268 ms without
+saving and 621 ms with it; cleared 93 and 211 ms; the replacement granted after 39 ms, at the first search, in every run.
+Saving is a real cost, every grant and contest written before the answer, so the lab default stays the owner that does not
+save, which keeps its numbers comparable with the earlier runs; the saving owner is one setting away.
