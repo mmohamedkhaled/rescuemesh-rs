@@ -1,0 +1,43 @@
+[22:06:35] == check
+[22:06:35] reachable: cse1@10.7.57.146
+[22:06:35] reachable: cse1@10.7.57.18
+[22:06:35] reachable: cse1@10.7.57.72
+[22:06:35] reachable: cse1@10.7.57.215
+[22:06:36] reachable: cse1@10.7.57.225
+[22:06:36] reachable: cse1@10.7.57.21
+[22:06:36] check: PASS - six PCs reachable
+[22:06:36] sudo on CLIENT1: SKIP - no passwordless sudo for tc: expiry with loss, tuning and link will be skipped
+[22:06:37] == deploy
+[22:06:39] deploy: PASS - unknown built on 6 machines
+[22:06:39] == unit
+[22:07:16] unit: PASS - 126 tests passed
+[22:07:16] == mutation
+[22:22:11] mutation: PASS - 39 of 39 caught
+[22:22:11] == query
+[22:22:36] query: DONE - query.md (a measurement: compare with D83 and D144)
+[22:22:36] == converge
+[22:27:43] converge: DONE - converge.md (a measurement)
+[22:27:43] == recover
+[22:29:55] recover: DONE - recover.md (a measurement)
+[22:29:55] == push
+[22:31:58] push: DONE - push.md (a measurement: compare with D144)
+[22:31:58] == expiry
+[22:31:58] expiry: loss runs skipped (no passwordless sudo on CLIENT1)
+[22:39:42] expiry: DONE - expiry.md (a measurement: compare with D144; 100 hosts with their own connections)
+[22:39:42] == tuning
+[22:39:42] tuning: SKIP - needs passwordless sudo on CLIENT1
+[22:39:42] == link
+[22:39:42] link: SKIP - needs passwordless sudo on CLIENT1
+[22:39:42] == ab
+[22:39:47] ab: run 1, --record background
+[22:40:17] ab: run 1, --record off
+[22:40:47] ab: run 2, --record background
+[22:41:18] ab: run 2, --record off
+[22:41:48] ab: run 3, --record background
+[22:42:18] ab: run 3, --record off
+[22:42:49] ab: run 4, --record background
+[22:43:19] ab: run 4, --record off
+[22:43:49] ab: run 5, --record background
+[22:44:20] ab: run 5, --record off
+[22:44:47] ab: DONE - ab.md (a measurement for the team's option A/B choice, D94)
+[22:44:48] done. Send back the whole folder: results/lab/lab-992db72/dir-lab (summary in results/lab/lab-992db72/dir-lab/summary.md)

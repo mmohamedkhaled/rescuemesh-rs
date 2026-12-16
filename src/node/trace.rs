@@ -89,6 +89,11 @@ pub(super) fn name(kind: &CmdKind) -> &'static str {
         CmdKind::CompleteClaimed { .. } => "CompleteClaimed",
         CmdKind::Started { .. } => "Started",
         CmdKind::Taken { .. } => "Taken",
+        CmdKind::MarkReconciling { .. } => "MarkReconciling",
+        CmdKind::ResolveReconciling { .. } => "ResolveReconciling",
+        CmdKind::ClaimTask { .. } => "ClaimTask",
+        CmdKind::ReleaseTask { .. } => "ReleaseTask",
+        CmdKind::Aborted { .. } => "Aborted",
     }
 }
 
@@ -97,11 +102,17 @@ pub(super) fn about(kind: &CmdKind) -> Option<(RequestId, &'static str)> {
     match kind {
         CmdKind::Started { request, .. } => Some((*request, "Started")),
         CmdKind::Taken { request, .. } => Some((*request, "Taken")),
+        CmdKind::Aborted { request, .. } => Some((*request, "Aborted")),
         CmdKind::CompleteClaimed { request, .. } => Some((*request, "CompleteClaimed")),
         CmdKind::Assign { request, .. } => Some((*request, "Assign")),
         CmdKind::Reassign { request, .. } => Some((*request, "Reassign")),
         CmdKind::Complete { request, .. } => Some((*request, "Complete")),
         CmdKind::OfferResource { request, .. } => Some((*request, "OfferResource")),
+        // The request that carried the report or the claim (design log D132, D134).
+        CmdKind::MarkReconciling { by, .. } => Some((*by, "MarkReconciling")),
+        CmdKind::ResolveReconciling { by, .. } => Some((*by, "ResolveReconciling")),
+        CmdKind::ClaimTask { party, .. } => Some((party.request, "ClaimTask")),
+        CmdKind::ReleaseTask { by, .. } => Some((*by, "ReleaseTask")),
         _ => None,
     }
 }

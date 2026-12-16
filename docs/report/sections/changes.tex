@@ -1,0 +1,42 @@
+\section{Design Decisions Changed During Development}
+\label{sec:changes}
+
+Every decision is in the design log with its alternatives. These are the ones that were reversed or replaced, and why. They are the part of the work that we learnt most from.
+
+\begin{longtable}{@{}L{3.5cm}L{3.5cm}L{8.2cm}@{}}
+\caption{Decisions that changed.}\label{tab:changes}\\
+\toprule
+First decision & Now & What made us change \\
+\midrule\endfirsthead
+\toprule First decision & Now & What made us change \\ \midrule\endhead
+\bottomrule\endfoot
+A Raft coordinator orders updates (the survey's choice) & Leaderless log: Paxos per slot \dl{D73} & The instructor's requirement of no coordinator of any kind. Cost measured in the request path: a third of the throughput on one laptop (\cref{tab:survey-raft}); on the lab PCs with the final log, half at light load and none from saturation on (\cref{tab:res-engines-final}) \\
+Every request waits for two log rounds & Direct bidding; the log records in the background \dl{D84--D94} & The cost of the previous change. 62 $\to$ 8\,ms at one user \\
+A newer attempt may take over an item an older attempt holds & It may not \dl{D89} & With direct bidding, an attempt number goes up on one server's suspicion alone; the older plan may be the one that the client takes. A review found an example in which an item was free while a taken plan counted on it \\
+A plan that is never taken: not handled & Presumed abort, decided by the log \dl{D92, D143, D150} & The server kept the claims until their leases ended and bid again every 5\,s for two minutes \\
+Cloud resources have no owner; the log validates each plan & Owners grant leases \dl{D78, D82} & In cloud mode 52--226 plans per run were refused by the log after they were made; the owner refuses in under a millisecond \\
+Load weights 350/250/50/\allowbreak 200/50/100, queue measured against 64 & Service time first: 250/100/50/\allowbreak 500/50/50 \dl{D8, D42, D63} & A slow server still got 22\% of the work. 30 runs: 759 $\pm$ 14 against 672 $\pm$ 9 requests/s \\
+The event loop writes and syncs the log & A writer thread \dl{D9, D23} & The loop stalled 300--1700\,ms on a slow disk, sent no heartbeats, and healthy servers were suspected \\
+Timeouts compare timestamps of two machines & Each server's own clock \dl{D44} & With clocks 6\,s apart: 862 reassignments instead of 3 \\
+A returning server queues its catch-up at once & Paced by acknowledgements \dl{D31} & Catch-up starved the traffic that it was catching up with \\
+``Before the fault'' means started before it & A request open at any moment of the fault belongs to it \dl{D39} & p99 ``before'' was 280--390\,ms: those were the requests that the fault delayed \\
+A returning directory copy is current when it has answered & One heartbeat later \dl{D83} & Two of five runs showed an empty copy that counted as current for 5\,ms \\
+A list from one server may bring back a row that another expired & A row stays while one server holds it \dl{D145} & Rows flapped; a randomized test (seed 188) showed that the first fix could lose a row for good \\
+Dissemination: one hop to a few listeners (stand-in); random push was the plan & Split list with acknowledgements and one repair \dl{D110} & Random push reaches everyone only with high probability; the rule we set was \emph{every} reachable listener, with bounded messages. 26 $\to$ 4.5 frames per news at 2{,}000 peers \\
+The workload's own store for held updates & The pending store, two-step hand-over \dl{D121, D159} & Its one slot per receiver made two listeners' acknowledgements collide; it had no limits \\
+Two listeners per process (claims, P2P) & One, in \code{PeerHost} \dl{D103} & Lab PCs have one address per process to advertise; and a peer's row and link could disagree on whether it is online \\
+A claim sent without an answer may be acted on later & Never \dl{D136} & The randomized test found two parties using one item with nobody told \\
+A loser that restarts waits for its lease & It withdraws from its logged claim \dl{D139} & A cross-test: the item stayed \code{Reconciling} for 300\,s \\
+A resource offer is a directory row only & Also sent straight between peers \dl{D160} & The project text asks that peers exchange offers directly; on reading it again at the end, ours needed the cloud \\
+A server is ready when it has caught up with the log & \ldots{} and its directory copy has settled \dl{D160} & The lab timeline: for 2\,s after each return every request waited the whole bid window \\
+A server whose queue is full does not bid \dl{D161} & It says so, and a request nobody has room for is refused \dl{D162} & Offered load above capacity: before, 85\% of the requests timed out at 5{,}000 a second and the service did not recover (\cref{tab:overload}) \\
+A Paxos phase that times out starts again with a higher ballot & The same message again, under the same ballot; only a rejection raises it \dl{D168} & Emulated links: at 50\,ms each way the log chose 12 slots in 33\,s. A higher ballot makes the answers to the first one worthless \\
+The bid window is 20\,ms & At least a round trip \dl{D169} & Emulated links: at 20\,ms each way every server believed that it had won, and all three planned \\
+Equal rounds are decided by the node ID, and the losers retry at once & Losers wait a moment and start higher \dl{D170} & Simulator: one server's commands waited 15\,s. Lab, cloud mode: \cref{tab:contention} \\
+A proposer may forget the ballot it lost with its power & Rounds are reserved on the disk \dl{D171} & Reading the proposer again; a simulated power loss chose one slot twice. The running server was protected by its readiness rule only \\
+One connection from a server to each other server & Two: one for what a request waits for, one for the log \dl{D172} & Emulated links: at 10\% loss a lost packet of a large log message held up the bids behind it, and the median answer doubled \\
+A connection is given up when the operating system says so & After 3\,s with nothing acknowledged, and what a server may have missed is sent again at once \dl{D173} & Emulated links: after a 30\,s cut, TCP's own retries left a client machine without answers for 20\,s more \\
+A server lists every outcome it remembers & Not those the log has already forgotten \dl{D174} & The demonstration on the lab PCs: a server back from a silence listed outcomes the others had rightly forgotten \\
+\end{longtable}
+
+\paragraph{Planned, and not done.} The survey planned to include the delay to the originating client in the bid: all clients share one LAN with all servers, the term would weigh 5\%, and it needs its own protocol \dl{D62}. Bully and the ring run in simulation only \dl{D56}. Both were judged not worth their cost.

@@ -118,6 +118,11 @@ step_unit() {
 
 step_mutation() {
   on_c1 ". \$HOME/.cargo/env 2>/dev/null; python3 tools/mutation_check.py --group p2-directory" >"$OUT/mutation.txt" 2>&1
+  # Mutation tests remove this crate's release binaries to avoid running mutated code.
+  on_c1 ". \$HOME/.cargo/env 2>/dev/null; cargo build --release --locked --bins" >"$OUT/rebuild.txt" 2>&1 || {
+    verdict mutation FAIL "could not rebuild the original binaries (rebuild.txt)"
+    return 1
+  }
   local caught missed; caught=$(grep -c "^CAUGHT" "$OUT/mutation.txt"); missed=$(grep -cE "^(MISSED|SKIP|BUILD)" "$OUT/mutation.txt")
   if [[ $missed == 0 && $caught -gt 0 ]]; then verdict mutation PASS "$caught of $caught caught"; else verdict mutation FAIL "$caught caught, $missed not (mutation.txt)"; fi
 }

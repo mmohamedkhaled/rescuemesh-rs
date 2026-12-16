@@ -1,0 +1,38 @@
+\section{The Peer-to-Peer Link and Resource Offers}
+\label{sec:transport}
+
+\subsection{What a link promises}
+
+Every part of a peer talks to one interface, \code{PeerLink}, with written promises \dl{D100}; the main ones:
+\begin{itemize}
+  \item each envelope is received \textbf{at most once} per (sender, receiver, message ID), for as long as the receiver remembers;
+  \item it is delivered \textbf{once both ends are reachable for long enough};
+  \item every send has exactly one ending: \code{Delivered}, or \code{GaveUp} after 6\,s. \code{GaveUp} does not mean ``not
+        delivered'': the receipt may have been lost, and the code above must not assume it;
+  \item a restarted peer forgets, and has a new incarnation, so that its new messages are never taken for its old ones;
+  \item a malformed envelope never reaches a core.
+\end{itemize}
+The receipt protocol (resend after 200\,ms, doubling to 1.6\,s; receipt for every copy) is written once \dl{D101} and runs over a simulated
+wire with virtual time, loss, duplication, delay and disconnection, and over TCP \dl{D102}. Over TCP there is one connection per pair of
+hosts, with bounded queues, idle close, back-off on reconnection, and a bound on how long a frame may wait, so that no copy arrives after its receiver could have forgotten
+it.
+
+\paragraph{One address per process} \dl{D103}. \code{PeerHost} puts claims and P2P behind one listener and ties a peer's place on the link to its
+directory row: going offline stops the row and the link together, as a phone out of coverage would.
+
+\paragraph{The servers carry no P2P} \dl{D104}. A server counts every frame that it reads and writes, and skips a P2P frame. The bench \code{rm-p2pbench} sends the same
+ping-pong once directly and once through the servers, and compares the servers' bytes (\cref{tab:res-link}).
+
+\subsection{Resource offers}
+\label{sec:transport-offers}
+
+An owner sends its current catalogue (its directory row) straight to each listener of its zone \dl{D160}:
+\begin{itemize}
+  \item \textbf{One hop, one envelope and one receipt per listener}, and no forwarding: an offer is true only until its first claim, so a
+        longer path would only make it staler.
+  \item \textbf{Only the owner speaks for its items.} The link refuses an offer whose sender, origin or incarnation is not the row's.
+  \item \textbf{At most 30\,s} on the receiver's clock, whatever the owner's clock says; a newer row replaces an older one, never the other way round.
+  \item \textbf{An offer is not a grant.} The peer that picks an item claims it from its owner, who answers as for any claim. A stale
+        offer costs a refused claim, and the peer does not ask for that item again until it is advertised anew.
+  \item \textbf{A listener that is offline} gets the offer from the sender's pending store when it returns, if the 30\,s are not over.
+\end{itemize}

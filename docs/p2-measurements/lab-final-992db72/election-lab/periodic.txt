@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "policy": "Metric",
+  "bucket_micros": 50000,
+  "weights": [
+    250,
+    100,
+    50,
+    500,
+    50,
+    50
+  ],
+  "max_queue": 16,
+  "rtt_limit_us": 20000,
+  "service_limit_us": 200000,
+  "io_limit_us": 20000,
+  "lease_ms": 1000,
+  "plan_effort": 300,
+  "work_timeout_ms": 5000,
+  "fault_period_ms": 30000,
+  "fault_max_ms": 20000,
+  "retain_ms": 60000
+}
+ok
+periodic-p2            users=16      277.4 req/s  mean    6.83 ms  p50    4.85  p95   11.33  p99   47.40  fail 0  shares 0.29/0.33/0.38  fairness 0.989
+    directory: 2016 clients; resources granted 226171 (repeated 0), refused 4295 held / 0 same request / 0 superseded, released 7313, expired 218858; workers: 102213 rounds, 98508 held (0.39 ms), 3704 failed (10 stale, 3690 contest), 0 too late, 3703 replans, 1 escalated, 20 not accepted, 4 late acceptances
+    direct: late bids 15 (stopped 3), already taken 0, rebids on suspicion 21 (wrong suspicions 0), cancelled 2; client: not taken 2, Take re-sent 124230, unacknowledged 0; log lag up to 19938 ms, conflicts 0
+    presumed abort: 672 plans given up (672 released, 0 taken first), 0 Takes refused, 1639 retries started a new attempt
+    peers: 1000 in 16 zones over tcp; 30974 reports (p99 66.7 ms through the cloud), P2P p50 2.0 / p99 3008.0 ms (held p50 7103 ms); delivered to 198093/198093 (1.0000); zone agreement 0.295; duplicates 0.103 of received, 4.67 frames per news; held 3416 (obsolete 0, dropped 124, received 3387); 4504 offline (changes_since p99 3.2 ms, 1027082 incidents); 4511 moves; claims 2879 granted / 8 refused / 1604 none free
+dissemination (split): 5202491 envelopes for 2600588 listeners (2.00 per listener), 0 duplicates, 3594 repairs, 0 unacknowledged after the repair
+presumed abort (D150): 682 clients crashed before Take; their retries got a plan after p50 4006 / p99 4067 ms (highest attempt 3, 0 failed); 0 taken plans refused, 0 asked again
+periodic-p2            users=16      278.5 req/s  mean    6.77 ms  p50    4.82  p95   11.28  p99   47.16  fail 0  shares 0.26/0.42/0.33  fairness 0.962
+    directory: 2016 clients; resources granted 227138 (repeated 4), refused 4343 held / 0 same request / 1 superseded, released 7731, expired 219407; workers: 102590 rounds, 98833 held (0.39 ms), 3755 failed (81 stale, 3668 contest), 0 too late, 3751 replans, 3 escalated, 18 not accepted, 3 late acceptances
+    direct: late bids 25 (stopped 3), already taken 0, rebids on suspicion 26 (wrong suspicions 0), cancelled 3; client: not taken 3, Take re-sent 109291, unacknowledged 0; log lag up to 17453 ms, conflicts 0
+    presumed abort: 618 plans given up (616 released, 2 taken first), 0 Takes refused, 1543 retries started a new attempt
+    peers: 1000 in 16 zones over tcp; 31102 reports (p99 67.2 ms through the cloud), P2P p50 3.0 / p99 3008.0 ms (held p50 7100 ms); delivered to 200135/200135 (1.0000); zone agreement 0.286; duplicates 0.102 of received, 4.66 frames per news; held 3253 (obsolete 1, dropped 135, received 3205); 4514 offline (changes_since p99 3.2 ms, 1069105 incidents); 4457 moves; claims 3118 granted / 13 refused / 1393 none free
+dissemination (split): 5210133 envelopes for 2604405 listeners (2.00 per listener), 0 duplicates, 3509 repairs, 2 unacknowledged after the repair
+presumed abort (D150): 626 clients crashed before Take; their retries got a plan after p50 4006 / p99 4074 ms (highest attempt 3, 0 failed); 0 taken plans refused, 0 asked again
+periodic-p2            users=16      278.0 req/s  mean    6.83 ms  p50    4.81  p95   11.34  p99   49.15  fail 0  shares 0.27/0.39/0.34  fairness 0.979
+    directory: 2016 clients; resources granted 227666 (repeated 4), refused 4314 held / 0 same request / 1 superseded, released 7681, expired 219985; workers: 102513 rounds, 98771 held (0.41 ms), 3743 failed (70 stale, 3666 contest), 0 too late, 3741 replans, 1 escalated, 19 not accepted, 2 late acceptances
+    direct: late bids 17 (stopped 7), already taken 0, rebids on suspicion 23 (wrong suspicions 2), cancelled 6; client: not taken 1, Take re-sent 61350, unacknowledged 0; log lag up to 13434 ms, conflicts 0
+    presumed abort: 635 plans given up (635 released, 0 taken first), 0 Takes refused, 1646 retries started a new attempt
+    peers: 1000 in 16 zones over tcp; 31161 reports (p99 67.9 ms through the cloud), P2P p50 2.0 / p99 3008.0 ms (held p50 7091 ms); delivered to 198481/198481 (1.0000); zone agreement 0.290; duplicates 0.103 of received, 4.66 frames per news; held 3124 (obsolete 0, dropped 139, received 3095); 4479 offline (changes_since p99 3.3 ms, 1050052 incidents); 4507 moves; claims 3091 granted / 18 refused / 1579 none free
+dissemination (split): 5240408 envelopes for 2619253 listeners (2.00 per listener), 1 duplicates, 3422 repairs, 0 unacknowledged after the repair
+presumed abort (D150): 642 clients crashed before Take; their retries got a plan after p50 4006 / p99 4066 ms (highest attempt 3, 0 failed); 0 taken plans refused, 0 asked again
+{
+  "version": 3,
+  "policy": "Metric",
+  "bucket_micros": 50000,
+  "weights": [
+    250,
+    100,
+    50,
+    500,
+    50,
+    50
+  ],
+  "max_queue": 16,
+  "rtt_limit_us": 20000,
+  "service_limit_us": 200000,
+  "io_limit_us": 20000,
+  "lease_ms": 1000,
+  "plan_effort": 300,
+  "work_timeout_ms": 5000,
+  "fault_period_ms": 0,
+  "fault_max_ms": 20000,
+  "retain_ms": 60000
+}
+ok

@@ -16,11 +16,34 @@
 //! counts from the last poll, so a caller on the wall clock polls once before its first send. On TCP,
 //! `Ack`s are written when the receiver polls, so its driver waits on `wake()` or until `next_due()`
 //! rather than sleeping a fixed time.
+//!
+//! `host::PeerHost`: many simulated peers behind one address, which takes claims and P2P (D103).
+//! `bench`: the bench that shows the servers carry no P2P, behind `rm-p2pbench` (D104).
+//! `check`: the lab test of the link's promises across the client PCs, behind `rm-p2pcheck` (D105).
+//! `gossip`: zone dissemination, a summary spread to a zone's listeners by splitting the list (student 2,
+//! D110-D119).
+//! `pending`, `offline`: updates held for an offline peer, and an offline client's local log and
+//! reconnection (student 3, D120-D129).
+//! `reconcile`: claims made offline, conflicts and their resolution (student 4, D130-D139), with
+//! `LiveReconciler`, the hand-off from `offline` (D139).
+//! `state`, `workload`: the peer's incident view and the Phase 2 workload's peers (student 6, D151-D152).
 
+pub mod bench;
+pub mod check;
+pub mod host;
+pub mod gossip;
 pub mod link;
 pub mod msg;
 pub mod net;
+pub mod offline;
+pub mod pending;
+pub mod reconcile;
+pub mod replace;
+#[cfg(test)]
+mod reconcile_sim;
 pub mod sim;
+pub mod state;
+pub mod workload;
 
 use msg::{Envelope, MsgId, PeerId};
 

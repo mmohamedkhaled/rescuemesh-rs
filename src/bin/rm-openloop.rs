@@ -49,6 +49,8 @@ struct Params {
     calibrate: bool,
     synthetic_latency_ms: u64,
     drain_ms: u64,
+    /// "retry" (the middleware's default) or "fail": what a refused request does (design log D162).
+    on_busy: String,
 }
 
 #[derive(Default)]
@@ -73,6 +75,7 @@ struct Row {
     attempt: u32,
     replied_by: u8,
     unmet: usize,
+    severity: u8,
 }
 
 enum Trace {
@@ -155,7 +158,7 @@ async fn directory(p: &Params, nonce: u64) -> Option<rescuemesh::directory::net:
     for i in 0..p.resource_clients {
         let id = nonce | 0x8000_0000 | i as u64;
         let kind = kinds[rng.below(kinds.len() as u64) as usize];
-        let quantity = 1 + rng.below(4) as u32;
+        let _quantity = 1 + rng.below(4) as u32;
         let zone = rng.below(ZONES as u64) as ZoneId;
         rows.push(Row {
             id,
@@ -200,7 +203,7 @@ async fn directory(p: &Params, _nonce: u64) -> Option<()> {
 fn parse() -> Params {
     let a = Args::from_env();
     if a.flag("help") {
-        println!("rm-openloop --nodes IP:PORT,... --target-rps N --client-index 0 --clients 3 --out DIR [--go-file FILE] [--directory --resource-clients 1000 --claims-listen IP:PORT --claims-advertise IP:PORT] [--calibrate --synthetic-latency-ms 5]\nArrival rates are aggregate across all --clients; a strided schedule allocates exact slots. Defaults: baseline 100 rps/15s, target 20s, recovery 100 rps/120s, native deadline 60s, final drain 70s, max arrival lag 20ms.");
+        println!("rm-openloop --nodes IP:PORT,... --target-rps N --client-index 0 --clients 3 --out DIR [--go-file FILE] [--directory --resource-clients 1000 --claims-listen IP:PORT --claims-advertise IP:PORT] [--calibrate --synthetic-latency-ms 5] [--on-busy retry|fail]\nArrival rates are aggregate across all --clients; a strided schedule allocates exact slots. Defaults: baseline 100 rps/15s, target 20s, recovery 100 rps/120s, native deadline 60s, final drain 70s, max arrival lag 20ms.");
         std::process::exit(0);
     }
     let clients = a.num("clients", 3u64);
@@ -231,7 +234,9 @@ fn parse() -> Params {
         calibrate,
         synthetic_latency_ms: a.num("synthetic-latency-ms", 5u64),
         drain_ms: a.num("drain-ms", 70_000u64),
+        on_busy: a.get("on-busy").unwrap_or("retry").into(),
     };
+    assert!(p.on_busy == "retry" || p.on_busy == "fail", "--on-busy retry or fail");
     assert!(p.clients > 0 && p.clients <= 64 && p.client_index < p.clients, "invalid client allocation");
     assert!(p.transports > 0 && p.transports <= 128 && p.max_inflight > 0 && p.max_inflight <= 500_000, "invalid capacity settings");
     assert!(p.max_lag_us > 0 && p.max_lag_us <= 1_000_000, "invalid scheduling lag bound");
@@ -247,6 +252,10 @@ async fn run(p: Params) {
     let nonce = ((p.seed & 0xFFFF_FFFF) << 32) | ((p.client_index + 1) << 24);
     let _host = directory(&p, nonce).await;
     let clients: Vec<Client> = if p.calibrate { Vec::new() } else { (0..p.transports).map(|_| Client::connect(&p.nodes, ClientConfig::default())).collect() };
+    #[cfg(not(legacy_raft))]
+    if p.on_busy == "fail" {
+        clients.iter().for_each(|c| c.set_on_busy(rescuemesh::client::OnBusy::Fail));
+    }
     if !p.calibrate {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -272,14 +281,14 @@ async fn run(p: Params) {
         &p.out.join("run-start.json"),
         &serde_json::json!({"scheduled_start_unix_ms":start_at,"anchor_written_unix_ms":now_ms(),
         "client_index":p.client_index,"stages":p.stages,"total_scheduled_ms":total_ms,"native_deadline_ms":60_000,
-        "observer_timeout_ms":70_000,"explicit_server_rejections_observable":false,
+        "observer_timeout_ms":70_000,"explicit_server_rejections_observable":cfg!(not(legacy_raft)),
         "rate_semantics":"unique application RPC starts; middleware multicasts to three peers and retries. Not a server-acceptance or wire-delivery count."}),
     );
     let (tx, rx) = mpsc::channel::<Trace>();
     let output = p.out.clone();
     let writer = std::thread::spawn(move || {
         let mut f = BufWriter::with_capacity(256 * 1024, File::create(output.join("requests.csv")).unwrap());
-        writeln!(f, "seq,stage,scheduled_us,dispatch_us,finished_us,outcome,retries,worker,attempt,replied_by,unmet").unwrap();
+        writeln!(f, "seq,stage,scheduled_us,dispatch_us,finished_us,outcome,retries,worker,attempt,replied_by,unmet,severity").unwrap();
         let mut arrivals = BufWriter::with_capacity(32 * 1024, File::create(output.join("dispatches.csv")).unwrap());
         writeln!(arrivals, "seq,stage,scheduled_us,dispatch_us").unwrap();
         f.flush().unwrap();
@@ -295,8 +304,8 @@ async fn run(p: Params) {
                 Ok(Trace::Finished(r)) => {
                     writeln!(
                         f,
-                        "{},{},{},{},{},{},{},{},{},{},{}",
-                        r.seq, r.stage, r.scheduled_us, r.dispatch_us, r.finished_us, r.outcome, r.retries, r.worker, r.attempt, r.replied_by, r.unmet
+                        "{},{},{},{},{},{},{},{},{},{},{},{}",
+                        r.seq, r.stage, r.scheduled_us, r.dispatch_us, r.finished_us, r.outcome, r.retries, r.worker, r.attempt, r.replied_by, r.unmet, r.severity
                     )
                     .unwrap();
                     *counts.entry(r.outcome.into()).or_default() += 1;
@@ -405,6 +414,7 @@ async fn run(p: Params) {
                     attempt: 0,
                     replied_by: 0,
                     unmet: 0,
+                    severity: 0,
                 }))
                 .unwrap();
             } else {
@@ -428,6 +438,7 @@ async fn run(p: Params) {
                         attempt: 0,
                         replied_by: 0,
                         unmet: 0,
+                        severity: 0,
                     };
                     if dispatch > scheduled_us + max_lag_us {
                         row.dispatch_us = -1;
@@ -441,7 +452,9 @@ async fn run(p: Params) {
                         if let Some(client) = client {
                             let mut rng = SplitMix64::new(seed ^ seq.wrapping_mul(1_000_003));
                             let user = nonce | (seq % 256);
-                            let op = ClientOp::SubmitIncident(incident(&mut rng, user));
+                            let spec = incident(&mut rng, user);
+                            row.severity = spec.severity;
+                            let op = ClientOp::SubmitIncident(spec);
                             match tokio::time::timeout(Duration::from_secs(70), client.request(RequestId { client: user, seq }, op)).await {
                                 Ok(Ok(reply)) => {
                                     row.retries = reply.retries;
@@ -459,6 +472,12 @@ async fn run(p: Params) {
                                     row.outcome = "request_timeout";
                                     row.retries = retries;
                                     counts.timed_out.fetch_add(1, Ordering::Relaxed);
+                                }
+                                // The service said that it has no room (design log D162).
+                                #[cfg(not(legacy_raft))]
+                                Ok(Err(ClientError::Busy { retries, .. })) => {
+                                    row.outcome = "busy";
+                                    row.retries = retries;
                                 }
                                 Err(_) => {
                                     row.outcome = "observer_deadline_overrun";
@@ -493,12 +512,16 @@ async fn run(p: Params) {
     let take_unacked = Some(clients.iter().map(Client::take_unacked).sum::<u64>());
     #[cfg(legacy_raft)]
     let take_unacked: Option<u64> = None;
+    #[cfg(not(legacy_raft))]
+    let busy_answers = Some(clients.iter().map(Client::busy_answers).sum::<u64>());
+    #[cfg(legacy_raft)]
+    let busy_answers: Option<u64> = None;
     atomic_json(
         &p.out.join("summary.json"),
         &serde_json::json!({"rows":rows,"outcomes":outcomes,"dispatched":counts.dispatched.load(Ordering::Relaxed),
         "generator_dropped":counts.dropped.load(Ordering::Relaxed),"timed_out":counts.timed_out.load(Ordering::Relaxed),"peak_inflight":counts.peak.load(Ordering::Relaxed),
         "take_unacked":take_unacked,"duplicates":clients.iter().map(Client::duplicates).sum::<u64>(),"finished_elapsed_ms":anchor.elapsed().as_secs_f64()*1000.,
-        "explicit_server_rejections":serde_json::Value::Null,"rejection_note":"The client protocol exposes no explicit overload rejection reply. Replica rejected-command counters have different semantics."}),
+        "explicit_server_rejections":busy_answers,"rejection_note":"Busy answers received, one per server that had no room (design log D162); null for the historical Raft build, whose protocol has none. Replica rejected-command counters have different semantics."}),
     );
 }
 

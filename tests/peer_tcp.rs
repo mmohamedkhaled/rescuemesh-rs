@@ -686,7 +686,10 @@ async fn a_receiver_that_never_reads_cannot_block_the_sender() {
     let mut a = bound(fast(), &clock).await;
     a.add_peer(1);
     let (log, slowest) = flood(&mut a, &clock, &sink(0).await).await;
-    assert!(slowest < Duration::from_millis(100), "a call took {slowest:?}");
+    // A sender that blocked would wait at least the stall limit (500 ms here). The bound sits well
+    // below that but above a scheduling pause on a busy machine: at 100 ms it failed once in a full
+    // `cargo test --release` run, with every suite's threads competing.
+    assert!(slowest < Duration::from_millis(250), "a call took {slowest:?}");
     let c = a.counters();
     assert!(c.aborted_stalled + c.write_failed >= 1, "{c:?}");
     assert_eq!(gave_up(&log).len(), 500);
@@ -911,4 +914,57 @@ async fn ten_thousand_sends_in_one_burst_all_end() {
     assert_eq!(delivered_n, 10_000);
     assert!(a.counters().connects <= 2, "{:?}", a.counters());
     assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Offline on the TCP link (D103)
+// ---------------------------------------------------------------------------
+
+/// Out of coverage while the process runs, as `SimLinks::set_online`: nothing reaches an offline peer
+/// and nothing leaves it, so both directions end in `GaveUp`; what it received before is remembered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_link_offline_matches_simlinks() {
+    let clock = Clock::new();
+    let (mut a, mut b) = (bound(fast(), &clock).await, bound(fast(), &clock).await);
+    a.add_peer(1);
+    b.add_peer(2);
+    let b_addr = b.addr().unwrap().to_string();
+    let a_addr = a.addr().unwrap().to_string();
+    let (mut ids1, mut ids2) = (MsgIds::new(1, 1), MsgIds::new(2, 1));
+    b.set_online(2, false);
+    // To the offline peer: no Ack, so its sender gives up.
+    a.send(out(&b_addr, &env(&mut ids1, 1, 2)));
+    let logs = drive(&mut [&mut a, &mut b], &clock, 1_300).await;
+    assert_eq!(gave_up(&logs[0]).len(), 1, "{:?}", logs[0]);
+    assert_eq!(received(&logs[1]), 0);
+    assert!(b.counters().dropped_offline >= 1, "{:?}", b.counters());
+    // From the offline peer: nothing is put on the wire, and its send gives up.
+    let written = b.counters().delivers_out;
+    b.send(out(&a_addr, &env(&mut ids2, 2, 1)));
+    let logs = drive(&mut [&mut a, &mut b], &clock, 1_300).await;
+    assert_eq!(gave_up(&logs[1]).len(), 1, "{:?}", logs[1]);
+    assert_eq!(received(&logs[0]), 0);
+    assert_eq!(b.counters().delivers_out, written, "an offline peer transmits nothing");
+    // Going offline twice changes nothing.
+    let before = b.counters();
+    b.set_online(2, false);
+    assert_eq!(b.counters(), before);
+    // Back online: delivered.
+    b.set_online(2, true);
+    let e3 = env(&mut ids1, 1, 2);
+    a.send(out(&b_addr, &e3));
+    let logs = drive(&mut [&mut a, &mut b], &clock, 300).await;
+    assert_eq!(events(&logs[1]), vec![LinkEvent::Received(e3.clone())]);
+    assert_eq!(delivered(&logs[0]), 1);
+    // Its memory was kept: a copy of e3 is acknowledged but not received again. (Offline and back
+    // again first, to show that going offline does not forget either.)
+    b.set_online(2, false);
+    b.set_online(2, true);
+    let mut s = TcpStream::connect(&b_addr).await.unwrap();
+    raw_write(&mut s, &encode(&Frame::P2p(P2pFrame::Deliver(e3.clone())))).await;
+    let logs = drive(&mut [&mut b], &clock, 200).await;
+    assert_eq!(received(&logs[0]), 0, "a copy received before going offline was received again");
+    let bytes = tokio::time::timeout(Duration::from_secs(1), read_frame(&mut s)).await.expect("an Ack within 1 s").expect("a frame");
+    let Ok(Frame::P2p(ack)) = bincode::deserialize::<Frame>(&bytes) else { panic!("a P2P frame") };
+    assert_eq!(ack, P2pFrame::Ack { from: 2, to: 1, id: e3.id });
 }

@@ -1,0 +1,186 @@
+
+[1m== 1. Normal operation: the cheapest server plans at once; the client takes the first plan ==[0m
+node    chosen   applied  queue state    cost    cpu  eligible   assigned      done   lost  gaps
+1            0         0      0 ready    0.02   0.00  [1, 2, 3]         0         0      0     0
+2            0         0      0 ready    0.01   0.00  [1, 2, 3]         0         0      0     0
+3            0         0      0 ready    0.01   0.01  [1, 2, 3]         0         0      0     0
+node 1: wire in 153 frames / 7002 B, wire out 155 frames / 9512 B, P2P frames received 0
+node 2: wire in 154 frames / 7052 B, wire out 153 frames / 9412 B, P2P frames received 0
+node 3: wire in 152 frames / 6952 B, wire out 148 frames / 9162 B, P2P frames received 0
+normal                 users=12      989.8 req/s  mean   12.07 ms  p50    4.60  p95   60.20  p99   97.73  fail 0  shares 0.33/0.34/0.34  fairness 1.000
+    directory: 2012 clients; resources granted 24219 (repeated 0), refused 2505 held / 0 same request / 0 superseded, released 2470, expired 19984; workers: 9895 rounds, 8061 held (0.34 ms), 1834 failed (45 stale, 1789 contest), 0 too late, 1816 replans, 18 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+Look at 'shares': each server planned about a third. 'direct:' shows the client took one plan per
+request (not taken: later plans it refused). Nothing waited for the shared log:
+node working    suspects   record confirmed   late  stops  known  rebids  wrong cancel   takes  nottkn  confl  backlog  lag_ms
+1    1,2,3      -          background     12307      0      0      0       0      0      0   12307       0      0        0       0
+2    1,2,3      -          background     12307      0      0      0       0      0      0   12307       0      0        0       0
+3    1,2,3      -          background     12307      0      0      0       0      0      0   12307       0      0        0       0
+node 1 applied 4909 hash d5b2def36c7d4f23
+node 2 applied 4909 hash d5b2def36c7d4f23
+node 3 applied 4909 hash d5b2def36c7d4f23
+CONSISTENT
+outcomes known: node 1 12307, node 2 12307, node 3 12307; on every node 12307; recorded differently 0
+OUTCOMES AGREE
+
+[1m== 1b. The load conditions change: 4, 24, 64, 8 users, while server 1, then 2, then 3 is slow for 4 s ==[0m
+changing               users=64      829.5 req/s  mean   32.98 ms  p50   13.65  p95  106.18  p99  202.13  fail 0  shares 0.35/0.34/0.31  fairness 0.996
+    directory: 2064 clients; resources granted 35363 (repeated 5), refused 4036 held / 0 same request / 0 superseded, released 3456, expired 30316; workers: 16638 rounds, 13461 held (0.36 ms), 3177 failed (23 stale, 3154 contest), 0 too late, 3099 replans, 78 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+Per-second completions by worker (node1,node2,node3). The servers' shares follow their load:
+second  completed  node1  node2  node3
+0       639        196    227    216
+1       606        186    207    213
+2       620        2      319    299
+3       633        0      323    310
+4       692        1      337    354
+5       900        6      439    455
+6       1171       364    394    413
+7       860        432    12     416
+8       902        441    7      454
+9       878        438    9      431
+10      878        444    3      431
+11      1246       425    415    406
+12      868        425    440    3
+13      855        426    427    2
+14      881        433    426    22
+15      771        373    387    11
+16      765        374    391    0
+17      765        301    330    134
+18      2          0      1      1
+Server 1 has almost no completions in seconds 2-5, server 2 in 7-10, server 3 in 12-15, and each is
+elected again once it is fast: no server is named by anyone, each request elects the cheapest bidder.
+
+[1m== 2. Load imbalance: node 3 becomes slow 3 s into the run ==[0m
+imbalance              users=12      885.0 req/s  mean   13.51 ms  p50    6.32  p95   61.41  p99  102.42  fail 0  shares 0.46/0.46/0.08  fairness 0.782
+    directory: 2012 clients; resources granted 32389 (repeated 0), refused 3144 held / 0 same request / 0 superseded, released 2951, expired 27894; workers: 14041 rounds, 11663 held (0.37 ms), 2378 failed (8 stale, 2370 contest), 0 too late, 2356 replans, 22 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+Per-second completions by worker (node1,node2,node3):
+second  completed  node1  node2  node3
+0       1123       366    380    377
+1       1081       355    353    373
+2       1038       339    349    350
+3       801        391    405    5
+4       827        406    420    1
+5       865        439    424    2
+6       867        431    435    1
+7       858        434    422    2
+8       809        410    399    0
+9       818        397    420    1
+10      811        399    410    2
+11      849        418    430    1
+12      857        429    426    2
+13      830        423    406    1
+14      840        416    422    2
+15      1          0      1      0
+Node 3's share drops after second 3: its bids carry its longer queue and service time.
+
+[1m== 3. Server failure: the busiest worker goes silent for 8 s under load ==[0m
+failure                users=12      883.7 req/s  mean   13.54 ms  p50    5.68  p95   60.93  p99  103.80  fail 0  shares 0.41/0.41/0.18  fairness 0.902
+    fault: node 3 silent 8000 ms; longest gap 20 ms; p99 before/during/after 96.7/102.5/109.1 ms; reassigned 0; recovery 61 ms
+    directory: 2012 clients; resources granted 42063 (repeated 5), refused 4290 held / 0 same request / 0 superseded, released 4043, expired 36566; workers: 18855 rounds, 15527 held (0.37 ms), 3328 failed (54 stale, 3272 contest), 0 too late, 3304 replans, 24 escalated, 5 not accepted, 1 late acceptances
+    direct: late bids 12 (stopped 0), already taken 18, rebids on suspicion 3 (wrong suspicions 0), cancelled 1; client: not taken 1, Take re-sent 17065, unacknowledged 0; log lag up to 7624 ms, conflicts 0
+Per-second completions by worker (node1,node2,node3) and retried requests:
+second  completed  p99_ms   node1  node2  node3  retried
+0       1098       80.867   359    370    369    0
+1       1069       88.105   356    355    358    0
+2       1049       86.985   343    348    358    0
+3       975        104.241  319    320    336    0
+4       968        109.318  321    322    325    0
+5       684        92.010   331    346    7      0
+6       900        101.149  451    449    0      0
+7       832        109.167  414    418    0      0
+8       823        110.198  408    415    0      0
+9       820        99.911   420    400    0      0
+10      817        104.640  386    431    0      0
+11      842        100.210  430    412    0      0
+12      823        93.660   407    416    0      0
+13      830        92.125   406    424    0      0
+14      819        110.248  418    401    0      0
+15      870        111.140  317    330    223    0
+16      879        99.620   293    294    292    0
+17      848        91.515   274    285    289    0
+18      871        111.456  289    283    299    0
+19      857        120.278  283    291    283    0
+20      0          0.000    0      0      0      0
+No request failed. Each of the other two suspected the silent server on its own (no agreement
+step) and bid its open requests again without it ('rebids on suspicion' above).
+node working    suspects   record confirmed   late  stops  known  rebids  wrong cancel   takes  nottkn  confl  backlog  lag_ms
+1    1,2,3      -          background     38182      5      0      6       0      0      1   63844       0      0        0       0
+2    1,2,3      -          background     38170      2      0      7       3      0      0   63844       0      0        0       0
+3    1,2,3      -          background     38183      5      0      5       0      0      0   63844       1      0        0       0
+
+[1m== 4. Server recovery: node 2 returns, catches up from the log, and is a candidate again once ready ==[0m
+ok
+Node 2's state, and the servers node 1 counts as candidates, printed when either changes:
+  +45.552 s  node 2 SILENT, node 1 counts 1,2,3, suspects -
+  +46.098 s  node 2 SILENT, node 1 counts 1,3, suspects 2
+  +49.597 s  node 2 ready, node 1 counts 1,3, suspects -
+  +51.606 s  node 2 ready, node 1 counts 1,2,3, suspects -
+node working    suspects   record confirmed   late  stops  known  rebids  wrong cancel   takes  nottkn  confl  backlog  lag_ms
+1    1,2,3      -          background     28408      9      0      6       3      0      1   71426       0      0        0       0
+2    1,2,3      -          background     28373     13      0      9       3      0      0   71426       1      0        0       0
+3    1,2,3      -          background     28360     14      4      8       0      0      3   71426       1      0        0       0
+The log is identical on all three, and so are their records of which plan each client took:
+node 1 applied 27557 hash c8266584aff95b57
+node 2 applied 27557 hash c8266584aff95b57
+node 3 applied 27557 hash c8266584aff95b57
+CONSISTENT
+outcomes known: node 1 31742, node 2 31742, node 3 31742; on every node 31742; recorded differently 0
+OUTCOMES AGREE
+Node 2's directory copy took in a peer's table on return and matches again:
+node 1 rows 0 hash a8c7f832281a39c5
+node 2 rows 0 hash a8c7f832281a39c5
+node 3 rows 0 hash a8c7f832281a39c5
+CONSISTENT
+Recovery events from the node logs:
+  (the nodes' logs are on the cloud machines: scripts/ssh-cluster.sh collect)
+
+[1m== 5. Peer discovery: many simulated clients register; queries by zone and capability on every server ==[0m
+node source      rows settled              hash   added changed expired   left    old restores  rounds  held failed refused  late freed
+1    directory   2008 yes      38261f554c8aeff5   12120  295350       0  10112      0        0   29415 24482   4933    4933     0     1
+2    directory   2008 yes      38261f554c8aeff5   12120  286206       0  10112     24        2   26989 22478   4511    4511     0     3
+3    directory   2008 yes      38261f554c8aeff5   14132  265772    2012  10112     35        2   18561 15609   2952    2952     1     3
+Who is in zone 7, asked of each server's own copy:
+node 1: 11 rows
+  13803235420667904151 Resource zone   7 v1796331904871.1 10.7.57.215:7400 0:Security
+  13803235420667904353 Resource zone   7 v1796331905073.1 10.7.57.215:7400 0:Medic
+  13803235420667904752 Resource zone   7 v1796331905476.1 10.7.57.215:7400 0:Security
+  13803235420667904980 Resource zone   7 v1796331905679.1 10.7.57.215:7400 0:Vehicle
+  13803235420667905109 Resource zone   7 v1796331905781.1 10.7.57.215:7400 0:Technician
+node 2: 11 rows
+node 3: 11 rows
+Every pump, and the medics in zone 7:
+node 1: 114 rows
+node 2: 114 rows
+node 3: 114 rows
+node 1: 3 rows
+  13803235420667904353 Resource zone   7 v1796331905073.1 10.7.57.215:7400 0:Medic
+  13803235420667905332 Resource zone   7 v1796331906085.1 10.7.57.215:7400 0:Medic
+  13803235420667905771 Resource zone   7 v1796331906491.1 10.7.57.215:7400 0:Medic
+node 2: 3 rows
+node 3: 3 rows
+The three copies hold the same rows:
+node 1 rows 2008 hash 38261f554c8aeff5
+node 2 rows 2008 hash 38261f554c8aeff5
+node 3 rows 2008 hash 38261f554c8aeff5
+CONSISTENT
+
+[1m== 6. Scale and stress: 64 and 128 simulated users ==[0m
+stress-64              users=64     1315.6 req/s  mean   48.31 ms  p50   33.59  p95  122.97  p99  205.90  fail 0  shares 0.33/0.34/0.33  fairness 1.000
+    directory: 2064 clients; resources granted 25801 (repeated 6), refused 4468 held / 0 same request / 0 superseded, released 3835, expired 20000; workers: 11315 rounds, 8172 held (0.35 ms), 3143 failed (84 stale, 3059 contest), 0 too late, 3098 replans, 45 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+stress-128             users=128    1284.9 req/s  mean   98.28 ms  p50   81.71  p95  237.03  p99  367.66  fail 0  shares 0.34/0.34/0.32  fairness 0.999
+    directory: 2128 clients; resources granted 25821 (repeated 1), refused 4475 held / 0 same request / 0 superseded, released 3848, expired 20190; workers: 11309 rounds, 8142 held (0.36 ms), 3167 failed (55 stale, 3112 contest), 0 too late, 3127 replans, 40 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 88 (stopped 12), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+Throughput and p99 rise and level off; no request fails. Consistency afterwards:
+node 1 applied 42957 hash ed0f77336096fe51
+node 2 applied 42957 hash ed0f77336096fe51
+node 3 applied 42957 hash ed0f77336096fe51
+CONSISTENT
+outcomes known: node 1 47880, node 2 47880, node 3 47880; on every node 47880; recorded differently 0
+OUTCOMES AGREE
+node 1 rows 0 hash a8c7f832281a39c5
+node 2 rows 0 hash a8c7f832281a39c5
+node 3 rows 0 hash a8c7f832281a39c5
+CONSISTENT

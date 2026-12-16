@@ -1,0 +1,40 @@
+{
+  "journal_version": 1,
+  "nodes": [
+    "10.7.57.225:18501",
+    "10.7.57.18:18501",
+    "10.7.57.72:18501"
+  ],
+  "out": "data-overload-out/rate1000-r2/gen1",
+  "client_index": 1,
+  "clients": 2,
+  "stages": [
+    {
+      "name": "baseline",
+      "rate_rps": 100,
+      "duration_ms": 5000
+    },
+    {
+      "name": "target",
+      "rate_rps": 1000,
+      "duration_ms": 20000
+    },
+    {
+      "name": "recovery",
+      "rate_rps": 100,
+      "duration_ms": 60000
+    }
+  ],
+  "max_inflight": 150000,
+  "max_lag_us": 20000,
+  "transports": 16,
+  "seed": 202,
+  "directory": true,
+  "resource_clients": 700,
+  "claims_listen": "0.0.0.0:7112",
+  "claims_advertise": "10.7.57.21:7112",
+  "go_file": "data-overload-out/rate1000-r2/gen1/go.json",
+  "calibrate": false,
+  "synthetic_latency_ms": 5,
+  "drain_ms": 70000
+}

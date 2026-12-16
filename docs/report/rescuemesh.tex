@@ -1,0 +1,96 @@
+% The integrated report. Build from docs/report/:  xelatex rescuemesh && xelatex rescuemesh && xelatex rescuemesh
+% Names stay out of the repository: copy names.example.tex to names.tex (ignored by git) and fill it in.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=23mm]{geometry}
+\usepackage{fontspec,booktabs,tabularx,longtable,float,graphicx,amsmath,siunitx,fancyvrb,array,caption,enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+\setmainfont{Latin Modern Roman}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\setlength{\emergencystretch}{3em}
+\setlist{itemsep=0.15em,topsep=0.2em,parsep=0.15em}
+\captionsetup{font=small,labelfont=bf}
+\sisetup{group-separator={,},group-minimum-digits=4}
+\renewcommand{\arraystretch}{1.12}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\RM}{RescueMesh}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\msg}[1]{\texttt{#1}}
+\newcommand{\dl}[1]{{\small[#1]}}
+% The members' names, by role; names.tex may redefine them.
+\newcommand{\nameOne}{Role 1}
+\newcommand{\nameTwo}{Role 2}
+\newcommand{\nameThree}{Role 3}
+\newcommand{\nameFour}{Role 4}
+\newcommand{\nameFive}{Role 5}
+\newcommand{\nameSix}{Role 6}
+% An optional paragraph on each member's Phase 1 work, also set in names.tex; empty by default.
+\newcommand{\phaseOneOfRoleOne}{}
+\newcommand{\phaseOneOfRoleTwo}{}
+\newcommand{\phaseOneOfRoleThree}{}
+\newcommand{\phaseOneOfRoleFour}{}
+\newcommand{\phaseOneOfRoleFive}{}
+\newcommand{\phaseOneOfRoleSix}{}
+\newcommand{\groupline}{CSCE 4411 \quad Group 205}
+\IfFileExists{names.tex}{\input{names.tex}}{}
+\title{\RM\\[0.3em]\large A cloud and peer-to-peer environment for smart-campus emergency response\\[0.2em]\large Final report}
+\author{\groupline\\[0.6em]\small
+\begin{tabular}{@{}lll@{}}
+\nameOne\ (transport) & \nameTwo\ (dissemination) & \nameThree\ (offline operation)\\
+\nameFour\ (claims) & \nameFive\ (discovery) & \nameSix\ (integration)
+\end{tabular}}
+\date{Fall 2026}
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}\noindent
+\RM{} is a three-server cloud and a peer-to-peer network of clients that coordinate synthetic campus
+emergencies. The servers have no coordinator: for each incident they bid on their measured load, and the
+cheapest plans the response. Clients find each other through a replicated directory and then exchange
+incident summaries, assignments and resource offers directly, without the cloud carrying them. Peers that
+are offline keep working on a local log and reconcile when they return. When two parties believe that they
+hold the same resource or task, all three servers show it as \code{Reconciling} until it is settled.
+
+On six physical PCs the cloud answered about \num{1400} requests per second with no failed request, also
+while one server at a time was silent for up to 20\,s; no client machine waited more than 34\,ms for an
+answer during any of 32 outages. With 1{,}000 peers on top, the users' throughput and median latency did
+not get worse; their p99 rose from 8 to 45\,ms, because the peers' own reports add 45\% more work to the
+servers. Peer dissemination reached every listener with two messages per listener and no duplicates up to
+500 peers in one process in four zones, and up to 2{,}000 peers in the campaign; one thread did not keep
+up with 1{,}000 peers in four zones, a limit of our load generator that we report as found; the same peers
+as three processes, or on two threads of one, did. Offered four times its capacity the cloud still answers
+about 1{,}200 requests a second, refuses the rest within milliseconds, and answers every request of high
+severity. Under real packet loss up to 10\%, delay, cuts, splits and kills, between containers and on the lab
+network itself, no request failed and the replicas agreed; in the agreed random silences each request a
+silent server held was answered with another server's plan.
+\end{abstract}
+
+{\setcounter{tocdepth}{1}\setlength{\parskip}{0em}\tableofcontents}
+\clearpage
+
+\input{sections/introduction}
+\input{sections/architecture}
+\input{sections/protocols}
+\input{sections/survey}
+\input{sections/election-load-balancing}
+\input{sections/faults}
+\input{sections/inflight}
+\input{sections/consistency}
+\input{sections/discovery}
+\input{sections/transport}
+\input{sections/dissemination}
+\input{sections/offline}
+\input{sections/claims-reconciliation}
+\input{sections/testplan}
+\input{sections/method}
+\input{sections/results}
+\input{sections/changes}
+\input{sections/limits}
+\input{sections/contributions}
+\input{sections/attribution}
+\end{document}

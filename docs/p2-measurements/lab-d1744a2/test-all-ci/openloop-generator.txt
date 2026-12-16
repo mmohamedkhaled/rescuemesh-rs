@@ -1,0 +1,20 @@
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+  --> src/net.rs:80:37
+   |
+80 |             let _ = self.dir_queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |q| Some(q.saturating_sub(n)));
+   |                                     ^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+   |
+80 -             let _ = self.dir_queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |q| Some(q.saturating_sub(n)));
+80 +             let _ = self.dir_queued.try_update(Ordering::Relaxed, Ordering::Relaxed, |q| Some(q.saturating_sub(n)));
+   |
+
+warning: `rescuemesh` (lib) generated 1 warning (run `cargo fix --lib -p rescuemesh` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.01s
+{"rate_rps": 1000, "actual_rpc_start_rps": 999.5, "planned": 2000, "dispatched_in_window": 1999, "misses": 0, "peak_inflight": 1002}
+{"rate_rps": 2000, "actual_rpc_start_rps": 1999.0, "planned": 4000, "dispatched_in_window": 3998, "misses": 0, "peak_inflight": 2004}
+{"rate_rps": 5000, "actual_rpc_start_rps": 4999.5, "planned": 10000, "dispatched_in_window": 9999, "misses": 0, "peak_inflight": 5015}
+{"rate_rps": 10000, "actual_rpc_start_rps": 9997.5, "planned": 20000, "dispatched_in_window": 19995, "misses": 0, "peak_inflight": 10031}
+{"rate_rps": 20000, "actual_rpc_start_rps": 19991.5, "planned": 40000, "dispatched_in_window": 39983, "misses": 0, "peak_inflight": 20060}

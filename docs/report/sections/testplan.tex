@@ -1,0 +1,113 @@
+\section{Test Plan and Use Cases}
+\label{sec:testplan}
+
+\subsection{Levels}
+
+\begin{table}[H]
+\centering\small
+\caption{The levels of testing. One command runs them: \protect\path{scripts/test-all.sh} (a level from \protect\code{quick} to \protect\code{everything}) on one machine, and \protect\path{scripts/lab-all.sh} on the six PCs.}
+\label{tab:test-levels}
+\begin{tabularx}{\textwidth}{@{}L{3.3cm}Y@{}}
+\toprule
+Level & What \\
+\midrule
+Unit tests & Each rule of each core, on virtual time \\
+Randomized tests & Invariants over many random schedules of loss, duplication, delay, disconnection and restarts: Paxos safety (400 seeds), the directory (200 seeds), the link, the storm of
+  1{,}000 peers, offline clients (150 seeds), the incident view (1{,}000 seeds), claims and contests (checked after every simulated millisecond; a soak of thousands of seeds) \\
+End to end & Real nodes over TCP: direct bidding, directory, claims, offline clients, P2P \\
+Hostile frames & Four connections send live servers extreme values, flipped bits, noise, cut frames and frames in the name of other servers, while an honest client must get its plans (\path{tests/hostile.rs}, 48 seeds) \\
+Bad networks & Sixteen conditions of real loss, delay, cuts, splits and kills between containers (\path{scripts/netem-lab.sh}, \cref{sec:netem}) \\
+Overload & Offered load beyond capacity on an independent schedule, with probes after it (\path{scripts/overload-lab.sh}, \cref{tab:overload}) \\
+Cross-tests & Each member writes an adversarial test of the next member's part (ring $1\to2\to\dots\to6\to1$) \\
+Mutation check & 302 Phase~2 rules (51 of them from the hardening) and 99 Phase~1 rules, each broken on purpose, one at a time; a test must fail. This tests the tests \\
+Checks of every measured run & Every reported number is recomputed from the raw rows; replicas must agree; a broken rule is a FINDING that is kept, never re-run away \\
+Six lab PCs & \cref{tab:test-lab} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The final build} (the sources of commit \code{3660ab4}; the lab runs used \code{992db72}, and \code{de7d01c}, which adds D174). On one machine, in a clean clone, the 18 steps of the \code{phase2} level passed, with 608 Rust tests (3 more, the soak and two measurements, run only when asked for), all six scenarios of the demonstration, every campaign experiment once with no finding, and 74{,}586{,}000 checks of the claim invariant (\path{docs/p2-measurements/final-3660ab4/}). Every mutation entry was caught: 401 of 401 (\path{docs/p2-measurements/final-checks-de7d01c/}). On the six lab PCs every step of \path{scripts/lab-all.sh} passed, student 1's link tests passed, and so did both demonstrations; the only failing line of the results sheet is T6 at 1{,}000 peers on one thread, by design (\path{docs/p2-measurements/lab-final-992db72/}). Before that, a soak of 20{,}000 seeds made 2{,}980{,}086{,}000 checks of the claim invariant and found no item held silently by two.
+
+\paragraph{The claim invariant} (\code{src/peer/reconcile\_sim.rs}). Six peers and three owners of two items
+each, on a network that loses 8\% and duplicates 6\% of messages, with delays of 1--25~ms and any order.
+Peers go offline and come back, claim online and offline, act on their claims or not, and undo late or
+never; owners go down and half the time restart from their saved state; contest reports reach a simulated
+shared log late, out of order and twice. After every simulated millisecond, for every item: everyone who
+acts on it and whose claim its owner has seen is the holder or a party of its contest, and two or more are
+allowed only while the contest is open. At the end every contest must be closed, at its owner and in the
+log, and the log's replicas must agree. The cross-test of the discovery member's part (\path{tests/cross\_subscriptions.rs})
+cuts and heals client links many times while users join, move, leave and expire.
+
+\paragraph{What the claim tests found}, each fixed and kept as a test (\cref{sec:changes}):
+\begin{itemize}
+  \item \emph{The randomized test:} a peer sent a claim it had not acted on, gave up waiting, missed the late
+    refusal, and then acted on it, so two parties used one item and nobody knew. A claim sent once is now
+    never acted on before its answer, and a late answer still counts.
+  \item \emph{The demonstration:} a volunteer who claimed a task before its plan was recorded was told ``no
+    such task'' and then held it, because a second copy of the claim reached the log after the plan. The log
+    now remembers the refusal, and a server waits up to 2~s for the plan before proposing the claim.
+  \item \emph{The cross-test by the offline-support member:} a loser that restarted before undoing could not
+    withdraw, so the item stayed \code{Reconciling} for its whole 300~s lease. It now withdraws from the claim
+    kept in its offline log.
+  \item \emph{A second review:} a claim granted offline could not be given back before its lease ended, and a
+    clean-up of the log could forget a task claim refused before its plan. Both are fixed.
+\end{itemize}
+
+\clearpage
+\subsection{Use cases, with failures and conflicts}
+
+\begin{longtable}{@{}L{4.3cm}L{6.6cm}L{4.4cm}@{}}
+\caption{Use cases: the nine scenarios of the project text and the failure cases behind them.}\label{tab:test-usecases}\\
+\toprule
+Use case & Expected & Shown and tested by \\
+\midrule\endfirsthead
+\toprule Use case & Expected & Shown and tested by \\ \midrule\endhead
+\bottomrule\endfoot
+1. Normal cloud operation & different servers are elected; every request gets exactly one taken plan & \path{scripts/demo-direct.sh}, 1; \path{tests/direct.rs} \\
+2. Load imbalance & a slowed server gets less work, and the rest goes on at speed & demo-direct 1b (changing load) and 2; \cref{sec:res-phase1} \\
+3. Server failure under load & in-flight requests are bid again; no request fails & demo-direct 3; \path{tests/cluster.rs}; \cref{sec:res-outages} \\
+4. Server recovery & the server catches up, its hash equals the others', and it takes work again & demo-direct 4; \code{rm-ctl check} \\
+5. Discovery & register, query by zone and capability, move, expire; the three copies agree & \path{scripts/demo-phase2.sh}, 5; \path{tests/directory.rs} \\
+6. Peer exchange without the cloud & incidents, assignments and resource offers go directly; servers count zero P2P frames & demo-phase2 1; \path{tests/peer_host.rs}; \code{rm-p2pbench} \\
+7. Dissemination & every listener reached, bounded messages, no storm; against random push & demo-phase2 2; the storm test \\
+8. Offline and reconnect & held updates arrive once, obsolete ones do not, speculative actions are reconciled & demo-phase2 3; \path{tests/offline.rs} \\
+9. Conflicting claim & the item is \code{Reconciling} on all three servers, then settled & demo-phase2 4; \path{tests/claims.rs} \\
+Scale and stress & no correctness loss; latency grows & demo-phase2 6; \path{tools/p2_campaign.sh} \\
+\midrule
+Client crashes before \msg{Take} & resources free within the timeout plus one lease; the retry gets a new plan & \path{tests/direct.rs}; every campaign run \\
+Both races of \msg{Take} and abort & the first in the log wins; the other is refused everywhere & unit tests of \path{src/node/direct.rs} \\
+A forwarder crashes after receiving & its part is repaired once, directly & \path{src/peer/gossip.rs}; lab T5 \\
+All three servers stop & peers go on with the endpoints they know, and claim from a direct offer & \path{tests/peer_host.rs} \\
+A server is silent when a contest is reported & it shows the contest after its return & \path{tests/claims.rs} \\
+The loser of a contest restarts before undoing & it withdraws from its logged claim & \path{tests/cross_offline_reconcile.rs} \\
+A holder is silent, or crashes, during a hand-over & reconnection goes on; the rest comes from the cloud & \path{tests/offline.rs} \\
+A torn or failed write in the offline log & cut off at reopening; nothing shown that is not on disk & \path{src/peer/offline/tests.rs} \\
+Two servers silent & the log stops and resumes with the majority; nothing recorded twice & \path{tests/cluster.rs}; physical quorum trials \\
+\end{longtable}
+
+\input{sections/usecases}
+
+\subsection{On the six lab PCs}
+
+\begin{table}[H]
+\centering\small
+\caption{The Phase~2 steps of \protect\path{scripts/lab-all.sh}.}
+\label{tab:test-lab}
+\begin{tabularx}{\textwidth}{@{}L{3.2cm}Y@{}}
+\toprule
+Step & What it checks \\
+\midrule
+T1--T7 & the Rust suite on a lab PC; dissemination on one PC, over three PCs, with a crashed PC, and at growing sizes; the demonstration \\
+T8, T9 & 1{,}000 peers spread over three PCs, and over four threads of one process (added after T6 showed what one thread can carry) \\
+P2P bench & the servers carry no P2P \\
+Resource offers & offers and claims across PCs (added with the direct offers) \\
+Offline & reconciliation delay against time offline, 5 runs per point \\
+Campaign & 50 runs: Phase~1 with and without peers, failover, scale, stress \\
+Conflict & 20 resource and 3 task conflicts, timed on all three servers \\
+Peer lab & the link's promises under cuts, killed and frozen processes, and cloud failures \\
+Directory lab & queries, convergence, push, expiry, tuning \\
+Overload lab & 1{,}000 to 10{,}000 requests a second offered, and the recovery (run on its own) \\
+Election lab & election duration, queues over time, the periodic faults with 1{,}000 peers, both demonstrations (\path{scripts/election-lab.sh}, run on its own) \\
+\bottomrule
+\end{tabularx}
+\end{table}

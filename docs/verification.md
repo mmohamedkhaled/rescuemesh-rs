@@ -79,6 +79,9 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | The per-request turn for reads and offers is a permutation that changes with the request | `node::tests::rank_is_a_permutation_that_changes_with_the_request` |
 | A peer returning from a silence does not suspect the peers it could not hear | `node::tests::a_returning_peer_does_not_suspect_peers_it_could_not_hear` |
 | Overdue work under a baseline is reassigned by whichever peer sees it, to the computed winner | `node::tests::overdue_work_under_a_baseline_is_reassigned_to_the_computed_winner`; end to end: `overdue_work_is_reassigned_under_a_baseline_policy` |
+| A ballot carries one value, also when its proposer loses power and forgets it; a lost disk is remembered across a restart (D171) | `a_ballot_is_not_used_again_after_a_power_loss`, `no_ballot_is_used_before_its_round_is_reserved_on_the_disk`, `a_proposer_with_a_slow_disk_that_loses_power_chooses_one_value` (300 seeds; `RM_POWER_SEEDS`), `a_snapshot_keeps_the_reserved_rounds`, `a_lost_disk_is_remembered_over_a_restart` |
+| The log goes on when a round trip is longer than the phase timeout, and when a silent majority returns; a repeated `Accept` costs no write (D168) | `the_log_goes_on_when_a_round_trip_takes_longer_than_the_timeout`, `a_proposal_is_sent_again_when_a_silent_majority_is_back`, `a_copy_of_an_accept_is_not_written_again`; measured: `scripts/netem-lab.sh delay:20 delay:50 delay:120` |
+| A proposer that keeps losing gets its turn (D170) | `a_proposer_that_keeps_losing_goes_first_next_time`; measured: `contention_measured` (ignored), the cloud-mode A/B on the lab PCs |
 | Each critical rule of the core is shown to be caught when broken | `tools/mutation_check.py` (the `src/paxos` and node entries) |
 
 ### Coordinator election and replication (Raft, kept for comparison at tag `raft-final`)
@@ -172,7 +175,7 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | A server that knows the outcome answers a re-bid with `AlreadyTaken`, which stops the re-bidder before it plans; a confirmed request is never bid again | `already_taken_stops_a_rebidding_server_before_it_plans`, `a_confirmed_request_is_never_rebid` |
 | Suspecting a server re-bids exactly its unconfirmed requests, leaving it out; a server that has not suspected it yet joins; a wrong suspicion is counted and the suspect keeps planning; overdue work is re-bid | `suspecting_a_server_rebids_exactly_its_unconfirmed_requests_leaving_it_out`, `a_server_that_has_not_suspected_yet_joins_a_rebid`, `a_wrong_suspicion_is_counted_and_the_suspect_keeps_planning`, `overdue_work_is_rebid_without_its_worker` |
 | A plan the client took keeps its granted leases when a later attempt of the same request claims afterwards (D89); two servers on one attempt never share a grant (D93) | `a_taken_plan_keeps_its_leases_when_a_later_attempt_claims` (two nodes and a real claim table), `directory::tests::a_higher_attempt_does_not_take_over_and_a_lower_one_is_refused`, `two_servers_on_one_attempt_do_not_share_a_grant`, and the randomized claim test, which now checks that no two claims count on one item at once (200 seeds) |
-| A plan that is never confirmed (the client stopped) is forgotten after 120 s with its claim round | `a_plan_never_confirmed_is_forgotten_with_its_claims` |
+| A plan that is never confirmed (the client stopped) is forgotten after 120 s with its claim round (the build before D150, and still with `--take-timeout-ms 0`) | `a_plan_never_confirmed_is_forgotten_with_its_claims` |
 | A grant with too little lease left is given back; a refused resource is left out of the next plan; a superseded attempt stops | `a_grant_with_too_little_time_left_is_given_back`, `a_refused_resource_is_left_out_of_the_next_plan` |
 | The log only records: `Started` and `Taken` are never refused for order; a repeated `Taken` is a duplicate and a different one a conflict; both survive the randomized replica and repetition tests | `sm::tests::started_records_every_fact_and_never_refuses_one`, `a_repeated_taken_is_a_duplicate_and_a_different_one_a_conflict`, `a_taken_before_its_started_is_recorded`, the two randomized `sm` tests |
 | The taken worker records `Taken`, others only if it is not applied after their turn; `--record off` records nothing; a server that missed every message learns the outcome from the log; installing a snapshot keeps a plan's claims | `the_winner_records_started_and_the_taken_worker_taken`, `another_server_records_taken_only_if_it_is_not_applied`, `a_taken_record_from_the_log_stops_a_server_that_missed_the_take`, `installing_a_snapshot_keeps_a_directory_mode_plan_and_its_claims` |
@@ -183,6 +186,29 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | `rm-audit-log` counts the records and refuses a log with two different taken plans | `rm-audit-log` test `counts_directory_mode_records_and_refuses_two_taken_plans` |
 | The six demonstration scenarios work in directory mode | `scripts/demo-direct.sh`, run on one laptop on 2026-11-01 (by hand: its output is read, not asserted) |
 | Removing the log from the request path saves time; recording in the background costs little or much (option A against Off) | Measured on one laptop: `tools/direct_compare.sh`, `docs/direct-bidding-measurements.md` (D94) |
+
+### Presumed abort: a plan that is never taken (D92, D143, D150, D157)
+
+| Claim | Check |
+|---|---|
+| Of `Taken` and `Aborted` for one plan the first in the log wins; an abort names one plan; a request left waiting is not open, a retry reopens it, `Gc` collects one left waiting; replicas agree and a repeated command changes nothing with `Aborted` drawn | `sm::tests::of_a_take_and_an_abort_of_one_plan_the_first_in_the_log_wins`, `an_abort_refuses_only_the_plan_it_names`, `a_retry_after_an_abort_reopens_the_request_and_gc_collects_one_left_waiting`, the two randomized `sm` tests |
+| A snapshot written before `aborted` existed still restores | `a_snapshot_from_before_presumed_abort_restores` |
+| The worker gives a plan up at the timeout and releases its claims only once the log accepts the abort; a `Take` racing it is decided by the log; a late `Take`, `AlreadyTaken` or `NotTaken` confirms nothing; an early confirmation is undone; nobody re-bids; the retry starts the next attempt; a `Take` waiting in the queue defers the abort | `node::direct::tests`: `a_plan_never_taken_is_given_up_and_released_once_the_log_accepts_it`, `a_take_that_races_the_abort_is_decided_by_the_log`, `a_take_after_the_abort_is_refused_and_confirms_nothing`, `an_early_confirmation_is_undone_when_the_abort_is_applied`, `a_given_up_request_waits_for_the_retry_which_starts_the_next_attempt`, `the_worker_does_not_send_a_plan_it_is_giving_up_and_retries_above_it`, `a_take_waiting_in_the_queue_defers_the_abort`, `with_record_off_the_plan_is_released_at_the_timeout`, `a_take_in_time_is_not_given_up` |
+| The client reports a refusal once and stops re-sending; `request_without_take` sends no `Take` | `client::tests::a_refused_take_is_reported_once_and_ends_the_resends`, `a_request_without_take_sends_no_take` |
+| A plan that is never taken frees its resources within the timeout plus one lease, and `changes_since` shows the release | `tests/direct.rs::a_plan_never_taken_frees_its_resources_within_the_timeout_plus_one_lease` |
+| A `Take` after the abort is refused by every server and never recorded | `tests/direct.rs::a_take_after_the_abort_is_refused_by_every_server_and_never_recorded` |
+| Each rule is shown to be caught when broken | `tools/mutation_check.py --group p2-integration` |
+
+### Phase 2: the incident view and the workload (D151, D152, D158)
+
+| Claim | Check |
+|---|---|
+| The incident view is the same whatever the order and source of its updates, with copies and expiry; it shows the newest version, never a refused plan, no expired incident, every peer's highest acknowledgement | `peer::state::tests::the_view_is_the_same_whatever_the_order_and_source` (1,000 seeds × 4 orders) and eight directed tests |
+| Under loss, duplicates, delay and offline peers every zone converges and every peer a summary was sent to holds it | `peer::workload::tests::every_zone_converges_under_loss_and_offline_periods` (30 seeds) |
+| A link keeps at most once, one ending per send and delivery under the Phase 2 workload | `tests/p2_link_cross.rs`: `every_link_keeps_its_promises_under_the_workload` (`SimLinks`, offline peers) and `the_tcp_link_keeps_its_promises_under_the_workload` (four TCP listeners, real sockets) |
+| An offline client's reconnection fills its incident view: every update it missed at the cloud's version, held updates labelled held, the same view in any order | `peer::state::tests::an_offline_clients_returning_updates_go_into_the_view`; on three real nodes `tests/p2_integration.rs` (D159) |
+| A peer that stops keeps its unfinished sends for later | `peer::workload::tests::a_peer_that_stops_keeps_its_unfinished_sends_for_later` |
+| Each measured run's numbers follow from its raw data, and no invariant broke during it | `tools/p2_check.py`, run by `tools/p2_campaign.sh` after every run (D153) |
 
 ### Phase 2: subscriptions, subscribed zones, "changes since" (D140-D145)
 
@@ -195,12 +221,28 @@ python3 tools/verify_run.py --all results/sim-full     # needs requests.csv, whi
 | A change reaches exactly the subscribers it matches (zone index) | `directory::tests::a_change_reaches_exactly_the_subscribers_it_matches` |
 | A subscription reaches a server that was silent; it ends when the client's side closes, when it is dropped (also while cut), and a push for a dropped one is answered with `Unsubscribe` | `a_subscription_made_while_a_server_is_silent_reaches_it_afterwards`, `a_client_that_goes_away_loses_its_subscriptions_without_any_change`, `a_subscription_dropped_while_cut_ends_on_every_server`, `a_push_for_a_dropped_subscription_is_answered_with_unsubscribe` |
 | A client that half-closes still gets every answer | `a_client_that_half_closes_its_connection_still_gets_every_reply` |
-| `set_cut(false)` always subscribes again; a cut client catches up | `client::tests::reconnecting_after_a_cut_always_subscribes_again` (up to 1,000 tries), `a_cut_client_catches_up_when_it_reconnects` |
+| `set_cut(false)` always subscribes again; a cut client catches up | `client::tests::reconnecting_while_a_frame_is_being_dropped_subscribes_again` (the race made to happen every time), `reconnecting_after_a_cut_always_subscribes_again` (up to 1,000 tries), `a_cut_client_catches_up_when_it_reconnects` |
 | A cut host answers no claims; a reconnected client sends its row as it is now | `directory::net::tests::a_cut_host_answers_no_claims`, `a_reconnected_client_publishes_its_row_as_it_is_now`, `a_disconnected_client_expires_and_returns_with_the_same_key` |
 | "Changes since" misses no change, never splits an index, counts only accepted commands, sees a collected plan, prunes collected incidents, and is rebuilt by a snapshot | `node::changes::tests` (8 tests), `node::tests::an_installed_snapshot_rebuilds_the_change_index`; end to end: `a_returning_client_gets_the_incidents_that_changed_since_it_left` |
 | The API does what the other Phase 2 roles need | `tests/directory_roles.rs`, one test per role (1, 2, 3, 4, 6) |
 | A version 1 resource-owner checkpoint is still read | `durable::tests::a_version_1_checkpoint_is_still_read`; across builds, by hand on 2026-11-20 (D145) |
 | Each rule is shown to be caught when broken | `tools/mutation_check.py --group p2-directory` |
+
+### Overload, hostile input and bad networks (D162-D169)
+
+| Claim | Check |
+|---|---|
+| A server with no room says so and is not waited for; a request that nobody has room for is refused, a critical one last; a request with a plan under way never is | `src/node/direct.rs` tests of D162 (`a_server_that_bids_nothing_says_so_and_is_not_waited_for` and those after it), `tests/direct.rs` (a burst); measured: `scripts/overload-lab.sh` |
+| A client is told `Busy` only when every server it reaches has said so; it asks again, or tells the application; neither goes beyond the deadline | `src/client.rs` tests of `OnBusy`, `a_request_is_not_waited_for_beyond_its_deadline` |
+| Outcomes that waited longer than the retries are recorded when a majority returns (D163) | `tests/direct.rs::outcomes_that_waited_longer_than_the_retries_are_recorded_when_a_majority_returns` |
+| Frames no server sends (extreme, flipped, cut, forged) stop nobody and are not believed (D166) | `tests/hostile.rs` (servers in both modes, resource owners, peers; `RM_HOSTILE_SEEDS`), `a_server_outside_the_cluster_is_neither_heard_nor_believed`. A connection that claims to be one of the three servers is believed: nothing is authenticated |
+| With real loss, delay, cuts, splits, kills: no failed request, no two plans taken, replicas and directories the same afterwards | `scripts/netem-lab.sh` (D167), each run checked by `tools/p2_check.py` and `rm-ctl check` |
+| The bid window is at least a round trip, and a lost packet does not make it longer (D169) | `the_bid_window_is_as_long_as_the_network_needs` |
+| Delivery and agreement over several peer threads are those of one world (D164) | `peer::workload::tests` (one world cut into three) |
+| What a request waits for is not held up by the log's large messages (D172) | `what_a_request_waits_for_overtakes_the_log`; measured with `scripts/netem-lab.sh loss:10` |
+| A connection the other end no longer acknowledges is given up, and what the server may have missed is sent at once on the next (D173) | `a_connection_to_a_server_gives_up_when_dead`, `what_is_owed_is_sent_at_once_on_a_new_connection`; measured with `scripts/netem-lab.sh cutserver:30 cutclient:30` |
+| Each request a failure interrupts is continued by another server and answered; an outcome the log forgot is listed by no server (D174) | `scripts/failover-ids.sh` with `tools/failover_ids.py`; `an_outcome_the_log_recorded_and_forgot_is_not_listed` |
+| Each of these rules is caught when broken | `tools/mutation_check.py --group p2-hardening` (51) |
 
 ### Transport, client, tools
 

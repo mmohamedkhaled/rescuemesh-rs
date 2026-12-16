@@ -2143,6 +2143,908 @@ the real network, with the promises tested on it.
   12 s on `SimLinks`.
 - **Student 2:** byte counts include the 4-byte length prefix on TCP, but not on `SimLinks`.
 
+### D103. PeerHost: one address per process for claims and P2P (2026-11-30)
+**Decision.** `peer::host::PeerHost` hosts many simulated peers behind one listener, as `ClientHost`
+hosts many clients. That listener takes claims and P2P alike, because a peer has one address,
+`Row::addr` (D141). The design is in `docs/superpowers/specs/2026-11-30-peerhost-design.md`.
+- **The first frame decides.** `ClientHost::start_with_p2p` gives the host a `P2pAcceptor`, and each
+  connection is sorted by its first frame:
+  - a `Frame::P2p` first frame hands the whole connection to the TCP link (`adopt_after`); one over
+    `MAX_P2P_FRAME` closes it, as the link's own reader would;
+  - anything else is served as a claim, or skipped, exactly as before.
+
+  `start` and `start_persistent` have no acceptor and are unchanged, so none of their roughly 20
+  callers changed.
+- **One call per lifecycle step.** Each call changes the peer's row (`ClientHost`) and its place on
+  the link (`TcpLinks`) together, so the two never disagree:
+  - `add`, and `add` of a peer already hosted, which is a restart, so that both sides start again;
+  - `restart`;
+  - `set_online`, which takes the row's `disconnect`/`reconnect` and the link's new offline;
+  - `stop`;
+  - `leave`.
+
+  A call for a peer the host does not hold does nothing. A process that starts again is back in
+  coverage, so `add` also takes the peer back online on the link.
+- **Offline on the TCP link** (`TcpLinks::set_online`) is out of coverage while the process keeps
+  running, as on `SimLinks`:
+  - envelopes and `Ack`s for the peer are dropped before the protocol (`dropped_offline`);
+  - its own `Deliver`s are not put on the wire, so both directions end in `GaveUp`;
+  - what it received before is still remembered.
+
+  A stopped process is `remove_peer` instead, which forgets.
+- **Driving is unchanged.** `PeerHost` is a `PeerLink`, polled on the wall clock like `TcpLinks`. It
+  does not poll at start: a first poll at another clock's time would hold the link's time there.
+
+**Alternatives.**
+- **A loop inside `PeerHost`, with a mailbox per peer** (approach B). It is easiest for new
+  programs, but it duplicates the workload's `PeerWorld`, costs a channel per peer, and adds a hop
+  to the P2P latency being measured. It can be added on top later.
+- **A second address in each row, for P2P only** (D102). It would change the row format for every
+  role.
+
+**Why.** A peer that owns a resource could not receive P2P at its address. `rm-load` avoided this
+only because its peers own nothing. On the lab PCs, one port per client machine now takes everything.
+- `tests/peer_host.rs` covers each lifecycle step on both halves: the link (envelopes received or
+  not) and the row (claims answered or not, `the_row_follows_the_lifecycle_too`, added after the
+  review, which also shows a stopped peer is not brought back by `set_online`). It also covers both
+  kinds of mail at one address, 200 peers on one connection, garbage and oversized first frames, and
+  a plain thread.
+- `discovery_then_p2p_on_three_real_nodes` is the role's end-to-end test: three nodes, two hosts.
+  Peers find a zone's listeners through the directory, reach each one at its row's address, and claim
+  a pump at the same address. The three directory copies agree.
+- Each rule has a mutation-check entry (`--group p2-peer`).
+
+**Left to the team.**
+- **Student 5:** the hookup in `serve_claims` (their file), for review.
+- **Student 6:** whether `rm-load --peers --p2p tcp` moves to `PeerHost`, which drops its second host
+  and listener. Also, whether offline becomes `set_online` (process running) instead of `remove_peer`
+  (process stopped).
+
+### D104. The servers carry no P2P: socket counters and `rm-p2pbench` (2026-11-30)
+**Problem.** Student 1's list asks for counters that show the cloud carries no P2P payload, and
+measures P2P delivery latency against the cloud path and the servers' bytes during a P2P exchange.
+Until now a P2P frame that reached a server was skipped without being counted. The per-type
+counters also missed traffic: replies to clients were counted as 0 bytes, and nothing counted the
+bytes a server received from the other servers or the claim answers. The design is in
+`docs/superpowers/specs/2026-11-30-p2p-cloud-counters-design.md`.
+
+**Decision.**
+- **Socket counters.** `NetCounters` gains `wire_in`, `wire_out` and `p2p_in` (frames, bytes).
+  - `wire_in` counts every frame a server reads, before decoding: from clients, from servers, admin
+    requests, frames skipped while silent, frames that do not decode, and claim answers.
+  - `wire_out` counts every frame it writes: to servers, replies and pushes to clients, and claims.
+  - `p2p_in` counts frames that decode as `Frame::P2p`. These are still skipped (D100), and the
+    count should stay 0.
+  - The per-type counters keep their meaning. `rm-ctl status` prints the three per node.
+- **A bench, `rm-p2pbench`** (core in `peer::bench`). Pairs of peers, a pinger and an echoer in
+  zones `zone_base + 2i` and `+ 2i + 1`, find each other through the directory. After a warm-up, three
+  windows of the same length run, with every server's counters read around each:
+  - **idle:** heartbeats only;
+  - **direct:** pings and their answers over the P2P link;
+  - **via the servers:** the same exchange as row changes. The pinger's row version is the ping; the
+    echoer's `caps` names the version it answers. Both are pushed to the partner's subscription.
+- **Round trips.** Both paths are timed there and back on the pinger's clock, so no two machines'
+  clocks need agree. Each pair has one ping in flight: the next waits for the answer and the rate.
+- **The verdict.** No P2P frame reached a server, and the servers' bytes in the direct window grew by
+  at most 5% of its P2P bytes over the idle window. The 5% covers heartbeat timing noise.
+
+**Alternatives.**
+- Adding a P2P class to the per-type counters was rejected: those counts miss traffic, so the
+  "server bytes" figure would be low.
+- A request and reply to the servers as the cloud path was rejected: it is not one peer telling
+  another. Directory pushes are how one client reaches another without P2P.
+- Only the zero counter, with no bench, was rejected: a zero shows that no P2P frame arrived, not that
+  the servers' traffic is independent of the P2P traffic.
+
+**Why.** On three in-process servers (`tests/peer_bench.rs`, 3 pairs, 1 s windows) the servers'
+bytes were 6.7 KB/s in and 10.2 KB/s out idle, and 6.6 and 10.1 KB/s during a direct exchange of
+96 KB/s. The same exchange through the servers cost them 164 KB/s in and 319 KB/s out. Round trips on
+one machine were p50 0.59 ms direct against 1.69 ms through the servers.
+- Every counter has a unit test with exact byte counts.
+- The bench's run test also checks the contrast: the via-servers window must grow the servers' bytes
+  by more than its row changes. Otherwise a broken counter could pass the first check by counting
+  nothing.
+- The verdict, the pacer and a server that does not answer have tests too. Each rule has a
+  mutation-check entry (`--group p2-peer`).
+
+**Known limits.**
+- The bench needs servers no other client is using: others' traffic can't be told apart from its own.
+- On one PC the direct path never crosses the network. For network figures, run `--echo` on a second
+  PC and `--remote-echo` on the first.
+- `NodeStatus` changed shape, so `rm-node`, `rm-ctl` and `rm-load` must come from the same build on
+  the lab PCs.
+
+**Left to the team.**
+- Student 6 decides whether `rm-load` reports `wire_in` and `wire_out`.
+- The report's run on the lab PCs (one PC, or two with `--echo`) is for the team to schedule.
+
+**Follow-up (2026-12-01): two minors from the review, done before the lab run.**
+- **The two-PC modes check the address in the rows.** That address is `--advertise`, or else the
+  address bound on `--listen`. `--echo` and `--remote-echo` refuse it, with exit code 2, when:
+  - its host is loopback or unspecified (127.x, ::1, localhost, 0.0.0.0, ::);
+  - its port is missing or not a number;
+  - it is an advertised port 0.
+
+  Before, `--echo` with the default `--listen` ran until stopped, and its rows led the other PC back
+  to itself. The other side's warm-up then timed out without saying why. One process given both
+  `--echo` and `--remote-echo` is refused too: `--echo` used to win without a word.
+- **`--json` writes the settings and the verdict.** The report's figures stay at the top level.
+  `settings` holds the servers, `remote_echo`, the pairs, the rate, the window, the zone base, the
+  loss timeout, the heartbeat, `listen`, `advertise` and the margin. `verdict` sits beside them.
+  A figure in the report can then be traced to the run that made it.
+- Each rule has a mutation-check entry (`--group p2-peer`).
+### D110. Zone dissemination: the problem, the options, and the split list (student 2, 2026-11-30)
+**Problem.** The project text asks that a peer can subscribe to incident updates for its zones, and
+that peers spread incident summaries and acknowledgements "without creating uncontrolled broadcast
+storms", with "duplicate suppression and a bounded forwarding policy". The work plan adds the rule
+this role is tested on: *the messages per delivered summary stay bounded, and every reachable
+subscriber gets the summary*, with a storm of 1,000 peers on `SimLinks`. Until now the workload had a
+stand-in (D152): one hop to at most `fanout` listeners, no forwarding.
+
+**Options considered.**
+- **(A) Random push gossip.** Each peer that gets a new summary forwards it to F random listeners
+  until a hop limit, with a seen set. Classic, and robust to dead peers, but it only reaches everyone
+  with high probability: a randomized test over many seeds finds a miss, and raising F or the limit
+  until it never misses gives up the bound.
+- **(B) Split list (chosen by the user, 2026-11-30).** The origin splits the zone's listener list into
+  F parts and sends each part's first member the summary with the rest of the part; each receiver
+  splits its part again. Listeners acknowledge to the origin, which repairs once, directly, after a
+  timeout. About one summary and one acknowledgement per listener, and every reachable listener is
+  reached. Its weak spot, a forwarder that crashes after receiving, is what the repair covers.
+- Flooding (every peer to every listener: n squared messages, the storm the text forbids) and the
+  origin sending to every listener itself (n messages, but fanout and hop limit would mean nothing,
+  and the origin's link does all the work) were not built.
+
+**Decision.** B, in `src/peer/gossip.rs`, with A built as a mode of the same core
+(`gossip::Mode::RandomPush`) for the measured comparison only. The design document, with the review
+that settled its open points, is `docs/superpowers/specs/2026-11-30-zone-dissemination-design.md`.
+
+### D111. The split list's rules (student 2, 2026-12-01)
+One new body, `Body::Disseminate(Dissem { summary, origin, origin_addr, part })`, added after the
+contract's two variants (bincode's format depends on the order). The acknowledgement is the
+contract's own `Body::IncidentAck`. The rules:
+1. **Split.** Into F parts of near-equal size, more if a part would exceed `max_part` (1,000), so a
+   message always fits in `MAX_P2P_FRAME`. The order depends on the incident, so different incidents
+   use different trees and the forwarding work spreads.
+2. **Seen set.** Each message ID is handled once; a further copy is counted and dropped. The set is
+   bounded in age (60 s) and size (100,000), the oldest first.
+3. **Forwarding is a duty.** On the first copy of an ID a receiver always forwards its part and
+   acknowledges, whatever its incident view says (a head that already had the version must not
+   starve its part).
+4. **Hop limit.** A receiver whose forward would reach the limit sends the rest of its part
+   directly: the limit bounds the depth and never leaves anyone out.
+5. **Pass on `GaveUp`.** The failed member's job goes to the next member of its part, under the same
+   ID: that member was never sent it by this peer, so the contract's "never the same ID to the same
+   peer" holds. The origin skips members that acknowledged meanwhile.
+6. **Repair.** The origin waits `ack_timeout_ms` (7,000 ms, longer than the link's 6,000 ms give-up,
+   so passes come first), then sends every listener that has not acknowledged, once, under a new ID.
+   One that still does not acknowledge is counted as unreached.
+7. **Held, not forwarded.** What goes to the pending store is a plain `Body::Summary`: the part is
+   dropped, so a peer that comes back does not forward to it long after the fact.
+
+**Why acknowledgements to the origin.** They are already in the contract and in the role (summaries
+*and* acknowledgements), and the reporter's view already tracks them (D151). They cost one message
+per listener, and they are what lets the origin repair a crashed forwarder's part.
+
+### D112. Who starts, and what the bound counts (student 2, 2026-12-01)
+- **One origin per change.** Only the incident's reporter starts a dissemination, when its own report
+  (`Source::Local`) or the cloud's plan for its own request (`Source::Cloud`) is news to its view. A
+  peer that hears of another's incident from the cloud (a `changes_since` answer), from a held update
+  or from a peer stays quiet. Before, the stand-in told the zone on any news from the cloud, so
+  several peers could start the same change; with full trees that would multiply the cost by the
+  number of starters. Test: `only_the_reporter_starts_a_dissemination`.
+- **The bound** counts every envelope the cores ask the link to send for one dissemination: first
+  sends, forwards, passes, repairs and acknowledgements. The link's own resends are not counted (they
+  are the link's, D102). With no loss it is 2n for n listeners; the storm test asserts at most
+  4n + F under 5% loss, 2% duplication, delays up to 40 ms, five crashed forwarders and five restarts
+  per run.
+
+### D113. Dissemination in the workload, and the tests (student 2, 2026-12-01)
+- **The workload** (`peer::workload`, student 6's file) now disseminates with the core instead of the
+  one-hop stand-in: `tell_zone` calls `GossipCore::publish`, a received `Disseminate` goes through
+  `on_received` and then to the incident view, `GaveUp` goes through `on_gave_up` before the store,
+  and every poll runs the cores' repair timers. `WorldConfig` gained `hop_limit`, `ack_timeout_ms`
+  and `mode`; `fanout` now means parts per split. The edits to student 6's files are the smallest the
+  new variant needs: one arm in `IncidentView::apply_body`, and the workload's helpers that match on
+  `Body`. Every delivery-ratio target is now every listener of the zone, not only the `fanout` the
+  stand-in sent to.
+- **Tests** (`peer::gossip::tests`, on `SimLinks`): the worked example of the design (9 listeners,
+  18 envelopes, no repair); a forwarder that crashes after receiving (its part repaired); a give-up
+  passed to the next member before the repair is due; a second copy counted and not forwarded; the
+  hop limit sending the rest directly; a held dissemination stripped to a summary; an
+  acknowledgement for a newer version clearing an older wait; the seen set's limits; the storm of
+  1,000 peers over 12 seeds; and random push against the split list.
+- **Mutation check:** ten entries (`python tools/mutation_check.py --group p2-gossip`), each rule
+  removed in turn; all caught. One finding: removing "remember the ID on receipt" was not caught by
+  the storm test, because the split list almost never delivers one ID twice. The direct duplicate
+  test catches it, and the entry points there. Two older entries of D159 were updated to the new
+  lines of `workload.rs` they break.
+
+### D114. The dissemination sweep: method and results (student 2, 2026-12-01)
+**Method.** `cargo run --release --example gossip_sweep` runs both modes of `GossipCore` on `SimLinks`,
+on virtual time: one summary from its reporter to every other listener of one zone. Grid: mode (split
+list, random push) x zone (100, 1,000 listeners) x fanout (2, 3, 4, 8) x hop limit (2, 3, 4, 6) x
+loss (0, 5%), five seeds per point, delays 1-5 ms, no duplication and no crashed peers (the storm test
+of D113 covers those). Random push is the textbook protocol: forward to F random listeners on the
+first copy while under the hop limit, no acknowledgements, no repair. Output:
+`docs/gossip-measurements/sweep.csv`, 128 rows: delivery ratio, duplicate rate, envelopes per listener
+(everything the cores asked the link to send), acknowledgements per listener, repairs, wire frames per
+listener (the link's frames and its own acknowledgements, resends included), delivery p50/p99, the
+deepest hop, and the busiest sender (the most summaries one peer sent). The run takes about 25 s.
+
+**Results.**
+- Split list: delivery 1.0000 at all 64 points, exactly 2.000 envelopes per listener, no duplicates,
+  no repairs. 5% loss adds about 0.1 wire frames per listener (link resends) and moves the p99 from
+  15-35 ms to 215-635 ms (the link's 200 ms first resend).
+- Random push, 1,000 listeners, 5% loss: F=3, hop 4 delivers 0.271 at 0.32 envelopes per listener
+  (a ceiling of the settings: hops 0-4 carry at most 3+9+27+81+243 = 363 summaries, so the fair
+  comparison is the rows whose ceiling exceeds n: F=8 with hop 4 or more, F=4 with hop 6);
+  F=4, hop 6 delivers 0.976 at 3.59; F=8, hop 4 delivers 0.9988 at 7.57 (6.58 duplicates per
+  delivery); F=8, hop 6 delivers 0.9990 at 8.00. In a zone of 100, F=8 with hop 3 or more reaches
+  everyone at about 8 envelopes per listener.
+- Fanout and hop limit change the split list's shape, not its cost. With F=2 and hop limit 2 the last
+  forwarders send their whole part directly (busiest sender 249 of 1,000); with F=2 and hop limit 6
+  the tree is deep (p99 635 ms under loss). The defaults, F=3 and hop limit 4, give a busiest sender
+  of 11 and a p99 of 425 ms under loss.
+
+**Decision.** Keep F=3, hop limit 4 as the core's defaults. The workload keeps F=8 from D152 (its
+zones are small; the depth is then two or three hops). The measurements count messages and hops
+exactly but are on one machine and virtual time; the TCP link's cost is not in them.
+
+**Checks in the workload** (`rm-load --peers`, local three-node cluster, 2026-12-01). Over student 1's
+TCP link (demo scenario 1: 60 peers, 4 zones) the split list reached 27,183 of 27,183 listeners at 2.00
+envelopes per listener, no duplicates, no repairs. On `SimLinks` with 100 peers in 8 zones, F=3, hop
+limit 4: split list 23,192/23,192 at 2.00 envelopes per listener, P2P p50 7 ms; random push
+22,774/23,189 (0.982) at 3.18, 51,038 duplicates, p50 7 ms. With 500 peers (demo scenario 2) random
+push's P2P p50 rose to 394 ms against 11 ms for the split list: the one machine was overloaded (the
+cloud's p99 was about 2 s in both runs) and random push sends more frames, so its delay is the
+machine's, not the protocol's; at 100 peers the two are equal.
+
+### D115. The cross-test of the pending store, and dissemination's limits (student 2, 2026-12-01)
+**Cross-test** (`tests/gossip_cross_pending.rs`). Dissemination hands what the link gave up on to
+student 3's `PendingStore` (D121), as a plain summary (D111 rule 7). One randomized test, 300 seeds of
+400 steps each, drives the store in the order a busy zone produces: offers of 12 incidents in 6
+versions for 8 recipients, collects, acknowledgements that arrive after newer versions replaced what
+was collected, acknowledgements from an older epoch, expiries, and limits small enough (6 per
+recipient, 1,500 bytes per recipient, 6,000 in all, 4 s of age) that evictions happen all the time.
+After every step it checks the store's own five promises: one update per (recipient, key) and the
+newest one; no expired update handed out; an ack never removes a later offer, and an ack of another
+epoch removes nothing; the limits hold; every kept update ends in exactly one counted way or is still
+held. Result: all pass; no change to student 3's code was needed.
+
+**Limits of dissemination** (also in the report):
+- If the origin stops before its repair is due, the listeners under a crashed forwarder are not
+  repaired by dissemination; they learn the incident from the cloud (`changes_since`) or a held update.
+- Every acknowledgement goes to the origin: n incoming messages for a zone of n listeners.
+- A listener under a crashed forwarder hears of the incident about 7 s later than the others (the
+  repair waits longer than the link's give-up, so that passes come first).
+- No authentication: any peer can send a summary for any zone.
+- Random push, kept as a mode for the comparison, can miss listeners; it is not used by default.
+
+### D105. The lab tests of the link: one package that someone else runs (2026-12-01)
+**Problem.** The team changed how the lab is used. Instead of every student running their own
+experiments, each student hands over the complete tests of their part, and one person runs every
+package on the six PCs. Role 1's invariant had only been tested on one machine: on the fake network,
+and on loopback through a proxy. Its measurements (latency against the cloud path, server bytes during
+an exchange) had run on one PC only.
+
+**Decision.** One script, `scripts/p2-peer-lab.sh`, run on -04, in the style of the Phase 1 runs
+(`scripts/outage-20s.sh`):
+- **Setup.** It checks that nothing else runs and its ports are free, copies and builds the sources
+  on all six PCs, and starts a fresh cluster for every run. The servers are on the three cloud PCs and
+  one peer process on each client PC.
+- **Checking.** It checks each run as it ends, and writes one results folder with a README of tables.
+- **Scenarios.** 0.1 (the tests on every PC), 2 and 3.1–3.2 (`rm-p2pbench` per client-PC pair and at
+  16× the rate), and 3.3–6.2 (a new tool, below). The list and the pass criteria are in
+  `docs/p2-peer-lab.md`.
+- **A new tool, `rm-p2pcheck`** (core in `peer::check`).
+  - `run`: each client PC's process hosts its peers behind a `PeerHost` and finds the other hosts'
+    peers by zone queries every 500 ms, so a restarted partner is found again. From a common `t0` it
+    sends numbered messages to them in turn, and logs every send, ending and receipt with its epoch
+    time.
+  - `verify`: reads every PC's log and `faults.csv`, and checks four rules: at most once per receiver
+    incarnation; one ending per send of a process that ended cleanly; delivered while reachable; and an
+    acknowledged message is in a receiver's log.
+  - Rule 3 applies to a send when no cut, freeze or kill touched either PC from 1 s before it until
+    the give-up time plus 1 s after it, and the receiver incarnation it aimed at was running. Loss,
+    delay and server faults excuse nothing.
+- **Faults.** On a client PC, a cut uses `tc netem` (`scripts/ssh-cluster.sh link`) when `sudo -n`
+  works there. Otherwise the process cuts itself off (`PeerHost::set_online`), and loss and delay are
+  skipped. Server faults use `rm-ctl silence` and the cluster script; a killed peer process starts
+  again on another port.
+
+**Alternatives.**
+- A mode of `rm-p2pbench` was rejected: the bench keeps one ping in flight per pair, which is the wrong
+  traffic for the invariant, and the bench would do two jobs.
+- `rm-load --peers` with faults added was rejected: it counts messages, so it cannot show that no
+  message arrived twice across machines.
+- Checking inside each process was rejected: the rules need every PC's log at once.
+
+**Found while building it.** `ClientHost::add` gives each row its own incarnation (its clock when the
+peer is added), not the one in the row it is given. So a sender's view of a partner's incarnation and
+the partner process's start time differ by a few ms. The tool records each peer's row incarnation in
+`meta.json` and uses it for the message IDs and the receipts. The first version of the check had
+matched only a third of the sends to their receiver this way, and the no-fault test caught it
+(`three_hosts_with_no_fault_deliver_everything_once` requires every send to be checked).
+
+Also found while building it: **stalls.** The laptop's Linux virtual machine (WSL) now and then
+stands still for 1–6 s. In the tool's tests that showed up two ways:
+- the sends were paced on the wall clock, which then jumped, so the send window shrank;
+- a sender that did not run past the give-up time had its sends give up, and rule 3 called that a
+  failure.
+
+So the schedule now runs on each process's monotonic clock, with `t0` converted once; event times stay
+on the wall clock. Each process also records every gap of over 500 ms between turns of its loop as a
+stall. The checker treats a stall like a freeze of that host, and reports how many there were and how
+long they lasted. A lab PC can stall too, so a run with stalls is shown as such rather than as a
+false failure.
+
+Excusing stalls opened a hole, which the laptop dry run then showed. With the logs and the servers'
+data on the Windows disk (`/mnt/c`, which WSL reaches through a slow file share), two runs stalled
+for most of their length. Every send was excused, and they passed with nothing checked. So a run now
+passes only if rule 3 applied to at least one send. The README lists every run's stalls. The lab PCs
+write to their own disks.
+
+**Why.**
+- **Tests:** 15 unit tests of the checker, each rule broken on hand-written logs, and 4 tool tests.
+  Two of those run three hosts on three in-process servers: no fault, and a 1.5 s cut plus a host
+  killed and restarted on a new port. Fourteen mutation entries (`--group p2-peer`).
+- **Dry run.** `LOCAL=1 QUICK=1` runs the whole procedure on one machine. In a first try, all three
+  servers stopped mid-run and all 8,178 messages were still delivered. After a killed process
+  restarted, its partners found it in 11 ms and it received again after 336 ms.
+
+**Known limits.**
+- An app-mode cut drops traffic in the process: connections stay open, so their resets and the
+  reconnection backoff are tested only on loopback (`tests/peer_tcp.rs`).
+- The clocks of four PCs are compared; the 1 s margin covers NTP's ~35 ms.
+- Delivery latency is the time to the acknowledgement, on the sender's clock.
+
+### D120. Offline clients: the problem, the options, and what was built on (2026-11-27)
+**Problem.** The project text asks for three things about clients that go offline: a peer may keep a
+best-effort pending update for an offline peer, with retention limits and a rule for obsolete updates;
+an offline client logs selected updates locally and reconciles on reconnection under a documented
+policy; speculative actions are labelled. The work plan adds the rule this role is tested on: *after
+reconnection the client holds every non-obsolete update meant for it, and nothing is shown that is
+not on disk.*
+
+**Options considered.**
+- **Where pending updates live.** (a) In the cloud: the cloud would carry peer payload, which the
+  project text forbids while peers are reachable. (b) With the sender only. (c) With any peer that
+  could not deliver, handed over when the recipient asks. (c) is chosen; (b) is its common case.
+- **Who starts the hand-over.** (a) Holders push when the recipient's row comes back in their
+  subscription. (b) The recipient collects. (b) is chosen: the recipient knows when it is ready (its
+  log is open, it is registered), and it can measure when collection ended.
+- **How a returning client learns what the cloud changed.** Only `changes_since` (D142, built by
+  student 5) gives "everything after index N"; reading the whole incident table grows with the table.
+- **How the log is written.** A sync per action is simple and makes the rule "nothing shown before it
+  is on disk" true by construction; where many records arrive at once (a holder's answer, a
+  `changes_since` answer) they are written with one sync per batch.
+
+**What was missing on 2026-11-27, and the stand-ins.** The work plan's contract (`peer::msg`,
+`PeerLink`, due Nov 19) and `SimLinks` (due Nov 20) were not on any branch, and neither were student
+4's `reconcile` and student 6's incident view. So that this role does not wait:
+- `pending::Held` is a trait: the store works for any update that has a key, a version, an expiry,
+  a size and a priority. `offline::PeerUpdate` implements it until the contract's types do.
+- `pending::net` is a three-message TCP service (hold, collect, ack) on the existing frame format. It
+  goes when `PeerLink` is merged; the store does not change.
+- The reconnection is a state machine without I/O (`OfflineClient`). Its unit and randomized tests
+  drive it on a fake network written in the test itself; `SimLinks` can replace that later.
+- Student 4's `on_reconnect` is the `Reconciler` trait (stub `AcceptAll`; `LiveReconciler` since D139); student 6's
+  `IncidentView::apply` is `IncidentSink` (stub `AllNew`); student 2's dissemination of a logged
+  acknowledgement is `Outbox` (stub `KeepOutbox`).
+- `changes_since` and `ClientHost::disconnect/reconnect` exist only on `p2-directory`, which the
+  milestones had merged on Nov 18 but was not. `p2-offline` merged `p2-directory` (one conflict in
+  `src/node.rs`: both sides had added a module line).
+
+### D121. Held updates: retention limits and the obsolete rule (2026-11-27)
+**Decision.** `peer::pending::PendingStore` keeps, per recipient, at most one update per key (an
+incident's summary, or one peer's acknowledgement of an incident):
+- **Obsolete.** A newer version replaces the held one (*superseded*). An equal version is a
+  duplicate and an older one is stale; both are refused. An update whose incident's TTL has ended
+  is refused when offered and dropped when held (*ttl ended*); none is ever handed out after its TTL.
+- **Retention.** At most 256 updates and 64 KiB per recipient, 4 MiB in all, two minutes each.
+  Past a count or byte limit the lowest-priority update goes first (a summary has its incident's
+  severity, 1-5; an acknowledgement 0), and among equals the oldest (*evicted*). Past two minutes an
+  update is dropped (*aged*).
+- **Hand-over in two steps.** `collect` returns the held updates with sequence numbers and keeps
+  them; `ack(epoch, upto)` removes them after the recipient has them on disk. A lost answer is
+  collected again; the recipient drops the duplicate by version. Sequence numbers only grow and a
+  replacement gets a new one, so an ack never removes an update that arrived after its collect. The
+  epoch changes when a holder restarts, so an old ack cannot remove a new store's updates.
+- **Counted.** Every kept update ends in exactly one of delivered, superseded, ttl ended, aged,
+  evicted, or still held; the tests check the sum.
+
+**Why these numbers.** The store is best effort and the cloud is the backstop for everything it
+knows (D124), so the limits only need to cover a typical absence cheaply. Two minutes is twenty
+directory expiries (6 s): after that the client is better served by `changes_since`, which returns
+the newest version in one read. 256 per peer covers two minutes of a zone at more than two new
+incidents a second. An encoded summary is 72 bytes, 209 with a plan of three resources, and an
+acknowledgement 80 (`an_update_fits_the_default_retention`), so 64 KiB holds the 256 even when every
+one carries its plan. 4 MiB bounds a holder that keeps updates for many peers. All are fields of `Retention`, and
+`rm-offbench --per-peer --max-age-ms` measures other values (D126).
+
+**Limit.** A holder keeps its store in memory: a holder that restarts loses what it held. Peer-only
+updates (never sent to the cloud) are then lost; cloud-known ones come back through `changes_since`.
+
+### D122. The local log: written before shown (2026-11-27)
+**Decision.** `peer::offline::OfflineLog` is an append-only file (`offline.log`) of records, in the
+same framing as the Paxos log (length, checksum, bincode body), after an 8-byte magic. Its records:
+an action and its settlement, an update received, the `upto` of `changes_since`, going offline and
+coming back, and a `Base` written by compaction.
+- **Sync, then show.** A write appends and syncs (`fsync`), and only then changes the in-memory
+  state. That state *is* what the client shows, so nothing can be shown that is not on disk.
+- **A failed sync fences the log.** After a failed sync nobody knows what reached the disk, so the
+  log takes no more writes (as the resource owner's store does, D82). A restart reads what is there.
+- **A torn tail** (a crash during a write) is cut on open; any other damage refuses to open.
+- **Compaction** rewrites the file atomically once it holds 4,096 records and four times what still
+  matters: unsettled actions, the newest update per key, and a `Base` with the sequence counter, the
+  `upto` and the offline time. The counter makes the request IDs of reports, so it never goes back.
+- **One process per log.** `offline.lock` is locked exclusively on open.
+
+**Alternatives.** A sync per record without batching costs one fsync per update during catch-up;
+batching per answer keeps it to a handful per reconnection. A database (sled, SQLite) would hide the
+write-before-show rule inside a library; the project text asks that such mechanisms be the team's own.
+
+### D123. The consistency model for changes made offline (2026-11-27)
+**What an offline client may do**, and nothing else:
+- **Report an incident.** The report gets its request ID when it is logged, from a client ID used
+  only for this client's reports and the log's counter. Sending it again on reconnection, or twice
+  after a crash, is the same request: the cloud's duplicate detection keeps one incident.
+- **Acknowledge an incident** it knows, at the version it saw.
+- **Claim a resource**, carrying the owner's row version it saw. The claim is not decided here: on
+  reconnection it goes to student 4's reconciliation, which grants it, refuses it, or puts the item in
+  the visible `Reconciling` state.
+
+**Labels.** Each such action is *speculative* until it is settled (`Confirmed`, `Delivered`, a claim
+outcome, or `Obsolete`), and the client lists it as such. An update with version 0 is a peer's
+speculative summary that the cloud has not confirmed, and is labelled the same way.
+
+**Versions.** An update's version is the shared-log index where its incident last changed
+(`changed_at`, D142, D145), so the cloud's copy and peers' copies compare directly: the higher one
+wins, an equal one is a duplicate. A speculative summary (0) never replaces a confirmed one.
+
+**What it guarantees.** After reconnection the client holds, for every incident in its zones that
+changed up to the `upto` it read, a version at least as new as the cloud's; and every update a
+reachable holder still kept, unless it became obsolete. It does *not* guarantee peer-only updates
+that a holder dropped (a limit, a restart) or that only an unreachable holder kept: those are best
+effort, as the project text allows.
+
+**What it does not do.** An offline client never changes state another party owns: it cannot change
+another reporter's incident, grant a resource, or decide a conflict. That keeps the model simple to
+state, and makes every offline action either idempotent (reports, acknowledgements) or explicitly
+reconciled (claims).
+
+### D124. Reconnection: the order, the timeouts, and the cloud as the backstop (2026-11-27)
+**Decision.** `OfflineClient` reconnects in the order the work plan gives, as a state machine that
+takes time and events and returns what to do (`Out`):
+1. **Register** again (`Registrar`; for a hosted client, `ClientHost::reconnect`, then wait until a
+   majority of servers list the row). Asked again every 500 ms until it succeeds.
+2. **Collect** from every holder at once. A holder with no answer after 3 s is given up for this
+   reconnection; a late answer is still written, shown and acknowledged.
+3. **`changes_since`** from the saved `upto`. The updates and the new `upto` are written in one sync
+   (`upto` last, so a torn write only makes the next read start earlier). Only the answer to the read
+   from the saved `upto` counts. Asked again every 500 ms until answered.
+4. **Send** the logged reports (to the cloud, the same request ID every time) and acknowledgements (to
+   dissemination). Resent every 500 ms; what is not settled after 15 s stays logged for next time.
+   Actions whose incident's TTL has ended are not sent (`Obsolete`).
+5. **Hand the claims** to reconciliation, once.
+
+**Why this order.** Steps 2 and 3 put everything the client missed on disk before its own
+speculative actions go out, so a claim is decided with the newest state the client can know, and an
+acknowledgement refers to a version the client has. Collecting before reading the cloud lets a
+holder's newer peer copy and the cloud's copy meet in one place, where the higher version wins.
+
+**Delivery.** Holders hand over at least once (until acknowledged); the client applies at most once
+(by version). A client that crashes during reconnection opens its log and starts again from step 1;
+the tests check that nothing shown before the crash is lost and nothing is shown twice.
+
+**The backstop.** A held update can be dropped (limits, age, a restart, an unreachable holder). For
+anything the cloud knows, `changes_since` brings the newest version anyway. What the client can miss
+is only what never reached the cloud.
+
+**Limit.** `changes_since` takes the first server's answer, which is complete up to that server's
+log (D142); in directory mode outcomes reach the log in the background, up to a second or two late
+(D90). A reconnection therefore holds every change up to the `upto` it read, not necessarily the last
+second's; the next read from that `upto` brings the rest.
+
+### D125. Offline clients: the tests (2026-11-27)
+- `peer::pending::tests`, nine tests: versions and duplicates, TTL, age, the per-peer and total limits
+  and the eviction order, collect and ack, the epoch, a randomized test (60 seeds of 800 random
+  operations under tight limits: the limits always hold, every kept update is counted once, the held
+  version is the newest kept), and the TCP stand-in with a cut holder.
+- `peer::offline::tests`, fourteen tests: a restart, a torn tail at every byte, a failed sync
+  (nothing shown, the log fenced), compaction and the request-ID counter, versions and expiry, the
+  file lock and a compaction on a real file, the encoded sizes behind the retention limits; the five steps in order with every timing in the report,
+  a holder given up and its late answer, obsolete actions, a stale `changes_since` answer, actions
+  not settled in time, a crash during reconnection.
+- **The randomized test of the rule** (`after_reconnecting_under_loss_and_crashes_...`): 150 seeds.
+  Each has 1-3 holders with random tight limits (one sometimes cut off for the whole reconnection), up
+  to 60 s offline while the cloud changes and peers leave summaries, speculative summaries and
+  acknowledgements, and the client logs reports, acknowledgements and claims (some becoming
+  obsolete); then a reconnection over a network with up to 30% loss, 15% duplicates and 400 ms delay,
+  with up to three client crashes. Checked: every alive cloud incident is held at least at the
+  cloud's version; every update a reachable holder kept and did not drop is held; every `Show` is on
+  disk at that moment and survives every crash; nothing is shown twice in one life; every ack a holder
+  gets names updates already on disk; every report is in the cloud once or obsolete; every claim
+  reached reconciliation; the holders' counters add up.
+- `tests/offline.rs`, two tests on three real nodes in directory mode: the offline-peer demo
+  scenario (expired from the directory, twenty incidents reported meanwhile, a holder with a
+  superseded copy, an ack, a speculative peer-only summary and an obsolete one, a report, an ack and a
+  claim logged offline; then every step checked, and a restart reads back exactly what is shown); and
+  the faults (an unreachable holder whose update still arrives through `changes_since`, a server
+  silent during the absence, a crash after the report reached the cloud: one incident, not two).
+- 22 mutation-check entries, `python tools/mutation_check.py --group p2-offline`.
+
+### D126. Offline clients: the measurements (2026-11-27)
+`rm-offbench` (run by `tools/p2_offline_measure.sh`) measures reconciliation delay (the start of a
+reconnection to the end of step 5) against time offline, and what the holder kept, delivered and
+dropped. In each run 20 peers in 4 zones go offline together; the cloud gets 10 incidents a second in
+their zones (one in ten with a TTL of half the time away); a holder keeps a summary of each incident
+for each offline peer of its zone, and the newer version when the incident changes; each peer logs a
+report, an acknowledgement and a claim; then all 20 reconnect at once. Five runs per point; one run
+is one sample (the 20 peers share a holder and a cloud).
+
+**First results, one machine** (2026-11-27, WSL2 Ubuntu 22.04, 8 logical CPUs, 7 GB; the three
+nodes, the holder and the 20 peers in one process, every log with `fsync` on one virtual disk; the
+code of `a676bdb`-`2329e10` plus the benchmark). Raw data: `docs/offline-measurements/`.
+
+| Offline | Reconcile, mean of run means (95% CI) | p50 | p95 | Held per peer | Delivered | Superseded / TTL ended / aged / evicted | Missed |
+|---|---|---|---|---|---|---|---|
+| 1 s | 130 ms (±31) | 128 ms | 194 ms | 1.2 | 120 | 0 / 0 / 0 / 0 | 0 |
+| 5 s | 136 ms (±15) | 134 ms | 182 ms | 11.2 | 1,040 | 0 / 85 / 0 / 0 | 0 |
+| 10 s | 510 ms (±1,026) | 158 ms | 2,024 ms | 42.0 | 4,065 | 5 / 135 / 0 / 0 | 0 |
+| 20 s | 185 ms (±55) | 186 ms | 266 ms | 95.3 | 9,245 | 5 / 280 / 0 / 0 | 0 |
+| 40 s | 347 ms (±346) | 216 ms | 858 ms | 192.0 | 18,425 | 285 / 490 / 0 / 0 | 0 |
+
+Mean time per step (ms): register 2-11, collect 5-98, `changes_since` 17-244, send 86-163, claims
+12-22. The send step is the largest at short absences: it is a full incident request, planned by the
+cloud, for the peer's logged report.
+
+**Reading.**
+- **No update was missed** in 500 reconnections: every incident a peer should hold (changed at or
+  before the `upto` it read, still alive) was on its disk. Every TTL-ended update was dropped at the
+  holder, none delivered.
+- **The median grows slowly with time offline** (128 ms at 1 s, 216 ms at 40 s) as the held updates
+  per peer grow from 1 to 192; the work per reconnection is bounded by the retention limits, not by
+  the time away. No update was aged or evicted at these rates: the limits were not reached.
+- **The 10 s and 40 s intervals are wide because of single runs.** In run 4 of the 10 s point every
+  one of the 20 peers lost about 1 s at the same moment, in its collect or its `changes_since` step
+  (one 1.9 s). A pause that hits every peer at once, at whichever step it was in, points to the
+  machine rather than the policy: here everything shares one process and one virtual disk. Run 0 of
+  the 40 s point is slower throughout (812 ms mean), most likely for the same kind of reason; neither
+  was investigated further. These runs are kept, not removed.
+- **Still to do:** the same sweep on the lab PCs (`NODES=... tools/p2_offline_measure.sh`), where the
+  nodes, the holder and the peers are on different machines and disks, before the numbers go into the
+  report as the system's.
+
+### D130. Claims when someone is offline: the problem, the options, and a proposal (2026-11-24) - option B chosen by the user
+**The problem.** Today a claim is safe because one place decides it: the resource's owner (D78, D89,
+D93). That only works while the claimer can reach the owner. Phase 2 adds three cases that nothing
+handles yet:
+1. A peer claims a resource, or a response task, directly, with no server in between.
+2. A peer, or the owner, is offline, and the peer still wants to claim. The project text asks for the
+   case where "two disconnected or delayed clients believe they have claimed the same resource".
+3. When a conflict cannot be resolved safely, the item must move into a reconciliation state that all
+   three servers show, instead of being held silently by two parties.
+
+Today a claim needs the owner to answer, `IncidentStatus` has only `Open` and `Planned`, and response
+tasks cannot be claimed at all.
+
+**Options.**
+- **A. No offline claims.** A claim needs an answer from the owner. Conflicts cannot happen, but an
+  offline peer can do nothing, and there is no conflict to show in the demo.
+- **B. Speculative claims that carry the version they saw, settled by the owner.** Offline, the peer
+  writes the claim to its local log with the version of the owner's row it last saw, and labels it
+  speculative. On reconnect it sends the claim to the owner. If the item still has that version and
+  is free, the owner grants it. If the version moved, someone claimed it in between: a conflict.
+  The owner stays the only authority for its items, so one version number per row (one writer, D77)
+  is enough to detect it.
+- **C. Vector clocks per item.** Detects concurrent claims exactly, even with no single authority.
+  More state and larger messages, and not needed while every item has one owner that orders all its
+  changes.
+- **D. Claims decided through the shared log.** The servers decide by Paxos. This works when the
+  owner is offline but the servers are reachable. It does not help a disconnected peer, and it puts
+  the log back in the request path, which D90 removed.
+
+**Proposal: B, with a visible `Reconciling` state.**
+- **Resolution rule.** A claim the owner granted while online wins over a speculative one. Between two
+  speculative claims, the first to reach the owner wins. The loser is refused with a new reason,
+  `Stale` (the version it saw has moved), and its speculative action is marked lost.
+- **When it cannot be resolved.** If the loser already acted on its claim (for example, a responder
+  was already sent), two parties believe they hold the item, and refusing one of them does not undo
+  that. The owner reports the conflict, and the item is recorded as `Reconciling` by a conditional
+  command in the shared log (`MarkReconciling { item, holders }`), so all three servers show it
+  (`rm-ctl`), and the incident whose plan depends on it shows `IncidentStatus::Reconciling`. It
+  leaves the state when one side releases or its lease runs out, recorded by `ResolveReconciling`.
+- **The owner offline.** Speculative claims wait at the claimers until the owner returns; the owner
+  then settles them in the order they arrive.
+- **Response tasks (tentative).** A task belongs to its incident, which already lives in replicated
+  state, so claiming a task is a conditional command in the log (`ClaimTask` if not yet claimed), with
+  the same speculative path when offline.
+
+**Invariant to test.** An item is held by one party or is `Reconciling`, never silently by two: a
+randomized test in the style of `claims_never_give_one_item_to_two_requests`, on `SimLinks` with
+disconnections.
+
+**Costs and limits.** An offline claim is only a hope until the owner confirms it. A conflict stays
+hidden while both sides are offline, and appears when they reconnect. To measure: the number and type
+of conflicts, and the time items stay `Reconciling` against the lease length.
+
+**For the team.** Student 3 hands the claims made offline to `reconcile::on_reconnect(claims)`. The
+contract needs `IncidentStatus::Reconciling`, the `Stale` refusal, and the commands `MarkReconciling`,
+`ResolveReconciling` and `ClaimTask`.
+
+### D131. Claims made offline are settled by the owner; a contest names everyone who counts on the item (2026-11-24)
+**Decision (option B of D130).** A peer that cannot reach an owner may claim on its own. The claim is
+*speculative*: the application must show it as such (`Reconciler::is_speculative`). It is kept with the
+owner's row key `(incarnation, version)` the peer last saw showing the item free, its own lease, and whether
+the peer has already acted on it. A claim not acted on may not be acted on until the owner confirms it. On
+reconnect it goes to the owner as `ClaimMsg::Speculative` with what is left of its lease. The owner decides
+(`ClaimTable::speculative`, `src/directory/claim.rs`):
+
+| The item at the owner | Not acted on | Acted on |
+|---|---|---|
+| free, unchanged since `seen` | granted | granted |
+| free, changed since `seen` | granted | granted, counted as a past overlap |
+| held by someone else, or in a contest | refused `Stale`: the peer drops it | a contest: refused `Contested` |
+
+A contest is open while anyone but the holder counts on the item. Its losers must undo what they did
+(`Effect::Undo`) and send `Withdraw`; it closes when every loser has, or when the losers' own leases have run
+out. Each loser's end is counted on the owner's clock from when its claim arrived plus what was left of its
+lease, so never before the loser stops counting on the item. While it lasts, the owner refuses every other
+claim on the item (`RefuseReason::Contested`) and shows the item taken, even if its holder lets it go.
+"Changed since `seen`" is per item: the owner keeps the row key at which each item last changed holder, so a
+change to another item or to the zone is not a conflict.
+
+**The rule kept.** An item is held by one party, or is in a contest that names everyone else who counts on it.
+It is never held silently by two. A double use that happens while both sides are offline cannot be seen
+until a claim reaches the owner; it is found then (the limit of D130).
+
+**Why per-item versions and not vector clocks (option C).** Every item has one owner that orders every
+change to it, so one counter per item tells whether anything happened since the claimer looked. A vector
+clock would also order changes the owner never sees, and would cost a vector per item.
+
+**A restarted owner.** A persistent owner saves its contests with its claim table (owner checkpoint version
+3, which still reads versions 1 and 2). From version 3 the checksum covers the version too: the existing test
+that corrupts every byte of a checkpoint found that a damaged version byte made a version-3 file read as
+version 2 and lose its contests. After a restart every item counts as changed, so a claim made against the
+old incarnation is never granted on trust while someone holds the item.
+
+### D132. The owner reports each contest to the shared log until it is recorded (2026-11-24)
+**Decision.** Each open, new loser and close of a contest is a `ContestReport` kept in the owner's book
+(`ContestBook::reports`) until the log has it. The owner's host sends it to all three servers as
+`ClientOp::Reconcile` under its own request ID (`client = REPORT_CLIENT | owner`), and sends it again every
+second until a server answers `Recorded`, which it does only once the command is applied. The servers take
+turns proposing it, like an offer. A server that already holds it answers at once.
+**Alternative.** Fire and forget. A lost report would leave a contest that the log never shows, or one it
+never closes.
+**Checked.** `a_report_made_while_a_server_is_silent_reaches_it_after_its_return` (`tests/claims.rs`): two
+servers record it, and the silent one shows it after it catches up.
+
+### D133. `Reconciling` in the shared log: conditional commands, visible on all three servers (2026-11-24)
+**Decision.** `MarkReconciling { item, id, holder, losers }` opens a contest or adds losers to it;
+`ResolveReconciling { item, id }` closes it and every older one on the item. Contest ids only go up per item:
+`(owner incarnation, owner counter)` for a resource, `(0, last closed + 1)` for a task. Both commands are
+conditional, so any order and any copy is harmless: a close that reaches the log before its open is
+remembered (`reconciled`), and the open is then stale; a newer contest replaces an older one. An incident
+named by an open contest (a party's request, or the incident a contested task belongs to) has
+`IncidentStatus::Reconciling`, and goes back to `Planned` or `Open` when it closes. `changes_since` reports
+those incidents as changed. `rm-ctl reconciling` shows every server's open contests and says whether they
+agree; `NodeStatus` counts them.
+**Checked.** `sm` tests `a_contest_marks_its_incidents_reconciling_until_it_is_closed`,
+`contest_reports_in_any_order`, `a_snapshot_keeps_contests_and_tasks`, and the existing property tests with the
+four new commands in their random stream (replicas that apply the same log agree; a command applied twice
+changes nothing more). The second of those found that a task contest numbered by its log index differs between
+two copies of the command; it is numbered from the state instead.
+
+### D134. Response tasks are claimed through the log (2026-11-24)
+**Decision.** A task is one action of the plan taken for an incident (`TaskRef { incident, index }`). It
+belongs to the incident, which already lives in replicated state, so the log decides it, in log order:
+`ClaimTask` takes a free task; a claim for a held task is refused unless it was acted on offline, which opens a
+contest; `ReleaseTask` gives the task up, or withdraws a loser, and the last withdrawal closes the contest. A
+loser that withdrew is remembered (`task_settled`), so that a late copy of its claim does not reopen the
+contest. Tasks, and contests on them, are collected with their plan record.
+**Alternative.** An owner per task, as for resources. A task has no process that owns it; the log is the
+natural authority, and claiming a task is rare enough for one log entry.
+**Checked.** `task_claims_and_their_contests`, and end to end `a_conflicting_task_claim_is_reconciling_until_the_loser_withdraws`.
+
+### D135. Measured: conflicts by type, and time `Reconciling` against the lease (2026-11-24)
+**Method.** The randomized test of `src/peer/reconcile_sim.rs`: 6 peers and 3 owners of 2 items each, 20 s per
+run, 30 runs per row. Peers go offline every 0.2-1 s for 0.05-0.65 s, and claim an item about every 60 ms,
+online or (from their last copy of the owners' rows) offline; half the offline claims are acted on at once. A
+loser undoes within 200 ms, except one in five, which never does. The network loses 8% and duplicates 6% of
+messages, with 1-25 ms delays; owners go down now and then and half the time restart with their saved state.
+Offline claims last between the lease shown and twice it. `cargo test --release --lib reconcile_sim::measure
+-- --ignored --nocapture`.
+
+| Offline lease (ms) | Claims answered | Granted | Past overlap | Stale | Contested (losers) | Contests | Closed by withdrawal | Closed by lease | Mean time Reconciling (ms) | Per contest: withdrawn / lease end (ms) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 250-500 | 3,461 | 598 | 734 | 738 | 1,391 | 1,277 | 654 | 623 | 140 | 123 / 157 |
+| 500-1,000 | 3,695 | 465 | 663 | 860 | 1,707 | 1,485 | 1,047 | 438 | 233 | 134 / 468 |
+| 1,000-2,000 | 2,912 | 372 | 496 | 637 | 1,407 | 1,197 | 897 | 300 | 416 | 137 / 1,251 |
+| 2,000-4,000 | 1,941 | 225 | 334 | 473 | 909 | 788 | 594 | 194 | 800 | 137 / 2,829 |
+| 4,000-8,000 | 1,157 | 142 | 210 | 276 | 529 | 450 | 331 | 119 | 1,617 | 138 / 5,729 |
+
+**What it shows.** A contest that the loser resolves takes about 130 ms whatever the lease: the time to undo
+and send `Withdraw`. A contest whose loser never undoes lasts until the loser's lease ends, so it grows with
+the lease (about 0.7 of the longest lease). The lease therefore bounds how long a crashed or careless peer
+can keep an item `Reconciling`, and a longer offline lease gives a peer more time offline at the price of a
+longer worst case. The workload is deliberately hostile (about half of all offline claims end in a contest),
+so the counts show the mix of outcomes, not their rate in practice.
+
+### D136. Found by the measurement run: a claim sent once is never acted on later, and a late answer counts (2026-11-24)
+With offline leases of 1-2 s, the randomized check failed (seed 1020, t = 6,854 ms): a peer acted on an item
+the owner had refused it. The claim, not acted on, was sent four times with no answer in time, so it went
+back to waiting for the next reconnect. The owner's `Stale` answer arrived just after and was ignored, because
+the peer was no longer waiting. Then the peer, offline again, acted on the claim. **Fix:** a claim that was
+sent once may no longer be acted on (the owner may have it as not acted on), and an answer to a sent claim
+counts even after the peer stopped waiting. Either fix alone prevents the failure; both are kept. Test:
+`a_late_answer_counts_and_a_sent_claim_is_never_acted_on`. The randomized check now also runs the seeds and
+lease lengths that found it (`1_000..1_030`, 1-2 s), and fails at the same moment if both fixes are undone.
+The mutation group `p2-claims` (`python tools/mutation_check.py --group p2-claims`) breaks each rule of
+D131-D136 on purpose and checks that a test fails.
+
+### D137. Limits of the claim rule, accepted (2026-11-28)
+- **An owner that does not save its state forgets its contests.** `ClientHost::start` (the simulation host)
+  keeps its claim table in memory only; after a restart it knows neither holders nor contests, so a loser
+  still counting on an item is not known to it. Only a persistent owner (`ClientHost::start_persistent`,
+  checkpoint version 3) keeps the rule across restarts, which the randomized test checks with restarts.
+- **Clocks must run at the same rate, not show the same time.** Leases are durations: the owner counts a
+  loser's lease from when the claim arrived, the peer from when it claimed. That the owner never ends
+  first relies on both clocks advancing at the same speed. A clock that runs fast by a few parts per
+  million changes this by microseconds per second of lease; a clock that jumps is not covered.
+- **A double use while both sides are offline is found late.** Nothing can see it until one of the claims
+  reaches the owner (D130). The owner then counts it: as a past overlap if the item is free again, or as a
+  contest if someone holds it.
+- **Undoing an action is the application's job.** The claim protocol tells a loser to undo (`Effect::Undo`)
+  and waits for its `Withdraw`, or for its lease to end. It cannot recall a responder by itself.
+
+### D138. The contract's offline claim carries its request, lease and `acted` (2026-11-29)
+D100 asked student 4 to confirm `ClaimTarget` and `OfflineClaim`. Reconciliation needs three more fields in
+`peer::msg::OfflineClaim`, added at the end so that every other field keeps its place:
+- **`acted`.** The owner's rule (D131) turns on it: a claim not acted on is refused quietly (`Stale`), one
+  acted on makes the item `Reconciling`. It is written to the local log before the action is shown; a
+  claim that forgot it after a restart would hide a double use.
+- **`lease_ms`.** A contest whose loser never comes back ends when the loser's lease does (D131, D135).
+  Without it the owner would have no bound.
+- **`request`.** The request the claim is made under. Before, the caller of `from_contract` gave one. A
+  claimer that made up a new one after a restart would be a second party to the owner: a claim it had
+  acted on and that the owner had already granted would then lose to itself and open a contest. Test:
+  `a_claim_sent_again_after_a_restart_is_the_same_claim`.
+
+`OfflineClaim::from_contract` now reads all three, `to_contract` writes them for the local log, and
+`Reconciler::on_reconnect_contract` takes the local log's claims as they are, keeping this peer's resource
+claims (a task claim goes to the log, D134). Two mutation-check entries (`--group p2-claims`).
+
+**Left to the team.**
+- **Student 1:** the fields are in student 1's file; the change is made on `p2-claims` so that both sides
+  build together, for student 1 to review.
+- **Student 3:** store the contract's claim as it is, set `acted` only before the claim is sent (D136),
+  and hand the claims over last on reconnect. Done when the offline log merged (D139).
+- **Settled in D139:** `ClaimTarget::Task` now carries a `TaskRef`, one action of the plan.
+
+### D139. Student 3's offline log and reconciliation joined; the cross-test of subscriptions (2026-11-29, 2026-11-30)
+Student 3's offline client (D120-D126) hands the claims it logged offline to reconciliation through a
+trait, `offline::Reconciler`, with the stub `AcceptAll` until this role merged. Its claim was a stand-in
+too: the item, the owner's row version (without the incarnation), the request and the time. What
+reconciliation needs is the contract's claim (D138), so the two are joined here.
+
+**In the offline log (`src/peer/offline.rs`).**
+- A claim is the contract's `OfflineClaim`: a resource or a response task, the owner's row key, the request
+  it is made under, its lease, and `acted`. The log's version goes to 2 (`RMOFFL02`): a version-1 log is
+  refused rather than read with its claims cut off as a torn tail.
+- `claim`, `claim_task`, and `act`. `act` writes an `Acted` record before it returns, so the action is on
+  disk before it is shown, and it is refused once the claim was ever handed to reconciliation.
+- Step 5 writes a `Handed` record before it hands the claims over: from then on the owner may have the
+  claim as not acted on (D136), across restarts and compactions.
+- One more outcome, `Expired`: the lease ended before an answer came.
+
+**`LiveReconciler` (`src/peer/reconcile.rs`)** implements `offline::Reconciler`. Resource claims go to their
+owners through the `Reconciler` core and `OwnerLinks` (the address comes from the row the client saw);
+task claims go to the shared log as `ClientOp::ClaimTask`, each under the request it was made with. The
+answers map to the log's outcomes: granted is `Held`, `Stale` is `Refused`, a contest after acting is
+`Reconciling`, a lease that ran out is `Expired`. A claim with no answer in time gets none and stays logged
+for the next reconnection; handing it over again is harmless, because it is the same request. `undone`
+and `task_undone` send the withdrawal after the application has undone its action.
+
+**`claim_or_offline` extends `DirectClaim`.** It claims from the owner; a grant or a refusal is an ordinary
+claim. If no answer comes, the claim goes into the offline log under the same request. If the online claim
+did reach the owner and only its answer was lost, the owner already has that request as holder, so the
+claim sent on reconnect is granted again instead of opening a contest with itself.
+
+**Contract.** `ClaimTarget::Task` carries a `TaskRef` (incident and action index, D134) instead of the
+incident alone, so that an offline task claim names the action it is on.
+
+**History.** On 2026-11-29, before student 3's branch was on GitHub, these rules were written as a claim
+file of this role's own (`claim_log.rs`, with `ClaimLog` and `OfflineClaims`). When the offline log
+merged on 2026-11-30 it took them over, and that file was removed, so that a client has one local log.
+
+**Cross-test (student 5's subscriptions under client-link faults).** `tests/cross_subscriptions.rs`. The
+watcher's link and the resource host's link flap out of step for 30 rounds, under three seeds, while users
+join, move between zones, leave and expire, a server is silent for 1.5 s, and subscriptions are made and
+dropped (one always while cut). At the end each subscription equals every copy, its events replayed give
+the same view and no key goes back, and every server holds exactly the live subscriptions. A second test
+cuts both sides past the expiry period and checks that the users come back with keys no older than before.
+Both pass; each catches the removal of one of student 5's fixes (two mutation entries). The live wall
+shows each server's count of items and incidents `Reconciling` (`dashboard/live.py`, `wall.js`).
+
+**Found by running the demonstration: a task claimed before its plan is recorded.** A volunteer claims a
+task as soon as the plan reaches it, which is before the worker's `Taken` is in the log. Two servers
+proposed the claim within one turn of each other. The first copy reached the log before the plan and was
+refused as "no such task", and that answer went back to the volunteer; the second copy came after the
+plan and was granted. The volunteer then held a task it had been told did not exist, and nobody else could
+take it. Two fixes: the log remembers a claim refused for want of a plan (`task_settled`), so a later copy
+of it is `Stale` and agrees with the first answer; and a server holds a task claim for a plan it has not
+applied yet for up to `TASK_WAIT_MS` (2 s) before proposing it, so that the volunteer is granted the task
+rather than told it does not exist. Tests: `a_claim_before_its_plan_is_never_granted_by_a_later_copy`, and
+end to end `a_task_claimed_before_its_plan_is_recorded_waits_for_the_plan_and_is_granted`, which sends the
+claim together with the incident's report, so that it always arrives first. A first version claimed as
+soon as the plan came back; it raced, and the mutation check caught the wait's removal only some of the
+time. The earlier end-to-end test waited for the plan before claiming, so it never raced at all.
+
+**Checked.** In the offline log: `a_claim_is_acted_on_only_before_it_is_handed_over_and_the_disk_keeps_both`
+(a restart and a compaction keep `Acted` and `Handed`). End to end on three nodes:
+`an_offline_peer_claims_restarts_reconnects_and_reconciles_through_its_offline_log`: a peer that cannot
+reach the owner claims into its offline log, acts, restarts, runs the five reconnection steps, and its
+claim comes back `Reconciling`, visible on all three servers until it withdraws; then the same for a task.
+Student 3's own tests pass with the contract's claim. The mutation group `p2-claims` has 27 entries, and
+`p2-offline` still finds every one of its 22. Three entries of earlier groups that no longer found their
+code (`client.rs`, `node/direct.rs`, after D150) point at the current code again and are caught.
+
+**Found by student 3's cross-test (2026-12-02): a loser that restarts before undoing could not withdraw.**
+The contest lived only in the memory of `LiveReconciler`, so after a restart `undone` found nothing and the
+item stayed `Reconciling` for the loser's whole lease (300 s in the lab scenario). Safety held (nobody else
+could take the item), but the undo no longer ended the contest. The offline log holds everything a
+withdrawal needs, so `OfflineClient::reconciling` lists the claims it recorded as `Reconciling`, and
+`LiveReconciler::undone_logged` withdraws from such a claim (a resource through
+`Reconciler::undone_restored`, a task through `ReleaseTask`). Test:
+`a_loser_that_restarts_before_undoing_withdraws_from_its_offline_log` (a 300 s lease; both contests close
+at the undo). Limit: a compaction of the offline log drops settled actions, so a client that restarts
+after one falls back to the lease end.
+
+**Found by reviewing the claim path again after that (2026-12-02).**
+- *A claim granted offline could not be given back.* The item stayed taken until the claim's lease ended
+  (300 s in the lab scenario), also after the volunteer was done with it, and after a restart nothing knew
+  of the grant. The owner already accepts a release for such a claim (attempt 0, plan 0), so
+  `Reconciler::release` and `LiveReconciler::release_logged` send it, for a resource or a task, also from
+  the offline log after a restart (`OfflineClient::held`). Test:
+  `a_claim_granted_offline_is_given_back_before_its_lease_ends_also_after_a_restart`.
+- *A `Gc` could forget a claim refused before its plan.* The log collected that memory at any `Gc` while
+  the plan was not recorded, so a later copy of the claim could still be granted. It is now kept while the
+  incident is known (`Started` comes before the plan). Test:
+  `a_claim_refused_before_its_plan_is_remembered_across_a_gc`.
+- *A race in a test of student 3's:* `an_offline_peer_comes_back_with_every_update_meant_for_it` read
+  "changes since" before the log held its fourth incident, and failed 3 times in 10 under load; it now
+  waits for every copy of the log first (10 of 10).
+- *More seeds:* `reconcile_sim::soak` (ignored by default) ran 2,000 seeds with short, long and very long
+  leases: about 298 million checks, 51,073 contests, and no item ever held silently by two.
+
+**Tests written for the team on 2026-12-02.**
+- *Student 5's cross-test of student 6, written by student 4 in that slot* (`tests/cross_abort_and_view.rs`):
+  a client that never takes its plan while the plan's worker goes silent ends with exactly one plan
+  recorded, the same on every server, and the abandoned plan's resources freed (in these runs the other
+  servers bid again after suspecting the worker, so no abort was needed); and the incident view, fed with
+  each server's own `changes_since` (one of them silenced and caught up), a stale answer and repeats, in
+  any order and from any source, is the same and holds the newest versions. A mutation entry checks that
+  an older version replacing a newer one in the view is caught.
+- *Student 3's cross-test of student 4, written by student 4 in that slot at the team's request*
+  (`tests/cross_offline_reconcile.rs`): two peers that acted reconnect at once (exactly one holds); a crash in step 5
+  (the same answer, one loser); a failed write of "acted" (never counted, nothing Reconciling).
+
+**The lab test.** `rm-conflict --check` waits until all three servers show the contest, then until all
+three have closed it, times both from the moment the loser's claim (then its `Withdraw`) leaves the peer,
+and exits with status 1 if a server does not within 10 s. `scripts/p2-conflict-lab.sh` repeats it (20
+resource and 3 task conflicts) and writes the medians; `scripts/lab-all.sh` runs it as its `conflict`
+step, and student 5's `scripts/p2-dir-lab.sh` as its `dir-lab` step, so one command runs every role's lab
+tests (`testing/README.md`). On one machine under load: shown on all three after a median of about 230
+ms, closed after about 180 ms.
+
+**Left to the team.**
+- **Student 3:** review the changes to `offline.rs` (the claim, `act`, `Acted`, `Handed`, `Expired`, the
+  log's version 2). The application calls `act` to act on a claim, and passes a `LiveReconciler` to
+  `reconnect` in place of `AcceptAll`.
+- **Student 5:** nothing to fix; the cross-test is there to keep it so.
+
 ### D140. Clients subscribe to the directory on all three servers (2026-11-17)
 **Decision.** A client sends `DirMsg::Subscribe { sid, filter }` to all three servers. Each server
 answers in the list-then-watch style:
@@ -2650,3 +3552,925 @@ when a run printed no table.
 
 **Not checked.** The real PCs: SSH, `sudo -n tc`, the network interface, and the times. The plan says
 what to do if a step fails or hangs.
+
+### D150. A plan that is never taken: presumed abort, built (student 6, 2026-11-28)
+**Decision.** D143's choice (presumed abort), built in `src/node/direct.rs` and `src/sm.rs`:
+- **Where it runs.** On the server whose plan was sent, the only one that holds the plan's claims, in
+  its periodic duties (every 50 ms), on its own clock from the moment the plan went to the client.
+- **The timeout.** `take_timeout_ms`, 2 s by default (`rm-node --take-timeout-ms`; 0 gives the build
+  before). The client sends `Take` as soon as the first plan arrives, before it hands the plan over
+  (D86), so a `Take` comes within one round trip unless the client stopped or its link broke. Two
+  seconds is twice the default lease (1 s): a plan sent with at least the claim margin left (D82) has
+  had its whole lease by then, so the abort never cuts short a plan the client is about to take in
+  time. It is well below `work_timeout_ms` (5 s), so the other servers learn of the abort from the log
+  (0.5-0.7 s behind under load, D94) before they would bid the request again as overdue. A longer
+  timeout only keeps a dead plan's request open longer; a shorter one turns slow clients into refused
+  `Take`s.
+- **The log decides the race.** The worker proposes `Aborted { request, attempt, worker }`
+  (AbortIfNotTaken) and keeps its claims until that is applied. The state machine accepts the first of
+  `Taken` and `Aborted` for one plan and refuses the other (`Stale`). Only an accepted abort releases
+  the claims, so a `Take` that wins the race in the log still finds them held. An abort names one plan,
+  `(attempt, worker)`: the client may still take another plan of the same request (a re-bid, D88, or
+  an older attempt after a wrong suspicion, D89).
+- **A late `Take`.** At a server that knows the plan was given up: `TakeRefused { request, worker,
+  attempt }` (a new `NodeReply`), and nothing is recorded. At the worker while its abort is pending:
+  it proposes `Taken` (once) and answers each such `Take` when the log has decided (`TakeAck` or
+  `TakeRefused`). A server that acknowledged an early `Take` before it heard of the abort undoes its
+  confirmation when the abort is applied, drops its turn to record `Taken`, and refuses on the client's
+  connection. `NotTaken` and `AlreadyTaken` naming a given-up plan confirm nothing.
+- **Afterwards.** The request waits, not open, for the client's retry: no server bids it again as
+  overdue (D88) or on a suspicion of its worker. The retry, with the same request ID, starts the
+  attempt above every attempt given up (each server reads that from its log), and planning any attempt
+  at or below it is refused. `Gc` collects a request left waiting once its abort is as old as a done
+  record would be kept (`retain_ms`).
+- **`changes_since` shows the release.** `Aborted` is a command about the request, accepted by the
+  state machine, and listed in `Node::on_apply` (`traced_request`), as D145 asked: the incident is
+  listed again at the abort's index, with no plan.
+- **The client.** A `TakeRefused` is counted once per plan, ends the resends, and is handed to the
+  application (`Client::take_refusals`), which asks again with the same ID. `request_without_take`
+  plays a client that crashes between its plan and its `Take`, for the tests, the demo and the workload.
+- **Compatibility.** `CmdKind::Aborted`, `NodeReply::TakeRefused` and `RequestState::Aborted` are new
+  last variants. The state machine gained `aborted` (last); a snapshot written before restores
+  (`StateMachineV1`, tried when the current layout runs out of bytes).
+- **`--record off`.** There is no log to decide the race, so the worker releases at the timeout and
+  refuses later `Take`s itself; another server may still confirm such a `Take`. A limit of the
+  measurement mode, stated in `docs/known-issues.md`.
+
+**Alternatives.**
+- **Release at the timeout, without the log** (what `--record off` does). A `Take` that reaches
+  another server just before the timeout is confirmed there while the worker releases: the client holds
+  a plan whose resources may be granted again, and the log may record it as taken.
+- **A round of acknowledgements before releasing** (two-phase, with every server): more messages, and
+  one silent server blocks the release.
+- **Presumed commit** (D143): a plan the client never saw would hold resources, and the servers would
+  need to agree which plan.
+- **Hand the plan to the application only after a `TakeAck`:** one more round trip on every request,
+  to protect a rare case. The incident view (D151) labels such a plan speculative instead.
+
+**Why.** Nothing is decided without the client, the leases still bound every hold, and the only
+agreement needed is on the rare abort path, where the shared log is already running and nobody waits
+for it in the normal path.
+
+**The cost.** A request whose client crashed stays open for the timeout plus the log's delay; a client
+whose `Take` is more than about 2 s late loses its plan and asks again; one more log record per plan
+given up.
+
+**How it was checked.**
+- **State machine** (`sm::tests`): `of_a_take_and_an_abort_of_one_plan_the_first_in_the_log_wins`
+  (both orders), `an_abort_refuses_only_the_plan_it_names`,
+  `a_retry_after_an_abort_reopens_the_request_and_gc_collects_one_left_waiting`,
+  `a_snapshot_from_before_presumed_abort_restores`; both randomized state-machine tests now draw
+  `Aborted` (replicas agree; a repeated command changes nothing).
+- **Node** (`node::direct::tests`): `a_plan_never_taken_is_given_up_and_released_once_the_log_accepts_it`,
+  `a_take_that_races_the_abort_is_decided_by_the_log` (both orders),
+  `a_take_after_the_abort_is_refused_and_confirms_nothing`,
+  `an_early_confirmation_is_undone_when_the_abort_is_applied`,
+  `a_given_up_request_waits_for_the_retry_which_starts_the_next_attempt`,
+  `the_worker_does_not_send_a_plan_it_is_giving_up_and_retries_above_it`,
+  `with_record_off_the_plan_is_released_at_the_timeout`, `a_take_in_time_is_not_given_up`.
+- **Client:** `a_refused_take_is_reported_once_and_ends_the_resends`, `a_request_without_take_sends_no_take`.
+- **End to end** (`tests/direct.rs`): `a_plan_never_taken_frees_its_resources_within_the_timeout_plus_one_lease`
+  (ten clients crash before `Take`; with 5 s leases and a 1 s timeout every item is released by the
+  abort, not by its lease, in about 1.5 s; nothing is open; `changes_since` lists each incident again
+  with no plan; each retry gets a later attempt, which is taken, recorded and keeps its resources) and
+  `a_take_after_the_abort_is_refused_by_every_server_and_never_recorded`.
+- **Mutation check:** D157.
+
+**Limits.** The application has the plan before its `Take` is acknowledged (D86); a refusal comes
+after it. A `Take` later than the client's request deadline (60 s) is not sent again.
+
+### D151. The peer's incident view (student 6, 2026-11-28)
+**Decision.** `peer::state::IncidentView`, no I/O and no clock: a client's own copy of the incidents it
+knows, merged from the cloud (its own plans, `changes_since`), its peers (summaries and
+acknowledgements) and its held updates. `changed_at` is the version (confirmed by student 6 as D100
+asked: D145 made it move only when the incident changes), and 0 means speculative.
+1. **A higher version wins; an equal one is a duplicate.**
+2. **Speculative entries are labelled.** A speculative plan (version 0: the plan the client got from its
+   worker before the log recorded it, D90) is shown over a confirmed version without a plan, because
+   the log records `Started` before `Taken`; it gives way to any confirmed version with a plan.
+3. **A refused plan is never shown** (`refuse`, from `TakeRefused`, D150), even when a peer repeats it.
+4. **Acknowledgements** are kept per peer at the highest version, also before the incident arrives.
+5. **Expired incidents are dropped** (`created_ms + ttl_ms`) and not taken back from a late copy.
+
+The state of an entry is a set of candidates combined by union and maximum (the newest confirmed
+version, speculative plans by `(attempt, worker)`, refused plans, acknowledgements); what is shown is a
+function of that state. So the result does not depend on the order or the source of the updates, or
+on copies. `apply` returns `Applied` (`New`, `Newer`, `Duplicate`, `Older`, `Expired`, `Refused`), so
+dissemination can forward only news, as the plan for students 2 and 3 asked; `summaries` gives what to
+tell a peer, with a speculative plan as a version-0 change of its own so that it never looks confirmed.
+
+**Alternatives.**
+- **Last writer wins** by arrival: simple, but the view would depend on order (a held update delivered
+  late would replace a newer one).
+- **The highest version only, speculation hidden** until confirmed: the plan the client holds would
+  vanish whenever `changes_since` shows the `Started` record first.
+- **A sequence of operations replayed in log order:** needs the log's order, which peers do not have.
+
+**How it was checked.** `the_view_is_the_same_whatever_the_order_and_source`: 1,000 seeds, histories of
+several incidents (rising versions, plans, plans given up and refused, `Gc`s, acknowledgements, short
+and long TTLs), each played in four random orders with random copies and an expiry half-way; the views
+equal the reference, which shows the newest version, never a refused plan, no expired incident and
+every peer's highest acknowledgement. Eight directed tests for the rules.
+
+**Limits.** A speculative plan that was given up, heard of only from a peer (no `TakeRefused`), is
+shown until a confirmed plan or its TTL: a confirmed version with no plan does not say which plan was
+given up. Acknowledgements and refusals for incidents not yet held are kept for at most 10,000.
+
+### D152. The Phase 2 workload: `rm-load --peers N` (student 6, 2026-11-28)
+**Decision.** `peer::workload::PeerWorld` drives many peers, each with its incident view, over any
+`PeerLink`, with no I/O; `rm-load --peers N` runs it with the real cloud and directory, next to the
+Phase 1 users. Each peer registers (a row subscribed to its zone), and the workload keeps one
+subscription per zone (`Filter::listening`) for the zones' listeners. Each peer then repeats, with a
+think time, one of: **report** an incident through the cloud and tell its zone (a share crash before
+`Take` and retry, D150); **claim** a free resource of its zone straight from its owner (`DirectClaim`);
+**move** zones; go **offline** and come back, reading `changes_since` from its saved `upto`. P2P runs on
+`SimLinks` on the wall clock until student 1's TCP link exists.
+
+**Stand-ins**, to be replaced by the roles that own them: one-hop dissemination to at most `fanout`
+listeners of the incident's zone (student 2), and a pending store that holds what the link gave up on,
+the newest per incident, bounded, sent again when the receiver is back (student 3).
+
+**Measured per run** (`peers.csv`, `summary.json` "peers", columns at the end of `runs.csv`): the
+peers' reports and their cloud latency, P2P latency (direct and through the store), the delivery ratio
+(of every peer a summary was sent to, how many hold it at that version or later), zone agreement,
+duplicates and frames per news, held/obsolete/dropped/received, presumed aborts and the crashed
+clients' time to a new plan, claims, moves, offline periods and the `changes_since` read on return.
+
+**Checked.** Five tests of `PeerWorld` on `SimLinks`, one randomized (30 seeds, 10% loss, 5%
+duplicates, 1-40 ms delay, peers offline and back): every zone converges and every peer a summary was
+sent to holds it.
+
+### D153. The campaign tooling: `tools/p2_campaign.sh`, `p2_check.py`, `p2_summary.py` (student 6, 2026-11-28)
+**Decision.** One script runs the Phase 2 experiments (baseline; phase2 with and without the peers' own
+reports; a silenced worker without and with peers; scale; stress), alternating them run by run, with a
+fresh local cluster per run or an existing one (the lab PCs). Each run is checked against its raw data
+as soon as it ends (`p2_check.py`): `verify_run.py` recomputes the Phase 1 numbers from
+`requests.csv`, and the peers' numbers are recomputed from `peers.csv`; a number the raw data does not
+give is a DIFF, a broken invariant (replicas diverged, two plans taken, an incident-view conflict, a
+summary not delivered, a crashed client's retry with no plan) a FINDING, and both are kept. The report
+(`p2_summary.py`) gives the mean and 95% interval per label and the comparison decided before the
+campaign: Phase 1 is "not worse" with Phase 2 traffic if the mean is within 10%, the intervals overlap,
+or it is better. The columns of `runs.csv` are listed in `docs/p2-campaign.md`. Provenance: the commit,
+a hash of uncommitted source changes, the load average and the CPU count go to `log.txt`.
+
+### D154. The Phase 2 demonstration's frame (student 6, 2026-11-28)
+`scripts/demo-phase2.sh`: one function per student and scenario, each with "look for" lines; it starts a
+fresh local cluster or uses `NODES`. Scenario 6 is complete: `rm-load crash --late-take` shows one
+client crashing before `Take`, the abort accepted and the items released, the late `Take` refused by
+every server, and the retry's new plan; then a stress run with crashes, P2P loss and a silenced worker,
+checked against its raw data. Scenarios 1-5 run what exists today and are marked for their owners.
+
+### D155. The Phase 2 measurements on one machine (student 6, 2026-11-29)
+**What was run.**
+- **Two local campaigns** (`tools/p2_campaign.sh`), each 50 runs of 20 s, each run checked against its
+  raw data, plus a Phase 1 run at equal load. Everything ran on one shared Linux machine (32 cores, load
+  average 30-40 from other jobs). Tables, method and evidence: `docs/p2-measurements.md`.
+- **Campaign 1** saturated the cloud: 16 users with no think time, and peers acting every 0.5 s. It led
+  to D157.
+- **Campaign 2** keeps Phase 1 below saturation (16 users with a 50 ms think time, about 270 req/s)
+  and gives the peers a realistic rate (5 s).
+
+**Results (campaign 2, mean ± 95% half-width over 5 runs).**
+- **Phase 2's control traffic does not make Phase 1 worse.** 1,000 peers subscribing, moving, going
+  offline and back with `changes_since`, and claiming: throughput 272 → 271 req/s, p50 6.9 → 7.2 ms,
+  p99 22 → 24 ms. All within the rule set beforehand.
+- **The peers' reports are cloud load like any other.** At +127 req/s the users' p99 rises to 64 ms,
+  and Phase 1 alone at the same total load has 55 ± 3 ms: the intervals overlap.
+- **Failover is not worse.** With a worker silenced for 5 s, the longest gap stays 32 ms and recovery
+  tens of milliseconds.
+- **Scale, 100 to 2,000 peers:** every peer a summary was sent to held it (delivery 1.0000), and the
+  users' p99 and the servers' CPU grew with the peers' reports.
+- **Presumed abort:** every client that crashed before `Take` got a new plan on its retry, about 4 s
+  later (its own retry wait), and no `Take` was refused in any run, stress included. Campaign 1, before
+  D157's fix, had up to 178 refused per stress run.
+
+**Limits.**
+- One shared machine.
+- P2P on the fake network, with stand-ins for dissemination and the pending store.
+- Under stress the fake network's single thread falls behind, and 4 of 5 stress runs could not measure
+  their delivery ratio (marked NOTE by the check, which now flags such a run instead of passing 0/0).
+- The lab PCs are still to do. Role 1's TCP link: campaign 3, below.
+
+**Campaign 3: the same campaign over role 1's TCP link (added 2026-11-29).** Only the transport
+changed (`P2P=tcp`, D159). The machine was as busy as for campaign 2 (`machine-load.txt`). All 50 runs
+agree with their raw data.
+- **Phase 1 with Phase 2 traffic: the same verdicts as campaign 2,** with numbers within a few percent.
+  For example, the full Phase 2 p99 is 61.7 ± 4.9 ms (63.5 ± 5.6 there), and control traffic only
+  gives 20.8 ± 2.0 ms against 22.9 ± 5.0 alone.
+- **P2P over real sockets:** delivery 1.0000 at every scale. Up to 1,000 peers, the P2P p50 is
+  1.6-3.6 ms, under half the reporter's own round trip to the cloud (6.7-8.1 ms).
+- **Found: one `rm-load` process, one world thread, falls behind** at 2,000 peers and under stress.
+  - The TCP link's bounded inbox then drops, by design (D102).
+  - A diagnosis run with each drop's reason (`p2p_drops`, new in the summary and in the check's
+    finding) puts most of them at a full inbox: 93% under stress, 84% at 2,000 peers.
+  - At 2,000 peers, every summary still arrives through the stand-in store's resends, but the P2P p50
+    rises to 22 ms.
+  - Under stress, 48% of the pairs measured at the end had arrived. On `SimLinks` the same backlog
+    had no bound, and delivery could not be measured.
+  - It is the harness's limit (about 1,000 peers at 5 s per process on this machine), not the link's.
+    A P2P stress figure needs the peers in several processes.
+- **Presumed abort over TCP:** no `Take` refused in any run, and every crashed client's retry got a
+  plan.
+- `docs/p2-measurements.md`, "Campaign 3", and `docs/p2-measurements/campaign3-tcp/`.
+
+**Campaign 4: the real parts in place of the stand-ins (added 2026-12-01).** Student 2's gossip
+(D113), student 1's `PeerHost` (D103) and student 3's pending store (D121, D159), at commit `f835711`.
+The settings and the machine were campaign 3's. All 50 runs agree with their raw data.
+- **Phase 1 with Phase 2 traffic: the same verdicts as campaign 3, except one.** Full Phase 2 now
+  raises Phase 1's p50 by 5% (6.54 to 6.89 ms), within the rule's 10%; in campaign 3 the rise was 17%.
+  The p99 verdicts are unchanged (21.3 to 56.8 ms with full Phase 2), for the same reason: the peers'
+  127 req/s of reports.
+- **The cost of a news item no longer grows with the peers.**
+  - It is 4.5 frames at every scale, against 4.2-26.1 with the one-hop stand-in.
+  - The duplicate rate is 0.07-0.08, against up to 0.86.
+  - Delivery is still 1.0000 at every scale.
+  - At 2,000 peers the world thread keeps up: 962 updates held a run, against 953,205, and a P2P p50
+    of 8.6 ms against 22 ms.
+- **Stress is still overload, with the same FINDING.**
+  - 88% of the pairs had arrived, against 48%, but later: P2P p50 2.9 s.
+  - The users' throughput rose from 171 to 260 req/s, likely because the peers sent 20 times fewer
+    frames per news item in the same process.
+  - The store's limits dropped about 102,000 updates a run.
+- `docs/p2-measurements.md`, "Campaign 4", and `docs/p2-measurements/campaign4-real-parts/`.
+
+### D156. `ipc-rpc-tests` merged, and `main` brought under the Phase 2 branch (student 6, 2026-11-28)
+`ipc-rpc-tests` was already merged into `main` (`b91048c`). `p2-directory` (with student 1's contract
+and `SimLinks`) was 16 commits behind it; `main` was merged into `p2-integration`. One conflict, in
+`src/node.rs` (`mod trace;` against the change index and `ClientSub`): both kept. The full suite
+passed before any Phase 2 change of this role.
+
+### D157. Found by the first campaign and by the mutation check (student 6, 2026-11-28)
+**1. A `Take` that has arrived lost to the abort's timer under overload (fixed).** In the first
+campaign's stress runs, up to 360 `Take`s per run were refused. Their clients were alive: the `Take`
+had arrived, but it waited in the event loop's low-priority queue behind the load (D90's priority
+order), while the timer runs on every tick. A plan is now given up only if no answer about it has
+*arrived*. When an abort is due and the loop has a backlog, the queued `Take`s, `NotTaken`s and
+`AlreadyTaken`s are looked at first, and those plans wait (counter `aborts_deferred`). The scan of
+the backlog happens only when an abort is due, which is rare. Test:
+`a_take_waiting_in_the_queue_defers_the_abort`. *Alternative:* make `Take` urgent. It is small and
+it releases resources, but that changes D90's priority order for every request, whereas this
+changes only the abort.
+
+**2. The load generator stalled itself (fixed; a measurement bug, not the system's).** With 1,000
+peers the users' throughput fell from 679 to 11 req/s, while the servers' CPU did not change. The
+1,000 peer tasks shared the P2P world behind a `std::sync::Mutex`, and a task waiting for it blocked a
+runtime thread. The resource owners hosted in the same process then answered claims 47 times slower
+(the claim round went from 1.2 to 56 ms), and their rows reached the servers late (refusals because
+of a stale copy rose from about 100 to about 1,400 per run). The P2P world now runs on a thread of its
+own and takes commands from a channel: the claim round is back to 1.1 ms. A cost that remains: under
+that overload the one thread simulating 1,000 peers is itself busy, and the fake network's P2P
+latency (p50 254 ms) is the simulator's, not a network's.
+
+**3. The first campaign's workload saturated the cloud.** 1,000 peers acting every 0.5 s offer
+about 1,400 reports per second, twice the cloud's capacity on that machine. That answers "past
+saturation", not "does Phase 2 make Phase 1 worse". The second campaign gives the users a think time
+(a fixed offered load below saturation) and the peers a realistic one (5 s), and keeps the overload
+in `stress` only (`docs/p2-measurements.md`).
+
+**4. Incidents concentrated in few zones make claims contend (a property, not a bug).** With the
+peers in 16 of the 256 zones, 36% of claim rounds are refused, against 13% when the same peers are
+spread over all zones. Each refusal is a wasted plan, and the same planners finish 30% fewer requests.
+It is the cost of D78 (claims decided by the resource, no reservation in advance) under a hotspot.
+
+**5. The mutation check: 32 entries, two gaps closed.** 30 were caught at first. The incident view's
+merge of speculative reports was never exercised, because every generated history had a confirmed
+version. The pending store's "newest per incident" passed its test by the order of the test. New
+tests close both: `speculative_reports_that_disagree_still_converge` and
+`the_store_keeps_the_newest_held_envelope_in_either_order`. The first also found an unconfirmed
+incident whose only plan was refused shown as `Planned`; it is shown `Open`. All 32 are caught
+(`python tools/mutation_check.py --group p2-integration`).
+
+**6. Smaller ones.**
+- The client tests' stand-in server does not set `TCP_NODELAY`, so its acknowledgements can come
+  40 ms late, and the two new client tests resend 300 ms to 1 s apart.
+- `verify_run.py` and `rm-load` disagree on the longest gap when a fault is scheduled after the
+  window ends (0 against a negative number). This is a pre-existing edge case; the campaign schedules
+  its fault a third of the way into the window.
+- "Zone agreement" is low by design with one hop and a fanout smaller than a zone, so the delivery
+  ratio (to the peers a summary was sent to) was added.
+- With a take timeout equal to the lease, the owners' leases run out before the abort's release; the
+  end-to-end test uses 5 s leases to show the release itself.
+- `runs.csv` had two `takes_refused` columns; the peers' one is `peer_takes_refused`.
+
+### D158. Cross-testing role 1's runtime (student 6, 2026-11-28)
+The ring has role 6 test role 1's TCP runtime under the workload. On 2026-11-28 the TCP link and
+`PeerHost` were not on any branch: only the contract (D100) and `SimLinks` (D101) were. The
+cross-test is written against the `PeerLink` contract (`tests/p2_link_cross.rs`), and runs the Phase
+2 workload over any link: 200 peers behind four addresses, 5% loss, 3% duplicates, delays, and peers
+going offline and back. It checks the promises from outside the link (at most once per
+`(from, to, id)`, one ending per send once the network is quiet, delivery once both ends are
+reachable), and that every peer a summary was sent to holds it. It passes on `SimLinks` over 10 seeds.
+When the TCP link is merged it needs one implementation of `TestNet` (add a peer, take one offline)
+and one line. Not yet done: role 1's PR review.
+
+### D159. Integration: the Phase 2 branches merged, and the hand-offs connected (student 6, 2026-11-29)
+**What was merged into `p2-integration`.** Student 1's TCP peer link (`p2-peer-tcp`, D102, PR #4, no
+conflicts); student 4's claims, conflicts and `Reconciling` (`p2-claims`, D130-D137); student 3's held
+updates, offline log and reconnection (`p2-offline`, D120-D126). Student 2 had no branch yet. The full
+suite passes after each merge (340 unit tests and 12 end-to-end suites at the end).
+- **One order for the new variants.** Both students 4 and 6 appended to `CmdKind`, `NodeStatus` and
+  the state machine. Student 4's go first (built 2026-11-24), then presumed abort's (D150), so every
+  build from now on encodes them alike; `main`'s `Trace` comes before `Reconciling` in the admin
+  request and reply.
+- **Old snapshots.** Student 4 added counters inside `SmStats`, so the snapshot fallback
+  (`StateMachineV1`) now spells out the Phase 1 layout field by field, old `SmStats` included. A
+  snapshot written by the `p2-claims` branch alone (its tables, no `aborted`) does not restore; none
+  exists outside its tests.
+- **Mutation groups.** `p2-claims` and `p2-offline` join `p2-directory`, `p2-peer` and
+  `p2-integration`; every entry still finds its text after the merges.
+
+**What was connected.**
+- **Student 3 → student 6.** `impl offline::IncidentSink for IncidentView`, the hand-off the work plan
+  named, in place of the `AllNew` stub: a `changes_since` update (`from` 0) is `Source::Cloud`, a held
+  one `Source::Held`, an acknowledgement the peer's acknowledgement. Test on three real nodes:
+  `tests/p2_integration.rs`.
+- **Student 1 → the workload.** `rm-load --peers --p2p tcp`. Peers' rows live in a host of their own
+  that advertises the link's listener, so a row's address is the peer's P2P endpoint (D141) across
+  processes, until the claims listener hands P2P connections over (`P2pAcceptor`, `PeerHost`). Since
+  2026-12-01 they live in `PeerHost` (the addendum below).
+- **Found by the first TCP run.** A TCP link has no "unreachable but running" switch, so a peer that goes
+  offline is no longer served, which stops its process; the link then drops its unfinished sends with
+  no event (promise 6). 9 of 21,832 summaries never arrived. `PeerWorld::stop_peer` now keeps them in the
+  store, as an offline client's local log would, and they go out once it is back: three runs of 200
+  peers then delivered every summary (about 21,000 each), P2P p50 2 ms.
+- **The demo.** Scenario 1 runs the workload over TCP, 3 student 3's `offline_peer`, 4 student 4's
+  `rm-conflict` and `rm-ctl reconciling`. The whole demo ran end to end on a local cluster.
+- **The cross-test of role 1** now also runs on the TCP link (D158).
+
+**Not connected yet, for the owners to decide.**
+- Student 3's offline claims and student 4's reconciliation use two different `OfflineClaim` types;
+  student 3's lacks the owner's incarnation, which the contract's has (D100 review). Until one is
+  chosen, offline claims still go to the `AcceptAll` stub.
+- Student 3's held-update store uses its own small TCP protocol, not the contract's envelopes.
+- Dissemination (student 2): the workload's one-hop stand-in stays until it exists.
+
+**Addendum (2026-12-01): the second round.**
+- **Merged by their owners.** Student 1's `PeerHost` and the no-P2P bench (D103-D104, PRs #5 to #8) and
+  student 2's dissemination (D110-D115). Student 2 replaced the workload's one-hop stand-in with
+  `peer::gossip` (D113).
+- **Merged by this role.** `p2-claims`: student 3's offline log joined to student 4's reconciliation
+  (D138-D139), which closes the first item under "Not connected yet". Three documentation conflicts,
+  resolved by keeping both sides' news. The full suite passes on the merge (370 library unit tests, 16
+  end-to-end suites).
+- **D103's two questions to this role, decided.**
+  - `rm-load --p2p tcp` moves to `PeerHost`. The second host and its listener are gone: one address per
+    process takes the peers' claims and P2P, as on the lab PCs. The flags are unchanged.
+  - A peer that goes offline is out of coverage (`PeerHost::set_online`): its row stops, and the link
+    drops what is for it or from it but keeps its memory, as on `SimLinks`. Its own sends end in
+    `GaveUp` and go to the store, so `rm-load` no longer needs `PeerWorld::stop_peer`. It stays for a
+    process that really stops, with its test.
+  - On both links a peer's row and its place on the link now change together, in the world's thread
+    (the workload's `Net::admit`, `moved` and `online`), as D103 asks. Before, the peer's task changed
+    the row and then told the world.
+- **Checked before and after** (`docs/p2-measurements/peerhost-check/`): the Phase 2 experiment over TCP,
+  3 runs on each side, every run OK against its raw data. Both deliver every summary. P2P p50 is 4 ms
+  after and 5 ms before, and Phase 1's latency is the same within the runs' spread. Fewer updates go
+  through the store (210-243 a run, against 1,026-1,658), and each takes at least the link's 6 s
+  give-up, against 3 s before. Frames dropped at an offline peer are now counted (`offline`, about
+  40,000 a run).
+- **The workload's held updates in student 3's store** (`peer::pending`, D121), in place of the
+  workload's own (D152).
+  - **Who holds.** Each sending peer has a `PendingStore` of its own, as the design says: the peer that
+    could not reach another keeps the update. The old store was one map for the whole world, per
+    receiver. The store's limits are student 3's (`Retention::default()`); its key is
+    `(incident, kind)`, and its version is a summary's `changed_at` (with a plan above without one at
+    the same `changed_at`) or an acknowledgement's version. The TTL is the incident's; an
+    acknowledgement has none, so the age limit drops it.
+  - **A hand-over is the store's two steps.** `collect` gives what is held for the receiver, and each
+    envelope is sent again. `ack` removes them only once the link delivered every one of that
+    hand-over. If one gives up, they all stay held and go again on the next try. A pair with a
+    hand-over under way waits for it, a holder that stops ends its hand-overs, and a hand-over is tried
+    when the receiver or the holder comes back and every `retry_held_ms`.
+  - **Tests.** The four store tests now run on it, and `a_hand_over_that_fails_keeps_its_updates_held`
+    is new. Two mutation entries changed (the version rule; acknowledging a failed hand-over), and the
+    five store-related entries are caught.
+  - **Checked before and after** (`docs/p2-measurements/pending-store-check/`): the Phase 2 experiment
+    over TCP, 3 runs on each side, all OK. Every summary is delivered on both sides, at the same P2P
+    times, and nothing is left held. Updates counted as obsolete went from 1-11 a run to 0: the old
+    store's one slot per receiver made two listeners' acknowledgements to one reporter collide.
+- **One command for every test.**
+  - `scripts/test-all.sh` runs by level: `quick` (the suite), `ci` (all of GitHub CI), `phase2`
+    (Windows type-check, the sweep, the examples, the demo, the bench, a short campaign, the offline
+    measurement), `full` (every Phase 2 mutation group) and `everything` (the Phase 1 mutation check,
+    the full campaign). It prints a summary with PASS, FAIL or SKIP per step.
+  - `scripts/test-all.ps1` runs the same suite on Windows.
+  - `scripts/lab-all.sh` runs from a laptop on the six lab PCs: deploy, the cloud, student 2's T1-T7,
+    student 1's bench across two PCs, student 3's offline measurement, the campaign, student 1's own
+    lab tests (`scripts/p2-peer-lab.sh`, D105, once merged; run after our nodes stop, since it refuses
+    to start beside them), the fetch, and the results sheet filled in from the runs' summaries
+    (`tools/lab_sheet.py`).
+  - The `phase2` steps all passed on this machine before the change above. `lab-all.sh` was checked
+    with `--dry-run` only: the lab PCs were not reachable from here.
+  - The whole `everything` level then ran on `f835711` (5 h 22 min): 18 of 20 steps passed, with
+    campaign 4 (D155). The two mutation steps missed one entry, the same in both: student 5's
+    `reconnecting_after_a_cut_always_subscribes_again` catches it only when two threads race at once,
+    which the busy machine allowed in 1 of 7 runs. Every other entry was caught: 210 of 211 in the
+    Phase 2 groups, and 309 of the whole list's 310 (Phase 1's 99 and the Phase 2 entries again).
+    Proposed to student 5: `docs/known-issues.md`, item 18. The step `mutation-phase1` now runs only
+    Phase 1's 99 (`tools/mutation_check.py --group phase1`), not the Phase 2 groups a second time.
+
+### D160. Resource offers straight between peers, and the audit of the final branch (2026-12-02)
+**Problem.** The project text asks that peers exchange incident summaries, assignments *and resource
+offers* directly once discovery gave them an address. On `p2-final` the first two went peer to peer, but
+a resource offer was only a row in the cloud's directory: a peer that wanted a resource read the
+directory, and only then spoke to the owner. With the cloud down, a peer could reach an owner it already
+knew but could learn of no new offer.
+
+**Options considered.**
+- **(A) The directory row is the offer** (as it was). No new message, but it is the cloud that carries
+  offers, which is what the text asks peers to do without.
+- **(B) The owner sends its row to every listener of its zone, one hop (chosen).** `Body::ResourceOffer`
+  carries the same `Row` that the directory holds, so there is one format and one version rule. One
+  envelope and one receipt per listener and advertisement.
+- **(C) Spread offers with the split list**, as summaries are. It would cost the owner fewer sends, but an
+  offer is true only until its first claim: a longer path makes it staler, and an acknowledgement tree
+  and a repair for information that expires in seconds buys nothing. Not built.
+
+**Decision (B), and its rules** (`peer::msg`, `peer::workload`):
+- **Only the owner speaks for its items.** The link refuses an offer whose sender, origin or incarnation
+  is not the row's, or that was forwarded (`Envelope::check`).
+- **An offer is never a grant.** The peer that picks an item claims it from the owner, who answers as for
+  any other claim (D78). A stale offer costs a refused claim.
+- **Thirty seconds at most** (`OFFER_TTL_MS`), and no longer whatever the owner's clock says: the
+  receiver takes the earlier of the owner's time and its own arrival time. A newer row replaces an older
+  one by `(incarnation, version)`, never the other way round.
+- **Only for the zone one is in.** A peer keeps offers of its own zone; after a move the old ones are
+  not used.
+- **A refused item is not asked for again** until its owner advertises it in a newer row.
+- **An offer that cannot be delivered is held** like a summary (D121), and is not handed over once its 30 s
+  are over.
+- Off by default: the optional fifth weight of `rm-load --peer-mix`. The earlier campaigns are unchanged.
+  Scenario 1 of the demonstration and the lab step `resource-offers` use it.
+
+**Why one variant at the end of `Body`.** bincode numbers variants by position, so the earlier three keep
+their numbers; a process of an earlier build drops an offer as a frame it cannot read.
+
+**Found by the audit of the final branch, and fixed here.**
+- The first version trusted the sender's clock for an offer's end: an owner whose clock was an hour ahead
+  had an offer used for an hour. Now bounded by the receiver's clock.
+- A refused item stayed a candidate, so peers asked for it again at every turn.
+- Held updates for a peer *of another process* were never handed over: the workload looked only among
+  its own peers. They now go to the address the directory lists, and wait while the receiver is not
+  listed.
+- A held summary handed over from another process was not acknowledged to its reporter, because the
+  reporter's address was looked up among the process's own peers only.
+- `scripts/lab-all.sh` stopped fetching at the first PC that did not answer, and left the others'
+  results on the PCs. It now fetches from every PC and fails at the end.
+- `scripts/p2-dir-lab.sh` could not work after its own `mutation` step: the mutation check removes the
+  release binaries, so `rm-ctl` was missing on CLIENT1, and all six measuring steps of the baseline's lab
+  run failed with "nodes did not start" although the nodes ran (`docs/p2-measurements/lab-61b5c37/dir-lab/`).
+  The step now rebuilds them.
+- `three_hosts_with_no_fault_deliver_everything_once` did not catch its own mutation on a fast machine:
+  the process and the host it started could get the same millisecond as incarnation. The host now starts
+  2 ms later.
+- **The mutation that student 5's test catches only sometimes** (known issue 18) was missed by the final
+  mutation run and by 7 of 7 repeats on the busy machine. As proposed there, a test-only hook now
+  reconnects the client exactly while the link's writer drops a frame
+  (`reconnecting_while_a_frame_is_being_dropped_subscribes_again`), and the mutation entry names that
+  test. Student 5's racing test stays. No code outside `cfg(test)` changed.
+- **A returning server was a candidate before it could work** (found in the timeline of the lab's failover
+  runs). In directory mode a server that comes back catches up with the log at once, but bids only when
+  its directory copy has settled, one heartbeat (2 s) later (D82). Its `Alive` said "ready" from the
+  first moment, so every request of those 2 s waited the whole 20 ms bid window for a bid that could not
+  come: the mean rose from 4.7 to 24 ms, and the p95 of every failover run to about 24 ms. `Alive` now
+  says whether the server can take work (`Paxos::set_can_work`, set from `can_serve()`); agreement on
+  the log is not affected (`set_active` as before). Ten alternating runs on one machine: the mean of
+  the 2 s after the return fell from 26.5 ± 2.5 to 5.1 ± 0.9 ms, the run's p95 from 26.2 ± 1.9 to
+  10.1 ± 5.7 ms, and the requests of 20 ms or more after the return from 368-442 to 2-7 per run
+  (`docs/p2-measurements/returning-server-ab/`). The p99 is unchanged: it comes from the 0.4 s before the
+  suspicion. On the six lab PCs (five runs each): the mean of the 2 s after the return 24.3 -> 4.8 ms, the
+  run's p95 24.5 -> 5.4 ms, requests of 20 ms or more after it 399-440 -> 2-6
+  (`docs/p2-measurements/lab-f68c10d/campaign/failover/`).
+
+**Tests.** Eleven unit tests (`peer::workload`, `peer::msg`, `node::direct`, `client`), one on three real nodes: a peer discovers an
+owner, all three servers stop, and it claims from a direct offer
+(`a_discovered_peer_claims_from_a_direct_offer_after_the_cloud_stops`, `tests/peer_host.rs`). Eighteen
+mutation entries in `p2-integration`, all caught.
+
+**Lab run of the final code** (`f68c10d`, 2026-12-03, `docs/p2-measurements/lab-f68c10d/`): every step
+passes but `sheet`, whose FAIL is T6 with 1,000 peers (known issue 19). T8 passes; resource offers between
+three PCs: 530 sent, 530 received, 191 claims granted from them; the directory lab measured everything that
+needs no `sudo`.
+
+**Limits.**
+- A peer that joins a zone hears of its offers when they are next advertised, not at once; until then it
+  uses the directory.
+- An owner's cost is one envelope per listener and advertisement: n sends for n listeners, with no tree.
+- As for every peer message, there is no authentication beyond the checks above.
+
+### D161. Election duration, queues, the periodic faults with peers, and the demonstrations, on the lab PCs (student 6, 2026-12-03)
+
+**Why.** An audit against the project text found four things that were built but not measured or not shown
+as asked: the duration of an election (only its frequency and messages were counted), the queue of each
+server over time, the final build under the project's own fault model (an agreed random victim every 30 s,
+silent up to 20 s) with the Phase 2 traffic on top, and every demonstration scenario on the physical PCs.
+
+**What.** `scripts/election-lab.sh` with three steps.
+- `election`: the request trace (`RM_TRACE_DIR`) of the winner gives, on one clock, the time from the
+  request's arrival (`ipc.node_dequeued`) to the plan's place in the queue (`ipc.planner_queued`): the bid
+  window and the exchange, and `queue_before`, what was ahead of it. `rm-load --sample-ms` gives each
+  server's queue, CPU and memory over time. `tools/election_times.py` builds the tables.
+- `periodic`: 16 users and 1,000 peers, `--fault-period 30 --fault-max 20`, three runs of 240 s, each
+  checked from its raw rows (`tools/p2_check.py`); `tools/periodic_times.py` lists every outage: victim,
+  length, p50, p99 and longest request during it, and when the victim works again. Then the three
+  replicas, the outcome records and the directory copies are compared.
+- `demo`: `scripts/demo-direct.sh` and `scripts/demo-phase2.sh` against the same three PCs.
+
+**Scenarios changed.** `demo-direct.sh` 1b: users from 4 to 64 and a slow server that moves from 1 to 2 to 3,
+the changing load conditions of the first required scenario. `demo-phase2.sh` 5 printed zero rows
+(nobody was online when it asked); it now registers 2,000 owners and 500 moving peers first, asks every
+server, watches a zone, and compares the copies. Student 5 has not reviewed the new scenario 5 yet.
+
+**Limits.** The trace's clock is one process's, so a duration is measured at the winner only; the time
+the request needs on the network before it is not part of it. A traced share (5%, or 30% at the light
+point) is a sample.
+
+**Found on the PCs, and fixed (2026-12-03).** The demonstrations end with exit code 0 whatever a scenario
+prints, and three problems did not show on one machine:
+- `rm-load crash` (scenario 6a) bound its owners to 127.0.0.1 whatever `--claims-advertise` said, so the
+  servers could not claim from them: the plan held 0 resources and was not given up for good within 30 s
+  (known issue 21). It now takes `--claims-listen`, and exits with 1 if the plan is not given up.
+- Scenario 1 did not pass `P2P_LISTEN` and `P2P_ADVERTISE` on: the peers' owners were unreachable for the
+  servers (reports p99 4.2 s through the cloud, a quarter of the traffic).
+- The new scenario 5 compared the three copies once, while 500 peers move: one reading may straddle a
+  change. It now reads until all three agree, at most 60 times.
+`election-lab.sh demo` now fails if a scenario prints one of these symptoms.
+
+**Also found: the bid window at saturation** (known issue 20).
+
+### D162. Overload: a server with no room says so, and a request nobody has room for is refused (2026-12-03)
+
+**Why.** Offered load beyond capacity was the weakest measured point (known issue 20, and the report's "no
+explicit overload rejection"). On an independent schedule (`rm-openloop`), five lab PCs, build `14f264b`:
+at 2,000 requests/s for 20 s everything was answered in the end, after 6 s at the median and 40 s at p99,
+and the service needed 35 s to recover; at 5,000/s and 10,000/s the throughput fell to 608 and 395/s,
+85% and 95% of the requests timed out, and the service did not recover within the minute after the load.
+That is congestion collapse: every request a client gives up on is sent again and planned again.
+
+**What was tried.** `scripts/overload-lab.sh`, three modes of a server whose planner queue is full
+(`--overload`):
+- `silent`: as before. It bids nothing and says nothing; the others wait the 20 ms window for it.
+- `decline`: it sends `NoBid`, so nobody waits for it. The request is still bid again later.
+- `reject` (the default now): `NoBid`, and a request that no server bids for is answered with `Busy` and a time
+  to wait. The middleware asks again after that time, doubled each time, with jitter, until the request's
+  deadline (`OnBusy::Retry`, the default), or tells the application at once (`OnBusy::Fail`).
+
+**Rules.**
+- A queue is full at 64 plans, as before; for a critical incident (severity 4 and 5) at 128. So the last
+  room goes to critical incidents.
+- Bids of this server in rounds that are still open count as queued (this server's share of them): a burst is
+  bid for before any of it reaches a queue. The first version refused nothing of a burst of 900.
+- A peer's word that it is full is believed for 50 ms, for ordinary and for critical incidents separately. With
+  every server known to be full, a request is refused without a round. A bid for a critical incident says
+  nothing about room for ordinary ones (the first version forgot this, and a refusal took 21 ms).
+- A new request that waited more than 400 ms in the event queue is refused: its client is about to ask again.
+- A request with a plan under way, a bid known or an outcome is never refused, whatever the queue: its retry
+  is answered as before. `Busy` is not an outcome: nothing is recorded, and a plan that comes all the same is
+  taken as usual.
+- The client gives up waiting once every server it has a connection to has said `Busy`.
+- New message variants are appended to their enums, so older peers and traces still decode.
+
+**Result** (five lab PCs, 20 s of load, then 60 s of probes at 100/s; `docs/p2-measurements/lab-hardening-5pc/`):
+
+| Offered | Build, mode | Answered/s | Answered | Refused | Timed out | p50 / p99 (ms) | Probes in 1 s | Recovery |
+|---|---|---|---|---|---|---|---|---|
+| 1,000/s | before | 1,000 | 100% | - | 0 | 6 / 125 | 6,000 of 6,000 | 0 s |
+| 1,000/s | `reject`, told at once | 1,000 | 100% | 0 | 0 | 6 / 128 | 6,000 | 0 s |
+| 2,000/s | before | 1,125 | 100% | - | 0 | 6,000 / 42,000 | 2,690 | 35 s |
+| 2,000/s | `reject`, told at once | 1,278 | 64% | 36% | 0 | 114 / 526 | 6,000 | 0 s |
+| 2,000/s | `reject`, asked again | 1,265 | 100% | 0 | 0 | 1,195 / 27,500 | 5,885 | 10 s |
+| 5,000/s | before | 615 | 15% | - | 85% | 3,500 / 57,200 | 0 | never |
+| 5,000/s | `reject`, told at once | 1,219 | 25% | 75% | 0 | 122 / 587 | 6,000 | 0 s |
+| 5,000/s | `reject`, asked again | 1,219 | 90% | 10% | 0 | 27,000 / 64,500 | 3,246 | never |
+| 10,000/s | before | 395 | 5% | - | 95% | 2,650 / 55,800 | 0 | never |
+| 10,000/s | `reject`, told at once | 1,170 | 12% | 88% | 0 | 227 / 938 | 5,984 | 5 s |
+| 10,000/s | `reject`, asked again | 1,170 | 47% | 53% | 0 | 30,000 / 65,200 | 2,008 | never |
+
+A refusal takes 1 ms at the median and 2 to 22 ms at p99 (the bid window, where a round was opened for it). Incidents of severity 4 and 5 were all answered up to 5,000/s, and 90% at
+10,000/s. The two ways tried besides it, with the new accounting of open rounds in both: `decline` answered 53% and 10% at
+2,000 and 5,000/s, `silent` 64% and 11%; the rest timed out, neither recovered within the minute, and
+the servers' outcome records were still incomplete at the end. So the refusal to the client is what matters, and `reject`
+is the default. (The `silent` mode here is not the build before: it counts the open rounds too, and bids for less.)
+
+### D163. Outcomes recorded in the background wait for the majority; only a restart of their server loses them (2026-12-03)
+
+**Why.** Known issue 15 (D145) said that a background record is dropped after 40 tries, 6 s, without a majority.
+Before changing it, a test was written for it: `outcomes_that_waited_longer_than_the_retries_are_recorded_when_a_majority_returns`
+(`tests/direct.rs`): two servers are silent for 9 s, plans are taken meanwhile, and all three logs must hold
+every one of them afterwards. It passes on the unchanged code.
+
+**What is true.** `retry_pending` stops counting tries after 40, but the command is already in the proposer's
+queue (`Paxos::propose`), which keeps it until a slot is chosen with it. What loses a record is the restart of the
+server that holds it: the queue is in memory. The client's `Take` goes to all three servers; the worker submits the
+record at once, and each of the others a little later if the log does not show it by then (`Delayed::Taken`). So a record
+is lost only if every server that had the `Take` restarts before the log has it. Issue 15 is corrected
+accordingly; nothing was changed in the code.
+
+### D164. A load process can spread its peers over several threads (`rm-load --peer-threads`) (2026-12-03)
+
+**Why.** Known issues 17 and 19: one `rm-load` process runs all its peers on one thread, so at 1,000 peers in four zones
+the P2P numbers measured the generator (9.3% of the envelopes received).
+
+**What.** `--peer-threads K` (TCP only, default 1): the peers are divided over K worlds by their ID, each with its
+own thread, listener (the port given, and the next K - 1) and `PeerHost`; their rows name their own
+listener, so peers of different worlds talk over TCP as peers of different PCs do. The results are merged;
+delivery and agreement are computed over all worlds together (`WorldSnapshot`, with a test that cutting one
+world into three gives the same numbers).
+
+**Result** (T6's 1,000 peers in four zones, one process on one lab PC, a report every 2 s a peer, three runs each;
+`docs/p2-measurements/lab-hardening-5pc/`):
+
+| Threads | Envelopes received | Summaries delivered at the end | Envelopes per listener | Repairs | P2P p50 / p99 (ms) | Frames dropped |
+|---|---|---|---|---|---|---|
+| 1 | 32 to 41% | 0.4 to 13% | 1.3 to 1.5 | 2.4 to 3.3 million | 2,490 to 3,070 / 10,200 to 11,200 | 11 to 13 million |
+| 2 | 100% | 100% | 2.00 | 0 | 11 / 87 to 381 | 0 |
+| 4 | 100% | 100% (3.39 million) | 2.00 | 0 | 7 to 8 / 18 to 19 | 0 |
+| 8 | 100% | 100% | 2.00 | 0 | 6 / 13 | 0 |
+
+`scripts/lab-all.sh` has it as `t9` (four threads). The default stays one thread: the earlier campaigns used it, and K threads need K
+ports. Peers spread over several processes can now be judged together too: `--world-out` writes what each process's peers know at
+the end, and `rm-load worlds` merges them.
+
+### D165. The time allowed for an attempt's work doubles with each attempt (2026-12-03)
+
+**Why.** Known issue 21: with owners that nobody can reach and a client that is gone, a plan needs about 4 s to
+fail and 2 s more to be given up, and the others open the next attempt after 5 s: the request was planned
+again about every 5 s for two minutes.
+
+**Decision.** The other servers call attempt `a` overdue after `assign_timeout << min(a - 1, 3)`: 5, 10, 20 and 40 s. A worker
+that died is noticed by suspicion (0.4 s) as before; this time is for one that is alive and slow.
+
+**Measured** (`rm-load crash` with unreachable owners, three local nodes): before, 6 plans were given up in 31 s and it
+went on (not released within 30 s); now 2, and the request is released 7.1 s after the first plan.
+
+### D166. Frames that no server of the cluster sends are ignored (2026-12-03)
+
+**Why.** Nothing end to end had tested malformed or forged input. `tests/hostile.rs` (new): four connections send
+1,500 frames each to three live servers, in directory and in cloud mode: extreme values in every field, flipped bits,
+noise, cut frames, and frames "from" servers 0, 4, 77 and 255, half of them about an honest client's requests. The
+honest client must get its plans meanwhile, from servers 1 to 3, and the replicas must agree afterwards.
+
+**Found.** A server believed `AlreadyTaken` from a server that does not exist, and gave the honest client a plan
+of "server 0" that nobody had made.
+
+**Decision.** A peer message from a node outside the configuration is ignored before anything else looks at it, so it
+does not count as hearing from anyone either; so is a bid in another server's name, and an outcome, `Take` or
+`NotTaken` that names a worker outside the cluster. They are counted (`strangers` in the status). Two more tests do the same to a
+resource owner's and to the peers' listener (no fault found there).
+
+**Not covered.** Nothing is authenticated: a connection that says it is one of the three servers is believed, as before.
+With `RM_HOSTILE_SEEDS=48` (72,000 frames) and in a debug build (which checks arithmetic) the tests pass too.
+
+### D167. Real loss, delay and partitions on one machine without root (`scripts/netem-lab.sh`) (2026-12-03)
+
+**Why.** Packet loss and delay could not be tested on the lab PCs (no administrator rights), and `scripts/sim6.sh` needs
+root. A user who can use Docker can run four containers with network stacks of their own and use `tc netem` inside
+them: the host's network is not touched.
+
+**What.** Three server machines and a client machine (16 users and 300 peers over TCP); loss and delay on every
+link in both directions, faults on one link (a lossy, cut or flapping server, a cut client machine, two servers that
+cannot reach each other), a killed and restarted server, and a random mix (`chaos`). Every run is checked from its raw rows,
+and the replicas, the outcome records and the directory copies are compared after the link is healed. One
+machine, shared, so the latencies are compared only within a campaign.
+
+**Found.** No request failed and no replica differed in any scenario. Two weaknesses: at 10% loss, and with a
+round trip of 100 ms or more, the log stood still (D168), and from 20 ms one way on the bid window closed
+before any bid arrived, so all three servers planned every request (D169).
+
+### D168. A Paxos phase that is not answered in time is sent again under the same ballot (2026-12-03)
+
+**Why.** A proposer that had no majority of answers after 200 ms started again with a higher ballot, which makes the
+answers to the earlier one worthless. With a round trip longer than that (a long link, or a short one whose TCP
+retransmits: its shortest timer is 200 ms too) no proposal could ever finish. The simulator shows it: at
+150 ms each way nothing is chosen in 20 s; on the emulated network at 50 ms, 12 slots in 33 s.
+
+**Decision.** A timeout says nothing about the ballot; a rejection does. So the same message goes again, under the same
+ballot, to the servers that have not answered (the acceptor already answered a repeated `Prepare`), after 200, 400,
+800 and then every 1,600 ms, and an answer to any of the copies counts. A ballot is raised only after a rejection;
+the random wait before that doubles with each further rejection of the slot. The next phase starts with the time
+the last one needed (`patience`), and forgets it as soon as phases are answered quickly again. A peer
+heard after half a second of silence is sent at once what it has not answered, so the end of an outage is not waited out.
+A copy of an `Accept` that is already stored is answered without writing it again.
+
+**Safety.** A ballot still belongs to one proposer and carries one value; the copies are exact. The simulated churn
+(loss, delay, duplication, restarts, slow disks, power loss; 400 seeds) and the 128 partition graphs pass unchanged,
+and the new test of long round trips and stalls passes for 60 seeds of each of its four networks.
+
+### D169. The bid window is at least a round trip (2026-12-03)
+
+**Why.** The window is 20 ms. Between servers farther apart than that each way, it closes before a bid can arrive:
+each server believes that it has won, all three plan and claim, and the late bids stop two of them (or not).
+
+**Decision.** The window is `max(20 ms, 1.25 x the round trip to the farthest working server + 5 ms)`, at most 200 ms. The
+round trip is the shortest of the last 16 pings, so neither a queue nor a lost packet makes the window long. On the lab network
+(0.3 ms) nothing changes. A round still ends as soon as every bid is in; the window matters only for a server that does not
+answer.
+
+### D170. A proposer that keeps losing goes first next time (2026-12-03)
+
+**Why.** When three servers propose at once, everybody learns the outcome of a slot at the same moment and proposes the next
+one together; equal rounds are decided by the node ID (D76), so the same servers can lose many times in a row. In the simulator
+with equal delays one server's commands waited up to 15 s.
+
+**What was tried** (`contention_measured` in `src/paxos/tests.rs`: three proposers that never stop, p99 time from a command to its
+place in the log, and slots per second):
+
+| one way | 1 to 3 ms | 2 ms | 3 to 6 ms | 6 to 7 ms | 21 to 22 ms |
+|---|---|---|---|---|---|
+| before | 84 ms, 213/s | 1,988 ms, 103/s | 186 ms, 109/s | 281 ms, 76/s | 1,006 ms, 18/s |
+| losers raise their ballots by the number of losses | 34, 214 | 38, 100 | 87, 99 | 146, 59 | 804, 20 |
+| losers pause at random | 71, 196 | 72, 201 | 289, 110 | 882, 82 | 1,752, 25 |
+| winners pause | 105, 218 | 14,700, 91 | 912, 64 | 970, 52 | 2,034, 17 |
+| **both for the losers** (chosen) | 37, 208 | 34, 208 | 84, 109 | 118, 80 | 755, 26 |
+
+**Decision.** A proposer that has lost its last `n` slots starts the next one at `n` rounds above the highest it has seen (at most 16),
+and after a loss it waits a random time up to two phases (at most 200 ms) before it proposes a new slot. Winning ends both.
+
+**Result on the lab PCs** (cloud mode, the log in the request path; five PCs, two of them clients, effort 300, 12 s, five runs of each build in turn,
+mean ± 95% CI; `docs/p2-measurements/lab-hardening-5pc/`):
+
+| Users | Build | Requests/s | Mean (ms) | p50 | p99 (worse client) | Fairness (worst) |
+|---|---|---|---|---|---|---|
+| 8 | before | 255 ± 2 | 31.3 | 25.3 | 130 ± 16 | 0.917 |
+| 8 | D168 to D171 | 288 ± 2 | 27.7 | 25.7 | 58 ± 1 | 0.950 |
+| 32 | before | 656 ± 16 | 48.2 | 25.7 | 546 ± 71 | 0.874 |
+| 32 | D168 to D171 | 1,042 ± 7 | 30.6 | 28.2 | 65 ± 2 | 0.994 |
+| 96 | before | 1,021 ± 29 | 90.1 | 38.9 | 1,122 ± 246 | 0.857 |
+| 96 | D168 to D171 | 1,470 ± 16 | 64.9 | 61.3 | 164 ± 4 | 0.997 |
+
+No request failed. At 96 users the median is longer and the mean shorter: before, the server that won most of the slots answered
+quickly and the others' requests waited.
+
+### D171. A ballot is used once, and a lost disk is remembered (2026-12-03)
+
+**Found** by reading the proposer again, after D168 to D170. Two holes in the Paxos core, both in the code before this
+branch too (the new tests fail on `13f9af3`):
+
+- **A ballot could carry two values.** A proposer asks the others (`Prepare`) without waiting for its own disk, which is a
+  deliberate optimization: the two others are a majority. If it loses power then, its disk may not show that ballot, and
+  after the restart it starts with the same one. Two others may have promised and accepted its first value: with the second
+  one under the same ballot, two values can be chosen. In the simulator (a slow disk, power loss, loss and delay) a slot was
+  chosen with two values.
+  The running server is protected by another rule, not by this one: it proposes nothing before it has heard an `Alive` from a
+  peer, which carries that peer's highest round, and a peer that promised has seen the ballot. The core alone was not safe.
+- **A lost disk could be forgotten.** A node that finds its disk empty in a cluster that has chosen slots does not vote before it has
+  caught up with both peers and waited. What it learns meanwhile is on the disk, so a restart in that time found a disk that was not
+  empty, and voted at once.
+
+**Decision.** (1) Rounds are reserved on the disk in blocks of 65,536 (`Record::Rounds`, written ahead, one small write for every
+32,768 rounds): a node uses no round above what its disk covers, and starts above it after a restart. Nothing is added to a
+slot's cost. (2) `Record::Forgot` is the first record of a node that lost its disk, kept in its snapshots, and cleared by the `Floor`
+that ends the wait; a node that learns a slot before it has heard any `Alive` knows as much. New enum variants are last, so
+older logs still decode; an older build cannot read a log of this one.
+
+**Tests.** `a_ballot_is_not_used_again_after_a_power_loss`, `a_proposer_with_a_slow_disk_that_loses_power_chooses_one_value` (30,000 seeds
+passed after the fix; `RM_POWER_SEEDS`), `a_snapshot_keeps_the_reserved_rounds`, `a_lost_disk_is_remembered_over_a_restart`.
+
+**Not covered.** A disk lost in the first moments of a cluster, when the peer heard first has chosen nothing: a node cannot
+tell that from a new cluster.
+
+### D172. Bids and the log go on separate connections between two servers (2026-12-03)
+
+**Found** with `scripts/netem-lab.sh loss:10`: after D168 to D171 the median answer at 10% loss on every link was 180 to 210 ms,
+against 60 to 105 ms before. The log now reaches its second phase there, and resends its `Accept` batches (up to 512 commands
+each); they shared the one TCP connection to a server with the bids. TCP delivers in order, so a lost packet of a large log
+message held up every bid behind it until it was sent again (head-of-line blocking).
+
+**What was tried** (10% loss, 16 users, 30 s; three runs of each build in turn, on the shared laptop):
+
+| Build | Requests | p50 (ms) | p99 (ms) | Slots in the log at the end |
+|---|---|---|---|---|
+| one connection (D171) | 1,569 / 1,655 / 1,823 | 212 / 207 / 194 | 1,179 / 1,055 / 948 | 188 / 76 / 133 |
+| **two connections** (chosen) | 2,046 / 2,041 / 1,863 | 103 / 98 / 100 | 1,068 / 1,216 / 1,279 | 293 / 391 / 530 |
+| two, and phases wait up to 32 timeouts, not 8 | 2,081 / 1,896 / 1,765 | 84 / 106 / 106 | 1,194 / 1,371 / 1,459 | 553 / 503 / 320 |
+| two, and `Chosen` never carries the value | 1,839 / 2,159 / 1,637 | 103 / 75 / 108 | 1,410 / 1,118 / 1,773 | 295 / 498 / 559 |
+
+**Decision.** Each server opens two connections to each other server: one for what a request waits for (bids, refusals,
+`AlreadyTaken`, pings) and one for the log, its catch-up and snapshots, and the directory's copies. The two other changes did no
+better and change the protocol; they were not kept. Nothing else changes: the receiver does not care on which connection a frame
+arrives, and the order that matters (a server's log messages to another) is kept on one connection.
+
+**Test.** `what_a_request_waits_for_overtakes_the_log` (`src/net.rs`): a 32 MB snapshot that the receiver never reads does not hold
+up a ping sent after it. Mutation entry in `p2-hardening`.
+
+### D173. A connection that stops working is noticed, and what was owed is sent again at once (2026-12-03)
+
+**Found** with `scripts/netem-lab.sh cutserver:30 cutclient:30` (a server, or the client machine, loses every packet for 30 s):
+after the network came back, the client machine got no answer for another 20 s, and the cut server no work for 22 s. TCP resends at
+doubling intervals: after a cut of T seconds the next try can come T seconds later, and a request the client sent during the cut
+waited for its own retry timer, which had grown to 4 s.
+
+**Decision.** (1) Connections between servers and from clients to servers fail once the other end's TCP has acknowledged nothing
+for 3 s (`TCP_USER_TIMEOUT`, and keep-alive probes every second while idle), and a new one is made; connecting gives up after 2 s.
+A silent server is not affected: its TCP still acknowledges. (2) On a new connection the client middleware sends at once what that
+server may have missed: the requests still waiting for an answer and the `Take`s it has not acknowledged (as it already did with its
+subscriptions, D140). The retry timers go on as before; a server that sees a request twice answers it once.
+
+**Measured** (80 s runs, the cut from 8 s to 38 s; two runs each, before and after; no request failed in any):
+
+| | Requests | Longest answer | Longest time with no answer | Back after the cut ends |
+|---|---|---|---|---|
+| client machine cut, before | 7,433 / 7,443 | 54.6 / 54.7 s | 48.9 / 50.6 s | 20 s |
+| client machine cut, after | 12,830 / 12,807 | 34.3 / 34.6 s | 28.1 / 27.8 s | at once |
+| server 2 cut, before | 20,611 / 20,505 | 2.3 / 3.0 s | | its share 22 s later |
+| server 2 cut, after | 21,054 / 20,940 | 0.42 / 0.42 s | | at once |
+
+**Tests.** `a_connection_to_a_server_gives_up_when_dead` (`src/net.rs`) and `what_is_owed_is_sent_at_once_on_a_new_connection`
+(`src/client.rs`); mutation entry in `p2-hardening`. `socket2` (already in the build, through tokio) is now a direct dependency.
+
+### D174. Each request a failure interrupts is followed by its ID; an outcome the log forgot is not listed (2026-12-03)
+
+**Why.** The failover evidence counted requests bid again after a suspicion (11 to 932 a run), but did not name them, so
+nothing showed that each one interrupted by a silent server was continued by another and answered. And the demonstration on
+the lab PCs (final build, scenario 6) printed `OUTCOMES INCOMPLETE`: server 1 listed 48,922 outcomes and the others about
+45,060, none recorded differently.
+
+**Found.** The outcome list of a server is the log's records plus its own cache of outcomes it learned from the clients'
+`Take`. A server that was silent learns the outcomes of its silence later, from the log, and its cache keeps them for 60 s
+from then; the log and the others forget them 60 s after they happened. For up to a minute after a return the returning
+server therefore listed outcomes the others had rightly forgotten. Nothing was lost: in the two local runs that showed it
+and did not, the log had recorded exactly as many outcomes as the clients received (69,643 of 69,643; 72,691 of 72,691).
+Whether the check saw it depended only on how long before it the last outage ended.
+
+**Decision.** (1) A cached outcome is marked when the log records it, and is not listed once the log has forgotten it
+(at the same index on every replica); one the log has not recorded yet is still listed. (2) `rm-load` writes each request's
+ID in `requests.csv` (a last column), and a server that bids a request again without a silent server writes a `rebid` event
+with the ID. `tools/failover_ids.py` joins them: for each agreed outage, the requests it interrupted, how each was answered and
+by which server's plan. `scripts/failover-ids.sh` runs the project's fault model (every 30 s an agreed victim, silent for a
+random time up to 20 s) with 32 users and reports it.
+
+**Measured** (one machine, final code): two outages of 16.2 and 4.5 s interrupted 20 requests; all 20 were answered with the
+other servers' plans (attempt 2), at a median of 0.5 s; none failed; the outcomes agreed afterwards.
+
+**Tests.** `an_outcome_the_log_recorded_and_forgot_is_not_listed` (`src/node/direct.rs`); two mutation entries in `p2-hardening`.
+
+### D175. Loss and delay on the lab PCs' own network, with a temporary rule for `tc` (2026-12-04)
+
+**Why.** Student 1's loss and delay scenarios, student 5's expiry under loss, tuning and link tests, and loss or delay between
+the servers had never run on the lab network: they need `tc`, and `sudo` on the shared account asks for a password, while
+the scripts use `sudo -n`.
+
+**What.** With the team's decision and the account's password, a rule in `/etc/sudoers.d` that let the account run
+`/usr/sbin/tc` alone without a password was added on the six PCs (checked with `visudo`), and removed after the tests; `sudo -n`
+asked for a password again on all six afterwards. A step ran only while the other team had nothing running on the PCs it
+shaped, and a watchdog would have removed every `tc` setting had they started (it did not fire). `scripts/link-lab.sh` (new)
+is `scripts/netem-lab.sh` on the lab PCs: the fault on the three server PCs' outgoing packets, users and owners on a fourth.
+
+**Result** (final code, one run each; `docs/p2-measurements/lab-final-992db72/tc-de7d01c/`):
+
+- Student 1: 5 and 20% loss, 100 ms and 1 s delay on the client PCs: 12,000 of 12,000 sends delivered in each, no duplicate,
+  none out of order (4 of 4 pass).
+- Student 5: tuning passes (no live client expired at 1, 5 or 10% loss at 2/6 s); link passes; the expiry sweep confirms
+  the 2/6 s choice (at 5% loss: 2 false expiries in 15 server-runs at 2/6 s, 0.67 per server at 0.5/1.5 s, none at 1/3 s;
+  at 30%: about 37, 730 and 150 per server in 30 s).
+- Between the servers: no failed request, none taken twice, equal replicas in all ten conditions (no fault; 1, 5, 10% loss;
+  5, 20, 50 ms; 10 ms with 2% loss; one server at 20% loss or cut off for 10 s). p50 8 to 159 ms, p99 61 to 641 ms.
+
+### D176. The loser of a contest is found another item instead of sending its responder home (2026-12-05)
+
+**Why.** A loser that acted must undo (D131): its responder comes back without the pump, and the peer must ask again by hand.
+The trip is wasted while the need is still there. Three other answers were considered and rejected. Letting a more severe
+incident take the item from its holder breaks the rule that a grant stands (D89, D93), and the severity a peer reports is
+its own judgement. Waiting a few seconds at the owner to rank the claims by severity slows every claim, most of which have no
+conflict, and does not reach a conflict found at a reconnection minutes later. Showing the loser the winner's severity tells
+it nothing it can act on.
+
+**What.** `src/peer/replace.rs` (new). After `LiveReconciler::undone`, the application may call `replace_lost` while its
+responder holds its position: the directory is asked for free items of the same kind, nearest to the incident first by travel
+cost on the campus map (`World::travel_costs`, new, in `src/planner.rs`); up to three are claimed with `claim_or_offline`, an
+ordinary claim if the owner answers, an offline claim under the same rules as any other if it does not, with the directory's
+last answer when it cannot be reached. If none is granted the search waits 1, 2, 4, then 8 s and searches again, so peers that
+find nothing free do not flood the servers and the owners, and it stops when the application says the item is no longer
+needed. The item lost is a candidate like any other once its holder gives it back. The owner's rule and the Reconciling state
+are unchanged, so the earlier measurements stand.
+
+**Tests.** Unit tests of the order (nearest on the map; the incident's zone first without one; ties by owner), of the free
+items and their keys, and of the waits. End to end on three nodes (`tests/claims.rs`): a loser withdraws and gets the
+nearest of three pumps from its owner at the first search; with none free, a search the application stops claims nothing;
+a search still needed waits and gets the lost pump once its holder gives it back. Four mutation-check entries
+(`--group p2-claims`).
+
+### D177. The conflict tool can run a saving owner, and shows the replacement (2026-12-05)
+
+**Why.** D137 accepted that an owner that does not save its state forgets its contests on a restart. Saving was built and
+tested (`ClientHost::start_persistent`, the randomized test's restarts), but `rm-conflict`, the demonstration and the lab
+test, only ran the owner that does not save.
+
+**What.** `rm-conflict --state-dir DIR` runs the saving owner; `--replace` adds pump B in zone 4 and, after the withdrawal,
+checks that the loser is granted it (D176), timed as `replaced_ms`. `scripts/p2-conflict-lab.sh` passes `--replace` by
+default (`REPLACE=0` turns it off) and `--state-dir` when `STATE_DIR` is set, one folder per run; scenario 4 of
+`scripts/demo-phase2.sh` shows the replacement.
+
+**Result** (one laptop, three local nodes, 5 resource conflicts each, median): shown on all three after 268 ms without
+saving and 621 ms with it; cleared 93 and 211 ms; the replacement granted after 39 ms, at the first search, in every run.
+Saving is a real cost, every grant and contest written before the answer, so the lab default stays the owner that does not
+save, which keeps its numbers comparable with the earlier runs; the saving owner is one setting away.
+
+**Lab result** (the six PCs, d1744a2; `docs/p2-measurements/lab-d1744a2/`): 20 resource and 3 task conflicts, each shown and
+closed on all three servers, with the owner that does not save and again with the saving owner. Without saving: shown on all
+three after a median of 23 ms (at most 26), cleared 26 ms after the withdrawal (at most 28), as in the earlier lab runs; the
+loser granted pump B in 20 of 20 runs, in under 1 ms (`replaced_ms=0`: the time is counted in whole milliseconds). With
+saving: shown after 28 ms (at most 51), cleared after 35 ms (at most 49), pump B granted in 20 of 20 runs after 5 to 6 ms,
+since the owner writes each grant to disk before it answers. On the lab PCs saving costs a few milliseconds, against about
+350 on the laptop (its disk syncs are slow), so the cost is the machine's disk, not the rule. Demo scenario 4 ran across
+the PCs with every server's view AGREE, and `scripts/test-all.sh ci` passed 10 of 10 steps (615 tests) on PC5.

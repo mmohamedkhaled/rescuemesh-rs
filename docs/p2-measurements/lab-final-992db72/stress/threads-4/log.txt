@@ -1,0 +1,18 @@
+[22:55:03] campaign in results/stress2-k4: runs 5 x 20s (warm-up 3s), users 16 (think 50 ms), peers 1000 (think 5000 ms) over tcp, scale 100,500,1000,2000, resource clients 2000
+[22:55:03] nodes: 10.7.57.146:7001,10.7.57.18:7001,10.7.57.72:7001 (an existing cluster)
+[22:55:03] load average: 1.24 0.80 0.94 1/1144 2568947; cpus: 24
+[22:55:03] git:  sources e3b0c44298fc untracked 0
+[22:55:03] stress: stress run 1
+[22:55:41] stress: stress run 2
+[22:56:19] stress: stress run 3
+[22:56:58] stress: stress run 4
+[22:57:36] stress: stress run 5
+[22:58:14] checks: 5 OK, 0 DIFF, 0 with a finding
+Traceback (most recent call last):
+  File "~/rm-final-g/tools/p2_figures.py", line 17, in <module>
+    import matplotlib  # noqa: E402
+    ^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'matplotlib'
+[22:58:14] figures not drawn (needs matplotlib)
+[22:58:14] load average at the end: 1.57 1.25 1.10 1/1142 2569379
+[22:58:14] done: results/stress2-k4/report.md

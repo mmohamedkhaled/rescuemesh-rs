@@ -1,0 +1,179 @@
+\section{Protocols and Message Formats}
+\label{sec:protocols}
+
+\subsection{Framing and transport}
+
+Every message is a Rust enum encoded with \code{bincode}, in a frame of a 4-byte length and the payload, over
+TCP. TCP was chosen over UDP because some messages are large (a catch-up batch, a snapshot), because a link then
+delivers whole frames in order, and because a broken link is reported \dl{D99}. Reliability does not rest on
+TCP: links \emph{drop} rather than queue what cannot be sent, and everything that must survive is retried by its
+originator under the same identifier \dl{D20}. New enum variants are added last, so old records and snapshots still
+decode. A frame that is too large, does not decode, or fails its checks closes only that connection; every field that comes from a
+client is checked for size and range before it is stored \dl{D26, D36}.
+
+\subsection{The records}
+
+\begin{table}[H]
+\centering\small
+\caption{The main records, with the identifier and the version that make updates safe to repeat.}
+\label{tab:proto-records}
+\begin{tabularx}{\textwidth}{@{}L{2.5cm}YL{4.3cm}@{}}
+\toprule
+Record & Fields & Identifier; version \\
+\midrule
+Incident & reporter, category (seven), zone, severity 1--5, creation time, TTL, status (\code{Open}, \code{Planned}, \code{Reconciling}) &
+  \code{RequestId} (client, sequence number); the log index of its last change \\
+Assignment (plan) & priority, the items (resource and owner, kind, zone, arrival estimate), the route, the actions, the needs left unmet &
+  (request, attempt, worker) \\
+Directory row & client, role, zone, subscribed zones, capabilities, endpoint, items (kind, quantity, available) &
+  client ID; (incarnation, version) \\
+Resource offer (to peers) & the owner's row: resource ID (owner, item), kind, quantity, available, zone, endpoint; at most 30\,s & (incarnation, version) of the row; message ID (origin, incarnation, sequence) \\
+Lease & item, request, attempt, plan, claimer, start and length on the owner's clock & (item, request, attempt, claimer); the owner's row version \\
+Offline claim & target, claimer, the version it saw, lease, whether it was acted on & request ID; the row key it saw \\
+Contest & item or task, holder, everyone else who counts on it, the incidents it concerns & (item, contest number) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Between servers}
+
+\begin{table}[H]
+\centering\small
+\caption{Server-to-server messages.}
+\label{tab:proto-servers}
+\begin{tabularx}{\textwidth}{@{}L{4.4cm}Y@{}}
+\toprule
+Message & Purpose \\
+\midrule
+\msg{Bid} & One server's cost for one attempt at one request: cost, sample version, random nonce, and the server the attempt leaves out \\
+\msg{NoBid} & The sender's queue is full: nobody needs to wait for its bid \dl{D162} \\
+\msg{AlreadyTaken} & The answer to a bid for a request whose outcome the sender knows \\
+\msg{Prepare}, \msg{Promise}, \msg{Reject} & Paxos phase~1 for one slot and ballot (round, node); a promise carries the value accepted so far \\
+\msg{Accept}, \msg{Accepted} & Paxos phase~2; the value is a batch of up to 512 commands \\
+\msg{Chosen}, \msg{Compacted} & A slot is decided; a slot is already inside a snapshot \\
+\msg{Alive} & Every 50\,ms: progress in the log, and whether the sender is ready for work. Liveness, catch-up and readiness \\
+\msg{CatchUp}, \msg{Slots}, \msg{Snapshot} & Bring a returning server up to date \\
+\msg{Ping}, \msg{Pong} & Round-trip time and reliability, used in the bids \\
+\msg{SnapshotReq}, \msg{SnapshotReply} & A returning server's directory copy; rows carry ages, not timestamps \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Between clients, servers and owners}
+
+\begin{table}[H]
+\centering\small
+\caption{Client, directory and claim messages.}
+\label{tab:proto-clients}
+\begin{tabularx}{\textwidth}{@{}L{4.4cm}Y@{}}
+\toprule
+Message & Purpose \\
+\midrule
+\msg{SubmitIncident} & A client's incident, multicast to all three servers; answered with \msg{Plan} by the winner \\
+\msg{Take}, \msg{TakeAck} & The plan the client took, sent to all three before the application gets it, and re-sent until acknowledged \\
+\msg{Busy} & No server has room: the request is not taken on; ask again after the time given (about what the queue needs, 0.1--2\,s). A queue is full at 64 plans, for severity 4 and 5 at 128 \dl{D162} \\
+\msg{NotTaken}, \msg{TakeRefused} & Another plan was taken; the plan was already given up (\cref{sec:inflight}) \\
+\msg{Publish}, \msg{Leave} & A client's own directory row (a change, or a heartbeat every 2\,s); going offline \\
+\msg{Query}, \msg{QueryResult} & Who is online, in a zone, with a capability, or listening to a zone; the first answer is used \\
+\msg{Subscribe}, \msg{Subscribed}, \msg{Notify} & A list of matching rows, and then every change to them \\
+\msg{ChangesSince}, \msg{Changes} & Incidents that changed after a log index, for a client that was away \\
+\msg{Claim}, \msg{Release}, \msg{Granted}, \msg{Refused} & Between a claimer (a server or a peer) and the item's owner. A refusal gives its reason: \code{Held}, \code{Superseded}, \code{NoSuchItem}, \code{Stale}, \code{Contested} \\
+\msg{Speculative}, \msg{Withdraw} & A claim made offline; the loser of a contest has undone its action \\
+\msg{Reconcile}, \msg{Recorded} & An owner's report that a contest opened or closed, re-sent until the log holds it \\
+\msg{ClaimTask}, \msg{ReleaseTask} & A response task, decided by the shared log \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Between peers}
+\label{sec:proto-p2p}
+
+One P2P frame is either \msg{Deliver(Envelope)} or \msg{Ack}, at most 64\,KiB. The envelope is
+\begin{Verbatim}[fontsize=\small]
+Envelope { id: (origin, incarnation, seq), from, to, hops, created_ms, body }
+\end{Verbatim}
+The \code{id} names the message for good and is kept when it is forwarded or held; \code{from} and \code{to} are this hop's.
+The body is one of:
+
+\begin{table}[H]
+\centering\small
+\caption{What peers exchange.}
+\label{tab:proto-p2p}
+\begin{tabularx}{\textwidth}{@{}L{3.2cm}Y@{}}
+\toprule
+Body & Content \\
+\midrule
+\msg{Summary} & An incident with its status, its version (\code{changed\_at}; 0 = the cloud has not confirmed it), and the plan taken for it, if any: the assignment of responders and resources \\
+\msg{IncidentAck} & A peer saw, or responds to, an incident at a version \\
+\msg{Disseminate} & A summary on its way through a zone, with the listeners the receiver must forward it to (\cref{sec:dissemination}) \\
+\msg{ResourceOffer} & An owner's current catalogue: its directory row, straight from the owner (\cref{sec:transport-offers}) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Two kinds of duplicate.} A resend of the same envelope by the same sender is dropped by the link. The
+same \code{id} from another sender reaches dissemination, whose seen set counts and drops it. So the duplicate rate
+stays measurable instead of being hidden.
+
+\clearpage
+\subsection{Timeouts, retries and duplicates}
+
+\begin{longtable}{@{}L{6.6cm}L{8.6cm}@{}}
+\caption{The timers, and what happens when one ends.}\label{tab:proto-timers}\\
+\toprule
+Timer & Value and effect \\
+\midrule\endfirsthead
+\toprule Timer & Value and effect \\ \midrule\endhead
+\bottomrule\endfoot
+\msg{Alive} between servers & every 50\,ms \\
+Suspicion of a server & 400\,ms without any message from it: its requests are bid again without it \\
+Bid window & all expected bids, or 20\,ms; on a long network 1.25 round trips and 5\,ms, at most 200\,ms \dl{D169} \\
+Nobody could bid & the round is opened again after 250\,ms \\
+Work not confirmed & 5\,s on the observing server's own clock: bid again without that worker; doubled with each attempt, to 40\,s \dl{D165} \\
+Paxos phase & 200\,ms, then the same message again under the same ballot to those that have not answered, after 200, 400, 800 and then every 1{,}600\,ms; a \emph{rejected} ballot is followed by a higher one after a random 5--50\,ms that doubles; a proposer that has lost its last $n$ slots starts $n$ rounds higher; a half-decided slot is filled after 150\,ms plus 50\,ms per server ID \dl{D168, D170} \\
+Command not applied & re-sent every 150\,ms, 40 times \\
+Client request, and \msg{Take} & re-sent after 1\,s, doubling to 4\,s; 60\,s deadline; same request ID, so a retry is never a second incident \\
+Plan never taken & 2\,s: the worker proposes \msg{Aborted} (\cref{sec:inflight}) \\
+Claim & sent every 200\,ms, five times; a refused plan is replaced after a random 10--60\,ms, at most three times, and then escalated with its needs left open \\
+Resource lease & 1\,s by default, at the owner; a plan is sent only with 500\,ms left \\
+Request records kept to recognise duplicates & 60\,s \\
+Directory heartbeat, expiry & 2\,s, 6\,s; a deleted row's key is remembered for 30\,s \\
+Returning server's directory copy & answers after one heartbeat \\
+P2P resend & after 200\,ms, doubling to 1.6\,s; gives up after 6\,s; receivers remember keys for 12\,s \\
+Dissemination repair & 7\,s after the origin's send, once, to each listener that did not acknowledge; seen set 60\,s and \num{100000} IDs \\
+Resource offer & at most 30\,s, on the receiver's clock \\
+Held update & at most 2 minutes, and never beyond the incident's TTL \\
+Reconnection & each request again every 500\,ms; a silent holder is given up after 3\,s; unsettled actions stay logged after 15\,s \\
+Owner's contest report & every 1\,s until a server says that the log holds it \\
+\end{longtable}
+
+\paragraph{Errors.} Every error has one meaning, and the party that sees it has one thing to do (\cref{tab:proto-errors}).
+
+\begin{table}[H]
+\centering\small
+\caption{Errors, and what is done about them.}
+\label{tab:proto-errors}
+\begin{tabularx}{\textwidth}{@{}L{4.6cm}L{3.8cm}Y@{}}
+\toprule
+Error & Who sees it & What happens \\
+\midrule
+No answer within the deadline (\code{Timeout}) & the client & the request fails at the application; asking again with the same ID is safe \\
+A claim refused: held, superseded, no such item & the claiming worker or peer & plan again without that item, or drop the claim \\
+A claim refused: stale (an offline claim that lost) & the peer & it drops it; nobody used the item twice \\
+A claim contested & the peer & it undoes what it did and withdraws \\
+\msg{Busy} from every server it reached & the client & ask again after the time given, doubled each time, until the deadline (the default), or tell the application at once \\
+A message from no server of the cluster, or in another's name & a server & ignored, before it counts as hearing from anyone; counted \dl{D166} \\
+\msg{NotTaken} & the worker & the client took another plan: release the claims \\
+\msg{TakeRefused} & the client & the plan was given up: ask again under the same ID \\
+A frame too large, undecodable, or not passing its checks & the receiver & that connection is closed and the message dropped; the link counts it \\
+A send given up after 6\,s & the sending peer & the update goes to the pending store \\
+A failed write or sync of the log & a server & it stops; nothing it has not saved was shown or promised \\
+A failed write of the owner's claim table or of an offline log & the owner or the peer & it refuses every further claim or write until it is restarted, and says so \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Why repeating is harmless.} Every command in the shared log is conditional. \msg{Taken} and
+\msg{Aborted} for one plan exclude each other, the first in the log wins; a copy changes nothing; contest numbers
+only go up; a task is granted to the first claim in log order. An owner recognises a repeated claim by its
+request, attempt and claimer, and answers it as before. Summaries carry versions, and the higher one wins.

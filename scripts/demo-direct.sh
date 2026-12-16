@@ -46,6 +46,13 @@ if want 1; then
   echo "request (not taken: later plans it refused). Nothing waited for the shared log:"
   ctl direct
   ctl check
+  say "1b. The load conditions change: 4, 24, 64, 8 users, while server 1, then 2, then 3 is slow for 4 s"
+  load --ramp 0:4,5:24,10:64,15:8 --users 64 --duration 18 --label changing --out "$OUT/changing" \
+    --slow-plan 2:1:60:4000,7:2:60:4000,12:3:60:4000 | tail -n 3
+  echo "Per-second completions by worker (node1,node2,node3). The servers' shares follow their load:"
+  cut -d, -f1,2,5,6,7 "$OUT/changing/timeline.csv" | column -s, -t
+  echo "Server 1 has almost no completions in seconds 2-5, server 2 in 7-10, server 3 in 12-15, and each is"
+  echo "elected again once it is fast: no server is named by anyone, each request elects the cheapest bidder."
 fi
 
 if want 2; then
@@ -93,7 +100,7 @@ if want 4; then
   echo "Node 2's directory copy took in a peer's table on return and matches again:"
   ctl dir check
   echo "Recovery events from the node logs:"
-  grep -h -E '"ev":"(silent_start|silent_end|recovered|suspect|unsuspect|dir_restored)"' "$DATA"/node*/events.jsonl 2>/dev/null | tail -12 || true
+  grep -h -E '"ev":"(silent_start|silent_end|recovered|suspect|unsuspect|dir_restored)"' "$DATA"/node*/events.jsonl 2>/dev/null | tail -12 | grep . || echo "  (the nodes' logs are on the cloud machines: scripts/ssh-cluster.sh collect)"
 fi
 
 if want 5; then

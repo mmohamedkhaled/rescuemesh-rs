@@ -1,0 +1,32 @@
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\caption{Offered load beyond capacity, before and after \protect\dl{D162}: five lab PCs (three servers, two generators), 20\,s at the rate on an independent schedule, then 60\,s of probes at 100 a second; mean of two runs, one for ``asks again'' (\protect\path{docs/p2-measurements/lab-hardening-5pc/}). Answered/s: during the load. Probes: those answered within 1\,s. Recovery: until every probe of a second was. The latencies are of the answered requests.}
+\label{tab:overload}
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Offered & Servers; client & Answered/s & Answered & Refused & Timed out & p50 / p99 (s) & Probes & Recovery \\
+\midrule
+1{,}000/s & before & 1{,}000 & 100\% & --- & 0 & 0.006 / 0.13 & 100\% & 0\,s \\
+ & refuse; told at once & 1{,}000 & 100\% & 0 & 0 & 0.006 / 0.13 & 100\% & 0\,s \\
+\midrule
+2{,}000/s & before & 1{,}125 & 100\% & --- & 0 & 6.0 / 42 & 45\% & 35\,s \\
+ & refuse; told at once & 1{,}278 & 64\% & 36\% & 0 & 0.11 / 0.53 & 100\% & 0\,s \\
+ & refuse; asks again & 1{,}265 & 100\% & 0 & 0 & 1.2 / 28 & 98\% & 10\,s \\
+\midrule
+5{,}000/s & before & 615 & 15\% & --- & 85\% & 3.5 / 57 & 0 & never \\
+ & refuse; told at once & 1{,}219 & 25\% & 75\% & 0 & 0.12 / 0.59 & 100\% & 0\,s \\
+ & refuse; asks again & 1{,}219 & 90\% & 10\% & 0 & 27 / 65 & 54\% & never \\
+\midrule
+10{,}000/s & before & 395 & 5\% & --- & 95\% & 2.7 / 56 & 0 & never \\
+ & refuse; told at once & 1{,}170 & 12\% & 88\% & 0 & 0.23 / 0.94 & 100\% & 5\,s \\
+ & refuse; asks again & 1{,}170 & 47\% & 53\% & 0 & 30 / 65 & 33\% & never \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What changed.} A server whose planner queue is full (64 plans) says so to the others, who then do not wait for its bid, and a request that no server has room for is refused, at a median of 1\,ms (p99 2 to 22\,ms). Open bids count as queued, so a burst is refused before it reaches a queue; the last 64 places are kept for incidents of severity 4 and 5, so all of those were answered
+up to 5{,}000 a second and 90\% at 10{,}000, while ordinary ones fell to 59\%, 13\% and 0.1\%. A request with a plan under way is never refused. The client's middleware either asks again, at growing intervals until the deadline (the default), or tells the application at once; asking again gets more of them answered, and keeps the servers full for as long as it goes on.
+
+On the final code (one run per rate, \path{docs/p2-measurements/lab-final-992db72/overload/}) the refusal behaved the same: at 2{,}000, 5{,}000 and 10{,}000 a second 1{,}304, 1{,}231 and 1{,}163 requests a second were answered; every probe was answered within a second up to 5{,}000 a second, and 5{,}982 of 6{,}000 at 10{,}000, where the service had recovered 5\,s after the load.
+
+\paragraph{What else was tried.} Saying so only between the servers, and not to the client (\code{--overload decline}), and saying nothing (\code{silent}): at 2{,}000 a second 53 and 64\%, at 5{,}000 a second 10 and 11\% were answered, the rest timed out, and neither recovered within the minute. Without the refusal, every request that a client gives up on is sent again and planned again.

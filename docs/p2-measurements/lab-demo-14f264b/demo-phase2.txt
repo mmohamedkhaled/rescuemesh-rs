@@ -1,0 +1,204 @@
+
+== 1. Direct P2P exchange (student 1): peers over the TCP link, the cloud only for discovery ==
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+    P2P resource offers: 6186 sent, 6186 received, 70 claims granted from peer offers
+peers: 60 in 4 zones over tcp; 891 reports (p99 182.7 ms through the cloud), P2P p50 2.0 / p99 5.0 ms (held p50 0 ms); delivered to 12753/12753 (1.0000); zone agreement 1.000; duplicates 0.000 of received, 4.97 frames per news; held 0 (obsolete 0, dropped 0, received 0); 0 offline (changes_since p99 0.0 ms, 0 incidents); 0 moves; claims 191 granted / 254 refused / 24 none free
+dissemination (split): 25506 envelopes for 12753 listeners (2.00 per listener), 0 duplicates, 0 repairs, 0 unacknowledged after the repair
+70 direct claims granted using offers learned from peers
+Look for: 'over tcp': the summaries went peer to peer on real sockets; 'P2P p50' a few ms; 'delivered to X/X'.
+Look for: The peers found each other through the directory (their rows' address is their P2P listener, D141).
+
+== 2. Zone dissemination (student 2): the split list - every listener once, about two messages each ==
+    direct: late bids 26 (stopped 2), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 2; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 717 ms, conflicts 0
+    peers: 500 in 8 zones over sim; 10500 reports (p99 301.8 ms through the cloud), P2P p50 10.0 / p99 20.0 ms (held p50 0 ms); delivered to 652483/652483 (1.0000); zone agreement 1.000; duplicates 0.000 of received, 4.00 frames per news; held 0 (obsolete 0, dropped 0, received 0); 0 offline (changes_since p99 0.0 ms, 0 incidents); 0 moves; claims 0 granted / 0 refused / 0 none free
+dissemination (split): 1304966 envelopes for 652483 listeners (2.00 per listener), 0 duplicates, 0 repairs, 0 unacknowledged after the repair
+Look for: 'delivered to X/X': every listener of every reporter's zone has the summary.
+Look for: 'dissemination (split)': 'per listener' near 2 (one summary, one acknowledgement), 'duplicates' near 0,
+Look for: 'repairs' and 'unacknowledged' 0 on a healthy run: no broadcast storm, whatever the zone's size.
+
+==    The same workload with random push gossip (the comparison): ==
+    direct: late bids 30 (stopped 4), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 4; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 193 ms, conflicts 0
+    peers: 500 in 8 zones over sim; 10496 reports (p99 313.5 ms through the cloud), P2P p50 9.0 / p99 20.0 ms (held p50 0 ms); delivered to 578570/652051 (0.8873); zone agreement 0.889; duplicates 0.580 of received, 4.76 frames per news; held 0 (obsolete 0, dropped 0, received 0); 0 offline (changes_since p99 0.0 ms, 0 incidents); 0 moves; claims 0 granted / 0 refused / 0 none free
+dissemination (random push, no acknowledgements or repair): 1377246 envelopes for 652051 listeners (2.11 per listener), 798676 duplicates
+Look for: Random push: many duplicates, and 'delivered to' falls short of every listener (the split list's is X/X).
+
+== 3. An offline peer (student 3): held updates, the local log and the five-step reconnection ==
+cloud: three nodes in directory mode at ["127.0.0.1:45857", "127.0.0.1:44527", "127.0.0.1:32987"]
+
+online: peer 500 knows 3 incidents of zone 4, read up to log index 6
+
+1. peer 500 is offline: no server lists it any more
+2. meanwhile five incidents are reported in zone 4
+   peer 600 cannot reach it and leaves two summaries with a holder; one ends in 1 s (it will be obsolete)
+3. offline, the peer reports an incident, acknowledges one, and claims a medic:
+   [speculative] #1 report PowerOutage in zone 4 as request 12cc8:1
+   [speculative] #2 acknowledge incident 1c84:1 at version 2
+   [speculative] #3 claim Resource(ResourceRef { owner: 1000, item: 0 }) (its owner's row seen at (1796301256393, 4))
+
+4. peer 500 reconnects after 2501 ms offline; reconciled in 93 ms:
+   register again             0 ms  (listed by 3 servers)
+   collect held updates       1 ms  (1 from 1 holder; the short one was dropped as obsolete)
+   changes since index 6     76 ms  (5 incidents, 5 new to it; now up to 16)
+   send logged actions       10 ms  (1 report, 1 ack, 0 obsolete)
+   hand claims over           6 ms  (1 claim to its owner through reconciliation: Some(Claim(Held)))
+   holder: 2 held, 1 delivered, 1 dropped because the ttl ended
+
+what the peer shows now (every line is in its log on disk):
+   Summary      PowerOutage 1c84:1 v2 (confirmed)
+   Summary      LabIncident 1c84:2 v4 (confirmed)
+   Summary      Flooding 1c84:3 v6 (confirmed)
+   Summary      NetworkOutage 1c84:4 v8 (confirmed)
+   Summary      Medical 1c84:5 v10 (confirmed)
+   Summary      Technical 1c84:6 v12 (confirmed)
+   Summary      BlockedRoad 1c84:7 v14 (confirmed)
+   Summary      PowerOutage 1c84:8 v16 (confirmed)
+   Summary      PowerOutage 157c0:1 v0 (speculative)
+still speculative: 0
+Look for: the peer acts while offline (each action on disk first, labelled speculative), then reconnects in five
+Look for: steps: register, collect held updates, changes_since, send its log, hand its claims to reconciliation.
+
+== 4a. A conflicting claim on a resource (student 4): two peers claim one pump offline, both act ==
+1. resource owner 265657 offers a pump at 10.7.57.215:7400
+2. users 268657 and 270657 report incidents 41971:1 and 42141:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 268657 reconnects first: [Confirmed(ResourceRef { owner: 265657, item: 0 })]
+5. user 270657 reconnects: [Undo(ResourceRef { owner: 265657, item: 0 })] (it lost after acting, so it must recall its responder)
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 265657, item: 0 })], incidents Reconciling [RequestId { client: 268657, seq: 1 }, RequestId { client: 270657, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 265657, item: 0 })], incidents Reconciling [RequestId { client: 268657, seq: 1 }, RequestId { client: 270657, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 265657, item: 0 })], incidents Reconciling [RequestId { client: 268657, seq: 1 }, RequestId { client: 270657, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 270657 recalls its responder and withdraws
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1508 ms
+Look for: step 3: both claims labelled speculative; step 4: the first to reach the owner is Confirmed;
+Look for: step 5: the second lost after acting (Undo), and the pump and both incidents are Reconciling on all three
+Look for: servers; step 6: after its withdrawal nothing is Reconciling, and the owner counts one contest closed.
+node 1 applied 44058: 0 Reconciling, 1 opened, 1 closed, 0 tasks held
+node 2 applied 44058: 0 Reconciling, 1 opened, 1 closed, 0 tasks held
+node 3 applied 44058: 0 Reconciling, 1 opened, 1 closed, 0 tasks held
+AGREE
+Look for: each server's view of the Reconciling state, and whether they AGREE.
+
+== 4b. A conflicting claim on a response task (student 4): decided by the shared log ==
+1. incident 41f74:1 has a plan; its first action is a task volunteers can claim
+2. volunteer 271196 claims it online: Ok(Task { outcome: Granted, holder: Some(Party { request: RequestId { client: 271196, seq: 1 }, claimer: Client(271196) }) })
+3. volunteer 272196 claims it, had not acted: Ok(Task { outcome: Refused, holder: Some(Party { request: RequestId { client: 271196, seq: 1 }, claimer: Client(271196) }) })
+4. volunteer 273196 had claimed it offline and already started: Ok(Task { outcome: Contested, holder: Some(Party { request: RequestId { client: 271196, seq: 1 }, claimer: Client(271196) }) })
+    server 1: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 270196, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 270196, seq: 1 }]
+    server 2: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 270196, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 270196, seq: 1 }]
+    server 3: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 270196, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 270196, seq: 1 }]
+--- pause 1000 ms: the task and its incident are Reconciling on every server
+5. volunteer 273196 stops and withdraws: Ok(Task { outcome: Released, holder: Some(Party { request: RequestId { client: 271196, seq: 1 }, claimer: Client(271196) }) })
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+Look for: an online claim Granted; a second, not acted on, Refused; a third, acted on offline, Contested: the task
+Look for: and its incident Reconciling on all three servers until that volunteer withdraws (Released).
+node 1 applied 44065: 0 Reconciling, 2 opened, 2 closed, 1 tasks held
+node 2 applied 44065: 0 Reconciling, 2 opened, 2 closed, 1 tasks held
+node 3 applied 44065: 0 Reconciling, 2 opened, 2 closed, 1 tasks held
+AGREE
+
+== 5. Peer discovery (student 5): 2000 resource owners and 500 peers register; every server answers the same ==
+node source      rows settled              hash   added changed expired   left    old restores  rounds  held failed refused  late freed
+1    directory   2508 yes      093642596ee45135   25881  558686       1  23372      6        0   51275 38523  12750   12750     0     0
+2    directory   2508 yes      78533bb8a971deb6   27893  521841    2013  23372     47        4   50223 37643  12576   12576     0    12
+3    directory   2508 yes      69fb64eec321d5cc   25881  558687       1  23372     10        0   47662 35550  12108   12108     0     1
+Who is online in zone 3, asked of each server's own copy:
+node 1: 42 rows
+  17142430380356272162 User zone   3 v1796301270291.1 10.7.57.215:7400 
+  17142430380356272167 User zone   3 v1796301270291.2 10.7.57.215:7400 
+  17142430380356272192 User zone   3 v1796301270291.1 10.7.57.215:7400 
+  17142430380356272206 User zone   3 v1796301270291.1 10.7.57.215:7400 
+node 2: 42 rows
+node 3: 42 rows
+Who provides a pump, anywhere; and a medic in zone 3:
+node 1: 114 rows
+node 2: 114 rows
+node 3: 114 rows
+node 1: 4 rows
+  17142430381430014064 Resource zone   3 v1796301268033.1 10.7.57.215:7400 0:Medic
+  17142430381430014143 Resource zone   3 v1796301268033.1 10.7.57.215:7400 0:Medic
+  17142430381430015124 Resource zone   3 v1796301269045.1 10.7.57.215:7400 0:Medic
+node 2: 4 rows
+node 3: 4 rows
+Who listens to zone 3 (the peers an incident there is told to):
+node 1: 33 rows
+  17142430380356272162 User zone   3 v1796301270291.1 10.7.57.215:7400 
+  17142430380356272167 User zone   3 v1796301270291.2 10.7.57.215:7400 
+  17142430380356272192 User zone   3 v1796301270291.1 10.7.57.215:7400 
+  17142430380356272206 User zone   3 v1796301270291.1 10.7.57.215:7400 
+node 2: 33 rows
+node 3: 33 rows
+Changes pushed to a subscriber of zone 3 during 3 s (each once, though three servers push it):
+    2.895s  UP    17142430381430014741 Resource zone 3 v1796301268641.5 10.7.57.215:7400
+    2.895s  UP    17142430381430015124 Resource zone 3 v1796301269045.5 10.7.57.215:7400
+    2.900s  DOWN  17142430380356272304 v1796301270291.2 MovedOut
+    2.905s  UP    17142430381430014065 Resource zone 3 v1796301268033.6 10.7.57.215:7400
+    2.925s  DOWN  17142430380356272231 v1796301270291.2 MovedOut
+    2.949s  UP    17142430380356272167 User zone 3 v1796301270291.4 10.7.57.215:7400 listens [3]
+    2.965s  DOWN  17142430380356272513 v1796301270292.2 MovedOut
+    2.982s  UP    17142430380356272422 User zone 3 v1796301270291.4 10.7.57.215:7400 listens [3]
+    2.984s  UP    17142430381430015124 Resource zone 3 v1796301269045.6 10.7.57.215:7400
+    2.995s  UP    17142430381430014064 Resource zone 3 v1796301268033.5 10.7.57.215:7400
+    2.995s  UP    17142430381430014143 Resource zone 3 v1796301268033.5 10.7.57.215:7400
+view 40 rows; lists 3, received 438, duplicates 292, up 114, down 32
+node settled    rows subscriptions    lists  notifies  changes
+1    yes        2508            17       37      2686        2
+2    yes        2508            17       37      2518        3
+3    yes        2508            17       37      2476        3
+The three copies hold the same rows, while they change (reading 4):
+node 1 rows 2508 hash dfa49afa6d7d0b0c
+node 2 rows 2508 hash dfa49afa6d7d0b0c
+node 3 rows 2508 hash dfa49afa6d7d0b0c
+CONSISTENT
+Look for: thousands of rows, the same counts from every server's copy, and 'CONSISTENT' at the end;
+Look for: rows with increasing versions as peers move between zones; nothing here goes through the shared log (D77, D140, D141).
+
+== 6a. A client crashes between its plan and its Take (D92, presumed abort D150) ==
+   0.18 s  20 resources in zone 5, leases of 5000 ms at their owners
+   0.44 s  request 1a23be6ad8500001:1: node 1's plan (attempt 1) holds 3 resources; the client CRASHES before sending Take
+   0.48 s  worker gave it up: 0; log accepted, claims released: 0; requests open in the log: 1; items still held for it: 3
+   2.49 s  worker gave it up: 1; log accepted, claims released: 1; requests open in the log: 0; items still held for it: 0
+   2.49 s  released 2.05 s after the plan was sent
+   2.50 s  changes_since: the incident at version 51534, plan: none (given up)
+   2.50 s  the client's link comes back: its Take arrives late, at every server
+   2.50 s    node 1: TakeRefused: the plan was given up; nothing records it
+   2.50 s    node 2: TakeRefused: the plan was given up; nothing records it
+   2.50 s    node 3: TakeRefused: the plan was given up; nothing records it
+   2.50 s  the client restarts and asks again with the same request ID
+   2.51 s  new plan from node 1, attempt 2, 3 resources, after 11 ms; taken
+   4.02 s  changes_since: version 51536, plan: node 1, attempt 2
+Look for: the worker gives the plan up after its take timeout (2 s); the log accepts the abort and only then are
+Look for: the items released; the late Take is refused by every server; the retry gets attempt 2, which is taken.
+node 1 applied 51537 hash 797f5373a7ea0eed
+node 2 applied 51537 hash 797f5373a7ea0eed
+node 3 applied 51537 hash 797f5373a7ea0eed
+CONSISTENT
+outcomes known: node 1 21893, node 2 21893, node 3 21893; on every node 21893; recorded differently 0
+OUTCOMES AGREE
+
+== 6b. Scale and stress: 12 users and 500 peers, 10% of reports crash before Take, 5% P2P loss, a worker silenced ==
+stress                 users=12      650.9 req/s  mean   18.37 ms  p50    7.46  p95   72.03  p99  122.65  fail 0  shares 0.35/0.40/0.25  fairness 0.967
+    fault: node 3 silent 4000 ms; longest gap 21 ms; p99 before/during/after 121.9/126.7/122.7 ms; reassigned 376; recovery 44 ms
+    directory: 2512 clients; resources granted 44822 (repeated 5), refused 6740 held / 0 same request / 0 superseded, released 7063, expired 37759; workers: 21272 rounds, 15849 held (0.42 ms), 5423 failed (129 stale, 5006 contest), 0 too late, 5314 replans, 109 escalated, 15 not accepted, 5 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 15 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 5962, unacknowledged 0; log lag up to 0 ms, conflicts 0
+    presumed abort: 443 plans given up (443 released, 0 taken first), 0 Takes refused, 1050 retries started a new attempt
+    peers: 500 in 16 zones over sim; 4602 reports (p99 212.2 ms through the cloud), P2P p50 205.0 / p99 10605.0 ms (held p50 7904 ms); delivered to 143329/143329 (1.0000); zone agreement 0.653; duplicates 0.625 of received, 13.99 frames per news; held 45198 (obsolete 1186, dropped 0, received 41048); 1706 offline (changes_since p99 2.8 ms, 198627 incidents); 832 moves; claims 206 granted / 10 refused / 612 none free
+dissemination (split): 545877 envelopes for 250253 listeners (2.18 per listener), 248 duplicates, 46778 repairs, 2905 unacknowledged after the repair
+presumed abort (D150): 490 clients crashed before Take; their retries got a plan after p50 4008 / p99 4136 ms (highest attempt 3, 0 failed); 0 taken plans refused, 0 asked again
+  OK   results/election-lab/demo-14f264b/demo-phase2/stress: 4602 reports, 490 crashes, 1706 offline, 832 moves; delivered 143329/143329, P2P p99 10605.0 ms; aborts 443 (released 443), refused Takes 0
+
+1 runs checked: 0 with a number its raw data does not give, 0 with a finding, 0 with a number not measured
+Look for: users and peers keep being served while a worker is silent; 'presumed abort: N given up (N released)';
+Look for: every crashed client's retry got a plan; 'delivered to X/X'; the check recomputes every number from the raw data.
+node 1 applied 58427 hash fcf85460682fbc8c
+node 2 applied 58427 hash fcf85460682fbc8c
+node 3 applied 58427 hash fcf85460682fbc8c
+CONSISTENT
+outcomes known: node 1 28942, node 2 28942, node 3 28942; on every node 28942; recorded differently 0
+OUTCOMES AGREE
+
+Results in results/election-lab/demo-14f264b/demo-phase2/

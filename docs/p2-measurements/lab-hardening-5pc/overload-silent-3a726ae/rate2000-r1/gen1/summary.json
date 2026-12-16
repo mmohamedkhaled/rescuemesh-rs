@@ -1,0 +1,16 @@
+{
+  "dispatched": 23250,
+  "duplicates": 3146,
+  "explicit_server_rejections": 0,
+  "finished_elapsed_ms": 155001.468494,
+  "generator_dropped": 0,
+  "outcomes": {
+    "ok": 15941,
+    "request_timeout": 7309
+  },
+  "peak_inflight": 10331,
+  "rejection_note": "Busy answers received, one per server that had no room (design log D162); null for the historical Raft build, whose protocol has none. Replica rejected-command counters have different semantics.",
+  "rows": 23250,
+  "take_unacked": 102,
+  "timed_out": 7309
+}

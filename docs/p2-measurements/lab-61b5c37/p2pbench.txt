@@ -1,0 +1,15 @@
+rm-p2pbench: 10 pairs, up to 20 pings/s each, windows of 30.0 s, 3 servers
+layout: echoers in another process (--remote-echo)
+
+                                          idle          direct     via servers
+window (s)                                30.0            30.0            30.0
+server bytes in /s                      9.4 KB          9.6 KB        121.9 KB
+server bytes out /s                     6.8 KB          6.8 KB        233.8 KB
+P2P frames at servers                        0               0               0
+P2P bytes /s (peers)                       0 B         69.5 KB             0 B
+pings sent/answered/lost                     -     5890/5890/0     5880/5880/0
+round trip p50/p95/p99 (ms)                  -  0.72/0.90/1.12  1.11/1.38/1.54
+
+P2P frames that ever reached a server: 0
+server bytes, direct window over idle: +6580 B, 0.32% of its P2P bytes (at most 5%)
+the servers carried no P2P: yes

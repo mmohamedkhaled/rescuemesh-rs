@@ -1,0 +1,20 @@
+\begin{table}[H]
+\centering\small
+\caption{The log in the request path (cloud mode) before and after \protect\dl{D168--D171}: five lab PCs (three servers, two client PCs), planner effort 300, five runs of 12\,s of each build in turn, mean $\pm$ 95\% CI (\protect\path{docs/p2-measurements/lab-hardening-5pc/}). Fairness: Jain's index of the servers' shares, the worse client PC.}
+\label{tab:contention}
+\begin{tabular}{@{}rlrrrrrr@{}}
+\toprule
+Users & Build & Requests/s & Mean (ms) & p50 & p99 & Fairness & Failed \\
+\midrule
+8 & before & 255 $\pm$ 2 & 31.3 $\pm$ 0.3 & 25.3 & 130 $\pm$ 16 & 0.917 & 0 \\
+ & now & 288 $\pm$ 2 & 27.7 $\pm$ 0.2 & 25.7 & 58 $\pm$ 1 & 0.950 & 0 \\
+32 & before & 656 $\pm$ 16 & 48.2 $\pm$ 1.2 & 25.7 & 546 $\pm$ 71 & 0.874 & 0 \\
+ & now & 1{,}042 $\pm$ 7 & 30.6 $\pm$ 0.2 & 28.2 & 65 $\pm$ 2 & 0.994 & 0 \\
+96 & before & 1{,}021 $\pm$ 29 & 90.1 $\pm$ 4.0 & 38.9 & 1{,}122 $\pm$ 246 & 0.857 & 0 \\
+ & now & 1{,}470 $\pm$ 16 & 64.9 $\pm$ 0.7 & 61.3 & 164 $\pm$ 4 & 0.997 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Duelling proposers.} Without a coordinator, servers that propose at the same moment collide on a slot, and everybody learns the outcome at the same moment and proposes the next one together. Equal rounds were decided by the server's number, so the same ones lost again and again: in a simulation with equal delays, one server's commands waited up to 15\,s. We compared five rules in the simulator
+(\code{contention\_measured}) and took the best: a proposer that has lost its last $n$ slots starts $n$ rounds higher, and waits a random moment, up to two phases, before it proposes the next one \dl{D170}. At 96 users the log in the request path then answers 44\% more requests, with a p99 of 164 instead of 1{,}122\,ms. The median is longer because the servers now share the slots: before, the one that won them answered at once and the others' requests waited.

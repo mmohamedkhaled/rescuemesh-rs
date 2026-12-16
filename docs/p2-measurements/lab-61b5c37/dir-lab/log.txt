@@ -1,0 +1,39 @@
+[00:15:18] == check
+[00:15:18] reachable: cse1@10.7.57.146
+[00:15:18] reachable: cse1@10.7.57.18
+[00:15:18] reachable: cse1@10.7.57.72
+[00:15:19] reachable: cse1@10.7.57.215
+[00:15:19] reachable: cse1@10.7.57.225
+[00:15:19] reachable: cse1@10.7.57.21
+[00:15:19] check: PASS - six PCs reachable
+[00:15:19] sudo on CLIENT1: SKIP - no passwordless sudo for tc: expiry with loss, tuning and link will be skipped
+[00:15:21] == deploy
+[00:15:22] deploy: PASS - 61b5c37 built on 6 machines
+[00:15:22] == unit
+[00:15:57] unit: PASS - 119 tests passed
+[00:15:57] == mutation
+[00:30:01] mutation: PASS - 39 of 39 caught
+[00:30:01] == query
+[00:31:03] the nodes did not come up with heartbeat 2000 ms, expiry 6000 ms
+[00:31:03] query: FAIL - nodes did not start
+[00:31:03] == converge
+[00:32:05] the nodes did not come up with heartbeat 2000 ms, expiry 6000 ms
+[00:32:05] converge: FAIL - nodes did not start
+[00:32:05] == recover
+[00:33:08] the nodes did not come up with heartbeat 2000 ms, expiry 6000 ms
+[00:33:08] recover: FAIL - nodes did not start
+[00:33:08] == push
+[00:34:10] the nodes did not come up with heartbeat 2000 ms, expiry 6000 ms
+[00:34:10] push: FAIL - nodes did not start
+[00:34:10] == expiry
+[00:34:10] expiry: loss runs skipped (no passwordless sudo on CLIENT1)
+[00:35:13] the nodes did not come up with heartbeat 500 ms, expiry 1500 ms
+[00:35:13] expiry: FAIL - nodes did not start (500:1500)
+[00:35:13] == tuning
+[00:35:13] tuning: SKIP - needs passwordless sudo on CLIENT1
+[00:35:13] == link
+[00:35:13] link: SKIP - needs passwordless sudo on CLIENT1
+[00:35:13] == ab
+[00:36:15] the nodes did not come up with heartbeat 2000 ms, expiry 6000 ms
+[00:36:15] ab: FAIL - nodes did not start (--record background)
+[00:36:16] done. Send back the whole folder: results/lab/20261202-213620-61b5c37/dir-lab (summary in results/lab/20261202-213620-61b5c37/dir-lab/summary.md)

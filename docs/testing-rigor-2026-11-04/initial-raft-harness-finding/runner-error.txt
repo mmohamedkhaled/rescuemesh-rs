@@ -1,11 +1,11 @@
 Traceback (most recent call last):
-  File "/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_client_history.py", line 195, in <module>
+  File "~/Downloads/nnfff/rescuemesh-rs/tools/verify_client_history.py", line 195, in <module>
     save(out/'verification.json', dict(status='running', results=results))
 
-  File "/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_client_history.py", line 187, in main
+  File "~/Downloads/nnfff/rescuemesh-rs/tools/verify_client_history.py", line 187, in main
     results = []
                  
-  File "/home/mohab/Downloads/nnfff/rescuemesh-rs/tools/verify_client_history.py", line 110, in run
+  File "~/Downloads/nnfff/rescuemesh-rs/tools/verify_client_history.py", line 110, in run
     save(out/'restart-before.json', json.loads(ctl('json')))
    ^^^^^^^^^^^^^^^^^^^^^^^^
   File "/usr/lib/python3.12/subprocess.py", line 1264, in wait
@@ -13,4 +13,4 @@ Traceback (most recent call last):
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "/usr/lib/python3.12/subprocess.py", line 2045, in _wait
     raise TimeoutExpired(self.args, timeout)
-subprocess.TimeoutExpired: Command '['/home/mohab/Downloads/nnfff/rescuemesh-rs/results/openloop-build/raft/target/release/rm-history', '--nodes', '127.0.0.1:29201,127.0.0.1:29202,127.0.0.1:29203', '--out', '/home/mohab/Downloads/nnfff/rescuemesh-rs/results/client-history-raft-20261104-01/raft-baseline-s1/client', '--keys', '8', '--seed', '1', '--fault', 'none']' timed out after 180 seconds
+subprocess.TimeoutExpired: Command '['~/Downloads/nnfff/rescuemesh-rs/results/openloop-build/raft/target/release/rm-history', '--nodes', '127.0.0.1:29201,127.0.0.1:29202,127.0.0.1:29203', '--out', '~/Downloads/nnfff/rescuemesh-rs/results/client-history-raft-20261104-01/raft-baseline-s1/client', '--keys', '8', '--seed', '1', '--fault', 'none']' timed out after 180 seconds

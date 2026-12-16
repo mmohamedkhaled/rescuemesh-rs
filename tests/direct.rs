@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rescuemesh::client::{admin, status, Client, ClientConfig};
+use rescuemesh::client::{admin, status, Client, ClientConfig, ClientError, OnBusy};
 use rescuemesh::directory::msg::{Caps, Claimer, ClientId, ResourceItem, ResourceRef, Role, Row};
 use rescuemesh::directory::net::{ClientHost, HoldEvent, HostConfig};
 use rescuemesh::node::{self, NodeConfig, NodeHandle, ResourceSource};
@@ -84,7 +84,12 @@ impl Cluster {
 
     /// Resource clients with one item each, every kind, spread over the zones; every copy holds them.
     async fn resources(&self, n: u64) -> ClientHost {
-        let cfg = HostConfig { heartbeat_ms: HEARTBEAT_MS, lease_ms: SharedConfig::default().lease_ms, retain_ms: 60_000, record_grants: true };
+        self.resources_leased(n, SharedConfig::default().lease_ms).await
+    }
+
+    /// As `resources`, with the owners granting `lease_ms` leases.
+    async fn resources_leased(&self, n: u64, lease_ms: u64) -> ClientHost {
+        let cfg = HostConfig { heartbeat_ms: HEARTBEAT_MS, lease_ms, retain_ms: 60_000, record_grants: true };
         let host = ClientHost::start("127.0.0.1:0", None, self.client(&self.addrs), cfg).await.unwrap();
         for i in 0..n {
             host.add(resource(1_000 + i, ResourceKind::ALL[(i % 10) as usize], (i * 7 % 256) as ZoneId));
@@ -367,8 +372,18 @@ async fn a_server_that_was_slow_gets_work_again() {
     assert!(share(&slow) < 0.15, "a slowed node 3 loses most rounds: {:.2} of {}", share(&slow), slow.len());
     // The slowdown is over, and no work arrives for a while, as between two demo scenarios.
     tokio::time::sleep(Duration::from_millis(3_000)).await;
-    let after = load(&client, 6, Duration::from_millis(2_000), 6).await;
-    assert!(share(&after) > 0.2, "node 3 works again once it is fast: {:.2} of {}", share(&after), after.len());
+    // A server that kept its slow value would win nothing, however long one waits (D95). Its share of one
+    // window says less: with no CPU time to spare a window can be 40 requests, or node 3's thread may not run
+    // (12 of 100 runs at `nice 15` on a full machine failed here when only one window was asked for).
+    let mut shares = Vec::new();
+    for window in 0..10 {
+        let after = load(&client, 6, Duration::from_millis(2_000), 6 + window).await;
+        shares.push(format!("{:.2} of {}", share(&after), after.len()));
+        if share(&after) > 0.2 {
+            break;
+        }
+        assert!(window < 9, "node 3 works again once it is fast: {shares:?}");
+    }
     host.shutdown();
     c.stop().await;
 }
@@ -425,6 +440,250 @@ async fn the_trace_tells_a_requests_story_and_is_off_by_default() {
         let counted: u32 = events.iter().map(|e| if let TraceKind::LogSlot { started, taken, .. } = e.kind { started + taken } else { 0 }).sum();
         assert!(counted >= 2, "the log's records are counted, the untraced request's too: {counted}");
     }
+    host.shutdown();
+    c.stop().await;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Design log D92, D143, D150: a plan the client never takes (presumed abort)
+// ---------------------------------------------------------------------------------------------------
+
+const TAKE_TIMEOUT_MS: u64 = 1_000;
+
+/// The incident as `changes_since` reports it from node `n`: its version and whether a plan was taken.
+async fn change_of(c: &Cluster, n: usize, id: RequestId, tag: u64) -> Option<(Index, bool)> {
+    let seq = std::sync::atomic::AtomicU64::new(1);
+    let a = c.client(&c.addrs[n - 1..n]).changes_since(tag, &seq, 0, &[]).await.ok()?;
+    a.changes.iter().find(|ch| ch.incident.id == id).map(|ch| (ch.changed_at, ch.outcome.is_some()))
+}
+
+/// Ten clients crash between receiving their plan and sending `Take` (`request_without_take`). Within
+/// the take timeout plus one lease every server has given the plans up: nothing is open in the log,
+/// the owners hold none of the items, and `changes_since` reports each incident again, at a newer
+/// version, with no plan. The owners grant 5 s leases here, so the release is seen to come from the
+/// abort (about 1 s), long before the leases would have run out. Each client's retry (the same request ID) gets a new plan of a later attempt,
+/// which is taken and recorded as usual, and keeps its resources.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_never_taken_frees_its_resources_within_the_timeout_plus_one_lease() {
+    let c = Cluster::start("abort-free", |cfg| cfg.take_timeout_ms = TAKE_TIMEOUT_MS).await;
+    let lease_ms = 5_000;
+    let host = c.resources_leased(60, lease_ms).await;
+    let client = c.client(&c.addrs);
+    let mut sent = Vec::new();
+    for seq in 0..10 {
+        let id = RequestId { client: 9_201, seq };
+        let reply = client.request_without_take(id, incident(seq)).await.expect("answered");
+        let OpResult::Plan { plan, worker, attempt } = reply.result else { panic!("not a plan") };
+        sent.push((id, worker, attempt, plan, Instant::now()));
+    }
+    assert!(sent.iter().any(|s| !s.3.items.is_empty()), "some plans hold resources");
+    // Every server: nothing open, and the workers have released what they held.
+    let deadline = sent[0].4 + Duration::from_millis(TAKE_TIMEOUT_MS + lease_ms);
+    let st = c
+        .wait(
+            |st| st.len() == 3 && st.iter().all(|s| s.requests_open == 0 && s.log_backlog == 0) && total(st, |s| s.aborts_released) == sent.len() as u64,
+            "every plan to be given up",
+        )
+        .await;
+    let freed = Instant::now();
+    assert!(freed <= deadline, "freed {:?} after the timeout plus one lease", freed.saturating_duration_since(deadline));
+    let last = sent.last().unwrap().4;
+    assert!(freed <= last + Duration::from_millis(TAKE_TIMEOUT_MS + 1_500), "the abort, not the lease, freed them: {:?} after the last plan", freed - last);
+    assert_eq!(total(&st, |s| s.presumed_aborts), sent.len() as u64, "one abort per plan, by its worker");
+    for (id, _, _, plan, _) in &sent {
+        for it in &plan.items {
+            let item = ResourceRef { owner: it.resource, item: 0 };
+            assert!(host.holder(item).map_or(true, |(r, _)| r != *id), "{id}: {item:?} is still held for it");
+        }
+        // Released, not left to run out: the owner's last word on the item for this request is a release.
+        let log = host.hold_log();
+        for it in &plan.items {
+            let item = ResourceRef { owner: it.resource, item: 0 };
+            let last = log.iter().rev().find(|e| e.item == item && e.request == *id);
+            assert!(last.is_some_and(|e| !e.granted), "{id}: {item:?} was not released");
+        }
+        let (version, planned) = change_of(&c, 1, *id, 77_001 + id.seq).await.expect("listed");
+        assert!(version > 0 && !planned, "{id} is listed with no plan after the abort");
+    }
+    // The retries: a new plan each, of a later attempt, taken and recorded.
+    let mut taken = Taken::new();
+    for (id, _, attempt, _, _) in &sent {
+        let reply = client.request(*id, incident(id.seq)).await.expect("the retry is answered");
+        let OpResult::Plan { plan, worker, attempt: again } = reply.result else { panic!("not a plan") };
+        assert!(again > *attempt, "{id}: the retry is attempt {again}, after {attempt}");
+        taken.insert(*id, (worker, again, plan));
+    }
+    let st = c.recorded(taken.len() as u64).await;
+    assert_eq!(total(&st, |s| s.retries_after_abort) >= taken.len() as u64, true);
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
+    for id in taken.keys() {
+        let (_, planned) = change_of(&c, 2, *id, 78_001 + id.seq).await.expect("listed");
+        assert!(planned, "{id}: the retried plan is in the log");
+    }
+    assert_eq!(client.takes_refused(), 0);
+    host.shutdown();
+    c.stop().await;
+}
+
+/// The `Take` of a plan comes after the plan was given up (the client's link was down for longer than
+/// the timeout). Every server refuses it, no server records the plan, and the log never says it was
+/// taken; the client's retry then gets a new plan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_take_after_the_abort_is_refused_by_every_server_and_never_recorded() {
+    use rescuemesh::net::{encode, read_frame, write_frame};
+    let c = Cluster::start("abort-late-take", |cfg| cfg.take_timeout_ms = TAKE_TIMEOUT_MS).await;
+    let _host = c.resources(30).await;
+    let client = c.client(&c.addrs);
+    let id = RequestId { client: 9_202, seq: 1 };
+    let OpResult::Plan { plan, worker, attempt } = client.request_without_take(id, incident(3)).await.unwrap().result else { panic!("not a plan") };
+    c.wait(|st| st.len() == 3 && st.iter().all(|s| s.requests_open == 0) && total(st, |s| s.aborts_released) == 1, "the abort to be applied everywhere").await;
+    for (n, a) in c.addrs.iter().enumerate() {
+        let mut s = TcpStream::connect(a).await.unwrap();
+        write_frame(&mut s, &encode(&Frame::Client(ClientMsg::Take { request: id, worker, attempt, plan: plan.clone() }))).await.unwrap();
+        s.flush().await.unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let bytes = read_frame(&mut s).await.expect("an answer");
+                if let Ok(Frame::Reply(r @ (NodeReply::TakeAck { .. } | NodeReply::TakeRefused { .. }))) = bincode::deserialize::<Frame>(&bytes) {
+                    return r;
+                }
+            }
+        })
+        .await
+        .expect("answered in time");
+        assert!(matches!(answer, NodeReply::TakeRefused { request, .. } if request == id), "node {}: {answer:?}", n + 1);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for (n, a) in c.addrs.iter().enumerate() {
+        let Ok(AdminResp::Confirmed(rows)) = admin(a, AdminReq::Confirmed).await else { panic!("no records") };
+        assert!(!rows.iter().any(|r| r.request == id), "node {} records the plan given up", n + 1);
+        let (_, planned) = change_of(&c, n + 1, id, 79_001 + n as u64).await.expect("listed");
+        assert!(!planned, "node {}: the log says the plan was taken", n + 1);
+    }
+    let st = c.statuses().await;
+    assert_eq!(total(&st, |s| s.takes_refused), 3);
+    let OpResult::Plan { attempt: again, .. } = client.request(id, incident(3)).await.unwrap().result else { panic!("not a plan") };
+    assert!(again > attempt);
+    c.recorded(1).await;
+    c.stop().await;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Known issue 15: an outcome the log cannot record yet (design log D163)
+// ---------------------------------------------------------------------------------------------------
+
+/// One server is left for 8 s: it plans, the client takes the plans, and the log, without a majority, can
+/// record none of them for longer than a node counts a command's tries (40, 6 s). Every one is recorded
+/// once a second server is back: the proposer keeps what was not chosen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn outcomes_that_waited_longer_than_the_retries_are_recorded_when_a_majority_returns() {
+    let c = Cluster::start("late-record", |_| {}).await;
+    let host = c.resources(60).await;
+    let client = c.client(&c.addrs);
+    for a in &c.addrs[1..] {
+        admin(a, AdminReq::Silence { duration_ms: 8_000 }).await.unwrap();
+    }
+    let began = Instant::now();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let mut taken = Taken::new();
+    for seq in 1..=20 {
+        let id = RequestId { client: 9_300, seq };
+        let OpResult::Plan { plan, worker, attempt } = client.request(id, incident(seq)).await.expect("the server that is left answers").result else { panic!("not a plan") };
+        assert_eq!(worker, 1);
+        taken.insert(id, (worker, attempt, plan));
+    }
+    assert!(began.elapsed() < Duration::from_millis(7_000), "the other two are still away: {:?}", began.elapsed());
+    tokio::time::sleep(Duration::from_millis(7_200).saturating_sub(began.elapsed())).await;
+    let st = status(&c.addrs[0]).await.unwrap();
+    assert_eq!(st.completed_by_node.iter().map(|x| x.1).sum::<u64>(), 0, "nothing can be recorded without a majority");
+    // The client is gone: no server can learn of the plans from it any more.
+    drop(client);
+    c.recorded(20).await;
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
+    host.shutdown();
+    c.stop().await;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Overload (design log D162)
+// ---------------------------------------------------------------------------------------------------
+
+/// `n` requests at the same moment; for each the plan taken, or that the service was busy.
+async fn burst(client: &Client, n: u64, tag: u64) -> (Taken, u64, Duration) {
+    let began = Instant::now();
+    let mut tasks = Vec::new();
+    for seq in 1..=n {
+        let client = client.clone();
+        tasks.push(tokio::spawn(async move {
+            let id = RequestId { client: tag, seq };
+            (id, client.request(id, incident(seq)).await)
+        }));
+    }
+    let (mut taken, mut busy) = (Taken::new(), 0);
+    for t in tasks {
+        match t.await.unwrap() {
+            (id, Ok(r)) => match r.result {
+                OpResult::Plan { plan, worker, attempt } => drop(taken.insert(id, (worker, attempt, plan))),
+                other => panic!("unexpected result {other:?}"),
+            },
+            (_, Err(ClientError::Busy { .. })) => busy += 1,
+            (id, Err(e)) => panic!("{id}: {e:?}"),
+        }
+    }
+    (taken, busy, began.elapsed())
+}
+
+/// Every planner thread at least 20 ms slower per plan, for the whole test.
+async fn slowed(c: &Cluster) {
+    for a in &c.addrs {
+        admin(a, AdminReq::Slow { delay_ms: 20, duration_ms: 120_000 }).await.unwrap();
+    }
+}
+
+/// Far more than the queues hold, all at once, from a client that wants to know at once: every request
+/// gets a plan or a refusal, none is left to time out, and what was refused left nothing behind. The next
+/// request is served as if nothing had been.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_beyond_the_queues_is_partly_refused_and_the_service_goes_on() {
+    let c = Cluster::start("overload-fail", |_| {}).await;
+    let host = c.resources(200).await;
+    slowed(&c).await;
+    let client = c.client(&c.addrs);
+    client.set_on_busy(OnBusy::Fail);
+    let (taken, busy, took) = burst(&client, 3_000, 9_401).await;
+    assert_eq!(taken.len() as u64 + busy, 3_000);
+    assert!(busy > 1_000, "3 x 128 fit at most at one moment: {busy} refused, {} planned", taken.len());
+    // 3 x 64 on a machine that is fast enough; less where requests wait too long before they are bid for.
+    assert!(taken.len() >= 64, "what fits is planned: {}", taken.len());
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    let st = c.recorded(taken.len() as u64).await;
+    assert!(total(&st, |s| s.busy_replies) > 0 && total(&st, |s| s.no_bids) > 0);
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
+    let started = Instant::now();
+    let (after, busy, _) = burst(&client, 12, 9_402).await;
+    assert_eq!((after.len(), busy), (12, 0), "room again");
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    host.shutdown();
+    c.stop().await;
+}
+
+/// The same kind of burst from a client whose middleware asks again: every request is planned in the end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn refused_requests_are_asked_again_by_the_middleware_until_they_are_planned() {
+    let c = Cluster::start("overload-retry", |_| {}).await;
+    let host = c.resources(200).await;
+    slowed(&c).await;
+    let client = Client::connect(&c.addrs, ClientConfig { timeout_ms: 1_000, max_timeout_ms: 4_000, deadline_ms: 60_000 });
+    let (taken, busy, _) = burst(&client, 900, 9_411).await;
+    assert_eq!((taken.len(), busy), (900, 0));
+    assert!(client.busy_answers() > 0, "some were refused first");
+    let st = c.recorded(900).await;
+    assert_eq!(total(&st, |s| s.presumed_aborts), total(&st, |s| s.aborts_released) + total(&st, |s| s.aborts_overruled));
+    c.check_outcomes(&taken).await;
+    check_resources(&host, &taken);
     host.shutdown();
     c.stop().await;
 }

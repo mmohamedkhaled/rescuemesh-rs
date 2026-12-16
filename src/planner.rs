@@ -60,6 +60,15 @@ impl World {
         World { adj }
     }
 
+    /// Travel cost from `src` to every zone on the nominal map, with no hazards. Empty for a zone that
+    /// is not on the map. Used to find the nearest free item for a peer that lost one (design log D176).
+    pub fn travel_costs(&self, src: ZoneId) -> Vec<u32> {
+        if src as usize >= self.adj.len() {
+            return Vec::new();
+        }
+        self.dijkstra(src, &[], 0, None)
+    }
+
     /// Shortest travel cost from `src` to every zone. `scenario` 0 is the nominal
     /// graph; any other value scales each link by a factor in [0.7, 1.3].
     fn dijkstra(&self, src: ZoneId, hazard: &[u16], scenario: u64, parent: Option<&mut Vec<ZoneId>>) -> Vec<u32> {

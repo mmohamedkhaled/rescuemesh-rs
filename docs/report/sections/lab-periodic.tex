@@ -1,0 +1,22 @@
+
+\paragraph{The fault model with Phase 2 traffic.} The last runs put the project's own failure model (every 30\,s the servers agree on a random server that is silent for up to 20\,s) on top of everything: 16 users with 50\,ms think time and 1{,}000 peers over TCP, three runs of 240\,s on the lab PCs (five of them, as in \cref{tab:lab-election}).
+
+\begin{table}[H]
+\centering\small
+\caption{Agreed random silences under the users' and the peers' load (\protect\path{scripts/election-lab.sh}, step \code{periodic}; \protect\path{docs/p2-measurements/lab-c7ce859-5pc/periodic.md}). ``Longest'': the longest of the users' requests that was open at any moment of an outage. An outage that the run's end cut off is left out of the last three columns.}
+\label{tab:lab-periodic}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Run & Outages & Silent for & Failed & p50 / p99 in an outage & Longest & Works again after \\
+ & & (s) & requests & (ms) & (ms) & (ms) \\
+\midrule
+1 & 7 & 5.3--19.6 & 0 of 66{,}207 & 4.8--5.6 / 38--54 & 66--454 & 1{,}927--2{,}013 \\
+2 & 7 & 1.1--14.5 & 0 of 66{,}597 & 4.7--5.6 / 43--61 & 68--543 & 1{,}911--2{,}034 \\
+3 & 9 (1 cut off) & 1.5--19.4 & 0 of 66{,}366 & 4.7--5.5 / 44--62 & 73--424 & 1{,}913--2{,}013 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+No request failed in 23 outages and the runs' 199{,}175 requests. In 16 of the 22 closed outages the longest request was at most 137\,ms, below the longest outside the outages (155--177\,ms); in the other six it was 424--543\,ms, the 0.4\,s of the suspicion and a new round: the requests that the victim had won when it fell silent.
+A victim works again 1.9 to 2.0\,s after its return: it has the log back within 0.12\,s and then waits one heartbeat for its copy of the directory (\cref{sec:discovery}). At the end of every run the three logs, the records of taken plans and the directory copies were equal, and the peers' summaries were all delivered
+(187{,}948 to 200{,}700 a run). The earlier 34\,ms of \cref{tab:res-outages} are the longest time in which a client PC got no answer at all, not the longest latency of one request.

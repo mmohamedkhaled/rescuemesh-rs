@@ -1,0 +1,32 @@
+\section{Limitations and Threats to Validity}
+\label{sec:limits}
+
+\paragraph{The system.}
+\begin{itemize}
+  \item Three fixed servers; no membership change; the log needs two of them.
+  \item Nothing is authenticated: messages are checked for size, range and consistency, but a client can publish a row under another client's ID, or a summary for any zone.
+  \item In direct mode a client has its plan before the log has recorded it. The record waits in memory for a majority, however long that takes \dl{D163}. If every server that had the \msg{Take} restarted in that time, the plan would stand with the client and its owners only.
+  \item Beyond capacity, requests are refused (\cref{tab:overload}). A client that keeps asking until its deadline, which is the default, gets more of them answered, and keeps the servers full for as long as it asks. In cloud mode, with the log in the request path, nothing is refused.
+  \item A lease starts at the owner's grant. A disk pause longer than the lease can let a plan be recorded after its leases ended; this is counted, not prevented (5 cases in one run of ten).
+  \item An owner that does not save its leases forgets them when it restarts; the saving owner exists and is tested \dl{persistent owners}, the campaigns use the volatile one.
+  \item Dissemination: if the reporter itself stops within 7\,s, listeners under a crashed forwarder are not repaired; they learn from the cloud or a held update. All acknowledgements go to the reporter.
+  \item A peer that joins a zone hears of offers when they are next advertised; until then it uses the directory.
+  \item If no owner can be reached and the client is gone too, its request is planned again after 5, 10, 20 and then every 40\,s until it is forgotten after two minutes \dl{D165}. The plans hold nothing.
+  \item At 10\% packet loss on every link TCP carries about 16\,KB/s, and the log, which nobody waits for, lags for as long as it lasts; a crashed client's incident may then wait for the end of it. With a round trip of 240\,ms the log lags by tens of seconds under load (\cref{sec:netem}).
+  \item A node that loses its disk in the first moments of a cluster cannot tell that it lost anything. A later loss is noticed, also across a restart \dl{D171}.
+  \item Undoing an action is the application's job; the protocol tells the loser and waits.
+\end{itemize}
+
+\paragraph{The measurements.}
+\begin{itemize}
+  \item \textbf{One process ran all its peers on one thread} in the campaigns. At 1{,}000 peers in four zones, and under stress, those P2P numbers measure the load generator (\cref{sec:res-dissem,sec:res-phase2}). Spread over three processes (T8), or over two or more threads of one process (\cref{tab:peer-threads}), the same peers are carried.
+  \item \textbf{Silence is simulated in the transport}: a silent server ignores all traffic, and keeps its memory and its disk. Kill-and-restart was tested separately; power loss was not.
+  \item \textbf{Packet loss and delay on the lab network were tested once.} They need \code{tc} with administrator rights on the shared PCs; a temporary rule allowed \code{tc} alone for one night, on the final code, one run per condition (\cref{tab:link-lab}). The wider set (splits, kills, a random mix, three client machines) ran between containers on one laptop (\cref{sec:netem}), which other jobs shared: those latencies are compared only with each other.
+  \item \textbf{Short windows, few runs} (3 or 5 per point); the intervals are given, and some are wide. Closed-loop users reduce the offered load during a stall.
+  \item \textbf{P2P latency across PCs} contains the clock offset between them, which the results sheet records.
+  \item \textbf{Different campaigns use different settings} (planner effort, think time, zones). We compare only within one.
+  \item \textbf{The last lab runs used five PCs.} One server PC went off during the last day, so election duration, the agreed silences with peers and the demonstrations ran with another PC as the third server and two client PCs; their absolute numbers are not compared with the six-PC runs. The repeated link test was cut off for the same reason (14 of its checks had passed).
+  \item \textbf{One end-to-end test needs free CPU time.} A test that asserts shares of work over two seconds failed in 12 (baseline) and 11 (final) of 100 runs at low priority (\code{nice 15}) on a fully busy machine, and in none of 65 at normal priority.
+  \item \textbf{Windows} is type-checked in the test command; the last native Windows run of the suite predates the final merges.
+  \item A finite number of schedules, simulated or physical, is evidence and not a proof.
+\end{itemize}

@@ -1,0 +1,138 @@
+\section{Architecture and Process Model}
+\label{sec:arch}
+
+\subsection{The parts}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\footnotesize,>={Stealth[length=2mm]},
+  box/.style={draw=black!60,rounded corners=2pt,align=center,inner sep=4pt,fill=white},
+  grp/.style={draw=black!35,rounded corners=4pt,inner sep=7pt,fill=black!3}]
+  \node[box,text width=3.6cm] (n1) {\textbf{server 1} (\code{rm-node})\\event loop: bidding, log,\\state machine, directory\\planner threads; log writer};
+  \node[box,text width=3.6cm,right=0.7cm of n1] (n2) {\textbf{server 2}\\the same program,\\no special role};
+  \node[box,text width=3.6cm,right=0.7cm of n2] (n3) {\textbf{server 3}\\the same program,\\no special role};
+  \draw[<->] (n1) -- (n2); \draw[<->] (n2) -- (n3);
+  \draw[<->] (n1.north) to[bend left=14] node[above]{bids, Paxos, \msg{Alive}} (n3.north);
+  \begin{scope}[on background layer]\node[grp,fit=(n1)(n2)(n3),label={[font=\footnotesize]above left:cloud: one process per PC}] (cloud) {};\end{scope}
+  \node[box,text width=3.6cm,below=2.0cm of n1] (c1) {\textbf{client PC 1} (\code{rm-load})\\users, peers,\\resource owners};
+  \node[box,text width=3.6cm,below=2.0cm of n2] (c2) {\textbf{client PC 2}\\users, peers,\\resource owners};
+  \node[box,text width=3.6cm,below=2.0cm of n3] (c3) {\textbf{client PC 3}\\users, peers,\\resource owners};
+  \draw[<->] (c1.north) -- node[left,align=right]{requests and plans,\\rows, queries,\\claims} (c1.north|-cloud.south);
+  \draw[<->] (c2.north) -- (c2.north|-cloud.south);
+  \draw[<->] (c3.north) -- (c3.north|-cloud.south);
+  \draw[<->,thick] (c1) -- (c2); \draw[<->,thick] (c2) -- (c3);
+  \draw[<->,thick] (c1.south) to[bend right=13] node[below]{P2P: summaries, acknowledgements, resource offers, claims (no server involved)} (c3.south);
+\end{tikzpicture}
+\caption{The deployment on six PCs. Each client multicasts to all three servers; peers talk to each other directly.}
+\label{fig:arch}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{The cloud} is three copies of one program. Each keeps the replicated state (incidents, taken
+        plans, contests, tasks) built from the shared log, and a full copy of the directory in memory. All three
+        receive each client's request.
+  \item \textbf{Users} are closed-loop clients: send an incident, take the first plan that arrives, think, send
+        the next. The client middleware hides the three servers.
+  \item \textbf{Resource owners} hold the resources (pumps, ambulances, technicians, \ldots) and decide who may use
+        them.
+  \item \textbf{Peers} are the Phase~2 clients: they have a row in the directory, subscribe to zones, report
+        incidents, spread what they know, claim resources, move between zones, and go offline and return.
+\end{itemize}
+
+The layers of a peer, each with one owner in the team, are in \cref{tab:arch-layers}.
+
+\begin{table}[H]
+\centering\small
+\caption{The layers of a peer.}
+\label{tab:arch-layers}
+\begin{tabularx}{\textwidth}{@{}YL{5.6cm}L{1.1cm}@{}}
+\toprule
+Layer & Code & Role \\
+\midrule
+Contract: envelope, bodies, frames, checks & \path{src/peer/msg.rs} & 1 \\
+Link: resend, receipt, at most once & \path{src/peer/link.rs} & 1 \\
+Transport: simulated or TCP, and the host that joins it to the directory row & \path{src/peer/sim.rs}, \path{src/peer/net.rs}, \path{src/peer/host.rs} & 1 \\
+Dissemination inside a zone & \path{src/peer/gossip.rs} & 2 \\
+Pending updates, local log, reconnection & \path{src/peer/pending.rs}, \path{src/peer/offline.rs} & 3 \\
+Offline claims and reconciliation & \path{src/peer/reconcile.rs}, \path{src/directory/claim.rs}, \path{src/sm.rs} & 4 \\
+Discovery: rows, queries, subscriptions, changes since & \path{src/directory/}, \path{src/node/changes.rs} & 5 \\
+Incident view, presumed abort, workload & \path{src/peer/state.rs}, \path{src/node/direct.rs}, \path{src/peer/workload.rs} & 6 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The process and thread model}
+\label{sec:arch-process}
+
+\begin{table}[H]
+\centering\small
+\caption{Processes, and what runs inside each.}
+\label{tab:arch-process}
+\begin{tabularx}{\textwidth}{@{}L{2.4cm}Y@{}}
+\toprule
+Process & Inside \\
+\midrule
+\code{rm-node}, one per cloud PC & \textbf{One event loop} (a Tokio task) owns all protocol state: bid rounds, jobs,
+  claim rounds, the log, the state machine, the directory copy and its subscriptions. Nothing in it is locked.
+  \textbf{Network tasks}: one reader and one writer per connection, joined to the loop by channels; messages are
+  encoded on the link's own task. \textbf{Planner pool}: OS threads (two by default), because planning is
+  CPU-bound and must not stall the loop. \textbf{Log writer thread}: file writes and \code{fsync}; nothing is
+  revealed before it is on disk. \textbf{Event-log thread}: JSON lines, so that a slow disk never blocks the loop. \\
+\code{rm-load}, one per client PC & \textbf{Users}: one task each. \textbf{Resource owners}: many behind one listener.
+  \textbf{Peers}: one task each, with one P2P world thread per process that runs dissemination, the pending stores and the incident views;
+  one directory subscription per zone. \\
+\code{rm-ctl} & Status, checks, fault injection, and views of the directory and of open conflicts. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Parallelism.} Requests are processed concurrently in three places: every server plans on several
+threads, the three servers plan different requests at the same time, and the clients' users are independent
+tasks. A request never waits for another inside a server's event loop, because planning and disk writes are
+elsewhere; the loop handles small messages only. Several client processes, on one PC or several, are the same
+program with other seeds and ports; the cloud does not know how many there are.
+
+\paragraph{Cores without I/O.} Paxos, the state machine, the directory, the claim tables, the link's receipt
+protocol, dissemination, the pending store, reconciliation and the incident view take time as an argument and
+return what to send. They run unchanged on a simulated network with virtual time (in tests), on TCP (in the
+system), and in the load generator. This is what makes randomized tests of thousands of schedules possible
+(\cref{sec:testplan}).
+
+\paragraph{Rules held everywhere:} no file I/O in the event loop; no clock, randomness or floating point in the
+replicated state machine; nothing revealed before it is on disk; every replicated command is conditional, so
+applying it twice is harmless.
+
+\subsection{The life of a request}
+\label{sec:arch-request}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\footnotesize,>={Stealth[length=2mm]},yscale=0.62]
+  \foreach \x/\n in {0/client,3.4/server 1,6.2/server 2,9/server 3,12.2/owners}{
+    \node[anchor=south,draw=black!50,rounded corners=2pt,inner sep=3pt] at (\x,0.2) {\n};
+    \draw[black!35] (\x,0.1) -- (\x,-10.2);}
+  \draw[->] (0,-0.6) -- (3.4,-0.9); \draw[->] (0,-0.6) -- (6.2,-1.0); \draw[->] (0,-0.6) -- (9,-1.1);
+  \node[anchor=east] at (-0.1,-0.6) {1. incident};
+  \draw[<->] (3.4,-1.9) -- node[above]{2. bids} (6.2,-1.9); \draw[<->] (6.2,-1.9) -- (9,-1.9);
+  \node[anchor=west,align=left] at (6.35,-2.75) {3. lowest cost wins; every server\\computes the same winner};
+  \node[draw=black!50,fill=black!4,minimum width=1.7cm] at (6.2,-3.9) {4. plans};
+  \draw[->] (6.2,-4.7) -- node[above,pos=0.55]{5. claim each resource} (12.2,-5.0);
+  \draw[->] (12.2,-5.4) -- node[below,pos=0.3]{granted} (6.2,-5.7);
+  \draw[->] (6.2,-6.4) -- node[above,pos=0.6]{6. plan} (0,-6.7);
+  \draw[->] (0,-7.3) -- node[above,pos=0.5]{7. Take} (3.4,-7.5); \draw[->] (0,-7.3) -- (6.2,-7.7); \draw[->] (0,-7.3) -- (9,-7.9);
+  \draw[->] (6.2,-8.3) -- node[above,pos=0.45]{TakeAck} (0,-8.6);
+  \draw[<->,dashed] (3.4,-9.5) -- node[above]{8. Started, Taken (in the background)} (9,-9.5);
+\end{tikzpicture}
+\caption{One request in directory mode. Nothing on the way to the client waits for the shared log.}
+\label{fig:request}
+\end{figure}
+
+The server that bids lowest plans at once (\cref{sec:election}), claims each resource from its owner, and sends the
+plan straight to the client. The client takes the first plan that arrives and tells all three servers
+(\msg{Take}); a later plan is answered with \msg{NotTaken} and its claims are released. The shared log records
+\msg{Started} and \msg{Taken} in the background, so that a server that was away can learn the outcomes it
+missed. The plan combines severity and age, route costs over the zone graph (Dijkstra), the compatible free
+resources, and a minimum-cost matching of needs to resources (Hungarian method), over several simulated
+scenarios.
+
+\paragraph{Following one request.} A request's ID is its client's number and a sequence number, and it travels with every message about it: the bids, the plan, \msg{Take}, the log's records, the claims to the owners. With \code{RM\_TRACE\_DIR} set, every process writes what it did with a sample of the IDs (the same sample everywhere: a hash of the ID decides), from the client's middleware through the sockets and the server's queue to the bids, the decision, the plan and the record; the dashboard shows them, through \code{rm-dashboard-bridge}. The election lab measures election duration from these traces (\cref{tab:lab-election}), and the failover check names each request a silent server interrupted and the plan it was answered with (\cref{tab:failover-ids}).

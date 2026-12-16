@@ -1,0 +1,17 @@
+\begin{table}[H]
+\centering\small
+\caption{1{,}000 peers in four zones in one load process, by the number of its threads \protect\dl{D164}: one lab PC, a report every 2\,s from each peer for 30\,s, three runs each (\protect\path{docs/p2-measurements/lab-hardening-5pc/}). Received: of the envelopes sent. Delivered: to the listeners alive at the end.}
+\label{tab:peer-threads}
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+Threads & Received & Delivered & Messages per listener & Repairs & P2P p50 / p99 (ms) \\
+\midrule
+1 (T6) & 32--41\% & 0.4--13\% & 1.3--1.5 & 2.4--3.3 million & 2{,}490--3{,}070 / 10{,}200--11{,}200 \\
+2 & 100\% & 100\% & 2.00 & 0 & 11 / 87--381 \\
+4 & 100\% & 100\% & 2.00 & 0 & 7--8 / 18--19 \\
+8 & 100\% & 100\% & 2.00 & 0 & 6 / 13 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{One process, several threads.} T6 and T8 left one question open: whether one PC can carry these peers at all. It can. With two or more threads the same process delivers every summary (3.39 million deliveries with four threads) with two messages per listener and no repair (\cref{tab:peer-threads}). The failure of T6 is therefore the single thread's. The campaigns kept one thread, and T9 of \path{scripts/lab-all.sh} runs four.

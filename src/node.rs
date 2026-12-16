@@ -74,8 +74,14 @@ const SAMPLE_MS: u64 = 200;
 /// A peer proposes `Gc` if none has been applied for this long plus a second per node ID.
 const GC_MS: u64 = 5_000;
 const WAITER_TTL_MS: u64 = 120_000;
+/// Directory mode: a new request that waited longer than this in the event queue is refused, not planned:
+/// its client is about to ask again (design log D162). Well below the client's first timeout, 1 s.
+const STALE_REQUEST: Duration = Duration::from_millis(400);
 /// Status reads and resource offers: the peer of rank r acts after r times this.
 const RANK_DELAY_MS: u64 = 100;
+/// How long a server holds a task claim for a plan it has not applied yet before proposing it anyway
+/// (design log D139).
+const TASK_WAIT_MS: u64 = 2_000;
 /// How often the directory copy deletes rows whose clients have gone quiet.
 const DIR_EXPIRE_MS: u64 = 250;
 /// Most incidents in one `ChangesSince` answer (design log D142); the client continues from `upto`.
@@ -145,6 +151,43 @@ impl std::str::FromStr for RecordMode {
     }
 }
 
+/// The longest a round waits for bids on a slow network (`Node::bid_window_ms`, design log D169).
+const BID_WINDOW_MAX_MS: u64 = 200;
+
+/// Directory mode: what a server with a full planner queue does (design log D162).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverloadMode {
+    /// It bids nothing and says nothing; the others wait the bid window for it, and a request that nobody
+    /// bids for is bid again every `assign_timeout_ms` (the build before D162).
+    Silent,
+    /// It says `NoBid`, so nobody waits for it.
+    Decline,
+    /// It says `NoBid`, and a request that nobody bids for is answered with `Busy`.
+    Reject,
+}
+
+impl OverloadMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            OverloadMode::Silent => "silent",
+            OverloadMode::Decline => "decline",
+            OverloadMode::Reject => "reject",
+        }
+    }
+}
+
+impl std::str::FromStr for OverloadMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "silent" => Ok(OverloadMode::Silent),
+            "decline" => Ok(OverloadMode::Decline),
+            "reject" => Ok(OverloadMode::Reject),
+            _ => Err(format!("unknown overload mode {s} (silent, decline or reject)")),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct NodeConfig {
     pub id: NodeId,
@@ -180,6 +223,12 @@ pub struct NodeConfig {
     pub record: RecordMode,
     /// Keep a trace of every N-th request for the live view; 0: no trace (`node/trace.rs`).
     pub trace_every: u64,
+    /// Directory mode, presumed abort (design log D150): a plan sent to the client and not taken this
+    /// long after it was sent is given up, and its claims are released once the log accepts that. 0 never
+    /// gives one up (the build before D150: it is forgotten with its request after 120 s).
+    pub take_timeout_ms: u64,
+    /// Directory mode: what a server with a full planner queue does (design log D162).
+    pub overload: OverloadMode,
 }
 
 impl NodeConfig {
@@ -203,6 +252,8 @@ impl NodeConfig {
             claim_margin_ms: 500,
             record: RecordMode::Background,
             trace_every: 0,
+            take_timeout_ms: 2_000,
+            overload: OverloadMode::Reject,
         }
     }
 }
@@ -320,6 +371,15 @@ struct MyJob {
     /// Directory mode: the plan as sent to the client, once it has been sent, with the resources it holds
     /// (`claimed[i]` is `plan.items[i]`).
     sent: Option<(Plan, Vec<ResourceRef>)>,
+    /// When the plan was sent, on this node's clock (design log D150).
+    sent_at: u64,
+    /// Presumed abort (D150): no `Take` came in time and `Aborted` has been proposed; the claims are kept
+    /// until the log accepts it. `Take`s that arrive meanwhile wait here for the log's answer.
+    aborting: bool,
+    late_takes: Vec<ReplyTx>,
+    /// While aborting: a report that the client took this plan came, and `Taken` was proposed so that
+    /// the log decides between it and the abort.
+    take_proposed: bool,
 }
 
 /// Directory mode: one plan's claims, from the first claim until the log decides.
@@ -348,6 +408,9 @@ enum Delayed {
         attempt: u32,
         plan: Plan,
     },
+    /// A contest report or a task claim to put in the log (design log D132, D134), unless another
+    /// server's copy is applied first.
+    Record(CmdKind),
 }
 
 #[derive(Default)]
@@ -378,6 +441,19 @@ struct Counters {
     accept_conflicts: u64,
     takes: u64,
     not_taken_in: u64,
+    // Presumed abort (design log D150); see `NodeStatus`.
+    presumed_aborts: u64,
+    aborts_released: u64,
+    aborts_overruled: u64,
+    takes_refused: u64,
+    retries_after_abort: u64,
+    abort_release_ms: u64,
+    aborts_deferred: u64,
+    // Overload (design log D162); see `NodeStatus`.
+    no_bids: u64,
+    busy_replies: u64,
+    busy_at_once: u64,
+    strangers: u64,
 }
 
 /// JSON-lines event log. Lines are handed to a writer thread: a file write can
@@ -502,8 +578,21 @@ pub struct Node {
     /// on its own clock), and which peers have said they are ready.
     dreqs: HashMap<RequestId, DReq>,
     confirmed: HashMap<RequestId, Confirmed>,
+    /// Plans given up by presumed abort that this server knows of without the log: its own with
+    /// `--record off` (design log D150), with when they were given up.
+    aborted_here: HashMap<RequestId, (BTreeSet<(u32, NodeId)>, u64)>,
+    /// Requests with a `Take`, `NotTaken` or `AlreadyTaken` waiting in the event queue, gathered when an
+    /// abort is due (design log D157): their plans are not given up while their answer waits.
+    answers_waiting: BTreeSet<RequestId>,
     suspected: HashMap<NodeId, u64>,
     peer_ready: HashMap<NodeId, bool>,
+    /// When each peer last said that its queue is full, on this node's clock: for any incident, and for a
+    /// critical one too (design log D162). A bid from it clears it.
+    peer_full: HashMap<NodeId, [Option<u64>; 2]>,
+    /// Directory mode: this node's bids in rounds it has not decided yet (design log D162).
+    open_bids: std::collections::HashSet<(RequestId, u32)>,
+    /// When this node last told its peers so for a request it answered with `Busy` at once.
+    full_said: [Option<u64>; 2],
     /// Peer messages sent by the directory-mode code, kept for the tests to read.
     #[cfg(test)]
     outbox: Vec<(NodeId, PeerMsg)>,
@@ -512,14 +601,14 @@ pub struct Node {
 /// Keep-alive traffic goes first (see `Node::run`): the shared log (including `Alive` and
 /// catch-up), pings, disk reports, the control plane. Bids, client requests and finished plans
 /// are load.
-fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<Event>, direct: bool) {
+fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<(Instant, Event)>, direct: bool) {
     let urgent = match &ev {
         // In directory mode nobody waits for the log (design log D90): only what keeps peers alive and
         // brings a returning peer up to date goes first; the Paxos phases wait behind the load.
         Event::Peer(_, PeerMsg::Paxos(m)) => !direct || keeps_alive(m),
         Event::Peer(_, PeerMsg::Ping { .. } | PeerMsg::Pong { .. }) => true,
         Event::Admin(..) | Event::JobStart { .. } | Event::Synced { .. } | Event::Shutdown => true,
-        Event::Peer(_, PeerMsg::Bid(_)) | Event::Client { .. } | Event::JobDone { .. } => false,
+        Event::Peer(_, PeerMsg::Bid(_) | PeerMsg::NoBid { .. }) | Event::Client { .. } | Event::JobDone { .. } => false,
         // A claim's lease is already running at the resource, so its answer does not wait.
         Event::Claim(_) => true,
         // Directory rows, heartbeats, queries and tables between servers are load.
@@ -530,7 +619,7 @@ fn route(ev: Event, high: &mut Vec<Event>, low: &mut std::collections::VecDeque<
     if urgent {
         high.push(ev);
     } else {
-        low.push_back(ev);
+        low.push_back((Instant::now(), ev));
     }
 }
 
@@ -542,7 +631,7 @@ fn keeps_alive(m: &PaxosMsg) -> bool {
 /// What a node that is still catching up may drop: new work it cannot take anyway.
 /// Status queries are kept, and so is everything in the urgent class.
 fn sheddable(ev: &Event) -> bool {
-    matches!(ev, Event::Client { op: ClientOp::SubmitIncident(_) | ClientOp::OfferResource(_), .. } | Event::Peer(_, PeerMsg::Bid(_)))
+    matches!(ev, Event::Client { op: ClientOp::SubmitIncident(_) | ClientOp::OfferResource(_), .. } | Event::Peer(_, PeerMsg::Bid(_) | PeerMsg::NoBid { .. }))
 }
 
 /// This node's turn for a client operation that one peer is enough for: its position in an
@@ -723,8 +812,13 @@ impl Node {
             claim_counters: ClaimCounters::default(),
             dreqs: HashMap::new(),
             confirmed: HashMap::new(),
+            aborted_here: HashMap::new(),
+            answers_waiting: BTreeSet::new(),
             suspected: HashMap::new(),
             peer_ready: HashMap::new(),
+            peer_full: HashMap::new(),
+            open_bids: Default::default(),
+            full_said: [None; 2],
             #[cfg(test)]
             outbox: Vec::new(),
         };
@@ -774,6 +868,20 @@ impl Node {
         self.cfg.id
     }
 
+    /// How long a round waits for bids: `bid_window_ms`, or a little more than a round trip to the farthest
+    /// working server where that is longer. A shorter window closes before any bid can arrive, and then
+    /// every server believes it has won (design log D169). Bounded, because a server that died silently is
+    /// waited for this long until it is suspected (`suspect_ms`).
+    fn bid_window_ms(&self) -> u64 {
+        let far = self.working().iter().map(|p| self.mon.rtt_floor_us(*p)).max().unwrap_or(0);
+        self.cfg.bid_window_ms.max((far / 1_000 * 5 / 4 + 5).min(BID_WINDOW_MAX_MS))
+    }
+
+    /// Whether `node` is one of the cluster's servers.
+    fn is_member(&self, node: NodeId) -> bool {
+        node == self.id() || self.cfg.peers.iter().any(|(p, _)| *p == node)
+    }
+
     fn is_silent(&self) -> bool {
         self.silent.load(Ordering::Relaxed)
     }
@@ -797,7 +905,8 @@ impl Node {
         // log, pings, disk reports, planner hand-offs) is handled first; client requests, bids and
         // finished plans wait here when the loop is saturated. Otherwise a busy peer that is also
         // catching another one up answers late, is suspected, and work moves for no reason.
-        let mut low: std::collections::VecDeque<Event> = std::collections::VecDeque::new();
+        // Each with when it was put here: a new request that has waited too long is refused (D162).
+        let mut low: std::collections::VecDeque<(Instant, Event)> = std::collections::VecDeque::new();
         let mut last_backlog_log = 0u64;
         let direct = self.direct();
         loop {
@@ -825,7 +934,7 @@ impl Node {
             if !self.ready && !low.is_empty() {
                 let before = low.len();
                 let mut dropped = Vec::new();
-                low.retain(|ev| {
+                low.retain(|(_, ev)| {
                     let shed = sheddable(ev);
                     if let (true, Event::Client { id, .. }) = (shed, ev) {
                         dropped.push(*id);
@@ -848,9 +957,14 @@ impl Node {
             // Handle a batch per loop so one fsync covers many messages, but cut it short: heartbeats
             // and acknowledgements are sent after the batch.
             while started.elapsed() < BATCH_BUDGET {
-                let Some(ev) = low.pop_front() else { break };
-                self.on_event(ev);
+                let Some((since, ev)) = low.pop_front() else { break };
                 n += 1;
+                if let Event::Client { id, op: ClientOp::SubmitIncident(_), reply } = &ev {
+                    if since.elapsed() > STALE_REQUEST && self.d_refuse_stale(*id, reply) {
+                        continue;
+                    }
+                }
+                self.on_event(ev);
             }
             if started.elapsed().as_millis() >= 50 {
                 self.log.write("slow_events", serde_json::json!({ "ms": started.elapsed().as_millis() as u64, "events": n }));
@@ -859,8 +973,16 @@ impl Node {
                 last_backlog_log = self.clock.ms();
                 self.log.write("backlog", serde_json::json!({ "waiting": low.len() }));
             }
+            // Presumed abort (design log D150, D157): a plan is given up only if no `Take` for it has
+            // arrived, not merely if none has been handled. Under overload a `Take` waits in `low`
+            // behind the load while the timer runs here, so when an abort is due the waiting answers
+            // are looked at first (only then: it costs a pass over the backlog).
+            if direct && !low.is_empty() && self.d_abort_due(self.clock.ms()) {
+                self.answers_waiting = low.iter().filter_map(|(_, ev)| direct::answer_for(ev)).collect();
+            }
             let started = Instant::now();
             self.on_tick();
+            self.answers_waiting.clear();
             let ticked = started.elapsed();
             self.pump();
             // A slow iteration delays the shared log and can look like a failure, so it is worth recording.
@@ -905,6 +1027,8 @@ impl Node {
     fn on_event(&mut self, ev: Event) {
         let now = self.clock.ms();
         match ev {
+            // Not from one of the cluster's other servers: neither heard nor answered (design log D166).
+            Event::Peer(from, _) if !self.cfg.peers.iter().any(|(p, _)| *p == from) => self.counters.strangers += 1,
             Event::Peer(from, msg) => {
                 // Anything from a peer shows it is alive (failure detection, `duties`).
                 self.last_heard.insert(from, now);
@@ -957,21 +1081,31 @@ impl Node {
             Event::Shutdown => {}
             Event::Dir { msg, reply, conn } => self.on_dir(msg, &reply, &conn, now),
             Event::Claim(msg) => self.on_claim_answer(msg),
+            // No server of this cluster made such a plan (design log D166).
+            Event::Take { worker, .. } | Event::NotTaken { worker, .. } if !self.is_member(worker) => self.counters.strangers += 1,
             Event::Take { request, worker, attempt, plan, reply } => {
-                // Every mode acknowledges; in cloud mode the log has decided already, so nothing changes.
                 self.counters.takes += 1;
-                self.stats.add(MsgClass::ClientOut, 0);
-                let _ = reply.send(NodeReply::TakeAck { request });
                 self.trace(request, TraceKind::TakeIn { worker, attempt });
                 if self.direct() {
-                    self.d_confirm(request, worker, attempt, plan, direct::Source::Client);
+                    // Acknowledged, refused, or (a plan being given up) answered once the log decides (D150).
+                    self.d_take(request, worker, attempt, plan, reply);
+                } else {
+                    // In cloud mode the log has decided already, so nothing changes.
+                    self.stats.add(MsgClass::ClientOut, 0);
+                    let _ = reply.send(NodeReply::TakeAck { request });
                 }
             }
             Event::NotTaken { request, worker, attempt, plan } => {
                 self.counters.not_taken_in += 1;
                 self.trace(request, TraceKind::NotTakenIn { worker, attempt });
                 if self.direct() {
-                    self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
+                    if self.d_is_aborted(request, attempt, worker) {
+                        // The client took a plan that was given up: this server's plan is not taken
+                        // either, and the request waits for the client's retry (D150).
+                        self.d_stop(request, "not_taken");
+                    } else {
+                        self.d_confirm(request, worker, attempt, plan, direct::Source::NotTaken);
+                    }
                 }
             }
         }
@@ -986,6 +1120,8 @@ impl Node {
                 }
                 self.paxos.handle(from, m, now, &mut self.out)
             }
+            // A server bids for itself only.
+            PeerMsg::Bid(b) if b.entry.node != from => self.counters.strangers += 1,
             PeerMsg::Bid(b) if self.direct() => self.d_on_bid(from, b),
             PeerMsg::Bid(b) => self.on_bid(b),
             PeerMsg::Ping { seq, sent_us } => self.net.send(from, PeerMsg::Pong { seq, sent_us }),
@@ -998,9 +1134,15 @@ impl Node {
                 }
             }
             PeerMsg::Dir(m) => self.on_dir_peer(from, m, now),
+            PeerMsg::AlreadyTaken { worker, .. } if !self.is_member(worker) => self.counters.strangers += 1,
             PeerMsg::AlreadyTaken { request, worker, attempt, plan } => {
                 if self.direct() {
                     self.d_confirm(request, worker, attempt, plan, direct::Source::Peer);
+                }
+            }
+            PeerMsg::NoBid { request, attempt, exclude, full, critical } => {
+                if self.direct() {
+                    self.d_on_no_bid(from, request, attempt, exclude, full, critical);
                 }
             }
         }
@@ -1079,10 +1221,30 @@ impl Node {
             }
             Apply::Entry(e) => e,
         };
+        // Contests and task claims change the incidents they name (design log D133): each goes to
+        // `changes_since` as changed at this index. A close names the parties of the contest it closes,
+        // so they are read before it is applied.
+        let named: Vec<RequestId> = match &e.cmd.kind {
+            CmdKind::MarkReconciling { holder, losers, .. } => std::iter::once(holder.request).chain(losers.iter().map(|l| l.request)).collect(),
+            CmdKind::ResolveReconciling { item, .. } => {
+                self.sm.reconciling.get(item).map(|r| std::iter::once(r.holder.request).chain(r.losers.iter().map(|l| l.request)).collect()).unwrap_or_default()
+            }
+            CmdKind::ClaimTask { task, party, .. } | CmdKind::ReleaseTask { task, party, .. } => {
+                let mut v = vec![task.incident, party.request];
+                if let Some(r) = self.sm.reconciling.get(&Contested::Task(*task)) {
+                    v.extend(std::iter::once(r.holder.request).chain(r.losers.iter().map(|l| l.request)));
+                }
+                v
+            }
+            _ => Vec::new(),
+        };
         let outcome = self.sm.apply(e.index, &e.cmd);
         self.trace_applied(e.index, e.cmd.origin, &e.cmd.kind);
+        for r in named {
+            self.changes.on_apply(e.index, Some(r), outcome == Outcome::Ok || outcome == Outcome::Conflict, false, &self.sm);
+        }
         let traced_request = match &e.cmd.kind {
-            CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } => Some(*request),
+            CmdKind::Assign { request, .. } | CmdKind::Reassign { request, .. } | CmdKind::Complete { request, .. } | CmdKind::OfferResource { request, .. } | CmdKind::CompleteClaimed { request, .. } | CmdKind::Started { request, .. } | CmdKind::Taken { request, .. } | CmdKind::Aborted { request, .. } => Some(*request),
             _ => None,
         };
         // A new command about a request (D143's release, for one) must be listed above to reach
@@ -1234,6 +1396,24 @@ impl Node {
                 self.next_gc = self.clock.ms() + GC_MS + self.id() as u64 * 1_000;
             }
             CmdKind::Noop | CmdKind::ExpireLeases { .. } => {}
+            CmdKind::MarkReconciling { item, id, by, .. } | CmdKind::ResolveReconciling { item, id, by, .. } => {
+                if outcome == Outcome::Ok {
+                    let open = matches!(e.cmd.kind, CmdKind::MarkReconciling { .. });
+                    self.log.write(if open { "reconciling" } else { "reconciled" }, serde_json::json!({ "item": format!("{item:?}"), "id": [id.epoch, id.n] }));
+                }
+                self.reply(*by, OpResult::Recorded);
+            }
+            CmdKind::ClaimTask { task, party, .. } => {
+                if outcome == Outcome::Conflict {
+                    self.log.write("reconciling", serde_json::json!({ "item": format!("{:?}", Contested::Task(*task)), "loser": party.request.to_string() }));
+                }
+                let answer = self.task_result(*task, *party, outcome);
+                self.reply(party.request, answer);
+            }
+            CmdKind::ReleaseTask { task, party, by } => {
+                let answer = self.task_result(*task, *party, outcome);
+                self.reply(*by, answer);
+            }
             CmdKind::Started { .. } => {}
             CmdKind::Taken { request, attempt, worker, plan, .. } => {
                 if outcome == Outcome::Conflict {
@@ -1241,8 +1421,16 @@ impl Node {
                     self.log.write("accept_conflict", serde_json::json!({ "request": request.to_string(), "attempt": attempt, "worker": worker }));
                 }
                 // A server that missed the client's `Take` learns the outcome here (a returning one, too).
-                if self.direct() && outcome == Outcome::Ok && !self.confirmed.contains_key(request) {
-                    self.d_confirm(*request, *worker, *attempt, plan.clone(), direct::Source::Log);
+                if self.direct() && outcome == Outcome::Ok {
+                    match self.confirmed.get_mut(request) {
+                        Some(c) => c.recorded = true,
+                        None => self.d_confirm(*request, *worker, *attempt, plan.clone(), direct::Source::Log),
+                    }
+                }
+            }
+            CmdKind::Aborted { request, attempt, worker } => {
+                if self.direct() {
+                    self.d_on_aborted(*request, *attempt, *worker, outcome);
                 }
             }
         }
@@ -1313,7 +1501,87 @@ impl Node {
                 self.counters.changes_answered += 1;
                 self.send_reply(&reply, id, OpResult::Changes { changes, upto, more });
             }
+            // Claims, conflicts and the Reconciling state (design log D132, D134): a light write, so the
+            // servers take turns by rank like an offer. Answered once the log holds it.
+            ClientOp::Reconcile(report) => {
+                if self.reported(&report) {
+                    self.send_reply(&reply, id, OpResult::Recorded);
+                    return;
+                }
+                let kind = match report {
+                    ContestReport::Open { item, id: cid, holder, losers } => CmdKind::MarkReconciling { item, id: cid, holder, losers, by: id },
+                    ContestReport::Close { item, id: cid, how } => CmdKind::ResolveReconciling { item, id: cid, how, by: id },
+                };
+                self.add_waiter(id, reply, None);
+                self.schedule(id, Delayed::Record(kind));
+            }
+            ClientOp::ClaimTask { task, claimer, acted } => {
+                let party = Party { request: id, claimer: Claimer::Client(claimer) };
+                if let Some(answer) = self.task_answer(task, party, true) {
+                    self.send_reply(&reply, id, answer);
+                    return;
+                }
+                self.add_waiter(id, reply, None);
+                self.schedule(id, Delayed::Record(CmdKind::ClaimTask { task, party, acted }));
+            }
+            ClientOp::ReleaseTask { task, claimer, claim } => {
+                let party = Party { request: claim, claimer: Claimer::Client(claimer) };
+                if let Some(answer) = self.task_answer(task, party, false) {
+                    self.send_reply(&reply, id, answer);
+                    return;
+                }
+                self.add_waiter(id, reply, None);
+                self.schedule(id, Delayed::Record(CmdKind::ReleaseTask { task, party, by: id }));
+            }
         }
+    }
+
+    /// Whether the log already holds this report, so that a retry is answered at once.
+    fn reported(&self, report: &ContestReport) -> bool {
+        match report {
+            ContestReport::Open { item, id, losers, .. } => {
+                self.sm.reconciled.get(item).is_some_and(|c| c >= id)
+                    || self.sm.reconciling.get(item).is_some_and(|r| r.id == *id && losers.iter().all(|l| r.losers.contains(l)))
+            }
+            ContestReport::Close { item, id, .. } => self.sm.reconciled.get(item).is_some_and(|c| c >= id),
+        }
+    }
+
+    /// The answer about a task from this server's state, if it is already settled for `party`: for a
+    /// claim (`claiming`), the party holds it or is a loser of its contest; for a release, the party
+    /// neither holds it nor is a loser. `None`: the command must go through the log.
+    fn task_answer(&self, task: TaskRef, party: Party, claiming: bool) -> Option<OpResult> {
+        let holder = self.sm.tasks.get(&task).copied();
+        let loser = self.sm.reconciling.get(&Contested::Task(task)).is_some_and(|r| r.losers.contains(&party));
+        let outcome = match (claiming, holder == Some(party), loser) {
+            (true, true, _) => TaskOutcome::Granted,
+            (true, _, true) => TaskOutcome::Contested,
+            (false, false, false) if self.sm.task_settled.contains(&(task, party)) || holder.is_some() => TaskOutcome::Released,
+            _ => return None,
+        };
+        Some(OpResult::Task { outcome, holder })
+    }
+
+    /// The answer to a task command just applied, from the state it left.
+    fn task_result(&self, task: TaskRef, party: Party, outcome: Outcome) -> OpResult {
+        let holder = self.sm.tasks.get(&task).copied();
+        let loser = self.sm.reconciling.get(&Contested::Task(task)).is_some_and(|r| r.losers.contains(&party));
+        let outcome = if holder == Some(party) {
+            TaskOutcome::Granted
+        } else if loser {
+            TaskOutcome::Contested
+        } else if !self.task_exists(task) {
+            TaskOutcome::NoSuchTask
+        } else if matches!(outcome, Outcome::Rejected | Outcome::Stale) {
+            TaskOutcome::Refused
+        } else {
+            TaskOutcome::Released
+        };
+        OpResult::Task { outcome, holder }
+    }
+
+    fn task_exists(&self, task: TaskRef) -> bool {
+        self.sm.requests.get(&task.incident).and_then(|r| r.done.as_ref()).is_some_and(|d| (task.index as usize) < d.plan.actions.len())
     }
 
     /// Queue a client operation for this node's turn (`rank`), and run it at once if that is now.
@@ -1346,12 +1614,27 @@ impl Node {
                 // chosen before the read arrived.
                 // Another server's copy of the record was applied first: nothing to do.
                 Delayed::Taken { .. } if self.sm.requests.get(&id).is_some_and(|r| r.done.is_some()) => {}
+                // The plan was given up and the log accepted that first (D150): it can no longer be taken.
+                Delayed::Taken { worker, attempt, .. } if self.sm.is_aborted(id, attempt, worker) => {}
                 Delayed::Taken { worker, attempt, plan } => {
                     self.submit(CmdKind::Taken { request: id, attempt, worker, plan, claimed: Vec::new() });
                 }
                 Delayed::Read(target, reply) => {
                     let seq = self.submit(CmdKind::Noop);
                     self.reads.insert(seq, (id, target, reply));
+                }
+                // Another server's copy was applied first, and this node has answered from it.
+                Delayed::Record(_) if !self.waiters.contains_key(&id) => {}
+                // A claim for a task whose plan this copy has not applied yet (a volunteer who saw the
+                // plan before the log recorded it): wait for the plan a little, rather than have the log
+                // answer that there is no such task (design log D139).
+                Delayed::Record(CmdKind::ClaimTask { task, .. })
+                    if !self.task_exists(task) && self.waiters.get(&id).is_some_and(|w| now.saturating_sub(w.since) < TASK_WAIT_MS) =>
+                {
+                    self.delayed.push((now + RANK_DELAY_MS, id, op));
+                }
+                Delayed::Record(kind) => {
+                    self.submit(kind);
                 }
             }
         }
@@ -1410,7 +1693,15 @@ impl Node {
 
     /// Backpressure: a node whose queue is far past the shared limit stops bidding.
     fn can_bid(&self, exclude: Option<NodeId>) -> bool {
-        self.can_serve() && exclude != Some(self.id()) && self.mon.queue_len() < self.sm.config.max_queue.saturating_mul(4)
+        self.can_serve() && exclude != Some(self.id()) && !self.queue_full(false)
+    }
+
+    /// Whether the planner queue is at its limit: four times the shared one, eight times for a critical
+    /// incident (design log D162). In directory mode this node's share of the bids it has out counts as
+    /// queued: a burst is bid for before any of it has reached a queue.
+    fn queue_full(&self, critical: bool) -> bool {
+        let promised = if self.open_bids.is_empty() { 0 } else { self.open_bids.len() / self.working().len().max(1) };
+        self.mon.queue_len().saturating_add(promised as u32) >= self.sm.config.max_queue.saturating_mul(if critical { 8 } else { 4 })
     }
 
     fn start_round(&mut self, request: RequestId, attempt: u32, exclude: Option<NodeId>, overdue: bool) {
@@ -1429,7 +1720,7 @@ impl Node {
         let policy = self.sm.config.policy;
         let Some(exclude) = self.rounds.get(&request).map(|r| r.exclude) else { return };
         let bid = if policy == Policy::Metric && self.can_bid(exclude) { Some(self.make_bid()) } else { None };
-        let (bid_window, assign_timeout, me) = (self.cfg.bid_window_ms, self.cfg.assign_timeout_ms, self.id());
+        let (bid_window, assign_timeout, me) = (self.bid_window_ms(), self.cfg.assign_timeout_ms, self.id());
         let r = self.rounds.get_mut(&request).unwrap();
         r.bids.clear();
         r.decided = false;
@@ -1581,7 +1872,7 @@ impl Node {
         let conflicts = prev.as_ref().map_or(0, |j| j.conflicts);
         let (plans, skip) = prev.map_or((0, BTreeSet::new()), |j| (j.plans, j.skip));
         let cancel = Arc::new(AtomicBool::new(false));
-        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None });
+        self.my_jobs.insert(request, MyJob { attempt, conflicts, submitted: None, bid_at, refs: Vec::new(), plans, skip, view_ms: 0, cancel: cancel.clone(), sent: None, sent_at: 0, aborting: false, late_takes: Vec::new(), take_proposed: false });
         crate::trace::event(request, "ipc.planner_queued", || serde_json::json!({"node":self.id(),"attempt":attempt,"queue_before":self.mon.queue.load(Ordering::Relaxed)}));
         self.mon.queue.fetch_add(1, Ordering::Relaxed);
         let _ = self.job_tx.send(Job { request, attempt, cancel });
@@ -1875,7 +2166,7 @@ impl Node {
     fn on_claim_answer(&mut self, msg: ClaimMsg) {
         let (request, attempt, plan) = match &msg {
             ClaimMsg::Granted { request, attempt, plan, .. } | ClaimMsg::Refused { request, attempt, plan, .. } => (*request, *attempt, *plan),
-            ClaimMsg::Claim { .. } | ClaimMsg::Release { .. } => return,
+            ClaimMsg::Claim { .. } | ClaimMsg::Release { .. } | ClaimMsg::Speculative { .. } | ClaimMsg::Withdraw { .. } => return,
         };
         if self.tracing(request) {
             let (granted, reason) = match &msg {
@@ -1964,6 +2255,8 @@ impl Node {
                         }
                         RefuseReason::Superseded => self.claim_counters.refused_superseded += 1,
                         RefuseReason::NoSuchItem => self.claim_counters.refused_unknown += 1,
+                        // A server's claims are never speculative; a contest refuses everyone else.
+                        RefuseReason::Stale | RefuseReason::Contested => self.claim_counters.refused_reconciling += 1,
                     }
                 }
                 if let Some(job) = self.my_jobs.get_mut(&request) {
@@ -2091,7 +2384,9 @@ impl Node {
         }
         // Only a caught-up node that is not silent proposes its own commands or fills gaps; any
         // node votes.
-        self.paxos.set_active(self.ready && !self.is_silent());
+        let active = self.ready && !self.is_silent();
+        self.paxos.set_active(active);
+        self.paxos.set_can_work(if self.direct() { self.can_serve() } else { active });
         self.paxos.tick(now, &mut self.out);
         self.check_ready(now);
         self.retry_pending(now);
@@ -2298,6 +2593,7 @@ impl Node {
                 }
                 None => AdminResp::Trace { enabled: false, next: after, events: Vec::new(), now_ms: now_ms(), newest: 0 },
             },
+            AdminReq::Reconciling => AdminResp::Reconciling(self.sm.reconcile_view()),
             AdminReq::SetConfig(c) => {
                 // Whichever peer receives the change proposes it.
                 if let Err(e) = c.validate() {
@@ -2340,6 +2636,7 @@ impl Node {
             proposals: pc.proposals,
             slots_lost: pc.slots_lost,
             paxos_rejects: pc.rejects,
+            paxos_resends: pc.resends,
             gap_fills: pc.gap_fills,
             catchup_slots: pc.catchup_slots,
             catchup_snapshots: pc.catchup_snapshots,
@@ -2399,6 +2696,19 @@ impl Node {
             dir_lists_sent: self.counters.dir_lists_sent,
             dir_notifies_sent: self.counters.dir_notifies_sent,
             changes_answered: self.counters.changes_answered,
+            reconciling_open: self.sm.reconciling.len() as u64,
+            reconciling_incidents: self.sm.incidents.values().filter(|i| i.status == IncidentStatus::Reconciling).count() as u64,
+            presumed_aborts: self.counters.presumed_aborts,
+            aborts_released: self.counters.aborts_released,
+            aborts_overruled: self.counters.aborts_overruled,
+            takes_refused: self.counters.takes_refused,
+            retries_after_abort: self.counters.retries_after_abort,
+            abort_release_ms: self.counters.abort_release_ms,
+            aborts_deferred: self.counters.aborts_deferred,
+            no_bids: self.counters.no_bids,
+            busy_replies: self.counters.busy_replies,
+            busy_at_once: self.counters.busy_at_once,
+            strangers: self.counters.strangers,
         }
     }
 }

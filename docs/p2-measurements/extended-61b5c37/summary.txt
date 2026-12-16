@@ -1,0 +1,9 @@
+test-all, level everything, only mutation-p2,mutation-phase1,campaign
+started 2026-12-02 21:50:08, git 61b5c37, Linux x86_64, 32 cpus, load 2.95 2.92 2.00
+
+STEP                 RESULT     TIME  NOTE
+mutation-p2          FAIL     4768s  232 caught, 1 missed, skipped or not compiling; groups with a gap: p2-peer
+mutation-phase1      PASS     2265s  99 caught, 0 missed, skipped or not compiling
+campaign             PASS     1723s  50 OK, 0 DIFF, 9 with a finding (see campaign/checks.txt)
+
+finished 2026-12-03 00:16:04: 1 failed. Logs: results/test-all/20261202-213529-extended

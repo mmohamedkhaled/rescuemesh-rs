@@ -1,0 +1,58 @@
+[19:52:26] campaign in results/p2/campaign3-tcp-20261129: runs 5 x 20s (warm-up 3s), users 16 (think 50 ms), peers 1000 (think 5000 ms) over tcp, scale 100,500,1000,2000, resource clients 2000
+[19:52:26] nodes: 127.0.0.1:7401,127.0.0.1:7402,127.0.0.1:7403 (local, a fresh cluster per run)
+[19:52:26] load average: 28.39 17.82 14.30 26/1999 461701; cpus: 32
+[19:52:26] git: aa681cb sources e3b0c44298fc untracked 0
+[19:52:27] baseline: baseline run 1
+[19:52:54] phase2: phase2 run 1
+[19:53:28] phase2: phase2-noreport run 1
+[19:54:00] failover: failover-p1 run 1
+[19:54:27] failover: failover-p2 run 1
+[19:55:01] scale: peers100 run 1
+[19:55:33] scale: peers500 run 1
+[19:56:06] scale: peers1000 run 1
+[19:56:39] scale: peers2000 run 1
+[19:57:13] stress: stress run 1
+[19:58:12] baseline: baseline run 2
+[19:58:39] phase2: phase2 run 2
+[19:59:12] phase2: phase2-noreport run 2
+[19:59:45] failover: failover-p1 run 2
+[20:00:12] failover: failover-p2 run 2
+[20:00:45] scale: peers100 run 2
+[20:01:17] scale: peers500 run 2
+[20:01:50] scale: peers1000 run 2
+[20:02:23] scale: peers2000 run 2
+[20:02:57] stress: stress run 2
+[20:03:55] baseline: baseline run 3
+[20:04:22] phase2: phase2 run 3
+[20:04:55] phase2: phase2-noreport run 3
+[20:05:28] failover: failover-p1 run 3
+[20:05:55] failover: failover-p2 run 3
+[20:06:28] scale: peers100 run 3
+[20:06:58] scale: peers500 run 3
+[20:07:31] scale: peers1000 run 3
+[20:08:04] scale: peers2000 run 3
+[20:08:39] stress: stress run 3
+[20:09:37] baseline: baseline run 4
+[20:10:04] phase2: phase2 run 4
+[20:10:37] phase2: phase2-noreport run 4
+[20:11:10] failover: failover-p1 run 4
+[20:11:36] failover: failover-p2 run 4
+[20:12:10] scale: peers100 run 4
+[20:12:43] scale: peers500 run 4
+[20:13:16] scale: peers1000 run 4
+[20:13:49] scale: peers2000 run 4
+[20:14:23] stress: stress run 4
+[20:15:21] baseline: baseline run 5
+[20:15:48] phase2: phase2 run 5
+[20:16:22] phase2: phase2-noreport run 5
+[20:16:54] failover: failover-p1 run 5
+[20:17:21] failover: failover-p2 run 5
+[20:17:55] scale: peers100 run 5
+[20:18:27] scale: peers500 run 5
+[20:18:59] scale: peers1000 run 5
+[20:19:32] scale: peers2000 run 5
+[20:20:07] stress: stress run 5
+[20:21:04] checks: 50 OK, 0 DIFF, 5 with a finding
+figures: phase1_with_phase2.png, scale.png, abort.png
+[20:21:05] load average at the end: 35.15 34.91 32.12 29/2118 492249
+[20:21:05] done: results/p2/campaign3-tcp-20261129/report.md

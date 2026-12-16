@@ -57,7 +57,7 @@ Later the same day (D144):
   `tools/p2_dir_measure.sh`), which kept the heartbeat and expiry at 2,000 / 6,000 ms.
 
 The lab PCs are still to do. D143 records the user's choice of presumed
-abort for D92; that part is not built. The tests pass on Linux (`~/rm-p2`; `~/rm-p2-base` is a
+abort for D92; it is built on `p2-integration` (D150). The tests pass on Linux (`~/rm-p2`; `~/rm-p2-base` is a
 worktree of `a4ed442` for comparisons). On Windows they pass
 except `persistent_owner_restart_preserves_a_grant_even_with_shorter_new_leases`, which fails the
 same way on unchanged `a4ed442` (os error 33, a Windows file-lock error), so it is not caused by
@@ -365,8 +365,8 @@ Design questions to settle with the team before writing code (suggestions, not d
   state: `IncidentStatus::Reconciling` (design log D100).
 - **P2P transport**: peers are processes on three client machines, so endpoints are `host:port`.
   The frame format in `src/net.rs` is reused (`Frame::P2p`, D100). Phase 2's listener is
-  `peer::net::TcpLinks` (D102). `rm-load`'s simulated users get one through `PeerHost`, which comes
-  next.
+  `peer::net::TcpLinks` (D102). `peer::host::PeerHost` (D103) puts many peers' claims and P2P on
+  one address; `rm-load --p2p tcp` hosts its simulated users in it (D159).
 - **Dissemination**: hop limit plus a seen-set of message IDs is the simplest bounded scheme; the
   measurements required (duplicate rate, forwarding overhead) fall straight out of it.
 - Clients are currently simulated inside `rm-load` as tasks. Phase 2 clients have state (local log,

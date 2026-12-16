@@ -26,7 +26,12 @@ fn boot(disk: &MemStorage, id: NodeId) -> Paxos {
     let mut out = Out::default();
     let other = peers_of(id)[0];
     node.handle(other, PaxosMsg::Alive { chosen_upto: 0, applied: 0, max_slot: 0, max_round: 0, ready: true }, 1, &mut out);
+    node.tick(1, &mut out);
     node.flush(&mut out);
+    // The rounds it may propose with are on the disk (design log D171).
+    if !disk.pending_tickets().is_empty() {
+        sync_newest(disk, &mut node);
+    }
     node
 }
 
@@ -163,6 +168,110 @@ fn restart_keeps_promises_and_accepted_values() {
 // Proposer and learner, hand-fed
 // ---------------------------------------------------------------------------
 
+/// A ballot carries one value for ever. A proposer does not wait for its own disk before it asks the others,
+/// so after a power loss it may know nothing of a ballot that the others have promised, and that carried a value:
+/// it must not use it again for another one.
+#[test]
+fn a_ballot_is_not_used_again_after_a_power_loss() {
+    let disk = MemStorage::new_async();
+    let mut ballots = Vec::new();
+    for x in 500..504 {
+        let mut n = boot(&disk, 1);
+        assert!(n.propose(Command { origin: 1, seq: x, ts_ms: 0, kind: CmdKind::Gc { before_ms: x } }));
+        let mut out = Out::default();
+        n.flush(&mut out);
+        let ballot = out.msgs.iter().find_map(|(_, m)| if let PaxosMsg::Prepare { slot: 1, ballot } = m { Some(*ballot) } else { None });
+        let ballot = ballot.expect("phase 1 for slot 1");
+        // The other two promise and phase 2 starts; nothing of it is on this node's disk.
+        feed(&mut n, 2, PaxosMsg::Promise { slot: 1, ballot, accepted: None }, 10);
+        let msgs = feed(&mut n, 3, PaxosMsg::Promise { slot: 1, ballot, accepted: None }, 11);
+        assert!(msgs.iter().any(|(_, m)| matches!(m, PaxosMsg::Accept { value, .. } if value[0].seq == x)), "a value went out under the ballot");
+        ballots.push(ballot);
+        disk.crash();
+    }
+    assert!(ballots.windows(2).all(|w| w[0] < w[1]), "a ballot was used for two values: {ballots:?}");
+}
+
+#[test]
+fn a_snapshot_keeps_the_reserved_rounds() {
+    let disk = MemStorage::new();
+    let mut rounds = Vec::new();
+    for slot in 1..=2 {
+        let mut n = boot(&disk, 1);
+        let mut out = Out::default();
+        n.propose(Command { origin: 1, seq: slot, ts_ms: 0, kind: CmdKind::Gc { before_ms: slot } });
+        n.flush(&mut out);
+        let ballot = out.msgs.iter().find_map(|(_, m)| if let PaxosMsg::Prepare { ballot, .. } = m { Some(*ballot) } else { None });
+        rounds.push(ballot.expect("phase 1").round);
+        feed(&mut n, 2, PaxosMsg::Chosen { slot, ballot: b(1, 2), value: Some(v(slot)) }, 10);
+        n.compact(slot, vec![]);
+        n.flush(&mut Out::default());
+    }
+    assert!(rounds[0] < rounds[1], "{rounds:?}");
+}
+
+/// A node that has lost its disk waits before it votes again. What it learns meanwhile is on the new disk, so after a
+/// restart in that time the disk is not empty any more: it must remember all the same that it forgot.
+#[test]
+fn a_lost_disk_is_remembered_over_a_restart() {
+    let peers_at = |upto| PaxosMsg::Alive { chosen_upto: upto, applied: upto, max_slot: upto, max_round: 7, ready: true };
+    for learn_first in [false, true] {
+        let disk = MemStorage::new();
+        // It starts, and stops again before it hears anyone: the rounds it reserved make no difference.
+        let mut n = Paxos::new(PaxosConfig::new(1, peers_of(1)), Box::new(disk.clone()), 1, 9).0;
+        n.tick(2, &mut Out::default());
+        n.flush(&mut Out::default());
+        drop(n);
+        for boot in 0..3 {
+            let mut n = Paxos::new(PaxosConfig::new(1, peers_of(1)), Box::new(disk.clone()), 1, 9).0;
+            if !learn_first {
+                feed(&mut n, 2, peers_at(3), 5);
+            }
+            feed(&mut n, 2, PaxosMsg::Slots { first: 1, values: vec![v(1), v(2), v(3)] }, 6);
+            let msgs = feed(&mut n, 3, PaxosMsg::Prepare { slot: 9, ballot: b(5, 3) }, 10);
+            assert_eq!(promised(&msgs, 3), None, "boot {boot}: it may have promised something else before it lost its disk");
+            assert!(n.amnesic(), "boot {boot}");
+            if boot == 1 {
+                n.compact(3, vec![]);
+            }
+        }
+        // Heard from both, caught up, and the wait is over: it votes, and after a restart too.
+        let mut n = Paxos::new(PaxosConfig::new(1, peers_of(1)), Box::new(disk.clone()), 1, 9).0;
+        for (from, at) in [(2, 20), (3, 21)] {
+            feed(&mut n, from, peers_at(3), at);
+        }
+        for now in [30, 2_500] {
+            n.tick(now, &mut Out::default());
+        }
+        assert!(!n.amnesic());
+        drop(n);
+        let mut n = Paxos::new(PaxosConfig::new(1, peers_of(1)), Box::new(disk.clone()), 1, 9).0;
+        let msgs = feed(&mut n, 3, PaxosMsg::Prepare { slot: 9, ballot: b(5, 3) }, 2_600);
+        assert!(rejected(&msgs, 3).is_some(), "from before the loss");
+        let msgs = feed(&mut n, 3, PaxosMsg::Prepare { slot: 9, ballot: b(900, 3) }, 2_601);
+        assert!(promised(&msgs, 3).is_some());
+    }
+}
+
+#[test]
+fn no_ballot_is_used_before_its_round_is_reserved_on_the_disk() {
+    let disk = MemStorage::new_async();
+    let mut n = Paxos::new(PaxosConfig::new(1, peers_of(1)), Box::new(disk.clone()), 1, 9).0;
+    feed(&mut n, 2, PaxosMsg::Alive { chosen_upto: 0, applied: 0, max_slot: 0, max_round: 0, ready: true }, 1);
+    n.propose(Command { origin: 1, seq: 1, ts_ms: 0, kind: CmdKind::Gc { before_ms: 1 } });
+    let prepares = |out: &Out| out.msgs.iter().filter(|(_, m)| matches!(m, PaxosMsg::Prepare { .. })).count();
+    let mut out = Out::default();
+    for now in 2..100 {
+        n.tick(now, &mut out);
+        n.flush(&mut out);
+    }
+    assert_eq!((prepares(&out), n.queued()), (0, 1), "the disk has not confirmed the block of rounds");
+    out.msgs = sync_newest(&disk, &mut n);
+    n.tick(100, &mut out);
+    n.flush(&mut out);
+    assert_eq!((prepares(&out), n.queued()), (2, 0), "and now it has");
+}
+
 /// With a promise that reports an accepted value, the proposer must propose that value (it may
 /// already be chosen), and its own batch goes back to the queue.
 #[test]
@@ -259,13 +368,19 @@ struct Sim {
     blocked: HashSet<(NodeId, NodeId)>,
     drop_rate: f64,
     dup_rate: f64,
+    /// Every message takes `min_delay` ms, and up to `max_delay` more.
+    min_delay: u64,
     max_delay: u64,
+    /// Share of the messages that take `stall` ms more: what TCP makes of a lost packet.
+    stalls: (f64, u64),
     keep_tail: u64,
     async_disk: bool,
     /// Pending disk sync completions: `(deliver_at, node, ticket)`.
     syncs: Vec<(u64, NodeId, u64)>,
     scheduled: BTreeMap<NodeId, u64>,
     max_sync_delay: u64,
+    /// This node's disk takes `.1` ms more.
+    slow_disk: Option<(NodeId, u64)>,
     next_value: u64,
     /// Extra losses chosen by a test: `(from, to, msg) -> drop?`.
     rule: Option<DropRule>,
@@ -299,12 +414,15 @@ impl Sim {
             blocked: HashSet::new(),
             drop_rate: 0.0,
             dup_rate: 0.0,
+            min_delay: 0,
             max_delay: 3,
+            stalls: (0.0, 0),
             keep_tail: 5,
             async_disk,
             syncs: Vec::new(),
             scheduled: BTreeMap::new(),
             max_sync_delay: 5,
+            slow_disk: None,
             next_value: 1,
             rule: None,
             count: None,
@@ -376,7 +494,8 @@ impl Sim {
         for t in self.disks[&id].pending_tickets() {
             if t > *seen {
                 *seen = t;
-                self.syncs.push((self.now + self.rng.below(self.max_sync_delay + 1), id, t));
+                let slow = self.slow_disk.filter(|d| d.0 == id).map_or(0, |d| d.1);
+                self.syncs.push((self.now + slow + self.rng.below(self.max_sync_delay + 1), id, t));
             }
         }
         for a in out.applies {
@@ -419,7 +538,8 @@ impl Sim {
             }
             let copies = if self.rng.next_f64() < self.dup_rate { 2 } else { 1 };
             for _ in 0..copies {
-                let at = self.now + 1 + self.rng.below(self.max_delay);
+                let stall = if self.stalls.0 > 0.0 && self.rng.next_f64() < self.stalls.0 { self.stalls.1 } else { 0 };
+                let at = self.now + 1 + self.min_delay + self.rng.below(self.max_delay) + stall;
                 self.wire.push((at, id, to, msg.clone()));
             }
         }
@@ -938,6 +1058,69 @@ fn churn(async_disk: bool, seeds: std::ops::Range<u64>) {
     assert!(duplicates * 100 <= applied, "{duplicates} duplicates among {applied} applied values");
 }
 
+/// Every answer comes later than `phase_timeout_ms` (a long link, or a short one whose packets get lost):
+/// a proposal that raised its ballot at each timeout would never see an answer to the one it has.
+#[test]
+fn the_log_goes_on_when_a_round_trip_takes_longer_than_the_timeout() {
+    for (min_delay, stalls, within) in [(150, (0.0, 0), 20_000), (300, (0.0, 0), 40_000), (1, (0.4, 350), 20_000), (20, (0.5, 900), 60_000)] {
+        let mut sim = Sim::new(400 + min_delay);
+        sim.run(100);
+        sim.min_delay = min_delay;
+        sim.stalls = stalls;
+        let mut sent = Vec::new();
+        // All three propose all the time, so they collide as well.
+        for _ in 0..20 {
+            for id in 1..=3 {
+                sent.push(sim.propose(id));
+            }
+            sim.run(100);
+        }
+        sim.run(within);
+        for id in 1..=3 {
+            assert_eq!(sorted(sim.values(id)), sorted(sent.clone()), "delay {min_delay}, stalls {stalls:?}: node {id} after {within} ms");
+        }
+    }
+}
+
+/// The same `Accept` again (its sender had no answer in time) is answered again and not written again; another
+/// value under the same ballot is.
+#[test]
+fn a_copy_of_an_accept_is_not_written_again() {
+    let disk = MemStorage::new_async();
+    let mut n = boot(&disk, 1);
+    let accept = |x| PaxosMsg::Accept { slot: 1, ballot: b(5, 2), value: v(x) };
+    feed(&mut n, 2, accept(7), 10);
+    sync_newest(&disk, &mut n);
+    let before = disk.pending_tickets().len();
+    let msgs = feed(&mut n, 2, accept(7), 20);
+    assert_eq!(accepted(&msgs, 2), Some(b(5, 2)), "answered at once: it is on the disk");
+    assert_eq!(disk.pending_tickets().len(), before, "nothing was written");
+    let msgs = feed(&mut n, 2, accept(8), 30);
+    assert_eq!(accepted(&msgs, 2), None, "another value waits for its write");
+    assert_eq!(disk.pending_tickets().len(), before + 1);
+}
+
+/// A proposal that waited long without a majority is sent again as soon as a peer is heard, not only when
+/// its time is up.
+#[test]
+fn a_proposal_is_sent_again_when_a_silent_majority_is_back() {
+    for seed in 0..20 {
+        let mut sim = Sim::new(500 + seed);
+        sim.run(100);
+        sim.silent.extend([2, 3]);
+        let x = sim.propose(1);
+        sim.run(10_000 + seed * 130);
+        // After 0.2, 0.4, 0.8 and 1.6 s, and every 1.6 s from there: not five times a second.
+        let resends = sim.nodes[&1].counters().resends;
+        assert!((6..=10).contains(&resends), "seed {seed}: {resends} resends");
+        sim.silent.clear();
+        sim.run(200);
+        for id in 1..=3 {
+            assert_eq!(sim.values(id), vec![x], "seed {seed}: node {id}");
+        }
+    }
+}
+
 #[test]
 fn nothing_is_chosen_until_a_majority_has_synced() {
     let mut sim = Sim::with_disks(13, true);
@@ -1015,5 +1198,95 @@ fn every_directed_partition_graph_preserves_paxos_safety_and_heals() {
                 assert_eq!(values, sim.values(1));
             }
         }
+    }
+}
+
+/// Three proposers that never stop (a command each every 10 ms for 15 s) over a network with this delay:
+/// the slots chosen per second, and the times from a command to its place in its proposer's log, sorted.
+fn contention(min_delay: u64, jitter: u64, seeds: u64) -> (u64, Vec<u64>) {
+    let (mut slots, mut times): (u64, Vec<u64>) = (0, Vec::new());
+    for seed in 0..seeds {
+        let mut sim = Sim::new(7_000 + seed);
+        for id in 1..=3 {
+            sim.nodes.get_mut(&id).unwrap().cfg.max_batch = 512;
+        }
+        sim.run(200);
+        (sim.min_delay, sim.max_delay) = (min_delay, jitter);
+        let mut born: HashMap<u64, (u64, NodeId)> = HashMap::new();
+        let mut seen: HashMap<NodeId, usize> = HashMap::new();
+        let base = sim.nodes[&1].applied_index();
+        for t in 0..25_000u64 {
+            if t < 15_000 && t % 10 == 0 {
+                for id in 1..=3 {
+                    born.insert(sim.propose(id), (sim.now, id));
+                }
+            }
+            sim.step();
+            for id in 1..=3 {
+                let from = seen.entry(id).or_insert(0);
+                for (_, x) in &sim.applied[&id][*from..] {
+                    if born.get(x).is_some_and(|(_, who)| *who == id) {
+                        times.push(sim.now - born.remove(x).unwrap().0);
+                    }
+                }
+                *from = sim.applied[&id].len();
+            }
+            if t == 15_000 {
+                slots += sim.nodes[&1].applied_index() - base;
+            }
+        }
+        assert!(born.is_empty(), "{} commands never reached the log", born.len());
+    }
+    times.sort_unstable();
+    (slots / seeds / 15, times)
+}
+
+/// The losers of a slot learn it at the same moment. If all three proposed the next one together every time,
+/// the same two could lose for seconds (equal rounds are decided by the node ID), and every slot would cost
+/// a collision (design log D170).
+#[test]
+fn a_proposer_that_keeps_losing_goes_first_next_time() {
+    for (min_delay, jitter, slots_at_least, p99_at_most) in [(0, 1, 250, 60), (1, 1, 150, 60), (2, 4, 90, 150)] {
+        let (slots, times) = contention(min_delay, jitter, 4);
+        let p99 = times[times.len() * 99 / 100];
+        assert!(slots >= slots_at_least && p99 <= p99_at_most, "delay {min_delay} + {jitter} ms: {slots} slots/s, p99 {p99} ms, slowest {:?}", times.last());
+    }
+}
+
+/// Not a check: `cargo test --release --lib contention_measured -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn contention_measured() {
+    for (min_delay, jitter) in [(0, 3), (0, 1), (1, 1), (2, 4), (5, 2), (20, 2), (50, 5), (100, 10)] {
+        let (slots, t) = contention(min_delay, jitter, 6);
+        let p = |q: usize| t[(t.len() * q / 100).min(t.len() - 1)];
+        eprintln!("one way {min_delay} + up to {jitter} ms: {slots} slots/s, p50 {} p99 {} max {} ms", p(50), p(99), p(100));
+    }
+}
+
+/// The same on the simulated network: the proposer's disk is slow, and it loses power while its proposals are under
+/// way. (`absorb` fails if a slot is chosen with two values.)
+#[test]
+fn a_proposer_with_a_slow_disk_that_loses_power_chooses_one_value() {
+    let seeds = std::env::var("RM_POWER_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+    for seed in 0..seeds {
+        let mut sim = Sim::with_disks(31_000 + seed, true);
+        let victim = 1 + (seed % 3) as NodeId;
+        sim.slow_disk = Some((victim, 40));
+        sim.max_delay = 25;
+        sim.drop_rate = 0.25;
+        sim.run(150);
+        for _ in 0..4 {
+            sim.propose(victim);
+            let wait = 5 + sim.rng.below(70);
+            sim.run(wait);
+            sim.restart(victim);
+        }
+        sim.propose(victim);
+        sim.drop_rate = 0.0;
+        sim.run(3_000);
+        assert_eq!(sim.values(1), sim.values(2), "seed {seed}");
+        assert_eq!(sim.values(1), sim.values(3), "seed {seed}");
+        assert!(!sim.values(1).is_empty(), "seed {seed}: the log goes on");
     }
 }

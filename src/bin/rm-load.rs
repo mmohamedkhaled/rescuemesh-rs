@@ -20,6 +20,12 @@ use rescuemesh::stats::{ci95, jain, summarize, Summary};
 use rescuemesh::types::*;
 use rescuemesh::util::{now_ms, Args, SplitMix64};
 
+// In a directory of its own, so that Cargo does not take it for another binary.
+#[path = "rm-load/peers.rs"]
+mod peers;
+#[path = "rm-load/crash.rs"]
+mod crash;
+
 const USAGE: &str = "\
 rm-load [--nodes a:p,b:p,c:p] <command> [options]
 
@@ -27,6 +33,7 @@ rm-load [--nodes a:p,b:p,c:p] <command> [options]
   run   [options]                  one measured run
   sweep --users 10,50,100 --runs R one run per (users, repetition)
   aggregate --in DIR/runs.csv      mean and 95% confidence interval per (label, users)
+  worlds FILE...                   delivery and agreement over the peers of several processes (--world-out)
 
 run / sweep options:
   --users N            concurrent simulated users (default 20)
@@ -100,6 +107,8 @@ struct Params {
     /// a time; and a share of the simulated directory clients disconnected at a second, for a time.
     cut: Option<(f64, u64)>,
     offline: Option<(f64, u64, f64)>,
+    /// The Phase 2 workload (design log D152): peers next to the users.
+    peers: Option<peers::PeerLoad>,
 }
 
 /// A client-side fault starting (`true`) or ending (`false`), design log D144.
@@ -119,6 +128,7 @@ struct DirLoad {
 }
 
 struct Record {
+    id: RequestId,
     /// Milliseconds from the end of the warm-up (negative during warm-up).
     start_ms: f64,
     latency_us: u64,
@@ -249,6 +259,16 @@ struct RunSummary {
     /// How long the oldest command of a node had waited for the shared log, the most seen in any
     /// sample (needs --sample-ms) or at the end of the run.
     log_lag_ms: u64,
+    /// Presumed abort (design log D150), summed over the nodes for the measured window: plans given
+    /// up, released once the log accepted the abort, given up but taken first in the log, `Take`s
+    /// refused, and client retries that started a new attempt.
+    presumed_aborts: u64,
+    aborts_released: u64,
+    aborts_overruled: u64,
+    takes_refused: u64,
+    retries_after_abort: u64,
+    /// The Phase 2 workload (`--peers`, design log D152).
+    peers: Option<peers::PeerSummary>,
 }
 
 fn gen_incident(rng: &mut SplitMix64, user: u64) -> IncidentSpec {
@@ -437,7 +457,7 @@ async fn run_once(p: &Params) -> RunSummary {
     let run_nonce = SplitMix64::from_time(p.seed).next_u64() & 0xFFFF_FFFF_0000_0000;
     let run_nonce = if p.client_tag > 0 { (run_nonce & 0x00FF_FFFF_0000_0000) | (p.client_tag << 56) } else { run_nonce };
     let host = match &p.dir {
-        Some(d) => Some(start_directory(p, d, run_nonce).await),
+        Some(d) => Some(Arc::new(start_directory(p, d, run_nonce).await)),
         None => {
             let have = top(&cluster_status(&p.nodes).await, |s| s.resources);
             if have < p.resources {
@@ -450,6 +470,11 @@ async fn run_once(p: &Params) -> RunSummary {
     let ccfg = ClientConfig { timeout_ms: p.timeout_ms, max_timeout_ms: p.timeout_ms * 4, deadline_ms: 60_000 };
     let clients: Vec<Client> = (0..p.transports.max(1)).map(|_| Client::connect(&p.nodes, ccfg.clone())).collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // The peers register and subscribe before the measured window (design log D152).
+    let prepared = match (&p.peers, &host, &p.dir) {
+        (Some(pl), Some(h), Some(d)) => Some(peers::register(pl, &p.nodes, h.clone(), d.heartbeat_ms, run_nonce, p.seed).await),
+        _ => None,
+    };
 
     let stop = Arc::new(AtomicBool::new(false));
     let issued = Arc::new(AtomicU64::new(0));
@@ -475,6 +500,10 @@ async fn run_once(p: &Params) -> RunSummary {
     )
     .expect("write load start marker");
 
+    let peer_run = match (prepared, &p.peers) {
+        (Some(prep), Some(pl)) => Some(peers::launch(prep, pl, &clients, run_nonce, p.seed, t0, warmup, stop.clone())),
+        _ => None,
+    };
     let mut tasks = Vec::new();
     for u in 0..p.users {
         let client = clients[u % clients.len()].clone();
@@ -507,10 +536,10 @@ async fn run_once(p: &Params) -> RunSummary {
                             OpResult::Plan { plan, worker, attempt } => (*worker, *attempt, plan.unmet.len() as u8),
                             _ => (0, 0, 0),
                         };
-                        Record { start_ms, latency_us: r.latency_us, ok: true, retries: r.retries, worker, attempt, replied_by: r.replied_by, incident, unmet }
+                        Record { id, start_ms, latency_us: r.latency_us, ok: true, retries: r.retries, worker, attempt, replied_by: r.replied_by, incident, unmet }
                     }
                     Err(_) => {
-                        Record { start_ms, latency_us: started.elapsed().as_micros() as u64, ok: false, retries: 0, worker: 0, attempt: 0, replied_by: 0, incident, unmet: 0 }
+                        Record { id, start_ms, latency_us: started.elapsed().as_micros() as u64, ok: false, retries: 0, worker: 0, attempt: 0, replied_by: 0, incident, unmet: 0 }
                     }
                 };
                 out.push(rec);
@@ -681,6 +710,10 @@ async fn run_once(p: &Params) -> RunSummary {
     let (not_taken, take_resends, take_unacked) = (client_count(&|c| c.not_taken()), client_count(&|c| c.take_resends()), client_count(&|c| c.take_unacked()));
     let before = baseline.await.unwrap_or_default();
     let after = cluster_status(&p.nodes).await;
+    let peer_summary = match peer_run {
+        Some(r) => Some(peers::finish(r, &p.out, measured_s).await),
+        None => None,
+    };
     if p.chaos.0 > 0.0 || p.chaos.1 > 0.0 {
         for n in &p.nodes {
             let _ = admin(n, AdminReq::Chaos { drop_permille: 0, dup_permille: 0, duration_ms: 0 }).await;
@@ -694,11 +727,12 @@ async fn run_once(p: &Params) -> RunSummary {
     // ----- raw data -----
     std::fs::create_dir_all(&p.out).expect("create output directory");
     let mut f = std::io::BufWriter::new(std::fs::File::create(p.out.join("requests.csv")).unwrap());
-    writeln!(f, "start_ms,latency_us,ok,retries,worker,attempt,replied_by,kind,unmet").unwrap();
+    // `request` last: older readers find their columns where they were. It is the ID the servers' event logs use.
+    writeln!(f, "start_ms,latency_us,ok,retries,worker,attempt,replied_by,kind,unmet,request").unwrap();
     for r in &records {
         writeln!(
             f,
-            "{:.3},{},{},{},{},{},{},{},{}",
+            "{:.3},{},{},{},{},{},{},{},{},{}",
             r.start_ms,
             r.latency_us,
             r.ok as u8,
@@ -707,7 +741,8 @@ async fn run_once(p: &Params) -> RunSummary {
             r.attempt,
             r.replied_by,
             if r.incident { "incident" } else { "offer" },
-            r.unmet
+            r.unmet,
+            r.id
         )
         .unwrap();
     }
@@ -810,6 +845,12 @@ async fn run_once(p: &Params) -> RunSummary {
         take_resends,
         take_unacked,
         log_lag_ms: samples.iter().map(|(_, s)| s.log_lag_ms).chain(after.iter().flatten().map(|s| s.log_lag_ms)).max().unwrap_or(0),
+        presumed_aborts: delta_sum(&|s| s.presumed_aborts),
+        aborts_released: delta_sum(&|s| s.aborts_released),
+        aborts_overruled: delta_sum(&|s| s.aborts_overruled),
+        takes_refused: delta_sum(&|s| s.takes_refused),
+        retries_after_abort: delta_sum(&|s| s.retries_after_abort),
+        peers: peer_summary,
         ..RunSummary::default()
     };
     if let Some(host) = host {
@@ -853,7 +894,10 @@ async fn run_once(p: &Params) -> RunSummary {
             let line = format!("; client faults: {} frames dropped while cut, {} clients disconnected", dropped, offline_ids.len());
             s.directory.as_mut().expect("set above").push_str(&line);
         }
-        host.shutdown();
+        // The peers' tasks have ended, so this is the last handle.
+        if let Ok(host) = Arc::try_unwrap(host) {
+            host.shutdown();
+        }
     }
 
     if let Some((at_s, node, ms)) = fault {
@@ -1100,6 +1144,16 @@ fn print_summary(s: &RunSummary) {
             s.accept_conflicts
         );
     }
+    if s.presumed_aborts + s.takes_refused > 0 {
+        println!(
+            "    presumed abort: {} plans given up ({} released, {} taken first), {} Takes refused, {} retries started a new attempt",
+            s.presumed_aborts, s.aborts_released, s.aborts_overruled, s.takes_refused, s.retries_after_abort
+        );
+    }
+    if let Some(p) = &s.peers {
+        print!("    ");
+        peers::print(p);
+    }
 }
 
 /// Whether `--silence-node`, `--burn-node` or `--slow-node` names something that exists.
@@ -1169,6 +1223,13 @@ fn params(args: &Args, nodes: Vec<String>) -> Params {
                 std::process::exit(2);
             }
             (at.parse().expect("offline-at"), args.num("offline-ms", 10_000u64), args.num::<f64>("offline-share", 0.1).clamp(0.0, 1.0))
+        }),
+        peers: peers::PeerLoad::from_args(args).map(|pl| {
+            if dir.is_none() {
+                eprintln!("--peers needs directory mode (--resource-clients N)");
+                std::process::exit(2);
+            }
+            pl
         }),
         dir,
     }
@@ -1285,7 +1346,14 @@ fn run_line(s: &RunSummary, run: usize) -> String {
         s.take_resends,
         s.take_unacked,
         s.log_lag_ms
-    )
+    ) + &format!(",{},{},{},{},{}", s.presumed_aborts, s.aborts_released, s.aborts_overruled, s.takes_refused, s.retries_after_abort)
+        + &peers::run_columns(s.peers.as_ref())
+}
+
+/// `RUN_HEADER`, then the columns of presumed abort (design log D150) and of the Phase 2 workload
+/// (D152), last, so that the columns before keep their places.
+fn run_header() -> String {
+    format!("{RUN_HEADER},presumed_aborts,aborts_released,aborts_overruled,takes_refused,retries_after_abort,{}", peers::RUN_COLUMNS)
 }
 
 #[tokio::main]
@@ -1309,10 +1377,25 @@ async fn main() {
             print_summary(&s);
             // One line per run in a shared file makes repeated runs easy to aggregate.
             if let Some(parent) = p.out.parent() {
-                append_csv(&parent.join("runs.csv"), RUN_HEADER, &run_line(&s, args.num("run", 1)));
+                append_csv(&parent.join("runs.csv"), &run_header(), &run_line(&s, args.num("run", 1)));
             }
         }
+        Some("worlds") => match peers::merge(&args.positional[1..]) {
+            Ok(s) => println!("{s}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        },
         Some("aggregate") => aggregate(&PathBuf::from(args.string("in", "results/runs.csv"))),
+        Some("crash") => {
+            wait_for_cluster(&nodes).await;
+            let listen = args.string("claims-listen", "127.0.0.1:0");
+            let ok = crash::run(&nodes, args.num("resource-clients", 30), args.flag("late-take"), args.num("zone", 5), &listen, args.get("claims-advertise")).await;
+            if !ok {
+                std::process::exit(1);
+            }
+        }
         Some("sweep") => {
             configure(&args, &nodes).await;
             let base = params(&args, nodes);
@@ -1330,7 +1413,7 @@ async fn main() {
                     p.out = base.out.join(format!("u{u}_r{r}"));
                     let s = run_once(&p).await;
                     print_summary(&s);
-                    append_csv(&base.out.join("runs.csv"), RUN_HEADER, &run_line(&s, r));
+                    append_csv(&base.out.join("runs.csv"), &run_header(), &run_line(&s, r));
                     all.push(s);
                 }
                 let col = |f: &dyn Fn(&RunSummary) -> f64| ci95(&all.iter().map(f).collect::<Vec<f64>>());
@@ -1347,7 +1430,7 @@ async fn main() {
             }
         }
         _ => {
-            eprint!("{USAGE}");
+            eprint!("{USAGE}{}{}", crash::USAGE, peers::PeerLoad::usage());
             std::process::exit(2);
         }
     }
@@ -1491,7 +1574,11 @@ mod tests {
     #[test]
     fn a_run_line_has_one_value_per_column() {
         let s = RunSummary { label: "x".into(), policy: "Metric".into(), ..RunSummary::default() };
-        assert_eq!(run_line(&s, 1).split(',').count(), RUN_HEADER.split(',').count());
+        assert_eq!(run_line(&s, 1).split(',').count(), run_header().split(',').count());
+        // With the Phase 2 workload too, and the columns before it keep their places.
+        let with = RunSummary { peers: Some(peers::PeerSummary::default()), ..s };
+        assert_eq!(run_line(&with, 1).split(',').count(), run_header().split(',').count());
+        assert!(run_header().starts_with(RUN_HEADER));
     }
 
     #[test]

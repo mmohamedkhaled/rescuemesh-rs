@@ -1,8 +1,19 @@
-# RescueMesh — Phase 1
+# RescueMesh — integrated cloud and P2P submission
 
 A three-peer cloud for simulated smart-campus emergency coordination (CSCE 4411, Fall 2026).
-Phase 1 covers the Incident Processing and Coordination Service: election-based load
-balancing, fault tolerance, recovery, and the tools to measure them.
+The cloud elects workers, maintains incident state and publishes a replicated presence directory.
+Clients use the directory to exchange incident plans and resource offers over TCP. Resource owners
+grant leases directly. Offline clients reconcile their logged actions when they reconnect.
+
+The [integrated report](docs/report/rescuemesh.pdf) covers design, experiments, limitations and the six roles.
+Its [LaTeX source](docs/report/rescuemesh.tex) builds with XeLaTeX from `docs/report/`.
+The [course requirements audit](testing/submission-audit.md) maps the course PDF to implementation and evidence.
+Run `cargo build --release`, then `scripts/test-all.sh phase2`. The [test index](testing/README.md) documents
+the six-PC lab command. Lab output is under `results/lab/<run>/`.
+
+For direct resource exchange use demo scenario 1 or `rm-load run` with directory mode,
+`--p2p tcp --peers 10 --peer-zones 1 --peer-mix 40,30,0,0,30`. The fifth weight enables
+advertisements. The summary counts advertisements sent, received and successful leases from P2P offers.
 
 Educational system only. All incidents, zones and resources are synthetic.
 
@@ -100,7 +111,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | Binary | Purpose |
 |---|---|
 | `rm-node` | One cloud peer |
-| `rm-load` | Workload generator and experiment runner (many simulated users per process) |
+| `rm-load` | Workload generator and experiment runner (many simulated users per process); `--peers N` adds the Phase 2 workload (D152) on `--peer-threads K` threads (D164), `rm-load crash` shows a client that crashes before `Take` (D150) |
 | `rm-ctl`  | Inspect the cluster, inject faults and load, change shared configuration |
 | `rm-dashboard-bridge` | JSON interface used by the local dashboard for existing client and admin operations |
 | `rm-audit-log` | Read-only replay and completion-precondition audit of a stopped peer's retained log |
@@ -113,6 +124,13 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `scripts/ssh-cluster.sh` | The same on three real cloud machines, over SSH; also deploys, compares clocks, collects event logs |
 | `scripts/demo.sh` | Normal operation, load imbalance, server failure, server recovery, agreed fault |
 | `scripts/demo-direct.sh` | The six demonstration scenarios in directory mode: normal operation, load imbalance, server failure, server recovery, peer discovery, scale and stress |
+| `scripts/demo-phase2.sh` | The Phase 2 demonstration: one scenario per role (D154, D161) |
+| `scripts/lab-all.sh` | Every Phase 2 test on the six lab PCs, from a laptop (`--dry-run` first) |
+| `scripts/election-lab.sh` | Election duration and queues, the agreed periodic faults with peers, and both demonstrations, on one machine or the lab PCs (D161) |
+| `scripts/overload-lab.sh` | Offered load beyond capacity on an independent schedule, with probes before and after; one machine (`LOCAL=1`) or the lab PCs (D162) |
+| `scripts/netem-lab.sh` | Real packet loss, delay, cuts, splits, kills and a random mix between four Docker containers, without root (D167) |
+| `scripts/link-lab.sh` | Loss, delay and cuts with `tc` on the lab PCs' own network; needs passwordless `sudo` for `tc` on the server PCs (D175) |
+| `scripts/failover-ids.sh` | The agreed random faults under load; each request an outage interrupted, by ID, and the plan it was answered with (D174) |
 | `scripts/experiments.sh` | The measurement campaigns (`quick` or `full`) |
 | `scripts/plot.py` | Figures from the experiment results (and `figures/key_numbers.md`) |
 | `scripts/plot_demo.py` | One figure per demonstration scenario from `scripts/demo.sh` |
@@ -126,6 +144,7 @@ item: done or missing), `docs/verification.md` (which test supports which claim)
 | `tools/dir_measure.sh` | The directory's measurements in quick mode, and incident service before and after it (`docs/directory-measurements.md`) |
 | `tools/direct_compare.sh`, `tools/direct_summ.py` | The log in the request path (tag `log-in-path`) against recording in the background against no recording, alternating run by run; Markdown tables (`docs/direct-bidding-measurements.md`) |
 | `tools/verify_run.py` | Recompute a run's reported numbers from its raw request log |
+| `tools/p2_campaign.sh`, `tools/p2_check.py`, `tools/p2_summary.py`, `tools/p2_figures.py` | The Phase 2 campaign, each run checked against its raw data, the report and its figures (D153, `docs/p2-campaign.md`) |
 | `tools/selfcheck.sh`, `tools/mutation_check.py` | Tests plus a measurement check on Linux; proof that each test fails without its fix |
 | `tools/summ.py`, `tools/study_summ.py`, `tools/events.py` | Summaries of results and of the nodes' event logs |
 
@@ -245,6 +264,11 @@ in the request path waits for the shared log (design log D84-D92):
   has applied what the first peer it heard from had chosen; until then it votes but proposes nothing of its
   own, bids on nothing and answers no reads, and it drops client requests and bids (the others hold them).
   Then `MarkEligible`, then bidding again.
+- A node whose queue is full says so to the others (`NoBid`) and refuses a request that no server has room
+  for (`Busy`, with a time to wait); the last room is kept for critical incidents (severity 4 and 5). The
+  middleware asks again (`OnBusy::Retry`, the default) or tells the application (`OnBusy::Fail`;
+  `rm-openloop --on-busy fail`). Directory mode only; `rm-node --overload reject|decline|silent` (D162).
+- Frames from outside the cluster, in another server's name, or naming a worker outside it are ignored (D166).
 - Under overload a node handles the shared log, `Alive`, pings and disk reports before client requests and
   bids, so a busy node is slow for clients but does not look dead to its peers.
 
@@ -254,7 +278,7 @@ request it believes that peer was working on and whose outcome it does not know.
 suspected it yet joins (the bid names the server left out). If the suspected server was alive after
 all, it keeps planning; the client takes whichever plan arrives first, so a wrong suspicion costs
 duplicate work only. Work another server won that is not confirmed within 5 s (on this server's
-clock) is bid again without it. A returning server catches up from the log, which tells it every
+clock; 10, 20, 40 s for later attempts) is bid again without it. A returning server catches up from the log, which tells it every
 outcome it missed, and is a candidate again once it says it is ready. `MarkIneligible` and
 `MarkEligible` are still written to the log, as records. Owners never let a later attempt, or another
 server on the same attempt, take or share an item a claim holds (D89, D93), so a plan the client took
@@ -296,16 +320,17 @@ Paxos phase 1, `append` phase 2, `Chosen` and catch-up, `snapshot` snapshot tran
 | Timer | Default | Flag |
 |---|---|---|
 | `Alive` to each peer | every 50 ms | — |
-| Paxos phase timeout, then retry | 200 ms; retry after a random 5–50 ms with a higher ballot | — |
+| Paxos phase timeout, then resend | the same message, under the same ballot, to the silent servers after 200, 400, 800, then every 1,600 ms (D168) | — |
+| Paxos rejection, then retry | after a random 5–50 ms, doubling, with a higher ballot; a proposer that has lost `n` slots in a row goes `n` rounds higher (D170) | — |
 | Gap filled with a no-op | 150 ms + 50 ms per node ID after it is seen, if no peer has the slot | — |
 | Suspicion of a peer | 400 ms without any message from it | `--suspect-ms` |
 | Periodic jobs on every ready peer | every 50 ms; `Gc` after 5 s + 1 s per node ID without one | — |
 | Status read and resource offer turn | rank from a hash of the request ID: 0, 100 or 200 ms | — |
 | Lost disk: vote again | caught up from both peers, then 2 s | — |
-| Bid window | 20 ms | `--bid-window` |
+| Bid window | 20 ms; 1.25 round trips + 5 ms on a long network, at most 200 ms (D169) | `--bid-window` |
 | Assignment not committed, bid again | 250 ms (directory mode: a round nobody could bid in is opened again) | `--assign-timeout` |
 | Unapplied command re-sent | every 150 ms, 40 times | — |
-| Work not completed, reassign | 5 s, on each peer's own clock | shared config `work_timeout_ms` |
+| Work not completed, reassign | 5 s, on each peer's own clock; doubled with each attempt, to 40 s (D165) | shared config `work_timeout_ms` |
 | Client re-send | 1 s, doubling to 4 s, 60 s deadline | `rm-load --timeout-ms` |
 | Directory mode: `Take` re-sent to a peer that has not acknowledged | as the client re-send, until the request's deadline | `rm-load --timeout-ms` |
 | Directory mode: another peer records `Taken` if it is not applied | 100 ms times (1 + its rank from the request ID) | — |
@@ -501,14 +526,40 @@ How to read `runs.csv`:
 
 ## Tests
 
+**Everything in one command.** Each level includes the ones above it:
+
+```bash
+scripts/test-all.sh quick        # the Rust suite, as GitHub CI runs it (about 6 min)
+scripts/test-all.sh ci           # everything GitHub CI runs (about 15 min)
+scripts/test-all.sh phase2       # + the Windows type-check, the dissemination sweep, the examples, the
+                                 #   whole demo, the no-P2P bench, a short campaign, the offline measurement
+scripts/test-all.sh              # + the mutation check of every Phase 2 group (about 2 hours)
+scripts/test-all.sh everything   # + the Phase 1 mutation check and the full local campaign (about 3.5 hours)
+scripts/test-all.sh --list       # the steps; --only and --skip pick some
+```
+
+Each run writes `results/test-all/<date-time>/summary.txt` (PASS, FAIL or SKIP for each step, with a
+note) and exits with 1 if a step failed. On Windows: `powershell -ExecutionPolicy Bypass -File
+scripts\test-all.ps1`. On the six lab PCs, from a laptop: `scripts/lab-all.sh` (see its `--help`). It
+deploys, starts the cloud, runs student 2's dissemination tests, student 1's bench, student 3's
+offline measurement, the campaign and student 1's lab tests of the link, fetches the results and fills
+in the results sheet.
+
+The parts, one by one:
+
 ```bash
 cargo test --release --lib           # protocol and component tests
 cargo test --release --test cluster  # three real nodes over loopback TCP
 cargo test --release --test directory  # the directory and claims on three real nodes
 cargo test --release --test direct     # directory mode without the log in the request path, on three real nodes
 cargo test --release --test directory_roles  # student 5's API used as the other Phase 2 roles will use it
-python tools/mutation_check.py       # remove each fix in turn; its test must fail (138 mutations, about 1.5 hours)
+python tools/mutation_check.py       # remove each fix in turn; its test must fail (397 mutations, several hours)
 python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2 work (39 mutations)
+cargo test --release --test p2_link_cross   # the Phase 2 workload over SimLinks and over the TCP link (role 6's cross-test of role 1)
+cargo test --release --test hostile         # frames no server sends: forged, mangled, random, at the servers, owners and peers
+python tools/mutation_check.py --group p2-hardening # the overload, hostile-frame, Paxos-resend and bid-window rules (47 mutations)
+cargo test --release --test p2_integration  # Phase 2 parts together: an offline client's reconnection fills its incident view
+python tools/mutation_check.py --group p2-integration # only student 6's Phase 2 work (53 mutations)
 ```
 
 - `paxos::tests` runs the shared log on a simulated network with virtual time: delay, loss, duplication,
@@ -531,7 +582,11 @@ python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2
 - `node::direct::tests` and `tests/direct.rs` cover directory mode without the log in the request path:
   the winner starts at once, late bids stop a plan, the client takes one plan, a server that knows the
   outcome answers a re-bid, re-bids on suspicion leave the suspect out, a returning server catches up,
-  and no plan the client took loses a resource (D84-D93).
+  and no plan the client took loses a resource (D84-D93). A plan the client never takes is given up and
+  its resources released once the log accepts that, and a late `Take` is refused (D150).
+- `peer::state::tests` checks that a peer's incident view comes out the same whatever the order and the
+  source of its updates (1,000 random histories, four orders each, with copies and expiry), and
+  `peer::workload::tests` that every zone converges under loss and offline periods (D151, D152).
 - `docs/verification.md` lists every claim with the test or measurement behind it, and what has none.
 
 ## Limitations
@@ -539,16 +594,18 @@ python tools/mutation_check.py --group p2-directory   # only student 5's Phase 2
 - Three fixed peers; no membership change. Progress needs two of them.
 - Every slot costs two round trips to a majority and two disk syncs, and peers that propose at the same
   moment collide on the same slot: the losers retry in the next one (counted as `slots_lost`). A slot carries
-  a batch of commands, which absorbs much of that under load. Ties between equal rounds go to the higher node
-  ID, so under contention node 3's proposals win more often.
+  a batch of commands, which absorbs much of that under load. A proposer that loses often starts higher, so
+  the same ones do not lose for ever (D170).
+- At 10% packet loss on every link, or a round trip above 200 ms, the log (which nobody waits for) lags
+  behind the answers for as long as it lasts (known issues 23 and 24).
 - A slot left half-decided by a peer that died pauses applying until it is fetched or filled (about 150-250 ms).
 - A peer that lost its disk does not vote until it has caught up from both others and waited 2 s; it can still
   have forgotten a vote given just before the loss (the same class of limit as `--no-fsync`).
 - A worker that is replaced may still finish its plan. The result is rejected, so the cost is wasted CPU, not inconsistency.
 - Directory mode: duplicate planning can happen (a late bid after a plan was sent, a wrong suspicion);
-  the servers' lists of working servers can differ for a short time; a client that crashes before
-  sending `Take` leaves its request open until it retries with the same ID (D92); the consistency
-  check covers confirmed requests only.
+  the servers' lists of working servers can differ for a short time; a plan whose client never sends
+  `Take` is given up after 2 s and its resources released once the log accepts that (presumed abort,
+  D150), and a `Take` later than that is refused; the consistency check covers confirmed requests only.
 - "Communication delay" in the bid is round-trip time between peers, not to the originating client.
 - A snapshot is sent as one message.
 - With `--no-fsync`, an operating-system crash can lose promises and accepted values a peer had already

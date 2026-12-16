@@ -1,0 +1,161 @@
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-background-r1-223947_client1 --out results/physical/client1/ab-background-r1-223947 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 1
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-background-r1-223947_client2 --out results/physical/client2/ab-background-r1-223947 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 1
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-background-r1-223947_client3 --out results/physical/client3/ab-background-r1-223947 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 1
+== cse1@10.7.57.215
+ab-background-r1-223947_client1 users=32      408.4 req/s  mean   77.98 ms  p50   55.21  p95  207.08  p99  309.83  fail 0  shares 0.34/0.33/0.33  fairness 0.999
+    directory: 732 clients; resources granted 17508 (repeated 0), refused 3811 held / 0 same request / 0 superseded, released 3317, expired 13497; workers: 26053 rounds, 17427 held (0.34 ms), 8624 failed (197 stale, 8427 contest), 0 too late, 8432 replans, 192 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 31 ms, conflicts 0
+== cse1@10.7.57.225
+ab-background-r1-223947_client2 users=32      408.6 req/s  mean   77.90 ms  p50   55.31  p95  209.26  p99  306.70  fail 0  shares 0.33/0.33/0.34  fairness 1.000
+    directory: 732 clients; resources granted 17825 (repeated 0), refused 3647 held / 0 same request / 0 superseded, released 3220, expired 13950; workers: 26034 rounds, 17315 held (0.35 ms), 8720 failed (220 stale, 8500 contest), 0 too late, 8521 replans, 199 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 8 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 39 ms, conflicts 0
+== cse1@10.7.57.21
+ab-background-r1-223947_client3 users=32      427.1 req/s  mean   74.73 ms  p50   53.63  p95  201.70  p99  300.32  fail 0  shares 0.33/0.34/0.33  fairness 1.000
+    directory: 732 clients; resources granted 18491 (repeated 0), refused 4526 held / 0 same request / 0 superseded, released 3733, expired 14117; workers: 25618 rounds, 16991 held (0.35 ms), 8627 failed (220 stale, 8401 contest), 0 too late, 8430 replans, 197 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 10 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 1; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 23 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-off-r1-224017_client1 --out results/physical/client1/ab-off-r1-224017 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 1
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-off-r1-224017_client2 --out results/physical/client2/ab-off-r1-224017 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 1
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-off-r1-224017_client3 --out results/physical/client3/ab-off-r1-224017 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 1
+== cse1@10.7.57.215
+ab-off-r1-224017_client1 users=32      409.6 req/s  mean   77.65 ms  p50   59.64  p95  220.54  p99  362.48  fail 0  shares 0.34/0.34/0.32  fairness 1.000
+    directory: 732 clients; resources granted 17817 (repeated 0), refused 4137 held / 0 same request / 0 superseded, released 3618, expired 13507; workers: 26403 rounds, 17503 held (0.33 ms), 8898 failed (245 stale, 8653 contest), 0 too late, 8683 replans, 215 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 160 (stopped 49), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.225
+ab-off-r1-224017_client2 users=32      406.3 req/s  mean   78.42 ms  p50   60.84  p95  220.83  p99  359.89  fail 0  shares 0.33/0.34/0.34  fairness 1.000
+    directory: 732 clients; resources granted 18001 (repeated 0), refused 3751 held / 0 same request / 0 superseded, released 3444, expired 13859; workers: 26374 rounds, 17375 held (0.33 ms), 9001 failed (249 stale, 8751 contest), 0 too late, 8778 replans, 223 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 160 (stopped 49), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.21
+ab-off-r1-224017_client3 users=32      421.5 req/s  mean   75.69 ms  p50   56.68  p95  219.46  p99  350.26  fail 0  shares 0.34/0.33/0.33  fairness 1.000
+    directory: 732 clients; resources granted 18474 (repeated 0), refused 4498 held / 0 same request / 0 superseded, released 3773, expired 14001; workers: 25913 rounds, 17004 held (0.33 ms), 8909 failed (243 stale, 8664 contest), 0 too late, 8685 replans, 224 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 160 (stopped 49), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-background-r2-224047_client1 --out results/physical/client1/ab-background-r2-224047 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 2
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-background-r2-224047_client2 --out results/physical/client2/ab-background-r2-224047 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 2
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-background-r2-224047_client3 --out results/physical/client3/ab-background-r2-224047 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 2
+== cse1@10.7.57.215
+ab-background-r2-224047_client1 users=32      405.7 req/s  mean   78.37 ms  p50   55.73  p95  206.87  p99  314.55  fail 0  shares 0.34/0.33/0.34  fairness 1.000
+    directory: 732 clients; resources granted 17440 (repeated 0), refused 3674 held / 0 same request / 0 superseded, released 3210, expired 13581; workers: 26343 rounds, 17469 held (0.34 ms), 8873 failed (221 stale, 8652 contest), 0 too late, 8679 replans, 194 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 25 ms, conflicts 0
+== cse1@10.7.57.225
+ab-background-r2-224047_client2 users=32      401.6 req/s  mean   79.26 ms  p50   55.11  p95  209.71  p99  315.08  fail 0  shares 0.33/0.33/0.33  fairness 1.000
+    directory: 732 clients; resources granted 18622 (repeated 0), refused 4815 held / 0 same request / 0 superseded, released 4040, expired 13904; workers: 26299 rounds, 17335 held (0.34 ms), 8964 failed (223 stale, 8735 contest), 0 too late, 8761 replans, 203 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 3 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 22 ms, conflicts 0
+== cse1@10.7.57.21
+ab-background-r2-224047_client3 users=32      413.7 req/s  mean   77.14 ms  p50   53.81  p95  208.13  p99  322.31  fail 0  shares 0.34/0.33/0.33  fairness 1.000
+    directory: 732 clients; resources granted 18087 (repeated 0), refused 3871 held / 0 same request / 0 superseded, released 3387, expired 14040; workers: 25818 rounds, 16956 held (0.34 ms), 8863 failed (222 stale, 8632 contest), 0 too late, 8657 replans, 206 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 7 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 41 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-off-r2-224118_client1 --out results/physical/client1/ab-off-r2-224118 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 2
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-off-r2-224118_client2 --out results/physical/client2/ab-off-r2-224118 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 2
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-off-r2-224118_client3 --out results/physical/client3/ab-off-r2-224118 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 2
+== cse1@10.7.57.215
+ab-off-r2-224118_client1 users=32      404.4 req/s  mean   78.69 ms  p50   60.30  p95  225.93  p99  361.88  fail 0  shares 0.34/0.34/0.32  fairness 0.999
+    directory: 732 clients; resources granted 17300 (repeated 0), refused 3360 held / 0 same request / 0 superseded, released 3048, expired 13583; workers: 26049 rounds, 17490 held (0.34 ms), 8559 failed (77 stale, 8482 contest), 0 too late, 8364 replans, 195 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 137 (stopped 50), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.225
+ab-off-r2-224118_client2 users=32      401.8 req/s  mean   79.18 ms  p50   62.66  p95  223.97  p99  366.95  fail 0  shares 0.34/0.33/0.33  fairness 1.000
+    directory: 732 clients; resources granted 18406 (repeated 0), refused 4447 held / 0 same request / 0 superseded, released 3838, expired 13912; workers: 25946 rounds, 17297 held (0.34 ms), 8649 failed (78 stale, 8569 contest), 0 too late, 8446 replans, 203 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 137 (stopped 50), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.21
+ab-off-r2-224118_client3 users=32      418.7 req/s  mean   76.23 ms  p50   53.87  p95  221.40  p99  357.98  fail 0  shares 0.34/0.32/0.33  fairness 0.999
+    directory: 732 clients; resources granted 18316 (repeated 0), refused 4091 held / 0 same request / 0 superseded, released 3618, expired 13998; workers: 25494 rounds, 16946 held (0.34 ms), 8548 failed (74 stale, 8464 contest), 0 too late, 8345 replans, 203 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 137 (stopped 50), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-background-r3-224148_client1 --out results/physical/client1/ab-background-r3-224148 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 3
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-background-r3-224148_client2 --out results/physical/client2/ab-background-r3-224148 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 3
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-background-r3-224148_client3 --out results/physical/client3/ab-background-r3-224148 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 3
+== cse1@10.7.57.215
+ab-background-r3-224148_client1 users=32      385.2 req/s  mean   82.61 ms  p50   57.64  p95  227.57  p99  352.74  fail 0  shares 0.35/0.35/0.30  fairness 0.996
+    directory: 732 clients; resources granted 17316 (repeated 0), refused 3415 held / 0 same request / 0 superseded, released 3120, expired 13550; workers: 26342 rounds, 17453 held (0.34 ms), 8889 failed (149 stale, 8740 contest), 0 too late, 8642 replans, 247 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 1 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 29 ms, conflicts 0
+== cse1@10.7.57.225
+ab-background-r3-224148_client2 users=32      390.5 req/s  mean   81.43 ms  p50   57.41  p95  221.81  p99  355.87  fail 0  shares 0.34/0.35/0.31  fairness 0.998
+    directory: 732 clients; resources granted 18582 (repeated 0), refused 5011 held / 0 same request / 0 superseded, released 4054, expired 13888; workers: 26241 rounds, 17307 held (0.34 ms), 8935 failed (154 stale, 8774 contest), 0 too late, 8681 replans, 254 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 5 (stopped 1), already taken 2, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 57 ms, conflicts 0
+== cse1@10.7.57.21
+ab-background-r3-224148_client3 users=32      404.8 req/s  mean   78.82 ms  p50   54.28  p95  220.07  p99  359.82  fail 0  shares 0.35/0.34/0.31  fairness 0.997
+    directory: 732 clients; resources granted 18249 (repeated 0), refused 4000 held / 0 same request / 0 superseded, released 3563, expired 14041; workers: 25785 rounds, 16951 held (0.34 ms), 8835 failed (162 stale, 8659 contest), 0 too late, 8580 replans, 255 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 8 (stopped 1), already taken 4, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-off-r3-224218_client1 --out results/physical/client1/ab-off-r3-224218 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 3
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-off-r3-224218_client2 --out results/physical/client2/ab-off-r3-224218 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 3
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-off-r3-224218_client3 --out results/physical/client3/ab-off-r3-224218 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 3
+== cse1@10.7.57.215
+ab-off-r3-224218_client1 users=32      400.8 req/s  mean   79.42 ms  p50   53.40  p95  236.00  p99  375.79  fail 0  shares 0.34/0.34/0.32  fairness 0.999
+    directory: 732 clients; resources granted 17562 (repeated 0), refused 3729 held / 0 same request / 0 superseded, released 3362, expired 13565; workers: 26108 rounds, 17505 held (0.33 ms), 8603 failed (144 stale, 8459 contest), 0 too late, 8392 replans, 211 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 391 (stopped 144), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.225
+ab-off-r3-224218_client2 users=32      408.4 req/s  mean   77.90 ms  p50   51.58  p95  230.18  p99  366.19  fail 0  shares 0.34/0.34/0.32  fairness 1.000
+    directory: 732 clients; resources granted 17937 (repeated 0), refused 3696 held / 0 same request / 0 superseded, released 3348, expired 13927; workers: 26089 rounds, 17342 held (0.33 ms), 8745 failed (142 stale, 8597 contest), 0 too late, 8513 replans, 232 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 355 (stopped 127), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.21
+ab-off-r3-224218_client3 users=32      422.2 req/s  mean   75.57 ms  p50   46.42  p95  230.35  p99  381.25  fail 0  shares 0.33/0.34/0.33  fairness 1.000
+    directory: 732 clients; resources granted 18572 (repeated 0), refused 4510 held / 0 same request / 0 superseded, released 3872, expired 14000; workers: 25587 rounds, 16970 held (0.33 ms), 8617 failed (138 stale, 8469 contest), 0 too late, 8386 replans, 231 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 328 (stopped 118), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-background-r4-224249_client1 --out results/physical/client1/ab-background-r4-224249 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 4
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-background-r4-224249_client2 --out results/physical/client2/ab-background-r4-224249 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 4
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-background-r4-224249_client3 --out results/physical/client3/ab-background-r4-224249 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 4
+== cse1@10.7.57.215
+ab-background-r4-224249_client1 users=32      396.2 req/s  mean   80.26 ms  p50   57.65  p95  213.00  p99  321.51  fail 0  shares 0.34/0.34/0.32  fairness 0.999
+    directory: 732 clients; resources granted 17671 (repeated 0), refused 3717 held / 0 same request / 0 superseded, released 3420, expired 13560; workers: 26460 rounds, 17543 held (0.34 ms), 8916 failed (154 stale, 8762 contest), 0 too late, 8695 replans, 221 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 30 ms, conflicts 0
+== cse1@10.7.57.225
+ab-background-r4-224249_client2 users=32      390.5 req/s  mean   81.51 ms  p50   58.14  p95  218.71  p99  328.06  fail 0  shares 0.34/0.34/0.32  fairness 0.999
+    directory: 732 clients; resources granted 18379 (repeated 0), refused 4367 held / 0 same request / 0 superseded, released 3810, expired 13913; workers: 26294 rounds, 17350 held (0.34 ms), 8945 failed (162 stale, 8780 contest), 0 too late, 8716 replans, 229 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 0 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 36 ms, conflicts 0
+== cse1@10.7.57.21
+ab-background-r4-224249_client3 users=32      406.7 req/s  mean   78.39 ms  p50   55.67  p95  211.45  p99  319.61  fail 0  shares 0.34/0.34/0.31  fairness 0.998
+    directory: 732 clients; resources granted 18445 (repeated 0), refused 4156 held / 0 same request / 0 superseded, released 3745, expired 14061; workers: 25831 rounds, 16976 held (0.34 ms), 8855 failed (163 stale, 8684 contest), 0 too late, 8626 replans, 229 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 8 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 1; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-off-r4-224319_client1 --out results/physical/client1/ab-off-r4-224319 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 4
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-off-r4-224319_client2 --out results/physical/client2/ab-off-r4-224319 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 4
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-off-r4-224319_client3 --out results/physical/client3/ab-off-r4-224319 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 4
+== cse1@10.7.57.215
+ab-off-r4-224319_client1 users=32      401.5 req/s  mean   79.23 ms  p50   61.31  p95  220.40  p99  341.37  fail 0  shares 0.33/0.35/0.32  fairness 0.999
+    directory: 732 clients; resources granted 17736 (repeated 0), refused 3712 held / 0 same request / 0 superseded, released 3528, expired 13555; workers: 26736 rounds, 17502 held (0.34 ms), 9234 failed (157 stale, 9077 contest), 0 too late, 8977 replans, 257 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 4 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.225
+ab-off-r4-224319_client2 users=32      395.4 req/s  mean   80.49 ms  p50   62.82  p95  216.46  p99  358.86  fail 0  shares 0.34/0.33/0.33  fairness 1.000
+    directory: 732 clients; resources granted 18425 (repeated 0), refused 4435 held / 0 same request / 0 superseded, released 3874, expired 13851; workers: 26634 rounds, 17342 held (0.34 ms), 9291 failed (159 stale, 9125 contest), 0 too late, 9024 replans, 267 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 4 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.21
+ab-off-r4-224319_client3 users=32      407.1 req/s  mean   78.39 ms  p50   59.85  p95  220.91  p99  359.75  fail 0  shares 0.34/0.34/0.32  fairness 1.000
+    directory: 732 clients; resources granted 18596 (repeated 0), refused 4511 held / 0 same request / 0 superseded, released 3896, expired 14000; workers: 26150 rounds, 16962 held (0.34 ms), 9188 failed (157 stale, 9024 contest), 0 too late, 8923 replans, 265 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 4 (stopped 0), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-background-r5-224349_client1 --out results/physical/client1/ab-background-r5-224349 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 5
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-background-r5-224349_client2 --out results/physical/client2/ab-background-r5-224349 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 5
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-background-r5-224349_client3 --out results/physical/client3/ab-background-r5-224349 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 5
+== cse1@10.7.57.215
+ab-background-r5-224349_client1 users=32      385.0 req/s  mean   82.68 ms  p50   57.54  p95  223.34  p99  321.12  fail 0  shares 0.34/0.34/0.32  fairness 0.999
+    directory: 732 clients; resources granted 17690 (repeated 0), refused 3937 held / 0 same request / 0 superseded, released 3417, expired 13583; workers: 26561 rounds, 17557 held (0.34 ms), 9004 failed (93 stale, 8911 contest), 0 too late, 8788 replans, 216 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 2 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 36 ms, conflicts 0
+== cse1@10.7.57.225
+ab-background-r5-224349_client2 users=32      384.2 req/s  mean   82.77 ms  p50   57.30  p95  223.22  p99  337.53  fail 0  shares 0.35/0.34/0.31  fairness 0.998
+    directory: 732 clients; resources granted 18118 (repeated 0), refused 3760 held / 0 same request / 0 superseded, released 3536, expired 13901; workers: 26427 rounds, 17370 held (0.34 ms), 9057 failed (101 stale, 8953 contest), 0 too late, 8828 replans, 229 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 2 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 50 ms, conflicts 0
+== cse1@10.7.57.21
+ab-background-r5-224349_client3 users=32      409.0 req/s  mean   78.05 ms  p50   53.92  p95  214.63  p99  329.92  fail 0  shares 0.34/0.34/0.32  fairness 0.999
+    directory: 732 clients; resources granted 18508 (repeated 0), refused 4764 held / 0 same request / 0 superseded, released 3794, expired 14076; workers: 25978 rounds, 17018 held (0.34 ms), 8961 failed (105 stale, 8849 contest), 0 too late, 8730 replans, 231 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 10 (stopped 1), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 32 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+cse1@10.7.57.215 (directory mode): rm-load run --seed 101 --label ab-off-r5-224420_client1 --out results/physical/client1/ab-off-r5-224420 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7100 --claims-advertise 10.7.57.215:7100 --users 32 --duration 20 --warmup 2 --run 5
+cse1@10.7.57.225 (directory mode): rm-load run --seed 202 --label ab-off-r5-224420_client2 --out results/physical/client2/ab-off-r5-224420 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7101 --claims-advertise 10.7.57.225:7101 --users 32 --duration 20 --warmup 2 --run 5
+cse1@10.7.57.21 (directory mode): rm-load run --seed 303 --label ab-off-r5-224420_client3 --out results/physical/client3/ab-off-r5-224420 --resources 0 --resource-clients 700 --claims-listen 0.0.0.0:7102 --claims-advertise 10.7.57.21:7102 --users 32 --duration 20 --warmup 2 --run 5
+== cse1@10.7.57.215
+ab-off-r5-224420_client1 users=32      386.6 req/s  mean   82.30 ms  p50   65.44  p95  233.14  p99  376.07  fail 0  shares 0.35/0.33/0.32  fairness 0.999
+    directory: 732 clients; resources granted 17274 (repeated 0), refused 3599 held / 0 same request / 0 superseded, released 3092, expired 13509; workers: 26273 rounds, 17364 held (0.33 ms), 8908 failed (184 stale, 8724 contest), 0 too late, 8692 replans, 216 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 187 (stopped 75), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.225
+ab-off-r5-224420_client2 users=32      399.8 req/s  mean   79.56 ms  p50   62.77  p95  223.92  p99  366.80  fail 0  shares 0.34/0.34/0.32  fairness 0.999
+    directory: 732 clients; resources granted 18486 (repeated 0), refused 4811 held / 0 same request / 0 superseded, released 3948, expired 13838; workers: 26285 rounds, 17257 held (0.33 ms), 9028 failed (184 stale, 8839 contest), 0 too late, 8799 replans, 229 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 152 (stopped 59), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+== cse1@10.7.57.21
+ab-off-r5-224420_client3 users=32      423.0 req/s  mean   75.41 ms  p50   55.70  p95  217.84  p99  354.23  fail 0  shares 0.34/0.34/0.32  fairness 1.000
+    directory: 732 clients; resources granted 18211 (repeated 0), refused 4148 held / 0 same request / 0 superseded, released 3511, expired 14000; workers: 25810 rounds, 16892 held (0.33 ms), 8918 failed (183 stale, 8730 contest), 0 too late, 8690 replans, 228 escalated, 0 not accepted, 0 late acceptances
+    direct: late bids 148 (stopped 57), already taken 0, rebids on suspicion 0 (wrong suspicions 0), cancelled 0; client: not taken 0, Take re-sent 0, unacknowledged 0; log lag up to 0 ms, conflicts 0
+the raw results are still on the client machines: scripts/ssh-cluster.sh fetch results/physical
+results in results/lab/lab-992db72/dir-lab/ab/client1..3; recomputed from the raw data by: python3 tools/verify_run.py --all results/lab/lab-992db72/dir-lab/ab

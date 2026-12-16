@@ -1,0 +1,29 @@
+\section{Library code, team code and credits}
+\label{sec:attribution}
+
+\begin{table}[H]
+\centering\small
+\caption{What a library provides, and what was written for this project.}
+\begin{tabularx}{\linewidth}{@{}L{0.33\linewidth}Y@{}}
+\toprule
+Provided by a library & Written for this project \\
+\midrule
+TCP sockets, timers, task scheduling (\code{tokio}) & Framing, reconnection, lossy links, silent mode, message accounting; the P2P link, its receipts, retries and duplicate suppression \\
+Byte encoding (\code{serde}, \code{bincode}), JSON output (\code{serde\_json}) & All message and command formats \\
+File locks (\code{fs2}) & Durable log formats, checksums, recovery from torn writes, checkpoints \\
+ & Shared log: per-slot Paxos, durability rule, gap filling, catch-up, snapshots, readiness, lost-disk rule \\
+ & Raft (the earlier design, at tag \code{raft-final}), and the Bully and ring baselines \\
+ & Worker election: cost function, bidding, tie rule, random and static baselines; direct bidding, replacement of a silent worker, presumed abort \\
+ & Replicated state machine, leases, idempotent commands; the directory, its claims, contests and reconciliation \\
+ & Zone dissemination, pending store, offline log, incident view \\
+ & Planner: Dijkstra, Hungarian matching, scenario voting \\
+ & Client middleware, load generators, fault injection, checkers, statistics, pseudo-random numbers, dashboard server and pages \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+No consensus, RPC, gossip, load-balancing or statistics library is used. On Windows only, \code{windows-sys} supplies the two system calls that read CPU time. The lab scripts use \code{ssh}, \code{tar} and \code{tc}. Python with \code{matplotlib} draws the figures from the stored data.
+
+\paragraph{Ideas from the literature.} Bidding follows the group's Phase~0 survey. The shared log is multi-instance Paxos without a distinguished proposer, after Lamport, \emph{Paxos Made Simple} (2001). Raft follows Ongaro and Ousterhout, \emph{In Search of an Understandable Consensus Algorithm} (2014); pre-vote and check-quorum follow Ongaro's dissertation and the etcd behaviour described by Jensen et al. Bully follows Garcia-Molina (1982), and the ring election Chang and Roberts (1979). Expiring presence with per-row versions and incarnations is the usual soft-state design; the random-push baseline is the textbook rumor-mongering protocol.
+
+\paragraph{AI assistance.} Code and documents were written with AI assistance (Claude, by Anthropic), as the project description permits; the final resource-offer path, its regression tests, a review of the test harness and a first assembly of this report also used Codex (OpenAI). The team is responsible for understanding and defending every part of it.

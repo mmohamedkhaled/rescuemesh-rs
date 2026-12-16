@@ -1,0 +1,49 @@
+
+== 4a. A conflicting claim on a resource (student 4): two peers claim one pump offline, both act ==
+1. resource owner 640017 offers a pump at 10.7.57.215:7400
+   and owner 2636017 offers pump B in zone 4, next to zone 3
+2. users 643017 and 645017 report incidents 9cfc9:1 and 9d799:1
+3. both lose their connection, claim the pump (seen at version 1) and send a responder: speculative = true / true
+4. user 643017 reconnects first: [Confirmed(ResourceRef { owner: 640017, item: 0 })]
+5. user 645017 reconnects: [Undo(ResourceRef { owner: 640017, item: 0 })] (it lost after acting, so it must recall its responder)
+    server 1: 1 Reconciling [Resource(ResourceRef { owner: 640017, item: 0 })], incidents Reconciling [RequestId { client: 643017, seq: 1 }, RequestId { client: 645017, seq: 1 }]
+    server 2: 1 Reconciling [Resource(ResourceRef { owner: 640017, item: 0 })], incidents Reconciling [RequestId { client: 643017, seq: 1 }, RequestId { client: 645017, seq: 1 }]
+    server 3: 1 Reconciling [Resource(ResourceRef { owner: 640017, item: 0 })], incidents Reconciling [RequestId { client: 643017, seq: 1 }, RequestId { client: 645017, seq: 1 }]
+--- pause 1000 ms: the pump and both incidents are Reconciling on every server
+6. user 645017 recalls its responder and withdraws
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+7. user 645017 asks for another pump instead of sending its responder home: granted ResourceRef { owner: 2636017, item: 0 } (pump B, the nearest free one) after 1 search(es), 0 ms
+owner's counts: granted 1, contests 1, closed by withdrawal 1, time Reconciling 1505 ms
+Look for: step 3: both claims labelled speculative; step 4: the first to reach the owner is Confirmed;
+Look for: step 5: the second lost after acting (Undo), and the pump and both incidents are Reconciling on all three
+Look for: servers; step 6: after its withdrawal nothing is Reconciling, and the owner counts one contest closed;
+Look for: step 7: instead of sending its responder home, the loser is granted pump B, the nearest free one (D176).
+node 1 applied 284: 0 Reconciling, 47 opened, 47 closed, 3 tasks held
+node 2 applied 284: 0 Reconciling, 47 opened, 47 closed, 3 tasks held
+node 3 applied 284: 0 Reconciling, 47 opened, 47 closed, 3 tasks held
+AGREE
+Look for: each server's view of the Reconciling state, and whether they AGREE.
+
+== 4b. A conflicting claim on a response task (student 4): decided by the shared log ==
+1. incident 9d5c2:1 has a plan; its first action is a task volunteers can claim
+2. volunteer 645546 claims it online: Ok(Task { outcome: Granted, holder: Some(Party { request: RequestId { client: 645546, seq: 1 }, claimer: Client(645546) }) })
+3. volunteer 646546 claims it, had not acted: Ok(Task { outcome: Refused, holder: Some(Party { request: RequestId { client: 645546, seq: 1 }, claimer: Client(645546) }) })
+4. volunteer 647546 had claimed it offline and already started: Ok(Task { outcome: Contested, holder: Some(Party { request: RequestId { client: 645546, seq: 1 }, claimer: Client(645546) }) })
+    server 1: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 644546, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 644546, seq: 1 }]
+    server 2: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 644546, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 644546, seq: 1 }]
+    server 3: 1 Reconciling [Task(TaskRef { incident: RequestId { client: 644546, seq: 1 }, index: 0 })], incidents Reconciling [RequestId { client: 644546, seq: 1 }]
+--- pause 1000 ms: the task and its incident are Reconciling on every server
+5. volunteer 647546 stops and withdraws: Ok(Task { outcome: Released, holder: Some(Party { request: RequestId { client: 645546, seq: 1 }, claimer: Client(645546) }) })
+    server 1: 0 Reconciling [], incidents Reconciling []
+    server 2: 0 Reconciling [], incidents Reconciling []
+    server 3: 0 Reconciling [], incidents Reconciling []
+Look for: an online claim Granted; a second, not acted on, Refused; a third, acted on offline, Contested: the task
+Look for: and its incident Reconciling on all three servers until that volunteer withdraws (Released).
+node 1 applied 291: 0 Reconciling, 48 opened, 48 closed, 4 tasks held
+node 2 applied 291: 0 Reconciling, 48 opened, 48 closed, 4 tasks held
+node 3 applied 291: 0 Reconciling, 48 opened, 48 closed, 4 tasks held
+AGREE
+
+Results in results/demo-phase2/

@@ -1,0 +1,63 @@
+[04:29:05] campaign in results/lab/d160-f68c10d/campaign: runs 5 x 20s (warm-up 3s), users 16 (think 50 ms), peers 1000 (think 5000 ms) over tcp, scale 100,500,1000,2000, resource clients 2000
+[04:29:05] nodes: 10.7.57.146:7001,10.7.57.18:7001,10.7.57.72:7001 (an existing cluster)
+[04:29:05] load average: 0.03 0.21 0.55 2/1146 2341587; cpus: 24
+[04:29:05] git:  sources e3b0c44298fc untracked 0
+[04:29:05] baseline: baseline run 1
+[04:29:31] phase2: phase2 run 1
+[04:30:03] phase2: phase2-noreport run 1
+[04:30:35] failover: failover-p1 run 1
+[04:31:00] failover: failover-p2 run 1
+[04:31:33] scale: peers100 run 1
+[04:32:04] scale: peers500 run 1
+[04:32:36] scale: peers1000 run 1
+[04:33:08] scale: peers2000 run 1
+[04:33:42] stress: stress run 1
+[04:34:22] baseline: baseline run 2
+[04:34:47] phase2: phase2 run 2
+[04:35:20] phase2: phase2-noreport run 2
+[04:35:51] failover: failover-p1 run 2
+[04:36:16] failover: failover-p2 run 2
+[04:36:48] scale: peers100 run 2
+[04:37:19] scale: peers500 run 2
+[04:37:51] scale: peers1000 run 2
+[04:38:23] scale: peers2000 run 2
+[04:38:57] stress: stress run 2
+[04:39:36] baseline: baseline run 3
+[04:40:02] phase2: phase2 run 3
+[04:40:34] phase2: phase2-noreport run 3
+[04:41:05] failover: failover-p1 run 3
+[04:41:31] failover: failover-p2 run 3
+[04:42:03] scale: peers100 run 3
+[04:42:33] scale: peers500 run 3
+[04:43:04] scale: peers1000 run 3
+[04:43:36] scale: peers2000 run 3
+[04:44:10] stress: stress run 3
+[04:44:49] baseline: baseline run 4
+[04:45:15] phase2: phase2 run 4
+[04:45:47] phase2: phase2-noreport run 4
+[04:46:19] failover: failover-p1 run 4
+[04:46:44] failover: failover-p2 run 4
+[04:47:17] scale: peers100 run 4
+[04:47:49] scale: peers500 run 4
+[04:48:21] scale: peers1000 run 4
+[04:48:53] scale: peers2000 run 4
+[04:49:27] stress: stress run 4
+[04:50:06] baseline: baseline run 5
+[04:50:32] phase2: phase2 run 5
+[04:51:05] phase2: phase2-noreport run 5
+[04:51:36] failover: failover-p1 run 5
+[04:52:01] failover: failover-p2 run 5
+[04:52:34] scale: peers100 run 5
+[04:53:06] scale: peers500 run 5
+[04:53:38] scale: peers1000 run 5
+[04:54:10] scale: peers2000 run 5
+[04:54:44] stress: stress run 5
+[04:55:23] checks: 50 OK, 0 DIFF, 4 with a finding
+Traceback (most recent call last):
+  File "~/rescuemesh-d160/tools/p2_figures.py", line 17, in <module>
+    import matplotlib  # noqa: E402
+    ^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'matplotlib'
+[04:55:24] figures not drawn (needs matplotlib)
+[04:55:24] load average at the end: 1.25 0.74 0.56 1/1143 2349878
+[04:55:24] done: results/lab/d160-f68c10d/campaign/report.md

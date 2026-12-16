@@ -23,6 +23,18 @@ from lab_monitor import LabMonitor, TraceCache, local_traces
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+
+
+def dissemination_sweep():
+    """The P2P panel's data (design log D114): the dissemination sweep's CSV, written by
+    `cargo run --release --example gossip_sweep`. Empty until the sweep has run."""
+    import csv
+    path = ROOT / 'docs' / 'gossip-measurements' / 'sweep.csv'
+    if not path.exists():
+        return {'rows': [], 'source': str(path.relative_to(ROOT))}
+    with path.open(newline='') as f:
+        rows = list(csv.DictReader(f))
+    return {'rows': rows, 'source': str(path.relative_to(ROOT))}
 RUNTIME = HERE / 'runtime'
 BIN = ROOT / 'target' / 'release'
 EXT = '.exe' if os.name == 'nt' else ''
@@ -615,6 +627,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/traces/local': return self.output(self.engine.local_trace_state())
             if path=='/api/state': return self.output(self.engine.state())
             if path=='/api/health': return self.output({'ok':True,'app':'rescuemesh-dashboard','pid':os.getpid()})
+            if path=='/api/dissemination': return self.output(dissemination_sweep())
             parts=path.strip('/').split('/')
             if len(parts)>=3 and parts[:2]==['api','results']:
                 run_id=parts[2]

@@ -477,9 +477,8 @@ async fn student4_a_cut_off_claimant_answers_no_claims_and_returns_current() {
 /// server records `Started` and `Taken` in the background (each a copy of the same record), and every
 /// server must give the same one. A `Gc` that collects the plan must show as a newer version.
 ///
-/// Not testable yet: a plan released by presumed abort (D143) is not built. Its release reaches
-/// `changes_since` only if it is a log command about the request, accepted by the state machine, and
-/// listed in `Node::on_apply` (`traced_request`).
+/// A plan released by presumed abort (D143, built in D150) reaches `changes_since` the same way, as a
+/// newer version with no plan: `tests/direct.rs::a_plan_never_taken_frees_its_resources_within_the_timeout_plus_one_lease`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn student6_changed_at_is_a_version_and_a_gc_shows_as_a_newer_one() {
     let c = Cluster::start("s6-version", 20_000).await;

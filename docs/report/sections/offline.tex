@@ -1,0 +1,95 @@
+\section{Offline Operation}
+\label{sec:offline}
+
+A client can lose its connection at any time. Other peers may then keep updates for it, it keeps working on a local log, and it reconciles in a fixed order
+when it returns \dl{D120--D126}.
+
+\subsection{Updates held for a peer that is away}
+
+A peer that could not deliver a summary or an acknowledgement keeps it in a bounded \emph{pending store} and hands it over when the receiver is back.
+
+\begin{table}[H]
+\centering\small
+\caption{Retention limits and what becomes obsolete.}
+\label{tab:offline-limits}
+\begin{tabularx}{\textwidth}{@{}L{5.4cm}L{3.6cm}Y@{}}
+\toprule
+Rule & Value & Why \\
+\midrule
+A newer version replaces the held one & one per key & only an incident's latest state matters \\
+An equal or older version is refused & duplicate, stale & copies are expected under retries \\
+An update whose incident's TTL has ended & dropped, never handed out & it is obsolete \\
+Per receiver & 256 updates, 64\,KiB & two minutes of a zone at two incidents a second \\
+In all & 4\,MiB & bounds a peer that holds for many \\
+Age & 2 minutes & after that, one read from the cloud serves the client better \\
+When a limit is passed & lowest priority, then oldest & an emergency outlives a routine acknowledgement \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Handing over takes two steps: the updates are sent, and they leave the store only once the link has delivered every one of them. A hand-over that fails keeps them all for the next try. The store is best effort by
+design: it is in memory, and a holder can be away itself. That is safe, because everything the cloud knows comes back through \msg{ChangesSince}; only an update that never reached the cloud
+can be lost.
+
+\subsection{The local log}
+
+The offline client appends to a file of checksummed records. Each write is on disk before the client shows its effect, so \textbf{nothing is shown that is not on
+disk}. If a sync fails, the log refuses every further write until the client restarts, because nobody knows what reached the disk. A record torn by a crash is cut off when the log is opened. The log compacts itself.
+
+\begin{table}[H]
+\centering\small
+\caption{What an offline client may do, and why it is safe.}
+\label{tab:offline-actions}
+\begin{tabularx}{\textwidth}{@{}L{4.2cm}YL{3.4cm}@{}}
+\toprule
+Action & Why it is safe & Settled as \\
+\midrule
+Report an incident & it gets its request ID when it is logged; sent again, also after a crash, it is the same request & \code{Confirmed} by the cloud \\
+Acknowledge an incident & keyed by incident and peer; a newer one replaces an older one & \code{Delivered} to the zone's peers \\
+Claim a resource or a task & not decided by the client; it carries the version the client saw & granted, refused, or \code{Reconciling} (\cref{sec:claims}) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+It may not change another party's incident, grant a resource, or settle a conflict. Each action is shown as \emph{speculative} until it is settled.
+
+\subsection{While an owner is away}
+\label{sec:offline-owners}
+
+The offline party may also be the owner of what the others want. \Cref{tab:offline-owners} says what the others may do then. The rule is the same everywhere: an operation that needs the
+owner's decision waits for the owner, or is logged as speculative; nobody else decides in its place.
+
+\begin{table}[H]
+\centering\small
+\caption{What other clients may do while an owner is offline.}
+\label{tab:offline-owners}
+\begin{tabularx}{\textwidth}{@{}L{3.2cm}YY@{}}
+\toprule
+Offline party & The others may & The others may not \\
+\midrule
+The reporter of an incident & read it, hold and forward its summary as the split list tells them, acknowledge it (the acknowledgement is held for the reporter), use the plan the cloud has taken for it, claim its tasks from the log & change the incident, start a new dissemination of it, or end it; its later versions come to them through \msg{ChangesSince} \\
+The owner of a resource, its row still listed (up to 6\,s) & claim it: the claim is sent five times, 200\,ms apart; unanswered, a plan is made again without it, and a peer logs the claim as speculative (\code{claim\_or\_offline}) & hold it on anyone's word but the owner's; its lease cannot be extended by another party \\
+The same, its row expired & use an offer already received for at most 30\,s, with the risk of a refused claim; plan without the resource & assume that it is free \\
+The holder of a lease & nothing: the owner decides when the lease ends, on its own clock & claim the item before that \\
+A server & everything: no client depends on one server & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+A claim logged as speculative goes to the owner when both are back. The owner then grants it, refuses it, or opens a contest (\cref{sec:claims}); until then the claim is shown as speculative.
+
+\subsection{Reconnection}
+
+\begin{enumerate}
+  \item Register with the directory again (asked every 500\,ms).
+  \item Collect the held updates from every holder in parallel; a holder silent for 3\,s is given up.
+  \item \msg{ChangesSince} the saved log index; save the new one.
+  \item Send the logged reports and acknowledgements, with their original IDs.
+  \item Hand the logged claims to reconciliation, once.
+\end{enumerate}
+Steps 2 and 3 put everything the client missed on disk \emph{before} its own speculative actions go out, so a claim is judged against the newest state that
+the client can know. A crash during reconnection starts again at step~1; nothing is lost and nothing is shown twice.
+
+\paragraph{Guarantees after a reconnection.} For every incident in its zones that changed up to the index it read, the client holds a version at least as new as the cloud's; it holds every update that a reachable
+holder still kept, unless obsolete; everything it shows is on disk; and each of its own reports is in the cloud exactly once, or was obsolete.
+
+Measurements: \cref{sec:res-offline}. Reconciliation of claims: \cref{sec:claims}.

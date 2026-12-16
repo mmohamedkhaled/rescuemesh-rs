@@ -19,8 +19,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::directory::msg::{ClientId, Key, ResourceRef};
-use crate::types::{IncidentChange, Index, RequestId};
+use crate::directory::msg::{ClientId, Key, ResourceRef, Row};
+use crate::types::{IncidentChange, Index, RequestId, TaskRef};
 
 /// A peer is a client: the same number as its directory row's `id`.
 pub type PeerId = ClientId;
@@ -95,6 +95,12 @@ impl Envelope {
         if self.hops > MAX_HOPS {
             return Err("too many hops");
         }
+        if let Body::ResourceOffer(row) = &self.body {
+            row.check()?;
+            if row.id != self.from || self.id.origin != row.id || self.id.incarnation != row.incarnation || self.hops != 0 || row.addr.is_empty() {
+                return Err("a resource offer must come directly from its owner");
+            }
+        }
         Ok(())
     }
 }
@@ -107,7 +113,30 @@ pub enum Body {
     Summary(IncidentChange),
     /// A peer saw, or is responding to, an incident.
     IncidentAck(IncidentAck),
-    // Students 2, 3 and 4 add their variants here, after these.
+    /// A summary spread through a zone by splitting its listener list (student 2, design log D110).
+    /// The receiver keeps the summary, acknowledges it to `origin`, and forwards it to `part`.
+    Disseminate(Dissem),
+    /// One owner's current resource catalogue. A zone subscriber may use it to contact the owner
+    /// directly. Only the owner's claim reply grants a reservation.
+    ResourceOffer(Row),
+}
+
+/// One listener of a zone, as a dissemination carries it: its peer ID and its P2P address
+/// (`Row::addr`).
+pub type Member = (PeerId, String);
+
+/// A summary on its way through a zone (`Body::Disseminate`, student 2, D110).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dissem {
+    /// The summary itself, the same type as `Body::Summary`.
+    pub summary: IncidentChange,
+    /// The peer that started this dissemination (the incident's reporter), and where it listens, so
+    /// that each listener can acknowledge to it.
+    pub origin: PeerId,
+    pub origin_addr: String,
+    /// The listeners this receiver is responsible for: it forwards the summary to them. Empty for a
+    /// leaf, a repair, or the random-push comparison mode.
+    pub part: Vec<Member>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,8 +161,8 @@ pub enum P2pFrame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ClaimTarget {
     Resource(ResourceRef),
-    /// A response task: the incident it belongs to.
-    Task(RequestId),
+    /// A response task: one action of the plan taken for an incident (design log D134, D139).
+    Task(TaskRef),
 }
 
 /// A claim made while offline. Offline support keeps it in the local log and hands it to
@@ -147,8 +176,19 @@ pub struct OfflineClaim {
     /// version starts again at 1 when it restarts. For a task it is `(0, changed_at)`: a log index never
     /// starts again.
     pub seen: Key,
-    /// The claimer's own clock when it claimed: for the report and the reconciliation delay, not a rule.
+    /// The claimer's own clock when it claimed: for the report and the reconciliation delay, and, with
+    /// `lease_ms`, when the claimer stops counting on the item (on its own clock only).
     pub made_ms: u64,
+    /// Added for reconciliation (design log D138). The request the claim is made under, kept in the
+    /// local log so that a send after a restart is the same claim to the owner, not a second claimer.
+    pub request: RequestId,
+    /// How long the claimer may count on the item. A contest whose loser never comes back ends when
+    /// this runs out.
+    pub lease_ms: u64,
+    /// The claimer already acted on the claim (sent a volunteer, used the item). Written to the local
+    /// log before the action is shown. The owner refuses a claim not acted on quietly, and makes one
+    /// acted on `Reconciling` (D131).
+    pub acted: bool,
 }
 
 #[cfg(test)]
@@ -201,6 +241,40 @@ mod tests {
         assert!(e.check().is_err());
     }
 
+    fn offer() -> Envelope {
+        use crate::directory::msg::{Caps, ResourceItem, Role};
+        let item = ResourceItem { item: 0, kind: crate::types::ResourceKind::Pump, quantity: 1, available: true };
+        let row = Row { id: 7, incarnation: 5, version: 3, role: Role::Resource, zone: 3, caps: Caps::NONE, addr: "h:1".into(), resources: vec![item], subscribed: Vec::new() };
+        Envelope { id: MsgId { origin: 7, incarnation: 5, seq: 1 }, from: 7, to: 9, hops: 0, created_ms: 1_000, body: Body::ResourceOffer(row) }
+    }
+
+    /// A resource offer comes straight from its owner, with the owner's address, and its row is checked
+    /// like a directory row's (design log D160).
+    #[test]
+    fn check_refuses_an_offer_that_is_not_its_owners() {
+        assert_eq!(offer().check(), Ok(()));
+        let row = |f: fn(&mut Row)| {
+            let mut e = offer();
+            if let Body::ResourceOffer(r) = &mut e.body {
+                f(r);
+            }
+            e
+        };
+        for (what, bad) in [
+            ("another owner's row", row(|r| r.id = 8)),
+            ("another incarnation's row", row(|r| r.incarnation = 6)),
+            ("no address to claim at", row(|r| r.addr.clear())),
+            ("a row the directory refuses", row(|r| r.version = 0)),
+            ("forwarded", Envelope { hops: 1, ..offer() }),
+            ("sent by another peer", Envelope { from: 8, ..offer() }),
+            ("another origin's message", Envelope { id: MsgId { origin: 8, incarnation: 5, seq: 1 }, ..offer() }),
+        ] {
+            assert!(bad.check().is_err(), "{what}");
+        }
+        let bytes = bincode::serialize(&P2pFrame::Deliver(offer())).unwrap();
+        assert!(matches!(bincode::deserialize::<P2pFrame>(&bytes).unwrap(), P2pFrame::Deliver(e) if e == offer()));
+    }
+
     #[test]
     fn every_new_frame_survives_encoding() {
         let ack = Envelope {
@@ -222,8 +296,8 @@ mod tests {
 
     #[test]
     fn an_offline_claim_survives_encoding() {
-        for target in [ClaimTarget::Resource(ResourceRef { owner: 5, item: 2 }), ClaimTarget::Task(RequestId { client: 7, seq: 3 })] {
-            let claim = OfflineClaim { target, claimer: 9, seen: (3, 11), made_ms: 1_234 };
+        for target in [ClaimTarget::Resource(ResourceRef { owner: 5, item: 2 }), ClaimTarget::Task(TaskRef { incident: RequestId { client: 7, seq: 3 }, index: 1 })] {
+            let claim = OfflineClaim { target, claimer: 9, seen: (3, 11), made_ms: 1_234, request: RequestId { client: 9, seq: 4 }, lease_ms: 30_000, acted: true };
             let back: OfflineClaim = bincode::deserialize(&bincode::serialize(&claim).unwrap()).unwrap();
             assert_eq!(back, claim);
         }

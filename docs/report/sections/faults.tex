@@ -1,0 +1,108 @@
+\section{Fault Model, Detection, Failover and Recovery}
+\label{sec:faults}
+
+\subsection{The fault model}
+
+\begin{table}[H]
+\centering\small
+\caption{What may fail, and what the system then guarantees.}
+\label{tab:faults-model}
+\begin{tabularx}{\textwidth}{@{}L{3.8cm}Y@{}}
+\toprule
+Fault & Covered how \\
+\midrule
+One server silent for up to 20\,s (the project's model) & The servers agree on a victim and a random length themselves, through the shared log, every fault period; the victim
+  ignores all traffic, and keeps its state. The other two go on; the clients notice nothing but latency. \\
+A server process killed and restarted & It replays its log from disk, or takes a snapshot, and catches up before it works again. \\
+Two servers silent & No majority: the log stops. Direct requests go on at the one server left, as long as owners answer; their outcomes are recorded when the majority returns. \\
+A lost disk & The server does not vote until it has caught up from both others and waited 2\,s, also if it restarts meanwhile. \\
+Messages lost, duplicated, delayed, reordered & Every protocol retries with the same identifier, and every receiver recognises copies. \\
+Servers farther apart than the timers & The bid window and the log's phases adapt to the round trip (\cref{sec:netem}). \\
+More load than capacity & What no server has room for is refused at once, critical incidents last (\cref{tab:overload}). \\
+Frames that no server sends & Ignored: unknown senders, bids in another's name, malformed or extreme fields \dl{D166}. \\
+A client that crashes & Before \msg{Take}: its plan is given up after 2\,s (\cref{sec:inflight}). An owner: its leases end on their own. A peer: \cref{sec:offline}. \\
+A peer offline, or cut off from the servers & \cref{sec:offline,sec:claims}. \\
+\midrule
+\emph{Not covered} & Byzantine servers (nothing is authenticated: a connection that says it is one of the three is believed) and clients; clocks that run at different \emph{speeds} (different times are fine); changes of the set of servers while running;
+  losing the disk of an owner that does not save its leases. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Detection}
+
+Every server sends \msg{Alive} to the others every 50\,ms. A server that hears nothing at all from another for
+400\,ms suspects it, \emph{on its own}: nothing is agreed and nothing is elected. A suspicion can be wrong, and that is
+harmless: the request is planned twice, and the client takes one of the plans. To avoid false suspicions under load, a busy
+server handles \msg{Alive} and catch-up before everything else \dl{D29, D90}. All time-outs are
+measured on the clock of the server that decides; clocks of different machines are never compared for
+safety \dl{D44}.
+
+\subsection{Failover of requests in flight}
+
+When a server falls silent, its requests fall into four groups:
+\begin{enumerate}
+  \item \textbf{Not yet decided:} the remaining servers hold the incident too (the client multicast it) and decide the round without the silent server's bid.
+  \item \textbf{Won by the silent server:} after 400\,ms the others bid again, as the next attempt, leaving it out. Work that stays unconfirmed for
+        5\,s (10, 20, 40\,s for later attempts) although its worker looks alive is bid again in the same way.
+  \item \textbf{Planned, and the plan reached the client:} the client's \msg{Take} goes to all three; the two that live
+        acknowledge, and the silent one gets it when it returns.
+  \item \textbf{Finished by the old worker after a new attempt started:} its plan is a second plan. The client takes the first
+        to arrive and answers the other with \msg{NotTaken}. The owners refuse a claim of an older attempt once they saw a newer one, and never let a newer
+        attempt take an item that an older one holds \dl{D89}, so at no time do two plans hold one resource.
+\end{enumerate}
+So a request may be \emph{executed} more than once but is \emph{accepted} once: the plan that the client took is the only one the log records as
+\msg{Taken}.
+
+\paragraph{Each interrupted request, by its ID.} A server that bids a request again without a silent server writes its ID in its event log, and the clients write each request's ID with its answer, so the two can be joined \dl{D174}. \Cref{tab:failover-ids} is the project's own fault model on the lab PCs: every 30\,s the servers agreed through the log on a victim and a random length, and 32 users sent incidents without pause.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{The agreed random silences, each request they interrupted followed by its ID (\protect\path{scripts/failover-ids.sh}): four lab PCs (three servers, one client PC), 32 users for 150\,s (1{,}266 requests a second, none failed), final code (\protect\path{docs/p2-measurements/lab-final-992db72/failover-ids-de7d01c/}). Interrupted: the victim had won the request's newest attempt and its outcome was not known, so the others bid it again without the victim. Answered after: p50 / max.}
+\label{tab:failover-ids}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+Outage & Victim & Silent (s) & Interrupted & With another's plan & Failed & Answered after (ms) \\
+\midrule
+1 & 2 & 6.5 & 8 & 8 (server 3) & 0 & 462 / 515 \\
+2 & 1 & 12.2 & 9 & 9 (servers 2, 3) & 0 & 437 / 541 \\
+3 & 2 & 17.2 & 10 & 10 (servers 1, 3) & 0 & 455 / 522 \\
+4 & 2 & 17.1 & 12 & 12 (servers 1, 3) & 0 & 458 / 598 \\
+5 & 3 & 12.9 & 11 & 11 (server 2) & 0 & 449 / 542 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All 50 were answered with the plan of the attempt the others opened (attempt 2), about 0.4\,s of suspicion and one bid round after the victim fell silent; afterwards the three state hashes and the outcome records were equal.
+
+\Cref{fig:failover} shows it on the six PCs: while server 3 is silent the other two take its share within a second, and
+after its return it waits one directory heartbeat (2\,s) before it takes work, because its copy of the directory must be current first.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/failover.pdf}
+\caption{A worker silenced for 5\,s: who planned, second by second. Six lab PCs, 16 users, run 1 of \code{failover-p1}
+(\protect\path{docs/p2-measurements/lab-61b5c37/campaign/failover/}).}
+\label{fig:failover}
+\end{figure}
+
+\subsection{Recovery and convergence}
+
+A returning server:
+\begin{enumerate}
+  \item hears from the \msg{Alive} messages how far the others are;
+  \item fetches the slots that it missed, in batches of 512, at most two batches beyond what it acknowledged; or takes a snapshot
+        if the slots are compacted;
+  \item votes meanwhile, but proposes nothing, bids on nothing, and answers no reads;
+  \item copies the directory tables of both others, merges them row by row, and waits one heartbeat;
+  \item knows that it is current with the log once it has applied what the first server it heard from had chosen: from that
+        comparison, not from a timer;
+  \item announces itself as a candidate, and bids, when both the log and its directory copy are current \dl{D160}.
+\end{enumerate}
+
+\paragraph{How convergence is checked.} Every replica computes a hash of its state at each applied index.
+\code{rm-ctl check} compares the three hashes at one index, and the records of the taken plans. Every measured run ends with this check.
+The directory copies are compared in the same way (\code{rm-ctl dir check}).
+
+\paragraph{Measured.} In 32 outages of 2 to 20\,s on the six PCs (\cref{sec:res-outages}) no request failed, the longest wait of any client PC was 34\,ms, and 30 of 32
+returning servers had caught up within 0.9\,s (two took 2.4 and 3.1\,s).

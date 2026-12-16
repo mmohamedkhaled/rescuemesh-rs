@@ -1,0 +1,77 @@
+\section{Introduction}
+\label{sec:intro}
+
+The project asks for two systems that work together. \textbf{Phase~1} is an \emph{Incident Processing and
+Coordination Service} on three cloud servers: clients send incidents without naming a server, the servers
+choose among themselves who plans each response, and the service goes on when a server is silent for up to
+20\,s. \textbf{Phase~2} is a \emph{discovery service} in the cloud and a peer-to-peer network of clients that
+exchange incidents, assignments and resource offers directly, survive being offline, and settle conflicts over
+resources in the open.
+
+Everything in this report is synthetic: incidents, zones, resources and users come from a seeded generator.
+The system is a Rust program of about \num{48000} lines with its tests; \cref{sec:attribution} says which
+parts are libraries and which are ours.
+
+\paragraph{Three ideas carry the design.}
+\begin{itemize}
+  \item \textbf{No coordinator anywhere.} No server orders, assigns or collects for the others. Where the
+        servers must agree, they run Paxos for one log position at a time; where they need not, they do not.
+  \item \textbf{One authority for each kind of state.} A client writes its own directory row, an owner decides
+        who holds its resource, the shared log decides tasks and contests (\cref{sec:consistency}). No state has
+        two writers, so most of the system needs no agreement at all.
+  \item \textbf{An advertisement is not a promise.} A directory row and a resource offer only say where to ask. A
+        plan counts once the client took it, a resource once its owner granted it.
+\end{itemize}
+
+\paragraph{Where each required item is.} \Cref{tab:intro-map} maps the report items of the project text to the
+sections. References of the form \dl{D110} are entries of the team's design log
+(\path{docs/design-log.md}), which records every decision, its alternatives and its later changes.
+
+\begin{table}[H]
+\centering\small
+\caption{The report items of the project text.}
+\label{tab:intro-map}
+\begin{tabularx}{\textwidth}{@{}YL{3.6cm}@{}}
+\toprule
+Required item & Where \\
+\midrule
+Architecture, process and node model & \cref{sec:arch} \\
+Protocols, message formats, timeouts, retries, duplicates, errors & \cref{sec:protocols} \\
+Election survey and the reasons for the choice & \cref{sec:survey} \\
+Load-balancing policy with evidence & \cref{sec:election,sec:res-phase1} \\
+Fault model, detection, failover, recovery, convergence & \cref{sec:faults,sec:inflight} \\
+Consistency model: incidents, discovery, resources, leases, offline changes & \cref{sec:consistency} \\
+Discovery flow & \cref{sec:discovery} \\
+P2P protocol, resource offers, bounded dissemination & \cref{sec:transport,sec:dissemination} \\
+Offline operation and reconciliation & \cref{sec:offline,sec:claims} \\
+Test plan and use cases, with failures and conflicts & \cref{sec:testplan} \\
+Method and raw data & \cref{sec:method} \\
+Results: plots, tables, analysis & \cref{sec:results} \\
+Design decisions changed during development, and why & \cref{sec:changes} \\
+Limitations & \cref{sec:limits} \\
+Contribution of each member & \cref{sec:contrib} \\
+Libraries, our own code, and credits & \cref{sec:attribution} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The grading criteria.} \Cref{tab:intro-rubric} points to the strongest evidence for each criterion of the course's grading rubric.
+
+\begin{table}[H]
+\centering\small
+\caption{Where each grading criterion is answered.}
+\label{tab:intro-rubric}
+\begin{tabularx}{\textwidth}{@{}L{3.4cm}YL{2.9cm}@{}}
+\toprule
+Criterion & Evidence & Where \\
+\midrule
+A. Three-peer cloud, incident processing & Each kind of state has one authority; the planner (severity and age, Dijkstra routes, Hungarian matching); exactly one taken plan per request, checked on every run; a request followed by its ID & \cref{sec:arch,sec:consistency,sec:inflight,sec:testplan} \\
+B. Work election, load balancing & Bids on measured load; a slowed server gets less work; races, missing bids (\msg{NoBid}, suspicion), late bids and two plans resolved by the client's \msg{Take}; election duration and fairness measured & \cref{sec:election,sec:survey,tab:res-imbalance,tab:lab-election,tab:contention} \\
+C. Parallelism, bottlenecks, backpressure & Event loop, planner pool and per-link tasks; up to eight times the capacity offered: what does not fit is refused within milliseconds, critical incidents last, and the service recovers & \cref{sec:arch-process,tab:res-scale,tab:overload} \\
+D. Fault injection, failover & The servers agree through the log on a victim and a random silence of up to 20\,s; each request it interrupted, named by ID, is answered by another server's plan & \cref{sec:faults,tab:lab-periodic,tab:failover-ids,sec:res-outages} \\
+E. Recovery, convergence & Catch-up from the log or a snapshot; a server works again only when its log and directory copy are current; equal state hashes at one log index and equal outcome records after every run, also under loss, cuts and kills & \cref{sec:faults,sec:res-outages,sec:netem} \\
+F. Stress, analysis & Six physical PCs, repeated runs with 95\% intervals, rules fixed before the runs, every number recomputed from the raw rows & \cref{sec:method,sec:results,sec:limits} \\
+G. Design, decisions, roles & The design log; changed decisions with their evidence; libraries against our code; the six roles & \cref{sec:changes,sec:attribution,sec:contrib} \\
+\bottomrule
+\end{tabularx}
+\end{table}

@@ -1,0 +1,385 @@
+\section{Results}
+\label{sec:results}
+
+\subsection{Phase 1: throughput, latency and balance}
+\label{sec:res-phase1}
+
+\paragraph{Load.} \Cref{tab:res-scale,fig:res-load} show the direct system on the six PCs at 12 to 1{,}536 closed-loop users without think time. Three servers with two planner threads each saturate at about 1{,}400 plans a second, already at 12 users; from there more users only
+wait longer. No request failed at any load, and every plan got the resources it asked for except 1 to 5 plans per load point (at most 0.004\%).
+
+\begin{table}[H]
+\centering\small
+\caption{Direct system, metric bidding: six PCs, three runs of 20\,s per point, mean $\pm$ 95\% CI (\protect\path{docs/physical-audit-2026-11-03/performance/conditions.csv}).}
+\label{tab:res-scale}
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+Users & Requests/s & p50 (ms) & p95 (ms) & p99 (ms) & Jain's index & CPU (cores) & Memory (MiB) \\
+\midrule
+12 & 1416 $\pm$ 50 & 6.7 & 11.7 & 61 & 0.998 & 6.3 & 251 \\
+96 & 1444 $\pm$ 38 & 48.9 & 125.7 & 234 & 0.997 & 6.6 & 266 \\
+384 & 1464 $\pm$ 102 & 160.3 & 709.8 & 1022 & 0.998 & 6.6 & 268 \\
+1536 & 1387 $\pm$ 134 & 827.4 & 2658.2 & 3776 & 0.997 & 7.1 & 274 \\
+3072 & 1323 $\pm$ 53 & 1790.7 & 5725.6 & 8233 & 0.998 & 8.2 & 682 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/phase1_load.pdf}
+\caption{The three worker-election policies of the direct system: three runs per point, 95\% CI. Static ID gives one server all the work.}
+\label{fig:res-load}
+\end{figure}
+
+On equal servers, bidding and random choice carry the same load: bidding is not faster, and it costs nothing. The reason to bid is the unequal case:
+
+\begin{table}[H]
+\centering\small
+\caption{One server made 60\,ms slower per plan, and one with four busy CPU threads: six PCs, 48 users, three runs (\protect\path{docs/physical-audit-2026-11-03/report.md}; a smaller planner effort than \cref{tab:res-scale}, so the rates are not comparable between the two tables).}
+\label{tab:res-imbalance}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Case & Policy & Requests/s & p99 (ms) \\
+\midrule
+Slow server & metric bidding & 3859 $\pm$ 43 & 68 \\
+Slow server & random & 2251 $\pm$ 27 & 117 \\
+Slow server & static ID & 765 $\pm$ 7 & 1473 \\
+CPU-loaded server & metric bidding & 4512 $\pm$ 337 & 62 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With a slow server, bidding completed 1.7 times as many requests as random choice, with a 42\% lower p99.
+
+\begin{table}[H]
+\centering\small
+\caption{The three designs of the cloud at 384 users: six PCs, three runs, metric bidding. They are different request paths with different durability, not a benchmark of consensus algorithms.}
+\label{tab:res-engines}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Design & Requests/s & p50 (ms) & p95 (ms) & p99 (ms) \\
+\midrule
+Raft in the request path & 1445 $\pm$ 40 & 174 & 655 & 896 \\
+Leaderless log in the request path & 1061 $\pm$ 86 & 154 & 1233 & 2691 \\
+Direct (the log only records) & 1464 $\pm$ 102 & 160 & 710 & 1022 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The leaderless log paid for collisions between proposers; it has been improved since (\cref{tab:contention}), and was measured again on the lab PCs against Raft (\cref{tab:res-engines-final}).
+
+\begin{table}[H]
+\centering\small
+\caption{Raft and the final leaderless log, both in the request path: five lab PCs (three servers, two client PCs), planner effort 300, five rounds of 12\,s of each build in turn, mean $\pm$ 95\% CI; p99 of the worse client PC (\protect\path{docs/p2-measurements/lab-final-992db72/engines/}). No request failed, and the replicas agreed after every round.}
+\label{tab:res-engines-final}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Requests/s} & \multicolumn{2}{c}{p50 (ms)} & \multicolumn{2}{c}{p99 (ms)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Users & Raft & leaderless & Raft & leaderless & Raft & leaderless \\
+\midrule
+8 & 572 $\pm$ 8 & 289 $\pm$ 4 & 12.2 & 25.6 & 36 $\pm$ 0 & 58 $\pm$ 2 \\
+32 & 1{,}607 $\pm$ 12 & 1{,}057 $\pm$ 11 & 18.8 & 28.0 & 42 $\pm$ 0 & 61 $\pm$ 1 \\
+96 & 1{,}564 $\pm$ 23 & 1{,}525 $\pm$ 4 & 51.4 & 60.0 & 132 $\pm$ 5 & 142 $\pm$ 4 \\
+384 & 1{,}493 $\pm$ 19 & 1{,}484 $\pm$ 5 & 176 & 190 & 871 $\pm$ 88 & 774 $\pm$ 30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A leader orders a request with one round trip and the leaderless log needs two phases, so at light load Raft answers twice as many requests in half the time. Once the servers are saturated (96 users and more) the two carry the same load, and the leaderless log has the shorter tail. The default request path (direct) does not wait for either.
+\input{sections/contention}
+
+\paragraph{Election overhead.} One bid round per request: 6.00 bid messages and 354 bytes per request in the lab baseline (\cref{tab:res-p2}); the decision waits for one LAN round trip. Recording costs 11.6 Paxos messages per request at
+that light load, where little is batched, and 3.3 under stress.
+\input{sections/lab-election}
+
+\paragraph{CPU, memory, network.} \Cref{fig:res-cpu}: the servers' CPU hardly grows past saturation. Memory is flat up to 1{,}536 users; it is kept request records (60\,s for recognising duplicates, longer in these runs), not a leak: a 10-minute run levels off after two minutes \dl{D60}.
+Queues: with closed-loop users and no think time, the requests that are not being planned wait at the servers; the work is shared evenly (Jain's index 0.997 or more at every load).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/phase1_resources.pdf}
+\caption{CPU and peak memory of the three servers together against load (metric bidding; three runs, 95\% CI).}
+\label{fig:res-cpu}
+\end{figure}
+
+\paragraph{Offered load beyond capacity.} Closed-loop users slow down with the system, so they cannot show overload. In a separate sweep, requests started on an independent schedule at 1{,}000 to 20{,}000 per second (45 runs on the six PCs, all three designs): 9 runs met every target set beforehand and 36 did not. All designs passed the three runs at 1{,}000 a second. At 2{,}000 direct bidding still answered everything, but with a p99 of 14.6\,s, and drained the backlog within 120\,s. From 5{,}000 on, 81 to 98\% of its requests timed out and it did not recover within 120\,s. (Over all designs: 6.03 million timeouts of 6.84 million planned starts.) The 135 stored logs were audited afterwards with no unresolved finding; six refused a non-contiguous tail, and their applied prefixes replay to the observed hashes (\path{docs/physical-audit-2026-11-04/openloop/verification.md}). These runs made us add an explicit refusal (\cref{tab:overload}).
+
+\input{sections/overload}
+
+\paragraph{Long runs.} An eight-hour campaign of 163 trials ended with 14.3 million completions, no failed request, and 507 clean replays of the stopped servers' logs.
+
+\subsection{Servers silent for up to 20 s}
+\label{sec:res-outages}
+
+\begin{table}[H]
+\centering\small
+\caption{Outages on the six PCs at full load: 12 runs, 32 outages (\protect\path{docs/physical-audit-2026-11-05/outage-20s/}). A: the busiest server silent for 20\,s, three runs per load. B: every 30\,s the servers agree on a random victim and length, one run of 240\,s per load.}
+\label{tab:res-outages}
+\begin{tabular}{@{}lrlrrrr@{}}
+\toprule
+Test & Users & Outages & Requests/s & Failed & Longest wait (ms) & Caught up after (ms) \\
+\midrule
+A & 48 & 3 of 20\,s & 1330--1392 & 0 & 20--23 & 153--232 \\
+A & 192 & 3 of 20\,s & 1322--1333 & 0 & 20--28 & 145--263 \\
+A & 384 & 3 of 20\,s & 1327--1333 & 0 & 26--28 & 211--242 \\
+B & 48 & 7 of 5.0--16.3\,s & 1252 & 0 & 20--34 & 29--881 \\
+B & 192 & 8 of 3.3--18.8\,s & 1248 & 0 & 19--30 & 48--2427 \\
+B & 384 & 8 of 2.0--17.7\,s & 1250 & 0 & 20--32 & 38--3101 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Before, during, after.} Throughput fell from about 1{,}400 to 900--1{,}050 requests a second while one of three servers was missing (a third of the capacity) and came back with it. The longest wait of any client PC during an outage (34\,ms) is that of normal operation (13--31\,ms).
+  \item \textbf{In flight.} 11 to 932 requests per run were bid again after the suspicion; followed by their IDs on the final code, each was answered with another server's plan (\cref{tab:failover-ids}). No request failed, in 1{,}863{,}403.
+  \item \textbf{Convergence.} After every run the three state hashes and the records of taken plans were equal.
+  \item \textbf{Two slow returns} (2.4 and 3.1\,s) had an event loop busy with single events of about 100\,ms; their cause is not established.
+  \item \textbf{A test that injected nothing.} The first attempt at B lost its fault settings to a race in the runner; it is kept, and not counted.
+\end{itemize}
+
+\paragraph{Found in the Phase~2 lab campaign, and fixed.} In the lab's 5\,s silences, the mean latency rose from 4.7 to 24\,ms in the \emph{two seconds after} the server's return, not only in the 0.4\,s before the suspicion. The returning server
+had caught up with the log and announced that it was ready, but it does not bid until its directory copy has settled (one heartbeat). Every request of those two seconds therefore waited the whole 20\,ms window for a bid that could not come. The server now announces itself only when it can take work \dl{D160}.
+\input{sections/ab-failover}
+\input{sections/lab-periodic}
+\input{sections/netem}
+
+
+\subsection{Phase 2 on top of Phase 1}
+\label{sec:res-phase2}
+
+\begin{table}[H]
+\centering\small\setlength{\tabcolsep}{4.5pt}
+\caption{The lab campaign at commit \code{61b5c37}: six PCs, 16 users with 50\,ms think time, five runs of 20\,s, mean $\pm$ 95\% CI. ``No reports'': the peers subscribe, move, go offline, claim, but report nothing. All numbers are the users', except CPU.}
+\label{tab:res-p2}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & Requests/s & Mean (ms) & p50 & p95 & p99 & CPU (cores) \\
+\midrule
+Phase 1 alone & 288.1 $\pm$ 4.9 & 4.83 $\pm$ 0.06 & 4.52 & 5.19 & 8.4 $\pm$ 1.7 & 1.30 \\
++ 1{,}000 peers, no reports & 288.0 $\pm$ 4.8 & 4.95 $\pm$ 0.09 & 4.57 & 5.73 & 8.9 $\pm$ 2.3 & 1.40 \\
++ 1{,}000 peers & 285.2 $\pm$ 5.1 & 5.56 $\pm$ 0.13 & 4.57 & 6.45 & 44.5 $\pm$ 4.7 & 1.92 \\
+worker silent 5\,s & 279.1 $\pm$ 4.4 & 6.68 $\pm$ 0.17 & 4.54 & 24.50 & 26.3 $\pm$ 0.6 & 1.25 \\
+worker silent 5\,s + peers & 276.3 $\pm$ 4.6 & 7.35 $\pm$ 0.11 & 4.60 & 24.77 & 43.7 $\pm$ 1.5 & 1.84 \\
+stress (32 users, no think time) & 753.3 $\pm$ 17.5 & 42.10 $\pm$ 0.96 & 22.48 & 135.85 & 203.3 $\pm$ 5.8 & 6.70 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+By the rule fixed beforehand, Phase~2 does not make Phase~1 worse in throughput, p50, failures, longest gap or recovery time. The p99 \emph{is} worse with reports, and without them it is not. So the cause is not the Phase~2 control traffic but the load: 1{,}000 peers report 129 more incidents a second, 45\%
+more work for the planners, in bursts.
+
+\begin{table}[H]
+\centering\small
+\caption{Election and log traffic between the three servers, all three together, in the final build's lab campaign (\code{f68c10d}; five runs of 20\,s, mean $\pm$ 95\% CI; from each run's message and byte counters). The \msg{Alive} messages and the copying of the directory after a return are not included.}
+\label{tab:res-network}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & Elections/s & \multicolumn{2}{c}{Messages/s} & \multicolumn{2}{c}{KB/s} \\
+ & & bids & log & bids & log \\
+\midrule
+Phase 1 alone & 288 & 1729 $\pm$ 30 & 3352 $\pm$ 16 & 102.0 $\pm$ 1.8 & 335.7 $\pm$ 4.7 \\
++ 1{,}000 peers, no reports & 288 & 1728 $\pm$ 30 & 3359 $\pm$ 41 & 101.9 $\pm$ 1.8 & 335.3 $\pm$ 4.8 \\
++ 1{,}000 peers & 418 & 2509 $\pm$ 29 & 3755 $\pm$ 4 & 148.1 $\pm$ 1.7 & 447.2 $\pm$ 3.8 \\
++ 2{,}000 peers & 542 & 3251 $\pm$ 35 & 3826 $\pm$ 64 & 191.8 $\pm$ 2.1 & 554.4 $\pm$ 5.3 \\
+worker silent 5\,s & 287 & 1520 $\pm$ 23 & 2987 $\pm$ 29 & 89.7 $\pm$ 1.3 & 346.1 $\pm$ 1.9 \\
+stress, 1{,}000 peers & 1160 & 6962 $\pm$ 203 & 3662 $\pm$ 36 & 410.8 $\pm$ 11.9 & 1088.0 $\pm$ 39.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Network.} \Cref{tab:res-network}: the election's traffic grows with the requests, six bids and 354 bytes each (fewer while a server is silent). The log's messages hardly grow (11.6 per request at 288 requests a second, 3.2 under stress), because a slot carries all the commands that wait; its bytes grow with the plans it records.
+Peers that report nothing add nothing between the servers: the directory goes from the clients to each server, and P2P payload does not reach them (\cref{sec:res-link}). Under stress the three servers exchange 1.5\,MB/s together.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/phase2_scale.pdf}
+\caption{Phase~1 against the number of peers (lab campaign, five runs per point, 95\% CI). The peers' own reports add 13, 63, 128 and 254 requests a second.}
+\label{fig:res-p2scale}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{The peers in the lab campaign (one client PC, TCP, 256 zones; five runs per point). The P2P p99 of 3\,s is the resend to a peer that returns from a 3\,s offline period.}
+\label{tab:res-peers}
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+Peers & Delivered & \multicolumn{2}{c}{P2P (ms)} & Dupl. & Frames/news & Held/run & Changes since \\
+ &  & p50 & p99 &  &  &  & p99 (ms) \\
+\midrule
+100 & 1.0000 & 2.0 & 3004 & 0.071 & 4.5 & 3 & 2.6 \\
+500 & 1.0000 & 3.0 & 3007 & 0.073 & 4.5 & 54 & 2.3 \\
+1000 & 1.0000 & 2.4 & 3007 & 0.075 & 4.5 & 247 & 2.9 \\
+2000 & 1.0000 & 3.0 & 3011 & 0.074 & 4.5 & 999 & 4.9 \\
+stress, 1000 & 0.9999 & 1608 & 18925 & 0.817 & 33.5 & 422474 & 130 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The cost of one news item does not grow with the number of peers (4.5 frames), and every summary arrived at every scale. Under stress (each peer acts every 0.3\,s and is offline much of the time) 2 to 99 of about 438{,}000 summaries per run were still missing at the end; the five runs carry a FINDING for it. One process runs all the peers on one
+thread, and its inbox overflowed 1.3 to 1.6 million times a run: the link resends, but late. On one machine shared with the servers the same runs delivered 88\% \dl{D155}. The final build's run of the same campaign (\code{f68c10d}) agrees with \cref{tab:res-p2} (the intervals overlap) except in the silences, which are faster (\cref{tab:lab-failover}); four of its five stress runs carry the same FINDING (5 to 136 of about 440{,}000 summaries missing at the end). Offered work was also far higher in the lab (753 against 260 requests a second).
+
+\subsection{Discovery}
+\label{sec:res-discovery}
+
+\begin{table}[H]
+\centering\small
+\caption{Discovery queries and convergence on one machine, 5 runs, mean $\pm$ 95\% CI (\protect\path{docs/directory-measurements.md}). Over a network, add its round trip.}
+\label{tab:res-directory}
+\begin{tabular}{@{}rlrrr@{}}
+\toprule
+Clients & Query & Rows & p50 (ms) & p99 (ms) \\
+\midrule
+100 & who is online & 100 & 0.06 $\pm$ 0.03 & 0.10 $\pm$ 0.08 \\
+1{,}000 & who is online & 1000 & 0.17 $\pm$ 0.02 & 0.25 $\pm$ 0.05 \\
+5{,}000 & who is online & 5000 & 0.68 $\pm$ 0.03 & 1.00 $\pm$ 0.08 \\
+5{,}000 & in a zone & 20 & 0.08 $\pm$ 0.01 & 0.11 $\pm$ 0.03 \\
+5{,}000 & with a capability & 450 & 0.11 $\pm$ 0.00 & 0.15 $\pm$ 0.02 \\
+\midrule
+\multicolumn{2}{@{}l}{an update on all three copies, no loss} & & 0.38 $\pm$ 0.05 & 0.59 $\pm$ 0.05 \\
+\multicolumn{2}{@{}l}{\ldots{} with 20\% of the updates lost} & & 1001 $\pm$ 1243 & 4833 $\pm$ 1369 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Queries} cost what they return, not the size of the table.
+  \item \textbf{Convergence under loss} is what the rules predict: 49\% of the updates reached all three copies at once, 39\% with the next heartbeat, 12\% later.
+  \item \textbf{After a 20\,s silence} the copy equals the others' within $11.1\pm2.3$\,ms, and answers after one heartbeat.
+  \item \textbf{Heartbeats} of 5{,}000 clients cost each server 0.25\,MB/s and about 1.2\% of one core.
+  \item \textbf{Pushes} (emulated six machines, 5 runs): p50 1.2\,ms to 10 subscribers and 6.5\,ms to 3{,}000; about 3.3\,µs of server CPU each \dl{D144}.
+  \item \textbf{Expiry.} With 5\% loss on the clients' link no live client was expired at 2\,s/6\,s; at 15\%, 748 $\pm$ 574 false expiries a server, against 5{,}540 $\pm$ 908 at 0.5\,s/1.5\,s.
+\end{itemize}
+\input{sections/lab-directory}
+
+\subsection{The peer link, and no P2P at the servers}
+\label{sec:res-link}
+
+\begin{table}[H]
+\centering\small
+\caption{The same ping-pong between two client PCs, directly and through the servers: ten pairs, windows of 30\,s (\protect\path{docs/p2-measurements/lab-61b5c37/p2pbench.txt}).}
+\label{tab:res-link}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & Idle & Direct & Through the servers \\
+\midrule
+P2P frames at the servers & 0 & 0 & 0 \\
+Bytes into the servers, per second & 9.4\,KB & 9.6\,KB & 121.9\,KB \\
+Bytes out of the servers, per second & 6.8\,KB & 6.8\,KB & 233.8\,KB \\
+Pings answered & --- & 5890 of 5890 & 5880 of 5880 \\
+Round trip p50 / p95 / p99 (ms) & --- & 0.72 / 0.90 / 1.12 & 1.11 / 1.38 / 1.54 \\
+\bottomrule
+\end{tabular}
+\end{table}
+Peers talking directly add 0.32\% of their bytes to the servers (heartbeats, not payload), and the direct path is 35\% shorter.
+\input{sections/lab-peerlink}
+
+\subsection{Dissemination}
+\label{sec:res-dissem}
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Dissemination on the lab PCs (four zones, a report every 2\,s per peer; commit \code{61b5c37}). ``Reached'' is the share of intended deliveries; it can be judged only when all peers are in one process.}
+\label{tab:res-dissem}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Test & Mode & Reached & Per list. & Dupl. & Repairs & Unacked & p50/p99 (ms) \\
+\midrule
+T3: 300 peers & split & 312474 of 312474 & 2.00 & 0 & 0 & 0 & 5 / 9 \\
+ & random & 274447 of 305085 & 2.23 & 470819 & --- & --- & 6 / 12 \\
+T4: 600 over 3 PCs & split & (not judged) & 2.00 & 0 & 0 & 0 & 5 / 15 \\
+ & random & (not judged) & 1.43 & 427350 & --- & --- & 6 / 16 \\
+T5: one PC killed & split & (not judged) & 2.04 & 0 & 36331 & 21398 & 6 / 12008 \\
+T6: 100 & split & 34479 of 34479 & 2.00 & 0 & 0 & 0 & 5 / 7 \\
+T6: 500 & split & 842401 of 842401 & 2.00 & 0 & 0 & 0 & 6 / 11 \\
+T6: 1000 & split & 294920 of 3178143 & 1.20 & 0 & 2377748 & 1303990 & 3065 / 10319 \\
+ & random & 486927 of 3160642 & 0.47 & 394362 & --- & --- & 7251 / 20323 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/split_vs_random.pdf}
+\caption{Split list against random push on one lab PC, against the number of peers.}
+\label{fig:res-dissem}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{The split list} reached everyone with exactly two messages per listener and no duplicate, up to 500 peers on one PC and over three PCs.
+  \item \textbf{Random push} missed 4 to 17\% and sent 1 to 2.3 duplicates per intended delivery.
+  \item \textbf{When a PC is killed} (T5) the reporters on the other two notice the missing acknowledgements and repair; the cost stays near 2 per listener, below the bound of 4.
+  \item \textbf{T6 with 1{,}000 peers fails.} 1{,}000 peers in four zones, each reporting every 2\,s, are 250 listeners per report and about 250{,}000 messages a second on one thread. It received 9\%; its inbox was full 8.9 million times. Random push does no better. The repairs (one per unacknowledged listener, once) kept the traffic bounded: 1.2 envelopes per listener. The limit is our load generator's (one thread for all peers of a process), but we did not show the protocol at this density on one PC; T8 (below) runs the same 1{,}000 peers as three processes.
+\end{itemize}
+\input{sections/lab-offers}
+
+\subsection{Offline peers}
+\label{sec:res-offline}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{figures/offline.pdf}
+\caption{Time to reconcile against time offline: 20 peers go offline together, the cloud gets ten incidents a second in their zones, 5 runs per point (median of the five run means; \cref{tab:res-offline} has the means and intervals).}
+\label{fig:res-offline}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{Offline peers on the lab PCs (the client on one PC, the servers on three): 100 reconnections per point.}
+\label{tab:res-offline}
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+Offline & Mean $\pm$ 95\% CI (ms) & p50 & p95 & Held per peer & Delivered & Obsolete (TTL) & Missed \\
+\midrule
+1\,s & 34.3 $\pm$ 4.2 & 28 & 78 & 1.2 & 120 & 0 & 0 \\
+5\,s & 55.3 $\pm$ 9.4 & 54 & 87 & 11.2 & 1035 & 90 & 0 \\
+10\,s & 51.2 $\pm$ 9.8 & 44 & 88 & 36.5 & 3520 & 125 & 0 \\
+20\,s & 52.3 $\pm$ 12.9 & 46 & 94 & 102.8 & 9995 & 280 & 0 \\
+40\,s & 63.2 $\pm$ 25.4 & 52 & 98 & 190.9 & 18600 & 490 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+The delay hardly grows with the time offline: the work of a reconnection is bounded by the retention limits. No expected update was missed in 500 reconnections, and none that was obsolete was delivered. On one shared machine the same experiment took 2.5 to 4.6 times as long (medians), and single runs there stalled for a second at once for all peers.
+
+\subsection{Conflicts}
+\label{sec:res-conflicts}
+
+\Cref{tab:claims-measure} counts the outcomes of claims made offline and how long items stayed
+\code{Reconciling}, for offline leases of different lengths (30 runs of 20~s per row, on the randomized
+test's network, \cref{sec:testplan}). One loser in five never undoes; the others undo within 200~ms. The
+workload is deliberately hostile (about half of the offline claims end in a contest), so the counts show the
+mix of outcomes, not how often they happen in practice.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Claims made offline: outcomes, and time \code{Reconciling} (simulation).}
+\label{tab:claims-measure}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Offline lease & Granted & Past & Stale & Contests & \multicolumn{2}{c}{Closed by} & \multicolumn{2}{c}{Mean time Reconciling (ms)} \\
+\cmidrule(lr){6-7}\cmidrule(l){8-9}
+(ms) & & overlap & & & withdrawal & lease & withdrawn & lease end \\
+\midrule
+250--500     & 598 & 734 & 738 & \num{1277} & 654    & 623 & 123 & 157 \\
+500--1000    & 465 & 663 & 860 & \num{1485} & \num{1047} & 438 & 134 & 468 \\
+1000--2000   & 372 & 496 & 637 & \num{1197} & 897    & 300 & 137 & \num{1251} \\
+2000--4000   & 225 & 334 & 473 & 788    & 594    & 194 & 137 & \num{2829} \\
+4000--8000   & 142 & 210 & 276 & 450    & 331    & 119 & 138 & \num{5729} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A contest that its loser resolves lasts about 130~ms, whatever the lease: the time to undo and send
+\msg{Withdraw}. A contest whose loser never undoes lasts until the loser's lease ends, so it grows with the
+lease. The lease therefore bounds how long a crashed or careless peer can keep an item \code{Reconciling}:
+a longer offline lease lets a peer stay offline longer, at the price of a longer worst case.
+
+
+\begin{itemize}
+  \item \textbf{On the lab PCs} (\path{docs/p2-measurements/lab-61b5c37/conflict/}): 20 resource conflicts and 3 task conflicts, every one shown and closed on all three servers. Shown on all three after a median of 24\,ms (at most 25), cleared after the withdrawal in 27\,ms (at most 31); \code{Reconciling} for 1.03\,s in between, 1\,s of which is the loser's scripted time to undo.
+  \item \textbf{By type, in the randomized simulation} (\cref{tab:claims-measure}, above): how many offline claims are granted, overlap in the past, are refused as stale, or open a contest, against the lease.
+  \item \textbf{Online claims under load} \dl{D83}: 11 to 40 refusals per 3{,}000 requests, nearly all because two claimers asked at once, not because the directory was stale; none needed more than one new plan on average.
+  \item \textbf{No silent double use.} 74{,}586{,}000 checks of the claim invariant in a 500-seed soak of this build, and about 300 million in an earlier 2{,}000-seed soak, found none.
+\end{itemize}
+\input{sections/network-decisions}

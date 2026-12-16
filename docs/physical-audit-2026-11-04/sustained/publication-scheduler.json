@@ -1,5 +1,5 @@
 {
-  "cron_line": "* * * * * /usr/bin/timeout --kill-after=30s 3600 /usr/bin/python3 /home/mohab/.local/state/rescuemesh-sustained-20261104/publisher.py --state /home/mohab/.local/state/rescuemesh-sustained-20261104 >> /home/mohab/.local/state/rescuemesh-sustained-20261104/publisher.log 2>&1 # RM_PUBLISH:rescuemesh-sustained-20261104",
+  "cron_line": "* * * * * /usr/bin/timeout --kill-after=30s 3600 /usr/bin/python3 ~/.local/state/rescuemesh-sustained-20261104/publisher.py --state ~/.local/state/rescuemesh-sustained-20261104 >> ~/.local/state/rescuemesh-sustained-20261104/publisher.log 2>&1 # RM_PUBLISH:rescuemesh-sustained-20261104",
   "installed_at": "2026-11-04T18:06:58.533741+02:00",
   "publisher_sha256": "98eb15aa4b074f6e4f5e88cbd1e55c97362c1ac36016dfdfa269e43198b0d21d",
   "source_revision": "6ad43086a3d92eab4c69e45df5ed798af2cef7e3"

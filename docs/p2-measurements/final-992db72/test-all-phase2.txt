@@ -1,0 +1,62 @@
+[19:30:36] rust-tests: cargo test --release --all-targets, one test at a time (as CI)
+[19:37:34]   PASS in 418s
+[19:37:34] build: cargo build --release --bins
+[19:37:34]   PASS in 0s
+[19:37:34] client-history: faulted TCP histories and WAL recovery (verify_client_history.py)
+[19:37:59]   PASS in 25s
+[19:37:59] owner-crash: resource-owner grants across an abrupt restart (rm-owner-check)
+[19:38:04]   PASS in 5s
+[19:38:04] storage-faults: grants fail closed on write and sync errors
+[19:38:25]   PASS in 21s
+[19:38:25] protocol-storage: acknowledged results survive later storage errors
+[19:38:51]   PASS in 26s
+[19:38:51] harness-syntax: the physical harness compiles (py_compile)
+[19:38:51]   PASS in 0s
+[19:38:51] harness-tests: physical harness regressions (test_physical*.py)
+[19:38:52]   PASS in 1s
+[19:38:52] history-checker: the client-history checker against adversarial histories
+[19:38:52]   PASS in 0s
+[19:38:52] openloop-generator: 1k-20k arrivals with slow replies (verify_openloop_generator.py)
+[19:39:19]   PASS in 27s
+[19:39:19] windows-check: the whole tree type-checks for Windows (x86_64-pc-windows-gnu)
+[19:39:33]   PASS in 14s
+[19:39:33] gossip-sweep: student 2's dissemination sweep reproduces docs/gossip-measurements/sweep.csv
+[19:40:22]   PASS in 49s: identical to docs/gossip-measurements/sweep.csv
+[19:40:22] examples: the offline-peer and conflicting-claims examples run to the end
+[19:40:30]   PASS in 8s
+[19:40:30] demo: scripts/demo-phase2.sh, all six scenarios on a fresh cluster
+[19:42:49]   PASS in 139s
+[19:42:49] p2pbench: rm-p2pbench: the servers carry no P2P (student 1, D104)
+[19:44:22]   PASS in 93s: the servers carried no P2P
+[19:44:22] campaign-smoke: every campaign experiment once, short, each run checked against its raw data
+[19:46:54]   PASS in 152s: 8 OK, 0 DIFF, 0 with a finding (see results/test-all/20261203-193035/campaign-smoke/checks.txt)
+[19:46:54] offline-measure: student 3's offline measurement, one short run per offline time
+[19:47:03]   PASS in 9s
+[19:47:03] claims-soak: student 4's randomized claim test over 500 more seeds (SOAK_SEEDS; never held silently by two)
+[19:47:26]   PASS in 23s: soak: 500 seeds, 74586000 checks, 2595816 with two or more acting, 12765 contests: no item ever held silently by two
+
+test-all, level phase2
+started 2026-12-03 19:30:35, git 992db72, Linux x86_64, 32 cpus, load 25.27 26.50 27.46
+
+STEP                 RESULT     TIME  NOTE
+rust-tests           PASS      418s  
+build                PASS        0s  
+client-history       PASS       25s  
+owner-crash          PASS        5s  
+storage-faults       PASS       21s  
+protocol-storage     PASS       26s  
+harness-syntax       PASS        0s  
+harness-tests        PASS        1s  
+history-checker      PASS        0s  
+openloop-generator   PASS       27s  
+windows-check        PASS       14s  
+gossip-sweep         PASS       49s  identical to docs/gossip-measurements/sweep.csv
+examples             PASS        8s  
+demo                 PASS      139s  
+p2pbench             PASS       93s  the servers carried no P2P
+campaign-smoke       PASS      152s  8 OK, 0 DIFF, 0 with a finding (see results/test-all/20261203-193035/campaign-smoke/checks.txt)
+offline-measure      PASS        9s  
+claims-soak          PASS       23s  soak: 500 seeds, 74586000 checks, 2595816 with two or more acting, 12765 contests: no item ever held silently by two
+
+finished 2026-12-03 19:47:26: 0 failed. Logs: results/test-all/20261203-193035
+exit 0

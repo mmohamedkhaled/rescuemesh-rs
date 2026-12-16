@@ -1,0 +1,6 @@
+
+\paragraph{The same 1{,}000 peers as three processes (T8), on the final build} (commit \code{f68c10d}; \path{docs/p2-measurements/lab-f68c10d/}). Each client PC runs 334 of them. Over the three PCs the split list used 1.99 to 2.02 messages per listener, with no duplicate, no repair and nothing unacknowledged, at a P2P p50 of 8 to 14\,ms and a p99 of 99 to 117\,ms. One process cannot judge the share reached, since two thirds of the listeners are in the others; but every listener acknowledged, so none was missed. The one-process failure of T6 is therefore the load generator's. T6 with 1{,}000 peers still fails there (14\%), and the results sheet reports it as a FAIL, on purpose. T3, and T6 with 100 and 500 peers, again reached every listener with 2.00 messages each; T4 and T5 behave as before.
+
+\input{sections/peer-threads}
+
+\paragraph{Direct resource offers between PCs} (the same run). One peer on each client PC advertises and claims, for 25\,s: 530 offers were sent and 530 received, and of 262 claims made, 230 were granted (191 of them from a peer's offer and not from the directory), 30 refused by the owner and 2 found nothing free. The owner decides in all cases: an offer is never a grant.
